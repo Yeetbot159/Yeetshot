@@ -17,6 +17,8 @@
 #pragma once
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "../loader/pe_loader.h"
 
@@ -54,11 +56,23 @@ inline Renderer renderer_toggle(Renderer chosen, bool has_vulkan, bool has_d3d12
 }
 
 // The D3D12 back end's budgets are sized for a desktop card with RAM to spare; a console gives the app a shared pool
-// (about 5 GB on a Series S) and Windows' working-set quota only trims under memory pressure, so play() gives it
-// RX_D3D12_LEAN_MEMORY=1 there: the texture, mirror, target-pool and pipeline-store budgets at their small-machine
-// values and the working set kept under 4,000 MB (docs/d3d12-memory-and-visibility.md measured 7.2-8.0 GB working
-// set + VRAM with it). The Vulkan back end needs no such switch. Portable so the PC test covers what play() sets.
+// (about 5 GB on a Series S). play() gives it the same measured low-memory profile as the PC launcher: 128 MB of
+// textures, 32 MB mirrors, a 1 GB working-set cap and a 900 MB trim while it plays, with the small-machine target
+// and pipeline budgets. The Vulkan back end needs none of these; its profile's RX_VK_* budgets apply instead.
+// Portable so the PC test covers what play() sets.
 inline bool renderer_lean_memory(Renderer r) { return r == Renderer::d3d12; }
+inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Renderer r) {
+    if (r != Renderer::d3d12) return {};
+    return {
+        {"HOS_WS_CAP_MB", "1024"},
+        {"HOS_WS_FLOOR_MB", "0"},
+        {"RX_D3D12_LEAN_MEMORY", "1"},
+        {"RX_D3D12_TEXTURE_BUDGET_MB", "128"},
+        {"RX_D3D12_MIRROR_MB", "32"},
+        {"RX_D3D12_WS_TRIM_MB", "900"},
+        {"RX_D3D12_WS_TRIM_PRESENTS", "60"},
+    };
+}
 
 struct Config {
     std::wstring folder;                              // the package's folder: longshot_vk.dll, longshot_d3d12.dll, vulkan_dzn.dll, longshot_tls.dll

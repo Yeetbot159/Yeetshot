@@ -91,9 +91,22 @@ int main() {
           "the Renderer row does not move to a renderer the package lacks");
     CHECK(lx::modules::renderer_toggle(vk, true, true) == d3d && lx::modules::renderer_toggle(d3d, true, true) == vk,
           "with both renderers the row switches and switches back");
-    // (the console package's D3D12 memory defaults: lean budgets and a 4 GB working-set ceiling; Vulkan gets neither)
+    // (the console package's D3D12 memory defaults: low budgets, a 1 GB working-set cap and a 900 MB trim; Vulkan gets none)
     CHECK(lx::modules::renderer_lean_memory(d3d) && !lx::modules::renderer_lean_memory(vk),
           "the Direct3D 12 back end is started with RX_D3D12_LEAN_MEMORY on a console; the Vulkan one is not");
+    {
+        auto memory = [](const char* name) {
+            for (const auto& [key, value] : lx::modules::renderer_memory_env(d3d))
+                if (key == name) return value;
+            return std::string();
+        };
+        CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
+                  memory("RX_D3D12_LEAN_MEMORY") == "1" && memory("RX_D3D12_TEXTURE_BUDGET_MB") == "128" &&
+                  memory("RX_D3D12_MIRROR_MB") == "32" && memory("RX_D3D12_WS_TRIM_MB") == "900" &&
+                  memory("RX_D3D12_WS_TRIM_PRESENTS") == "60",
+              "the Direct3D 12 low-memory profile is 1 GB/900 MB with 128 MB textures and 32 MB mirrors");
+        CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");
+    }
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,
           "the Series S asks for less than the Series X");
     CHECK(lx::series_s().memory_mb == 5120 && lx::series_s().renderer_memory_mb == 2048 && lx::series_s().compile_jobs == 1 &&

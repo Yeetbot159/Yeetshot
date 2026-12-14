@@ -150,6 +150,8 @@ if ($NoTools) {
     # (the ROMFS optimiser's scripts, run by the Optimise ROMFS row with the bundled Python, which has zstandard)
     $romfs_opt = Join-Path $RepoRoot 'scripts\romfs-optimise'
     if (Test-Path $romfs_opt) { Copy-Item -Recurse $romfs_opt (Join-Path $tools 'romfs-optimise') }
+    $model_opt = Join-Path $RepoRoot 'scripts\model-optimise'
+    if (Test-Path $model_opt) { Copy-Item -Recurse $model_opt (Join-Path $tools 'model-optimise') }
     $lift = Join-Path $tools 'third_party\a64-kit\lift\a64_lift.py'
     $lift_fix = Join-Path $RepoRoot 'xbox-lift-fix\a64_lift.py'
     if ((Test-Path $lift) -and (Test-Path $lift_fix)) {

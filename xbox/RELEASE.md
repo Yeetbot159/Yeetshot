@@ -53,11 +53,13 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
   `third_party/` sources), with the `xbox-lift-fix` lift patch applied, so a player needs no second copy on the USB
   drive. The Rust builder's Xbox module build is still to be wired into the launcher: until it is, the Build row
   measures this console and the game module comes from a PC build.
-- A console starts the Direct3D 12 back end with **RX_D3D12_LEAN_MEMORY=1**: the budgets sized for a desktop card are
-  cut to 3 GB of sampled textures, 256 MB of mirrors, 128 MB of render targets and a 1 GB pipeline store, and the
-  working set is kept under 4,000 MB, so the game stays inside the roughly 5 GB a console UWP app is given.
-  `docs/d3d12-memory-and-visibility.md` measured 7.2-8.0 GB of working set plus dedicated VRAM with it on a PC; its
-  working-set trim's page-fault cost has not been measured on a console yet.
+- A console starts the Direct3D 12 back end with the measured low-memory profile: 128 MB of sampled textures, 32 MB of
+  mirrors, a 1,024 MB working-set cap trimmed to 900 MB while playing, and the small-machine target and pipeline
+  budgets. The Vulkan back end keeps its profile's `RX_VK_*` budgets. The working-set trim's page-fault cost has not
+  been measured on a console yet.
+- The **Optimise ROMFS** row now also optimises BFRES models, keeping the 5 highest-detail LODs and not welding
+  vertices, after dropping each texture's top mip. The package bundles `scripts/model-optimise` and the runtime's
+  existing HookyMod stack; its output is the full `Longshot\game\romfs-optimised` folder.
 - The normal builder now routes shader-census and prompt-asset subprocess output to stdout. `--prepare` retains its
   stderr protocol, avoiding the reported PowerShell native-command error during the normal build.
 - The probe records whether the one-byte Device13 heap-import query succeeds, then still tests a full aligned 16 MB

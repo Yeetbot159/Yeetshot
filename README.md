@@ -164,9 +164,10 @@ builds from source with Vulkan (the Longshot developer docs below); the Direct3D
   mirrors, a 9,472 MB guest memory request and a 5,000 MB working-set cap. `RX_D3D12_LEAN_MEMORY=1` gives the
   small-machine texture/mirror/target/pipeline budgets in one switch, and `RX_D3D12_WS_TRIM_MB` makes the renderer trim
   its own working set instead of relying on Windows' quota, which only bites under memory pressure.
-- On **Xbox**, the console package starts Direct3D 12 with `RX_D3D12_LEAN_MEMORY=1`: the budgets sized for a desktop
-  card are cut to 3 GB of sampled textures, 128 MB of mirrors, 64 MB of render targets and a 512 MB pipeline store, and
-  the working set is kept under 4,000 MB, to fit the roughly 5 GB a console UWP app gets.
+- On **Xbox**, the console package starts Direct3D 12 with the low-memory profile: 128 MB of sampled textures, 32 MB of
+  mirrors, a 1,024 MB working-set cap trimmed to 900 MB while playing, and the small-machine target and pipeline
+  budgets. The Vulkan back end keeps its profile's `RX_VK_*` budgets. The **Optimise ROMFS** row also runs the BFRES
+  model optimiser (keep 5 LODs, no vertex welding) after dropping texture mips.
 - [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md) records every number, how it was
   measured, and the levers that exist. Read its honesty notes before expecting a particular memory figure.
 

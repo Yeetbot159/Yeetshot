@@ -289,6 +289,59 @@ static std::string json_str(const std::string& line, const char* key) {
     return line.substr(at, end - at);
 }
 
+// Run a packaged Python optimiser and pass its output to the launcher's notes. BFRES prints one "skipped:" line
+// per model it cannot handle (thousands on a retail RomFS); those are left out of the UI, while the final summary
+// still shows the counts. Returns the process's exit code, or DWORD(-1) when it could not be started.
+static DWORD run_python_tool(const fs::path& py_exe, const fs::path& script, const std::wstring& args, bool hide_skipped) {
+    std::wstring cmd = L"\"" + py_exe.wstring() + L"\" -I \"" + script.wstring() + L"\" " + args;
+    HANDLE r_pipe = nullptr, w_pipe = nullptr;
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    if (!CreatePipe(&r_pipe, &w_pipe, &sa, 0)) {
+        S.note("Could not create pipe for the optimiser's output.");
+        return DWORD(-1);
+    }
+    SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{sizeof si};
+    si.dwFlags |= STARTF_USESTDHANDLES;
+    si.hStdOutput = w_pipe;
+    si.hStdError = w_pipe;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(py_exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        const DWORD error = GetLastError();
+        S.note("CreateProcessW failed (" + std::to_string(error) + ").");
+        CloseHandle(r_pipe);
+        CloseHandle(w_pipe);
+        return DWORD(-1);
+    }
+    CloseHandle(w_pipe);
+
+    std::string line_buf;
+    char buf[256];
+    DWORD read_bytes = 0;
+    auto note_line = [&] {
+        if (!line_buf.empty() &&
+            (!hide_skipped || line_buf.find("skipped:") == std::string::npos))
+            S.note(line_buf);
+        line_buf.clear();
+    };
+    while (ReadFile(r_pipe, buf, sizeof buf, &read_bytes, nullptr) && read_bytes > 0) {
+        for (DWORD i = 0; i < read_bytes; ++i) {
+            if (buf[i] == '\n')
+                note_line();
+            else if (buf[i] != '\r')
+                line_buf.push_back(buf[i]);
+        }
+    }
+    note_line();
+    CloseHandle(r_pipe);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 0;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return exit_code;
+}
+
 void run_romfs_optimise() {
     fs::path romfs_folder;
     {
@@ -311,7 +364,7 @@ void run_romfs_optimise() {
     fs::path drive = drive_of(romfs_folder);
     fs::path drive_tools = drive / "Longshot" / "tools";
 
-    fs::path py_exe, script;
+    fs::path py_exe, script, model_script;
     std::error_code ec;
     if (fs::exists(tools_pkg / "python" / "python.exe", ec) &&
         fs::exists(tools_pkg / "romfs-optimise" / "bntx_mipdrop_batch.py", ec)) {
@@ -326,6 +379,10 @@ void run_romfs_optimise() {
         S.note("The ROMFS optimiser (Python and scripts/romfs-optimise) is not in the app or USB drive.");
         return finish();
     }
+    if (fs::exists(tools_pkg / "model-optimise" / "optimise_romfs.py", ec))
+        model_script = tools_pkg / "model-optimise" / "optimise_romfs.py";
+    else if (!drive_tools.empty() && fs::exists(drive_tools / "model-optimise" / "optimise_romfs.py", ec))
+        model_script = drive_tools / "model-optimise" / "optimise_romfs.py";
 
     fs::path out = lx::game_out(drive) / "romfs-optimised";
     {
@@ -339,60 +396,34 @@ void run_romfs_optimise() {
             return finish();
         }
     }
-    S.note("Dropping the top mip of every texture in the selected ROMFS (about a third smaller VRAM each pass)...");
+    S.note("Dropping the top mip of every texture and the lower LODs of every BFRES model in the selected ROMFS...");
 
     // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
     SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
 
-    std::wstring cmd = L"\"" + py_exe.wstring() + L"\" -I \"" + script.wstring() + L"\" \"" + romfs_folder.wstring() +
-                       L"\" \"" + out.wstring() + L"\" --jobs 1";
-
-    HANDLE r_pipe, w_pipe;
-    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    if (!CreatePipe(&r_pipe, &w_pipe, &sa, 0)) {
-        S.note("Could not create pipe for the optimiser's output.");
+    const std::wstring optimize_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
+    DWORD exit_code = run_python_tool(py_exe, script, optimize_args, false);
+    if (exit_code == DWORD(-1)) return finish();
+    if (exit_code != 0) {
+        S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
         return finish();
     }
-    SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOW si{sizeof si};
-    si.dwFlags |= STARTF_USESTDHANDLES;
-    si.hStdOutput = w_pipe;
-    si.hStdError = w_pipe;
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(py_exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        S.note("CreateProcessW failed (" + std::to_string(GetLastError()) + ").");
-        CloseHandle(r_pipe);
-        CloseHandle(w_pipe);
+    if (model_script.empty()) {
+        S.note("The BFRES model optimiser (scripts/model-optimise) is not in the app or USB drive; the texture-only "
+               "result is in " + narrow(out.wstring()) + ".");
         return finish();
     }
-    CloseHandle(w_pipe);
 
-    std::string line_buf;
-    char buf[256];
-    DWORD read_bytes = 0;
-    while (ReadFile(r_pipe, buf, sizeof buf, &read_bytes, nullptr) && read_bytes > 0) {
-        for (DWORD i = 0; i < read_bytes; ++i) {
-            if (buf[i] == '\n') {
-                if (!line_buf.empty()) {
-                    S.note(line_buf);
-                    line_buf.clear();
-                }
-            } else if (buf[i] != '\r') {
-                line_buf.push_back(buf[i]);
-            }
-        }
-    }
-    CloseHandle(r_pipe);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD exit_code = 0;
-    GetExitCodeProcess(pi.hProcess, &exit_code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-
+    S.note("Dropping the BFRES models' lower LODs (keep 5; no vertex welding)...");
+    const std::wstring model_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() +
+                                    L"\" --keep-lods 5 --cell 0 --jobs 1";
+    exit_code = run_python_tool(py_exe, model_script, model_args, true);
     if (exit_code == 0) {
-        S.note("Optimised romfs written to " + narrow(out.wstring()) + ": point the ROMFS row at it and build.");
+        S.note("Optimised romfs written to " + narrow(out.wstring()) +
+               " (textures and BFRES models): point the ROMFS row at it and build.");
     } else {
-        S.note("The optimiser finished with exit code " + std::to_string(exit_code) + ".");
+        S.note("The BFRES model optimiser finished with exit code " + std::to_string(exit_code) +
+               "; the texture-optimised romfs is in " + narrow(out.wstring()) + ".");
     }
     finish();
 }
@@ -614,14 +645,13 @@ void play() {
     SetEnvironmentVariableW(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
     SetEnvironmentVariableW(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
-    // (the console's memory: the D3D12 back end's budgets sized for a desktop card would take more than this app is given,
-    // so RX_D3D12_LEAN_MEMORY gives them the small-machine values and keeps the working set under 4,000 MB -- 7.2-8.0 GB
-    // of working set + VRAM measured on a PC, docs/d3d12-memory-and-visibility.md. Its trim's page-fault cost is not yet
-    // measured on a console; the Vulkan back end keeps its old defaults)
+    // (the console's memory: the D3D12 back end's budgets sized for a desktop card would take more than this app is given.
+    // The low-memory profile caps the working set at 1 GB, trims it to 900 MB as it plays, and gives the budget switches
+    // their measured low values. The Vulkan back end keeps its profile's RX_VK_* budgets.)
     if (lx::modules::renderer_lean_memory(renderer)) {
-        SetEnvironmentVariableW(L"RX_D3D12_LEAN_MEMORY", L"1");
-        S.note("Direct3D 12 lean memory (RX_D3D12_LEAN_MEMORY=1): 3 GB textures, 256 MB mirrors, 128 MB targets, 1 GB pipelines, "
-               "working set under 4 GB.");
+        for (const auto& [name, value] : lx::modules::renderer_memory_env(renderer))
+            SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
+        S.note("Direct3D 12 low memory: 128 MB textures, 32 MB mirrors, a 1 GB working-set cap trimmed to 900 MB while playing.");
     }
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
@@ -841,7 +871,7 @@ private:
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
-                {"Optimise ROMFS", S.busy ? "Optimising textures..." : "Drop every texture's top mip"},
+                {"Optimise ROMFS", S.busy ? "Optimising textures and models..." : "Drop texture mips and model LODs"},
                 {"Build", S.busy ? "Building on console..." : "Compile on this console"},
                 {"Play", g_playing ? "Game running" : "Start the built game"}};
     }
@@ -877,9 +907,9 @@ private:
         case kExefs:
             return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
         case kOptimise:
-            return {"Optimise ROMFS", "Drops the largest mip of every texture in the selected ROMFS (about 70% smaller "
-                                     "each pass), then writes the result to Longshot\\game\\romfs-optimised. Point the "
-                                     "ROMFS row at it before building."};
+            return {"Optimise ROMFS", "Drops the largest mip of every texture and the lower LODs of every BFRES model "
+                                     "(keeps 5 LODs, no vertex welding), then writes the full result to "
+                                     "Longshot\\game\\romfs-optimised. Point the ROMFS row at it before building."};
         case kBuild:
             return {"Build on console", "Reads the selected folders and keeps the output on the ROMFS drive in "
                                             "Longshot\\game. It can take hours."};
