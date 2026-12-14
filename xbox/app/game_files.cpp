@@ -22,9 +22,21 @@ bool named(const fs::path& p, const wchar_t* expected) {
     return i == name.size() && expected[i] == L'\0';
 }
 
+bool prefixed(const fs::path& p, const wchar_t* prefix) {
+    std::wstring name = p.filename().wstring();
+    size_t i = 0;
+    for (; i < name.size() && prefix[i]; ++i) {
+        wchar_t c = name[i];
+        if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+        if (c != prefix[i]) return false;
+    }
+    return prefix[i] == L'\0';
+}
+
 bool is_data_folder(const fs::path& p, Kind kind) {
     std::error_code ec;
-    if (kind == Kind::romfs) return named(p, L"romfs") && fs::is_directory(p, ec);
+    // (romfs-optimised, romfs-optimised-2, ... are complete copies the Optimise ROMFS row made)
+    if (kind == Kind::romfs) return (named(p, L"romfs") || prefixed(p, L"romfs-")) && fs::is_directory(p, ec);
     return named(p, L"exefs") && fs::is_directory(p, ec) && fs::is_regular_file(p / "main", ec);
 }
 

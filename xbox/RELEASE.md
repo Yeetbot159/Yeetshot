@@ -59,7 +59,8 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
   been measured on a console yet.
 - The **Optimise ROMFS** row now also optimises BFRES models, keeping the 5 highest-detail LODs and not welding
   vertices, after dropping each texture's top mip. The package bundles `scripts/model-optimise` and the runtime's
-  existing HookyMod stack; its output is the full `Longshot\game\romfs-optimised` folder.
+  existing HookyMod stack. It first copies the selected ROMFS, so its output is a full playable
+  `Longshot\game\romfs-optimised` (or the next free `-N`) folder that the ROMFS row lists.
 - The normal builder now routes shader-census and prompt-asset subprocess output to stdout. `--prepare` retains its
   stderr protocol, avoiding the reported PowerShell native-command error during the normal build.
 - The probe records whether the one-byte Device13 heap-import query succeeds, then still tests a full aligned 16 MB

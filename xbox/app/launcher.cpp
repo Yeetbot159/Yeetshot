@@ -384,10 +384,16 @@ void run_romfs_optimise() {
     else if (!drive_tools.empty() && fs::exists(drive_tools / "model-optimise" / "optimise_romfs.py", ec))
         model_script = drive_tools / "model-optimise" / "optimise_romfs.py";
 
-    fs::path out = lx::game_out(drive) / "romfs-optimised";
+    // (the optimisers write only the files they change: make a new full copy of the selected ROMFS first, so the
+    // result is a complete game folder the ROMFS row can select and build. A new name each run keeps a previous
+    // optimised copy, which the player may be using as the source, intact.)
+    fs::path game = lx::game_out(drive);
+    fs::path out = game / "romfs-optimised";
+    std::error_code output_ec;
+    for (int n = 2; fs::exists(out, output_ec); ++n) out = game / ("romfs-optimised-" + std::to_string(n));
     {
-        // (the app makes the folder first: the spawned python then only fills it, and a folder that cannot be made is
-        // said as such, not as python's own WinError 5)
+        S.note("Copying the selected ROMFS to " + narrow(out.wstring()) +
+               " before optimising (a full playable copy)...");
         std::error_code ec;
         fs::create_directories(out, ec);
         if (ec) {
@@ -395,8 +401,27 @@ void run_romfs_optimise() {
                    ". Is the drive writable?");
             return finish();
         }
+        for (fs::recursive_directory_iterator it(romfs_folder, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            const fs::path destination = out / it->path().lexically_relative(romfs_folder);
+            std::error_code entry_ec;
+            if (it->is_directory(entry_ec)) {
+                fs::create_directories(destination, entry_ec);
+            } else if (it->is_regular_file(entry_ec)) {
+                fs::create_directories(destination.parent_path(), entry_ec);
+                if (!entry_ec) fs::copy_file(it->path(), destination, fs::copy_options::overwrite_existing, entry_ec);
+            }
+            if (entry_ec) {
+                S.note("Could not copy " + narrow(it->path().wstring()) + ": " + entry_ec.message());
+                return finish();
+            }
+        }
+        if (ec) {
+            S.note("Could not read the selected ROMFS: " + ec.message());
+            return finish();
+        }
     }
-    S.note("Dropping the top mip of every texture and the lower LODs of every BFRES model in the selected ROMFS...");
+    S.note("Dropping the top mip of every texture and the lower LODs of every BFRES model in the full copy...");
 
     // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
     SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
@@ -908,8 +933,9 @@ private:
             return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
         case kOptimise:
             return {"Optimise ROMFS", "Drops the largest mip of every texture and the lower LODs of every BFRES model "
-                                     "(keeps 5 LODs, no vertex welding), then writes the full result to "
-                                     "Longshot\\game\\romfs-optimised. Point the ROMFS row at it before building."};
+                                     "(keeps 5 LODs, no vertex welding), then writes a full playable copy to "
+                                     "Longshot\\game\\romfs-optimised (or the next free -N). The ROMFS row lists it; "
+                                     "select it before building."};
         case kBuild:
             return {"Build on console", "Reads the selected folders and keeps the output on the ROMFS drive in "
                                             "Longshot\\game. It can take hours."};
