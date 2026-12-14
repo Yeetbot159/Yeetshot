@@ -65,7 +65,7 @@ variables. Measured in-game on the market and Hyrule Field:
 
 | switch | effect |
 |---|---|
-| `RX_D3D12=1` | Direct3D 12 back end (Windows) |
+| `RX_D3D12=0` | Vulkan instead of the default Direct3D 12 back end (Windows) |
 | `RX_D3D12_NO_INPLACE=1` | stops opening the game's GPU pools as D3D12 heaps: committed 14,279 → ~8,700 MB, at a large frame-rate cost (about 60 → 10 fps at the market) |
 | `RX_D3D12_TEXTURE_BUDGET_MB=128` | holds sampled textures to 128 MB, evicting the unused longest (textures 1,610 → ~190 MB) |
 | `RX_D3D12_MIRROR_MB=32` | caps the VRAM mirrors |
