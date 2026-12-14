@@ -7,7 +7,8 @@ those from your own dump, and they must never be committed or uploaded anywhere.
 
 ## What you need
 
-- A PC running Windows x64 or Linux x64 with a Vulkan or Direct3D 12 capable GPU.
+- A PC running Windows x64 with a Direct3D 12 GPU supporting shader model 6.6, or Linux x64 with a Vulkan GPU.
+  Windows releases carry Direct3D 12; Vulkan requires a separate renderer build.
 - **Your own dumped copy of the game** as a `.nup` file. The file is the player's own dump; Longshot
   does not download, decrypt or provide it.
 - The Longshot release program for your platform (`longshot-builder-<tag>-<platform>.exe`, a single
@@ -25,8 +26,9 @@ longshot-builder build --profile <profile-dir> --game <your-file.nup>
 ```
 
 `--profile` names the profile whose `profile.json` holds the game folder the build writes. Add
-`--prepare-shaders on` to precompile shaders (slower first run, fewer hitches later) and
-`--compile-shaders most` for the default coverage.
+`--prepare-shaders on` to precompile Vulkan shaders (slower first run, fewer hitches later) and
+`--compile-shaders most` for the default coverage. The Direct3D 12 backend does not support this headless preparation;
+it compiles shaders during play.
 
 The build writes a **game folder** containing the recompiled game program, the game's data, and the
 profile's settings. That folder is **derived from your game** and is gitignored (`*.exe`, `romfs/`,
@@ -65,7 +67,7 @@ variables. Measured in-game on the market and Hyrule Field:
 
 | switch | effect |
 |---|---|
-| `RX_D3D12=0` | Vulkan instead of the default Direct3D 12 back end (Windows) |
+| `RX_D3D12=0` | Vulkan instead of the default Direct3D 12 back end (Windows; requires `longshot_vk.dll`) |
 | `RX_D3D12_NO_INPLACE=1` | stops opening the game's GPU pools as D3D12 heaps: committed 14,279 → ~8,700 MB, at a large frame-rate cost (about 60 → 10 fps at the market) |
 | `RX_D3D12_TEXTURE_BUDGET_MB=128` | holds sampled textures to 128 MB, evicting the unused longest (textures 1,610 → ~190 MB) |
 | `RX_D3D12_MIRROR_MB=32` | caps the VRAM mirrors |

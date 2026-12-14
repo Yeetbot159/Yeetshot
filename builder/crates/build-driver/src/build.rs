@@ -308,12 +308,21 @@ fn finished_files(
     if let Some(vk) = &built.renderer {
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
+    if windows && std::fs::read_to_string(p.root.join("BUILD_ORIGIN")).is_ok_and(|s| s.trim() == "release") {
+        for (name, source) in [
+            ("longshot_d3d12.dll", p.root.join("longshot_d3d12.dll")),
+            ("spirv_to_dxil.dll", p.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll")),
+            ("dxil.dll", p.root.join("dxil.dll")),
+        ] {
+            if !source.is_file() || !build.join(name).is_file() {
+                return Err(Error::format("the compile", format!("the Windows release is missing {name}")));
+            }
+        }
+    }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
     // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it)
-    // (the Direct3D 12 renderer and its Mesa translator, which the compile placed in the build folder: without them in
-    // the game folder the game finds no renderer, "longshot_d3d12.dll did not load (126)")
     let beside: &[&str] = if windows {
-        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER, "longshot_d3d12.dll", "spirv_to_dxil.dll"]
+        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER, "longshot_d3d12.dll", "spirv_to_dxil.dll", "dxil.dll"]
     } else {
         &["libSDL2-2.0.so.0"]
     };
@@ -342,6 +351,7 @@ fn finished_files(
         ("stb_image", &["LICENSE"][..]),
         ("shaderc", &shaderc[..]),
         ("renhdrum", &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"][..]),
+        ("mesa-spirv-to-dxil", &["LICENSE"][..]),
     ] {
         for name in licences.iter().copied().chain(["PROVENANCE.md"]) {
             let src = p.root.join("third_party").join(vendor).join(name);
@@ -1228,6 +1238,39 @@ pub fn compile_only(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finished_files_carries_windows_renderer_and_leaves_xbox_to_the_package() {
+        let root = crate::scratch("finished-renderers");
+        let p = Places {
+            root: root.clone(),
+            out: root.join("game"),
+            work: Work::at(root.join("work")),
+            stores: Stores { root: root.join("stores") },
+            jobs: 1,
+        };
+        std::fs::create_dir_all(&p.work.build).unwrap();
+        let built = build_compile::Built { game: Some(p.work.build.join("longshot-game.exe")), ..Default::default() };
+        std::fs::write(root.join("BUILD_ORIGIN"), "release\n").unwrap();
+        assert!(finished_files(&p, &built, true).is_err());
+        for name in ["longshot_d3d12.dll", "spirv_to_dxil.dll", "dxil.dll"] {
+            std::fs::write(p.work.build.join(name), name).unwrap();
+        }
+        assert!(finished_files(&p, &built, true).is_err(), "stale work files cannot replace missing pack files");
+        std::fs::write(root.join("longshot_d3d12.dll"), "renderer").unwrap();
+        std::fs::write(root.join("dxil.dll"), "signer").unwrap();
+        let mesa = root.join("third_party/mesa-spirv-to-dxil/bin");
+        std::fs::create_dir_all(&mesa).unwrap();
+        std::fs::write(mesa.join("spirv_to_dxil.dll"), "translator").unwrap();
+        let (files, _) = finished_files(&p, &built, true).unwrap();
+        for name in ["longshot_d3d12.dll", "spirv_to_dxil.dll", "dxil.dll"] {
+            assert!(files.contains(&(p.work.build.join(name), p.out.join(name))), "{name}");
+        }
+        let xbox = build_compile::Built { uwp_module: Some(root.join("longshot_game.dll")), ..Default::default() };
+        let (files, _) = finished_files(&p, &xbox, true).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(!files.iter().any(|(_, dst)| dst.ends_with("longshot_d3d12.dll")));
+    }
 
     #[cfg(unix)]
     #[test]

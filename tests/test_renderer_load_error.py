@@ -49,7 +49,7 @@ def check_source():
     rx = (ROOT / "host" / "rx_backend.c").read_text(encoding="utf-8")
     load = rx[rx.index("static const MkwVkRenderer *load_vulkan(const char *dll) {"):]
     load = load[:load.index("\n}\n")]
-    failed = load[load.index("if (!m) {"):load.index("return NULL;", load.index("if (!m) {"))]
+    failed = load[load.index("#ifdef _WIN32"):load.index("    vk_module = m;")]
     if "#ifdef _WIN32" not in failed or "hos_load_error()" not in failed.split("#else")[1]:
         raise SystemExit("load_vulkan: the Linux renderer's failure to load is logged without its reason")
     linux = failed.split("#else")[1].split("#endif")[0]

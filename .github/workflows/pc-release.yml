@@ -94,6 +94,14 @@ jobs:
           RX_CPM: ${{ env.TOOLS }}\cpm
           LONGSHOT_DIRECTX_HEADERS: ${{ env.TOOLS }}\directx-headers
 
+      - name: Find the Windows SDK DXIL redistributable
+        shell: pwsh
+        run: |
+          . .\xbox\common.ps1
+          $dxil = Join-Path (Split-Path (Split-Path (Split-Path (Get-SdkBin)))) 'Redist\D3D\x64\dxil.dll'
+          if (-not (Test-Path $dxil)) { throw "Windows SDK DXIL redistributable not found at $dxil" }
+          "LONGSHOT_DXIL=$dxil" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       # (the release builder carries the tree's sources and the game's Rust, so a player builds with no checkout and
       # no cargo)
       - name: Build the PC builder (longshot-builder.exe, carrying the tree)

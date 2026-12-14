@@ -5,10 +5,9 @@ rem
 rem  Layout expected beside this file:
 rem      Play.bat
 rem      longshot-builder.exe        (from a Longshot builder release; carries no game)
-rem      game\                       (YOUR own build: longshot-builder build --game <your .nup>)
+rem      profile\                    (YOUR profile: longshot-builder build --profile profile --game <your .nup>)
 rem
-rem  This starts the game directly. It never checks for, downloads or applies an
-rem  update: the builder is only asked to run the game folder, never to fetch one.
+rem  The builder plays this profile, building it first if needed.
 rem =============================================================================
 setlocal
 set "LS=%~dp0"
@@ -17,8 +16,8 @@ if not exist "%LS%longshot-builder.exe" (
   echo Longshot: put longshot-builder.exe beside this file.
   pause & exit /b 1
 )
-if not exist "%LS%game\longshot-game.exe" (
-  echo Longshot: no game folder found. Build it from your own dump first:
+if not exist "%LS%profile\profile.json" (
+  echo Longshot: no profile found. Build it from your own dump first:
   echo     longshot-builder build --profile "%LS%profile" --game "D:\path\to\your.nup"
   pause & exit /b 1
 )
@@ -40,5 +39,5 @@ rem     set RX_D3D12_NO_INPLACE=1 only if you would rather have ~5.5 GB less
 rem     committed memory than 60 fps
 rem set "RX_D3D12_NO_INPLACE=1"
 
-"%LS%longshot-builder.exe" game "%LS%game\longshot-game.exe"
+"%LS%longshot-builder.exe" play --profile "%LS%profile"
 endlocal

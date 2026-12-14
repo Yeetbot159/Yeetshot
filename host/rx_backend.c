@@ -760,9 +760,7 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
     memcpy(path, dir, dir_len * sizeof *path);
     wcscpy(path + dir_len, name);
     if (WideCharToMultiByte(CP_UTF8, 0, path, -1, shown, sizeof shown, NULL, NULL) == 0) strcpy(shown, "?");
-    /* (altered search path: the DLL's own folder is searched for what it imports, not only the executable's. 126 is a file
-       or an import it needs not found) */
-    HMODULE m = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    HMODULE m = LoadLibraryW(path);
     if (!m) {
         const DWORD err = GetLastError();
         hos_log("rx: %s did not load (%lu%s): nothing is drawn", shown, (unsigned long)err,

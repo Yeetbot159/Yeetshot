@@ -90,6 +90,14 @@ pub fn skipped(asked: bool, windows_game: bool, get: impl Fn(&str) -> Option<Str
     None
 }
 
+fn d3d12_preparation_unavailable(folder: &Path, windows: bool, get: &impl Fn(&str) -> Option<String>) -> bool {
+    if !windows || !folder.join("longshot_d3d12.dll").is_file() {
+        return false;
+    }
+    let selected = get("RX_D3D12").or_else(|| get("HOS_D3D12"));
+    !folder.join("longshot_vk.dll").is_file() || selected.as_deref().is_none_or(|v| !v.starts_with('0'))
+}
+
 /// Preparation and play share one SPIR-V store, including when a release is started directly.
 pub fn configure_store(cmd: &mut Command) {
     #[cfg(any(target_os = "linux", windows))]
@@ -837,7 +845,7 @@ pub fn would_prepare(
     level: CompileShaders,
     get: impl Fn(&str) -> Option<String>,
 ) -> bool {
-    if skipped(true, windows, &get).is_some() {
+    if skipped(true, windows, &get).is_some() || d3d12_preparation_unavailable(folder, windows, &get) {
         return false;
     }
     let cache = cache_of(folder, &get);
@@ -891,6 +899,9 @@ pub fn prepare_unless_kept(
     get: impl Fn(&str) -> Option<String>,
     r: &Reporter,
 ) -> bool {
+    if d3d12_preparation_unavailable(folder, windows, &get) {
+        return not_prepared(r, "headless preparation is available only for Vulkan");
+    }
     let cache = cache_of(folder, &get);
     let _lock = if cache != folder.join("cache") {
         match shader_receipt::lock(&cache, true) {
@@ -1401,6 +1412,20 @@ mod tests {
         assert!(skipped(false, false, |_| None).is_some());
         assert!(skipped(true, false, |k| (k == "LONGSHOT_NO_PREPARE").then(|| "1".into())).is_some());
         assert_eq!(skipped(true, false, |k| (k == "LONGSHOT_NO_PREPARE").then(|| "0".into())), None);
+    }
+
+    #[test]
+    fn d3d12_does_not_retry_vulkan_preparation_on_every_play() {
+        let d = crate::scratch("d3d12-shader-preparation");
+        std::fs::write(d.join("longshot_d3d12.dll"), b"renderer").unwrap();
+        let none = |_: &str| None;
+        assert!(d3d12_preparation_unavailable(&d, true, &none));
+        assert!(!would_prepare(&d, None, true, CompileShaders::Most, none));
+        std::fs::write(d.join("longshot_vk.dll"), b"renderer").unwrap();
+        assert!(!would_prepare(&d, None, true, CompileShaders::Most, none));
+        let vulkan = |key: &str| (key == "RX_D3D12").then(|| "0".into());
+        assert!(!d3d12_preparation_unavailable(&d, true, &vulkan));
+        assert!(!d3d12_preparation_unavailable(&d, false, &none));
     }
 
     /// A game folder (a Windows game's: `windows`) with the key files and the caches a preparation leaves.
