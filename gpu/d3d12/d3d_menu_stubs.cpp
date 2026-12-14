@@ -1,7 +1,7 @@
-// (longshot) The Direct3D 12 back end's menu and settings, stubbed: main moved the Insert menu into the Rust game side
-// (game/mods) and removed gpu/vk/menu + Dear ImGui, which the D3D12 fork's d3d_menu.cpp / d3d_options.cpp / d3d_ui.cpp
-// depended on. The back end still builds and renders without them; the player's rows answer as unset/default. No Direct3D
-// and no menu types are needed beyond the seams these headers declare.
+// (longshot) The Direct3D 12 back end's old renderer settings, stubbed: main moved the Insert menu into the Rust game
+// side (game/mods) and removed gpu/vk/menu + Dear ImGui, which the D3D12 fork's d3d_menu.cpp / d3d_options.cpp depended
+// on. The game side's UI is drawn by d3d_ui_game.cpp and the UI painter (d3d_ui_paint.cpp); the old renderer rows still
+// answer as unset/default. menu_frame, ui_target and ui_sent live in d3d_ui_game.cpp.
 #include "d3d_options.h"
 #include "d3d_ui.h"
 
@@ -30,11 +30,8 @@ bool options_framegen_env() { return false; }
 bool options_menu_open() { return false; }
 void options_note_made_frames(int) {}
 
-void ui_target(ID3D12Resource*, D3D12_CPU_DESCRIPTOR_HANDLE, DXGI_FORMAT) {}
-void ui_sent(uint64_t) {}
 void menu_start() {}
 void menu_window_known() {}
-void menu_frame(ID3D12Resource*, D3D12_CPU_DESCRIPTOR_HANDLE, DXGI_FORMAT, uint32_t, uint32_t, uint32_t, uint32_t) {}
 void menu_swapchain_made() {}
 void menu_prepare_progress(int64_t, int64_t, bool) {}
 

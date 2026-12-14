@@ -83,7 +83,7 @@ def own_flags(spirv_headers):
     """The back end's own flags: its warnings on, the headers it shares with the translator as system headers (theirs off), and
     the translator's stamp"""
     return TARGET + ["-isystem", os.path.join(DX_HEADERS, "directx"), "-isystem", DX_HEADERS, "-isystem", MESA_HEADERS,
-                     "-isystem", XESS_HEADERS] + \
+                     "-isystem", XESS_HEADERS, "-isystem", VK, "-isystem", ZSTD] + \
         (["-isystem", xefg_headers()] if xefg_headers() else []) + \
         [f for d in translator_includes(spirv_headers) for f in ("-isystem", d)] + FORCED + [
         "-fms-extensions", "-D_CRT_SECURE_NO_WARNINGS", "-std=c++20", "-O2", "-g0", "-DNDEBUG", "-DMKWVK_BUILDING",
@@ -231,7 +231,9 @@ def own_headers(spirv_headers):
     out += [os.path.join(VK, f) for f in ("vk_api.h", "vk_present_rect.h", "switches.h", "switches.def", "vk_paths.h",
                                           "hold_gpu.h", "page_table_census.h", "auto_settings.h", "xess_rules.h",
                                           "scene_camera.h", "dlss_math.h", "dlss_checks.h", "temporal_jitter.h",
-                                          "vk_fps.h", "fps_stats.h", "perf_report.h", "perf_report_schema.h")]
+                                          "vk_fps.h", "fps_stats.h", "perf_report.h", "perf_report_schema.h",
+                                          "ui_draw.h", "vk_ui_keys.h", "vk_ui_fonts.h", "vk_game_font.h")]
+    out += tree(ZSTD) + tree(os.path.join(ROOT, "third_party", "stb"))
     out.append(os.path.join(VK, "shaders", "movie_upscale_comp_spv.h"))   # (d3d_draw.cpp's upscale stand-in)
     out += [os.path.join(VK, "shaders", f) for f in ("dlss_prep_comp_spv.h", "dlss_out_comp_spv.h")]   # (d3d_temporal.cpp's)
     out += [os.path.join(GPU, "render", f) for f in ("rx_nvn.h", "nvn_api.h")]
@@ -324,6 +326,8 @@ def main():
             (cxx, translator_sources(), tp_dir, tp_flags(spirv_headers), translator_headers(spirv_headers), tp_name),
             (cxx, menu_sources(), menu_dir, menu_flags(spirv_headers, vulkan_headers, vma_headers),
              menu_headers(spirv_headers), base),
+            # (zstd's decoder: the game's own menu font is read through it for the game side's UI)
+            (cc, [os.path.join(ZSTD, *f.split("/")) for f in ZSTD_SOURCES], zstd_dir, zstd_flags(), tree(ZSTD), base),
             # (the fonts' bytes, compiled as they are; the version alone in vk_version.cpp: a new one compiles that file only)
             (cxx, [fonts_cpp], gen_dir, TARGET + ["-O0", "-g0", "-w"], [], base),
             (cxx, [os.path.join(VK, "vk_version.cpp")], version_dir, TARGET + ["-O2", "-g0", version_define], [], base))

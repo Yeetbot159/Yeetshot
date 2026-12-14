@@ -5,6 +5,13 @@
 
 #include "d3d_internal.h"
 
+namespace mkwvk {
+/// (d3d_ui_game.cpp) The Insert menu is open (the game side's UI frame is modal), or a UI window holds the input:
+/// MkwVkRenderer.renderer_status's input_held, which the host's game settings and the menu's store read
+bool ui_modal();
+bool ui_captures_input();
+} // namespace mkwvk
+
 namespace d3d {
 
 /// (replay_mu, present) The buffer menu_record's drawing goes over next: the swapchain's (in PRESENT before and after), its

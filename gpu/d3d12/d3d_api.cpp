@@ -211,7 +211,20 @@ int api_output_trial_publish(uint64_t, void (*)(void*, uint64_t), void*) { retur
 void api_nvn_present_trial(const nvn_tex*, const int[4], uint64_t) {}
 int api_settings_apply(const LsSettings*, const LsSettings*) { return 1; }   // (1: the snapshot taken)
 int api_capabilities(LsCapabilities*) { return 0; }
-int api_renderer_status(LsRendererStatus*) { return 0; }
+int api_renderer_status(LsRendererStatus* out) {
+    if (!out) return 0;
+    *out = LsRendererStatus{};
+    out->size = sizeof(LsRendererStatus);
+    out->layout = LS_CAPS_LAYOUT;
+    // The Insert menu and the mods' UI are the game side's, drawn by the D3D12 UI painter. The game reads whether
+    // the UI holds the input from this status (settings_link::menu_open, the settings host's changed events and the
+    // Insert menu's keys): before these were filled, the menu drew its frame and empty page, and the game still
+    // received its keys.
+    out->input_held = (mkwvk::ui_modal() || mkwvk::ui_captures_input()) ? 1 : 0;
+    out->menu_open = mkwvk::ui_modal() ? 1 : 0;
+    out->render_state = mkwvk::ui_modal() ? HOS_RENDER_MENU_OPEN : 0;
+    return 1;
+}
 int api_renderer_action(const LsRendererAction*) { return 0; }
 int api_renderer_effects(const char*, LsEffectStatus*, int) { return 0; }
 int api_output_preview(int, uint32_t, uint32_t) { return 0; }

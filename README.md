@@ -194,8 +194,9 @@ YeetShot is a work in progress. The Xbox side is the part that is not done.
   counted and left out; and it holds more VRAM than Vulkan. Frame rate is lower than Vulkan in the heaviest areas.
   These are renderer work, not switches, and are tracked in
   [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md).
-- **Renderer-side Insert menu rows are stubbed** on the Direct3D 12 back end in this tree: they read as unset/default.
-  The game's own rows still work. Set renderer options with the switches in [`docs/install-pc.md`](docs/install-pc.md).
+- **The Insert menu is drawn by the game-side UI on Direct3D 12**: its tabs, pages, rows and key capture work. The
+  renderer's capability lists and renderer actions are still stubbed, so rows that depend on them show defaults; set
+  renderer options with the switches in [`docs/install-pc.md`](docs/install-pc.md).
 - **The Direct3D 12 back end needs a shader-model 6.6 GPU on Windows**, Mesa's `spirv_to_dxil.dll` and a `dxil.dll`
   signer beside it. The host falls back to Vulkan only if a Vulkan renderer is also present.
 - **PC releases are Windows x64.** Linux builds from source and runs Vulkan; the D3D12 back end is Windows-only.
