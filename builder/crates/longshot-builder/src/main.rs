@@ -8,6 +8,7 @@
 //! longshot-builder steam-art --game <game folder>
 //! longshot-builder doctor [--profile <id | dir>]           (doctor.rs)
 //! longshot-builder extract-romfs --game <...> --out <folder>
+//! longshot-builder extract-models --game <...> --out <folder>
 //! longshot-builder perf-report <folder> [--send | --tick on|off [--keep-sent on|off]]
 //! longshot-builder from-source (--archive <file> | --commit <40 hex>) --out <version folder>   (from_source/)
 //! longshot-builder fetch <tag | stable | nightly> --out <version folder>   (fetch_cmd.rs)
@@ -75,7 +76,8 @@ const USAGE: &str =
                             (make the Steam banner from the game folder's romfs, unless it already exists)
        longshot-builder doctor [--profile <id | dir>]
                             (what on this PC could stop Longshot building or running, each with its fix)
-       longshot-builder extract-romfs --game <file.nup | dump folder> --out <folder>
+longshot-builder extract-romfs --game <file.nup | dump folder> --out <folder>
+longshot-builder extract-models --game <file.nup | dump folder> --out <folder>
        longshot-builder perf-report <game folder> [--send | --tick on|off [--keep-sent on|off]]
        longshot-builder sandbox-revoke
                             (Windows: the grants the game's sandbox recorded taken back from its AppContainer, and the
@@ -241,7 +243,10 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
         match arg.as_str() {
             "--game"
                 if building
-                    || matches!(cmd, "check" | "image" | "index" | "extract-romfs" | "steam-art" | "panic-test") =>
+                    || matches!(
+                        cmd,
+                        "check" | "image" | "index" | "extract-romfs" | "extract-models" | "steam-art" | "panic-test"
+                    ) =>
             {
                 a.game = Some(value()?.into())
             }
@@ -249,7 +254,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             "--exefs" if dev && (building || matches!(cmd, "image" | "index")) => a.exefs = Some(value()?.into()),
             "--out"
                 if (dev && matches!(cmd, "build" | "image" | "index" | "share"))
-                    || matches!(cmd, "extract-romfs" | "verify" | "from-source") =>
+                    || matches!(cmd, "extract-romfs" | "extract-models" | "verify" | "from-source") =>
             {
                 a.out = Some(value()?.into())
             }
@@ -402,7 +407,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             }
             "perf-report" => need(&a.folder, "a game folder"),
             "check" | "steam-art" => need(&a.game, "--game"),
-            "extract-romfs" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
+            "extract-romfs" | "extract-models" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
             "verify" if a.profile.is_some() == a.out.is_some() => {
                 Some(Usage("verify needs --profile <id | dir> or --out <folder>".into()))
             }
@@ -901,6 +906,7 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
         "steam-art" => build_driver::assets::hero_in_game(a.game.as_deref().unwrap_or(Path::new("")), r)?,
         "index" => build::index_only(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), &st, r)?,
         "extract-romfs" => romfs::run(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), r)?,
+        "extract-models" => romfs::run_models(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), r)?,
         "image" => {
             let p = dev_places(a)?;
             build::read_only(&game()?, &p.root, &p.work, &p.out, None, &st, r)?;
@@ -1871,6 +1877,7 @@ mod tests {
             "steam-art",
             "doctor",
             "extract-romfs",
+            "extract-models",
             "perf-report",
             "from-source",
             "sandbox-revoke",

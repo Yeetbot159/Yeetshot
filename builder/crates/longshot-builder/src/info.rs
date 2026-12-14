@@ -35,7 +35,9 @@ pub const PROTOCOL: u32 = 2;
 /// `streamline`: `build --streamline on|off` writes the profile's choice of NVIDIA Streamline, and a build of a profile
 /// that takes it (its licenses' receipt at this builder's pin, DLSS, Windows) puts Streamline's runtime beside the game.
 /// `dev_runtime`: `dev runtime` (a build, a copy, `--prepare-only`, `--give-back`: docs/dev/reference/build.md).
-pub const BUILDER_CAPABILITIES: [&str; 13] = [
+/// `extract-models`: `extract-models --game <...> --out <folder>` (the BFRES models and dictionary the model optimiser
+/// reads).
+pub const BUILDER_CAPABILITIES: [&str; 14] = [
     "play",
     "profiles",
     "fetch",
@@ -49,6 +51,7 @@ pub const BUILDER_CAPABILITIES: [&str; 13] = [
     "streamline",
     "steam-art",
     "dev_runtime",
+    "extract-models",
 ];
 
 /// Who is asked: this program and what it carries.

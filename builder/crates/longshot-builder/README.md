@@ -18,7 +18,7 @@ with. It parses the command line and hands the work to `build-driver`.
   longshot-builder check --game <file.nup | dump folder>
   longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
   longshot-builder doctor [--profile <id | dir>]             (what could stop Longshot here, with fixes: src/doctor.rs)
-  longshot-builder extract-romfs | perf-report | from-source | fetch | info | mod | diagnostics ...
+  longshot-builder extract-romfs | extract-models | perf-report | from-source | fetch | info | mod | diagnostics ...
   longshot-builder dev build --game <file.nup | dump folder> --out <folder> [options]   (a game folder for no profile)
   longshot-builder dev image | index | compile ...           (developers: one stage at a time)
   longshot-builder dev prepare <folder>                      (a built folder's shaders prepared again, supervised)

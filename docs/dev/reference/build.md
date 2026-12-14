@@ -22,6 +22,7 @@ longshot-builder verify (--profile <id | dir> | --out <game folder>) [--repair] 
 longshot-builder steam-art --game <game folder>                   # the Steam banner from the player's own movie (below)
 longshot-builder doctor [--profile <id | dir>]                   # what could stop Longshot here, each with its fix (below)
 longshot-builder extract-romfs --game <file.nup> --out <folder>  # the original RomFS exported (below)
+longshot-builder extract-models --game <file.nup> --out <folder> # BFRES models + ZSTD dictionary (below)
 longshot-builder perf-report <game folder> [--send | --tick on|off]   # the performance statistics (profiling.md)
 longshot-builder from-source --commit <40 hex> --out <version>   # a version folder from any commit's source (below)
 longshot-builder fetch <tag|stable|nightly> --out <version folder> [--from <version folder> ...]   # a release installed (below)
@@ -143,6 +144,14 @@ Run `longshot-builder extract-romfs --game <file.nup | dump folder> --out <exist
 original RomFS to a new `romfs/` subfolder. The command refuses an existing destination and leaves the original
 copy intact. With `--output json`, the read stage's `progress` events count the bytes copied and a `done` event
 names the exported folder.
+
+### Extract models
+
+Run `longshot-builder extract-models --game <file.nup | dump folder> --out <existing folder>` to export only the
+files the BFRES model optimiser reads, under a new `romfs/` subfolder: `Model/*.bfres.zs` (not the animation
+archives, which hold no model) and `Pack/ZsDic.pack.zs` (the game's ZSTD dictionary). For a package this is about
+2.6 GB of models rather than the whole 24 GB RomFS, so the optimiser (which keeps the 5 highest-detail LODs by
+default) can run without extracting everything. The destination must not exist.
 
 ## Output
 

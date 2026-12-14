@@ -27,7 +27,60 @@ pub(crate) fn run(game: &GameSource, out: &Path, report: &Reporter) -> Result<()
                 );
             }
         }
-        GameSource::Folder { romfs, .. } => copy_dump(romfs, &out, &dest, report)?,
+        GameSource::Folder { romfs, .. } => copy_dump(romfs, &out, &dest, report, &|_| true)?,
+    }
+    report.progress(1.0);
+    report.send(Event::Done {
+        folder: dest.display().to_string(),
+        seconds: started.elapsed().as_secs_f64(),
+        compile_seconds: 0.0,
+        previous_seconds: None,
+    });
+    Ok(())
+}
+
+/// The BFRES model optimiser's input: `Model/*.bfres.zs` (not the animation archives) and the game's ZSTD dictionary.
+fn keep_model(part: Part, rel: &str) -> bool {
+    part == Part::Romfs
+        && (rel == "Pack/ZsDic.pack.zs"
+            || (rel.starts_with("Model/") && rel.ends_with(".bfres.zs") && !rel.ends_with(".anim.bfres.zs")))
+}
+
+/// `extract-models --game <...> --out <folder>`: only the files the BFRES model optimiser reads, under
+/// `out/romfs` (about 2.6 GB of models and the dictionary in place of the whole 24 GB ROMFS).
+pub(crate) fn run_models(game: &GameSource, out: &Path, report: &Reporter) -> Result<()> {
+    let started = std::time::Instant::now();
+    let out = out.canonicalize().at(out)?;
+    let dest = out.join("romfs");
+    report.stage(Stage::Read, "Extracting BFRES models…");
+    match game {
+        GameSource::Nup(path) => {
+            let nup = Nup::open(path)?;
+            let title = nup.pick_title(None)?;
+            let total = nup
+                .part(title, Part::Romfs)
+                .iter()
+                .filter(|(rel, _)| keep_model(Part::Romfs, rel))
+                .fold(0u64, |sum, (_, i)| sum.saturating_add(nup.files[*i].size));
+            fs::create_dir(&dest).at(&dest)?;
+            let extracted = nup::extract_matching(
+                &nup,
+                title,
+                &out,
+                Some(Part::Romfs),
+                &keep_model,
+                &mut progress(report, total),
+            )?;
+            if !extracted.damaged.is_empty() {
+                report.warn(
+                    "romfs_files_damaged",
+                    format!("{} RomFS files in the original package are damaged.", extracted.damaged.len()),
+                );
+            }
+        }
+        GameSource::Folder { romfs, .. } => copy_dump(romfs, &out, &dest, report, &|rel| {
+            keep_model(Part::Romfs, rel)
+        })?,
     }
     report.progress(1.0);
     report.send(Event::Done {
@@ -53,7 +106,13 @@ fn progress(report: &Reporter, total: u64) -> impl FnMut(u64) + '_ {
     }
 }
 
-fn copy_dump(source: &Path, out: &Path, dest: &Path, report: &Reporter) -> Result<()> {
+fn copy_dump(
+    source: &Path,
+    out: &Path,
+    dest: &Path,
+    report: &Reporter,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<()> {
     let source = source.canonicalize().at(source)?;
     if out.starts_with(&source) {
         return Err(Error::player("game_files_overlap", "Choose an output folder outside the original RomFS."));
@@ -84,6 +143,9 @@ fn copy_dump(source: &Path, out: &Path, dest: &Path, report: &Reporter) -> Resul
             if metadata.is_dir() {
                 dirs.push(rel);
             } else {
+                if !keep(&rel.to_string_lossy().replace('\\', "/")) {
+                    continue;
+                }
                 total = total.saturating_add(metadata.len());
                 entries.push(rel);
             }

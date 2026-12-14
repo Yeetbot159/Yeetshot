@@ -997,6 +997,20 @@ pub fn extract(
     only: Option<Part>,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Extracted> {
+    extract_matching(nup, t, out, only, &|_, _| true, progress)
+}
+
+/// [`extract`], keeping only the files `keep(part, path)` accepts. The BFRES model optimiser needs only
+/// `Model/*.bfres.zs` and the game's ZSTD dictionary; extracting the rest of a 24 GB ROMFS would waste the player's
+/// disk and time.
+pub fn extract_matching(
+    nup: &Nup,
+    t: &Title,
+    out: &Path,
+    only: Option<Part>,
+    keep: &dyn Fn(Part, &str) -> bool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Extracted> {
     let mut where_ = Destination::new(out)?;
     let mut done = Extracted::default();
     for part in [Part::Exefs, Part::Romfs] {
@@ -1004,6 +1018,9 @@ pub fn extract(
             continue;
         }
         for (rel, i) in nup.part(t, part) {
+            if !keep(part, &rel) {
+                continue;
+            }
             let r = &nup.files[i];
             let dst = where_.path(part, &rel)?;
             let checked = part == Part::Romfs && rel.ends_with(".zs");
@@ -1209,6 +1226,45 @@ pub(crate) mod tests {
         assert_eq!(heal(&nup, &t, &out).unwrap(), [("rtld".to_string(), 0)]);
         assert_eq!(std::fs::read(out.join("exefs/rtld")).unwrap(), b"NSO0rtld");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn extract_matching_keeps_only_the_files_the_filter_takes() {
+        let d = scratch("nup-extract-filter");
+        let p = d.join("game.nup");
+        let mut b = sample();
+        let model = zstd_frame(b"a model");
+        let anim = zstd_frame(b"an animation archive");
+        b.titles[1].3.extend([
+            ("Model/Keep.bfres.zs".into(), model.clone(), 0),
+            ("Model/Keep.anim.bfres.zs".into(), anim.clone(), 0),
+            ("Model/Skip.bntx.zs".into(), model.clone(), 0),
+        ]);
+        std::fs::write(&p, b.build()).unwrap();
+        let nup = Nup::open(&p).unwrap();
+        let t = nup.pick_title(None).unwrap().clone();
+        let out = d.join("out");
+        let got = extract_matching(
+            &nup,
+            &t,
+            &out,
+            Some(Part::Romfs),
+            &|part, rel| {
+                part == Part::Romfs
+                    && (rel == "Pack/ZsDic.pack.zs"
+                        || (rel.starts_with("Model/") && rel.ends_with(".bfres.zs")
+                            && !rel.ends_with(".anim.bfres.zs")))
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(got.files, 2, "the dictionary and the one model");
+        assert!(out.join("romfs/Model/Keep.bfres.zs").is_file());
+        assert!(out.join("romfs/Pack/ZsDic.pack.zs").is_file());
+        assert!(!out.join("romfs/Model/Keep.anim.bfres.zs").exists());
+        assert!(!out.join("romfs/Model/Skip.bntx.zs").exists());
+        assert!(!out.join("romfs/big.bin").exists());
+        assert!(!out.join("exefs").exists());
     }
 
     #[test]
