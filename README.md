@@ -125,7 +125,7 @@ of RAM (16 GB recommended), and the game's files stay where they are: keep the `
 3. **Put the Direct3D 12 back end beside the game.** The back end is a separate DLL built from this tree
    (`gpu/d3d12/build.py`, see [Building from source](#building-from-source)); `longshot_d3d12.dll`, Mesa's
    `spirv_to_dxil.dll` and Windows' `dxil.dll` go beside `longshot-game.exe`. A folder built for Vulkan instead carries
-   `longshot_vk.dll` and runs with `RX_D3D12` unset (Linux builds, and Windows folders built from a Vulkan checkout).
+   `longshot_vk.dll` and runs with `RX_D3D12=0` (Linux builds, and Windows folders built from a Vulkan checkout).
 4. **Run `Play.bat`.** It starts the game folder with the Direct3D 12 back end and this measured memory profile:
    `RX_D3D12_TEXTURE_BUDGET_MB=128`, `RX_D3D12_MIRROR_MB=32`, `HOS_MEMORY_MB=9472`, `HOS_RES_SCALE=1.0` and
    `HOS_WS_CAP_MB=5000`. Edit the file to change them; [`docs/install-pc.md`](docs/install-pc.md) explains what each
@@ -230,7 +230,7 @@ It writes `longshot_d3d12.dll` (and `longshot_d3d12.map`). The back end includes
 at `d3d_xess.cpp`/`d3d_xell.cpp`. Put the DLL beside `longshot-game.exe` with Mesa's
 `spirv_to_dxil.dll` (its provenance, SHA-256 and licence are in
 [`third_party/mesa-spirv-to-dxil`](third_party/mesa-spirv-to-dxil)) and Windows' `dxil.dll`, then start with
-`RX_D3D12=1`.
+`RX_D3D12=1` (now the default).
 
 ### The Xbox app
 
