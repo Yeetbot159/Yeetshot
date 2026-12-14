@@ -114,19 +114,17 @@ The two **Mode** presets are starting points, not promises about what a UWP app 
 
 ### Windows PC
 
-You need your own dumped copy of the game as a `.nup` file, Windows 10/11 x64, and either a Direct3D 12 GPU with shader
-model 6.6 and current drivers (the back end this fork ships) or a Vulkan 1.3 GPU. The build needs about 10 GB free, 12 GB
-of RAM (16 GB recommended), and the game's files stay where they are: keep the `.nup` where it is.
+You need your own dumped copy of the game as a `.nup` file, Windows 10/11 x64, and a Direct3D 12 GPU with shader
+model 6.6 and current drivers. The Windows PC release carries the Direct3D 12 renderer, not Vulkan. The build needs
+about 10 GB free, 12 GB of RAM (16 GB recommended), and the game's files stay where they are: keep the `.nup` where it is.
 
 1. **Download the PC release** into one folder: `longshot-builder.exe`, `libc++.dll`, `libunwind.dll` and `Play.bat`.
 2. **Build a game folder from your own `.nup`**:
-   `longshot-builder build --profile <profile-dir> --game "D:\path\to\your.nup"`. The game folder is made from your
+   `longshot-builder build --profile profile --game "D:\path\to\your.nup"`. The game folder is made from your
    game; keep it on your PC.
-3. **Put the Direct3D 12 back end beside the game.** The back end is a separate DLL built from this tree
-   (`gpu/d3d12/build.py`, see [Building from source](#building-from-source)); `longshot_d3d12.dll`, Mesa's
-   `spirv_to_dxil.dll` and Windows' `dxil.dll` go beside `longshot-game.exe`. A folder built for Vulkan instead carries
-   `longshot_vk.dll` and runs with `RX_D3D12` unset (Linux builds, and Windows folders built from a Vulkan checkout).
-4. **Run `Play.bat`.** It starts the game folder with the Direct3D 12 back end and this measured memory profile:
+3. **Run `Play.bat`.** It uses the profile at `profile` beside the script and starts the game's Direct3D 12 back end.
+   The release builder places the renderer, Mesa's `spirv_to_dxil.dll` and the Windows SDK's `dxil.dll` beside the game.
+   The script sets this measured memory profile:
    `RX_D3D12_TEXTURE_BUDGET_MB=128`, `RX_D3D12_MIRROR_MB=32`, `HOS_MEMORY_MB=9472`, `HOS_RES_SCALE=1.0` and
    `HOS_WS_CAP_MB=5000`. Edit the file to change them; [`docs/install-pc.md`](docs/install-pc.md) explains what each
    one did on this PC.
@@ -198,8 +196,8 @@ YeetShot is a work in progress. The Xbox side is the part that is not done.
   [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md).
 - **Renderer-side Insert menu rows are stubbed** on the Direct3D 12 back end in this tree: they read as unset/default.
   The game's own rows still work. Set renderer options with the switches in [`docs/install-pc.md`](docs/install-pc.md).
-- **The Direct3D 12 back end needs a shader-model 6.6 GPU on Windows**, a Mesa `spirv_to_dxil.dll` and a `dxil.dll`
-  signer beside it; without them the host logs why and falls back to Vulkan.
+- **The Direct3D 12 back end needs a shader-model 6.6 GPU on Windows**, Mesa's `spirv_to_dxil.dll` and a `dxil.dll`
+  signer beside it. The host falls back to Vulkan only if a Vulkan renderer is also present.
 - **PC releases are Windows x64.** Linux builds from source and runs Vulkan; the D3D12 back end is Windows-only.
 - **The Xbox packages are signed with a self-signed certificate** for sideloading in Developer Mode; they are not
   Microsoft Store packages.
@@ -230,7 +228,7 @@ It writes `longshot_d3d12.dll` (and `longshot_d3d12.map`). The back end includes
 at `d3d_xess.cpp`/`d3d_xell.cpp`. Put the DLL beside `longshot-game.exe` with Mesa's
 `spirv_to_dxil.dll` (its provenance, SHA-256 and licence are in
 [`third_party/mesa-spirv-to-dxil`](third_party/mesa-spirv-to-dxil)) and Windows' `dxil.dll`, then start with
-`RX_D3D12=1`.
+`RX_D3D12=1` (now the default).
 
 ### The Xbox app
 

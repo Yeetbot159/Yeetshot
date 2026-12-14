@@ -59,11 +59,16 @@ $llvmTool = if ($NoUi) { @() } else { @('--tool', "llvm-mingw=$mingw") }
 # (the pre-built Direct3D 12 back end, gpu/d3d12/build.py's longshot_d3d12.dll, carried in the pack at the tree's root;
 # the game build places it beside the game. Only when LONGSHOT_D3D12 names it: the console package carries it separately.)
 $d3d12Add = if ($env:LONGSHOT_D3D12) { @('--add', "longshot_d3d12.dll=$env:LONGSHOT_D3D12") } else { @() }
+$dxilAdd = if ($env:LONGSHOT_DXIL) { @('--add', "dxil.dll=$env:LONGSHOT_DXIL") } else { @() }
+if (-not $NoUi -and (-not $env:LONGSHOT_D3D12 -or -not $env:LONGSHOT_DXIL)) {
+    throw 'The PC builder needs LONGSHOT_D3D12 and LONGSHOT_DXIL for its Direct3D 12 renderer'
+}
 & $packager release sources --out "$out\pack.lspak" --version $Tag --root . `
     --tools "build\longshot-builder-rust" `
     @llvmTool `
     --tool "ffmpeg=$env:LONGSHOT_FFMPEG" `
     @d3d12Add `
+    @dxilAdd `
     --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$game_rust"
 if ($LASTEXITCODE) { throw "the pack failed ($LASTEXITCODE)" }
 & $packager release attach $builder "$out\pack.lspak" --out "$out\longshot-builder.exe"

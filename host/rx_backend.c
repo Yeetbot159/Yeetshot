@@ -762,7 +762,9 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
     if (WideCharToMultiByte(CP_UTF8, 0, path, -1, shown, sizeof shown, NULL, NULL) == 0) strcpy(shown, "?");
     HMODULE m = LoadLibraryW(path);
     if (!m) {
-        hos_log("rx: %s did not load (%lu): nothing is drawn", shown, GetLastError());
+        const DWORD err = GetLastError();
+        hos_log("rx: %s did not load (%lu%s): nothing is drawn", shown, (unsigned long)err,
+                err == ERROR_MOD_NOT_FOUND ? ", the file or a DLL it imports is missing" : "");
         return NULL;
     }
 #else
@@ -807,11 +809,11 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
 
 int rx_start(void *hwnd) {
 #ifdef _WIN32
-    /* (longshot) RX_D3D12=1: the Direct3D 12 back end (longshot_d3d12.dll beside the executable, docs/d3d12.md) in place of
-       Vulkan, which starts instead when that DLL is missing or does not start. HOS_D3D12=1 the same, where RX_D3D12 is unset. */
+    /* (longshot) Direct3D 12 is the default back end (longshot_d3d12.dll beside the executable, docs/d3d12.md); Vulkan
+       starts instead when that DLL is missing or does not start. RX_D3D12=0 (or HOS_D3D12=0, where RX_D3D12 is unset) picks Vulkan. */
     const char *d3d12 = getenv("RX_D3D12");
     if (!d3d12) d3d12 = getenv("HOS_D3D12");
-    if (d3d12 && d3d12[0] == '1') {
+    if (!d3d12 || d3d12[0] != '0') {
         const MkwVkRenderer *d = load_vulkan("longshot_d3d12.dll");
         if (d) hos_log("report: renderer Direct3D 12");
         (void)InterlockedExchangePointer((PVOID *)&startup_renderer, (void *)d);

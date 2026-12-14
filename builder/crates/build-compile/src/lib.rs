@@ -180,6 +180,21 @@ pub enum Outcome {
 mod prepare_tests {
     use super::*;
 
+    #[test]
+    fn renderer_runtime_replaces_an_old_file_of_the_same_size() {
+        let dir = std::env::temp_dir().join(format!("longshot-renderer-runtime-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.dll");
+        let target = dir.join("target.dll");
+        std::fs::write(&source, b"new").unwrap();
+        std::fs::write(&target, b"old").unwrap();
+        renderer_runtime(&source, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_file(target).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     fn unit(name: &str, module: Module, kind: plan::Kind, source: &str) -> Unit {
         Unit {
             name: name.into(),
@@ -1042,6 +1057,13 @@ fn beside(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+fn renderer_runtime(from: &Path, to: &Path) -> Result<()> {
+    if from.is_file() {
+        std::fs::copy(from, to).at(to)?;
+    }
+    Ok(())
+}
+
 /// What the links made.
 struct Linked {
     game: Option<PathBuf>,
@@ -1259,7 +1281,10 @@ fn links(
             }
             // (the pre-built Direct3D 12 back end, carried in the pack (gpu/d3d12/build.py): the Windows game build
             // makes the game alone, so the renderer is placed beside it here, not compiled)
-            beside(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
+            renderer_runtime(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
+            // Mesa's translator and the Windows SDK's DXIL signer.
+            renderer_runtime(&o.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll"), &l.out.join("spirv_to_dxil.dll"))?;
+            renderer_runtime(&o.root.join("dxil.dll"), &l.out.join("dxil.dll"))?;
         }
         game = Some(exe);
         }
