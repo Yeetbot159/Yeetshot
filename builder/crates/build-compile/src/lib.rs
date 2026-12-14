@@ -1260,6 +1260,8 @@ fn links(
             // (the pre-built Direct3D 12 back end, carried in the pack (gpu/d3d12/build.py): the Windows game build
             // makes the game alone, so the renderer is placed beside it here, not compiled)
             beside(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
+            // (and Mesa's spirv_to_dxil.dll, which that renderer loads from beside itself)
+            beside(&o.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll"), &l.out.join("spirv_to_dxil.dll"))?;
         }
         game = Some(exe);
         }

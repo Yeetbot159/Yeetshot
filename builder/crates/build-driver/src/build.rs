@@ -310,8 +310,13 @@ fn finished_files(
     }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
     // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it)
-    let beside: &[&str] =
-        if windows { &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER] } else { &["libSDL2-2.0.so.0"] };
+    // (the Direct3D 12 renderer and its Mesa translator, which the compile placed in the build folder: without them in
+    // the game folder the game finds no renderer, "longshot_d3d12.dll did not load (126)")
+    let beside: &[&str] = if windows {
+        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER, "longshot_d3d12.dll", "spirv_to_dxil.dll"]
+    } else {
+        &["libSDL2-2.0.so.0"]
+    };
     let mut names: Vec<String> = beside.iter().map(|s| s.to_string()).collect();
     if windows {
         // (a shared FFmpeg's DLLs, which the compile put beside the game)
