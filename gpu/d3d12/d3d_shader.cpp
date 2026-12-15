@@ -1525,7 +1525,27 @@ bool unpack_patch(std::vector<uint32_t>& w, uint32_t locations, std::string& why
 /// One stage's SPIR-V to a Stage: registers, DXIL
 thread_local uint64_t dump_key;   // (RX_D3D12_DUMP_SPV: the key of the program being translated, the draw log's "key")
 
+// (RX_D3D12_LOG_WAVE_USE=1: which shader stages use which subgroup operations, once per stage and combination. It
+// tells whether a 16-lane host can run the graphics stages with wave16: a stage that uses no lane id, vote, shuffle
+// or mask does not care about the host wave's width. The answer for this PC logged the combinations by stage.)
+void note_wave_use(dxil_spirv_shader_stage stage, const Shader::Info& info) {
+    static const bool on = env_on("RX_D3D12_LOG_WAVE_USE");
+    if (!on) return;
+    const uint32_t mask = (info.uses_subgroup_vote ? 1u : 0u) | (info.uses_subgroup_invocation_id ? 2u : 0u) |
+                          (info.uses_subgroup_shuffles ? 4u : 0u) | (info.uses_subgroup_mask ? 8u : 0u);
+    const int s = (int)stage;
+    if (s < 0 || s >= 8) return;
+    static std::mutex mu;
+    static uint32_t seen[8]{};
+    std::lock_guard lock(mu);
+    if (seen[s] & (1u << mask)) return;
+    seen[s] |= 1u << mask;
+    logf("d3d12: wave use: stage %d vote %d lane-id %d shuffle %d mask %d", s, info.uses_subgroup_vote,
+         info.uses_subgroup_invocation_id, info.uses_subgroup_shuffles, info.uses_subgroup_mask);
+}
+
 bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, const Shader::Info& info, Stage& st, std::string& why) {
+    note_wave_use(stage, info);
     Rebound rb;
     if (!rebind(spirv, rb, why)) return false;
     std::memcpy(st.count, rb.count, sizeof st.count);
