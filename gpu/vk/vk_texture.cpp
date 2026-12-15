@@ -8975,4 +8975,37 @@ void texture_btree_fast_close() {
          (unsigned long long)chk_mismatches.load(std::memory_order_relaxed));
 }
 
+// ---- RX_VK_WS_TRIM_MB: the process's working set kept under a ceiling the renderer enforces itself
+//
+// (the D3D12 back end's RX_D3D12_WS_TRIM_MB, d3d_texture.cpp: Windows' working-set quota is not a hard limit
+// while RAM is free. Shader preparation happens before the first present, so it can use the PC's RAM freely; once
+// frames present, the game trims back to this ceiling.)
+void vk_ws_trim_present(int64_t present) {
+#ifdef _WIN32
+    static const int64_t ceiling = (int64_t)std::max(0, env_int("RX_VK_WS_TRIM_MB", 0)) << 20;
+    static const int64_t every = std::max(1, env_int("RX_VK_WS_TRIM_PRESENTS", 60));
+    if (!ceiling) return;
+    static uint64_t calls = 0, trims = 0, before_min = UINT64_MAX, before_max = 0;
+    if (++calls % (uint64_t)every) return;
+    PROCESS_MEMORY_COUNTERS pm{};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof pm)) return;
+    const uint64_t before = pm.WorkingSetSize;
+    before_min = std::min(before_min, before), before_max = std::max(before_max, before);
+    if ((int64_t)before > ceiling && K32EmptyWorkingSet(GetCurrentProcess())) {
+        trims++;
+        if (present % 600 == 0) {
+            PROCESS_MEMORY_COUNTERS after{};
+            K32GetProcessMemoryInfo(GetCurrentProcess(), &after, sizeof after);
+            logf("vk: working set trimmed (RX_VK_WS_TRIM_MB): %llu MB before, %llu MB after; %llu trims, "
+                 "%llu MB/%llu MB the lesser/largest seen",
+                 (unsigned long long)(before >> 20), (unsigned long long)(after.WorkingSetSize >> 20),
+                 (unsigned long long)trims, (unsigned long long)(before_min >> 20),
+                 (unsigned long long)(before_max >> 20));
+        }
+    }
+#else
+    (void)present;
+#endif
+}
+
 } // namespace mkwvk

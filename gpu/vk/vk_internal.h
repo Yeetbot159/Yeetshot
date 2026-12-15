@@ -752,6 +752,10 @@ bool prepare_journal_overdue();
 void prepare_restart_forgive();
 void prepare_left_workers_note();   // (longshot, vk_draw.cpp) predict_run or precompile_run left workers inside the driver
 bool prepare_left_workers();
+/// (longshot) RX_VK_WS_TRIM_MB: every RX_VK_WS_TRIM_PRESENTS presents (60) trim this process's working set with
+/// K32EmptyWorkingSet when it is over the ceiling. Shader preparation happens before its first present and is not
+/// capped; in play the game settles below the ceiling.
+void vk_ws_trim_present(int64_t present);
 void fill_replay_table(MkwVkRenderer& t);     // vk_replay.cpp
 struct NvnState;
 /// Per-stage uniform-buffer binding generation sidecar for NvnState (vk_replay.cpp), kept out of vk_state.h so NvnState layout stays unchanged.

@@ -447,6 +447,12 @@ bool device_create() {
     dev.caps.vp_rt_index_any = o0.VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation != FALSE;
     dev.caps.wave_min = o1.WaveLaneCountMin;
     dev.caps.wave_max = o1.WaveLaneCountMax;
+    // (test: RX_D3D12_FAKE_WAVES=16 makes this GPU report 16-lane waves, so the wave-16 fallback can be exercised on a
+    // 32-lane PC. The draw check refuses the D3D12 back end and the host falls back to Vulkan; nothing else changes.)
+    if (const char* fake_waves = getenv("RX_D3D12_FAKE_WAVES")) {
+        const int lanes = atoi(fake_waves);
+        if (lanes > 0) dev.caps.wave_min = dev.caps.wave_max = (uint32_t)lanes;
+    }
     // (relaxed format casting: a texture also viewed in other formats of its bits per texel, listed when it is made. target_for's
     // R11G11B10F and RGBA8 render targets that take storage: a shader stores 32-bit integers over them. RX_D3D12_NO_CASTING=1: none)
     dev.caps.relaxed_casting = o12.RelaxedFormatCastingSupported != FALSE && !env_on("RX_D3D12_NO_CASTING") &&
@@ -465,7 +471,7 @@ bool device_create() {
     logf("d3d12: %s (vendor %#x, device %#x), driver %s: shader model %d.%d, binding tier %d, waves of %u to %u lanes, mesh "
          "shader tier %d, variable shading rate tier %d%s, enhanced barriers %s, relaxed format casting %s, tearing %s",
          dev.name.c_str(), dev.vendor, dev.device_id, dev.driver.empty() ? "?" : dev.driver.c_str(), sm.HighestShaderModel >> 4,
-         sm.HighestShaderModel & 15, (int)o0.ResourceBindingTier, o1.WaveLaneCountMin, o1.WaveLaneCountMax,
+         sm.HighestShaderModel & 15, (int)o0.ResourceBindingTier, dev.caps.wave_min, dev.caps.wave_max,
          (int)o7.MeshShaderTier, dev.caps.vrs_tier, dev.caps.vrs_4x ? " (4x4 too)" : "", o12.EnhancedBarriersSupported ? "yes" : "no",
          dev.caps.relaxed_casting ? "yes" : (o12.RelaxedFormatCastingSupported ? "off" : "no"), dev.tearing ? "yes" : "no");
     logf("report: gpu %s, Direct3D 12 driver %s", dev.name.c_str(), dev.driver.empty() ? "?" : dev.driver.c_str());

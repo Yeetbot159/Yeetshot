@@ -7851,6 +7851,9 @@ void present_finish(VkResult res, bool on_presenter) {
         dev.swap_resize.compare_exchange_strong(empty, (uint64_t)dev.swap_extent.width << 32 | dev.swap_extent.height,
                                                 std::memory_order_release, std::memory_order_relaxed);
     }
+    // (vulkan's RX_VK_WS_TRIM_MB: after the shaders are prepared and frames are presented, settle back under the
+    // in-play working-set ceiling)
+    vk_ws_trim_present(presents_now);
 }
 }  // namespace
 
