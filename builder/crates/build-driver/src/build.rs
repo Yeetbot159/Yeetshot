@@ -133,14 +133,7 @@ pub fn compile_options(p: &Places, upscalers: &[Upscaler], ngx: Option<&Path>) -
     }
     c.gen_dir = p.work.gen_dir.clone();
     c.build_dir = p.work.build.clone();
-    c.mode = if cfg!(windows) {
-        // (Windows: the renderer is the separate Direct3D 12 build, gpu/d3d12/build.py, so the compile makes the
-        // game alone. Compiling gpu/vk's Vulkan renderer here would need headers and shaders a Windows build has
-        // no reason to carry, and its DLL is loaded with RX_D3D12=0 only.)
-        build_compile::Mode::GameOnly
-    } else {
-        build_compile::Mode::Game
-    };
+    c.mode = player_compile_mode(c.settings.xbox);
     c.jobs = Some(p.jobs);
     c.store = Some(p.stores.compile());
     // (the game's Rust the program carries, when the tree is the one it carries: no cargo in a player's build)
@@ -150,6 +143,10 @@ pub fn compile_options(p: &Places, upscalers: &[Upscaler], ngx: Option<&Path>) -
     c.settings.fsr = upscalers.contains(&Upscaler::Fsr4);
     asked_sdks(&mut c.settings, upscalers)?;
     Ok(c)
+}
+
+fn player_compile_mode(xbox: bool) -> build_compile::Mode {
+    if xbox { build_compile::Mode::GameOnly } else { build_compile::Mode::Game }
 }
 
 /// The NVIDIA SDKs the compile takes: DLSS's, which a build with DLSS must have, and a developer's Streamline SDK
@@ -309,6 +306,11 @@ fn finished_files(
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
     if windows && std::fs::read_to_string(p.root.join("BUILD_ORIGIN")).is_ok_and(|s| s.trim() == "release") {
+        if built.renderer.as_ref().is_none_or(|renderer| {
+            !renderer.is_file() || renderer.file_name() != Some(std::ffi::OsStr::new("longshot_vk.dll"))
+        }) {
+            return Err(Error::format("the compile", "the Windows release is missing longshot_vk.dll"));
+        }
         for (name, source) in [
             ("longshot_d3d12.dll", p.root.join("longshot_d3d12.dll")),
             ("spirv_to_dxil.dll", p.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll")),
@@ -1240,6 +1242,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desktop_builds_include_vulkan_and_xbox_uses_its_package() {
+        assert_eq!(player_compile_mode(false), build_compile::Mode::Game);
+        assert_eq!(player_compile_mode(true), build_compile::Mode::GameOnly);
+    }
+
+    #[test]
     fn finished_files_carries_windows_renderer_and_leaves_xbox_to_the_package() {
         let root = crate::scratch("finished-renderers");
         let p = Places {
@@ -1250,7 +1258,13 @@ mod tests {
             jobs: 1,
         };
         std::fs::create_dir_all(&p.work.build).unwrap();
-        let built = build_compile::Built { game: Some(p.work.build.join("longshot-game.exe")), ..Default::default() };
+        let vk = p.work.build.join("longshot_vk.dll");
+        std::fs::write(&vk, "vulkan").unwrap();
+        let built = build_compile::Built {
+            game: Some(p.work.build.join("longshot-game.exe")),
+            renderer: Some(vk.clone()),
+            ..Default::default()
+        };
         std::fs::write(root.join("BUILD_ORIGIN"), "release\n").unwrap();
         assert!(finished_files(&p, &built, true).is_err());
         for name in ["longshot_d3d12.dll", "spirv_to_dxil.dll", "dxil.dll"] {
@@ -1262,7 +1276,16 @@ mod tests {
         let mesa = root.join("third_party/mesa-spirv-to-dxil/bin");
         std::fs::create_dir_all(&mesa).unwrap();
         std::fs::write(mesa.join("spirv_to_dxil.dll"), "translator").unwrap();
+        let no_vk = build_compile::Built { renderer: None, ..built.clone() };
+        assert!(finished_files(&p, &no_vk, true).is_err(), "a release needs the Vulkan fallback");
+        let missing_vk = build_compile::Built { renderer: Some(root.join("absent/longshot_vk.dll")), ..built.clone() };
+        assert!(finished_files(&p, &missing_vk, true).is_err(), "a release needs the built Vulkan DLL");
+        let wrong_vk = root.join("wrong.dll");
+        std::fs::write(&wrong_vk, "vulkan").unwrap();
+        let wrong_vk = build_compile::Built { renderer: Some(wrong_vk), ..built.clone() };
+        assert!(finished_files(&p, &wrong_vk, true).is_err(), "the fallback DLL needs its expected name");
         let (files, _) = finished_files(&p, &built, true).unwrap();
+        assert!(files.contains(&(vk, p.out.join("longshot_vk.dll"))));
         for name in ["longshot_d3d12.dll", "spirv_to_dxil.dll", "dxil.dll"] {
             assert!(files.contains(&(p.work.build.join(name), p.out.join(name))), "{name}");
         }

@@ -1279,8 +1279,7 @@ fn links(
             for f in ["SDL2.dll", "SDL3.dll"] {
                 beside(&sdl.join(f), &l.out.join(f))?;
             }
-            // (the pre-built Direct3D 12 back end, carried in the pack (gpu/d3d12/build.py): the Windows game build
-            // makes the game alone, so the renderer is placed beside it here, not compiled)
+            // (the pre-built Direct3D 12 back end, carried in the pack; Vulkan is compiled separately)
             renderer_runtime(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
             // Mesa's translator and the Windows SDK's DXIL signer.
             renderer_runtime(&o.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll"), &l.out.join("spirv_to_dxil.dll"))?;

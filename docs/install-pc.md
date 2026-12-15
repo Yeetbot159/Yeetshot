@@ -7,8 +7,9 @@ those from your own dump, and they must never be committed or uploaded anywhere.
 
 ## What you need
 
-- A PC running Windows x64 with a Direct3D 12 GPU supporting shader model 6.6, or Linux x64 with a Vulkan GPU.
-  Windows releases carry Direct3D 12; Vulkan requires a separate renderer build.
+- A PC running Windows x64 with a compatible Direct3D 12 or Vulkan GPU, or Linux x64 with a Vulkan GPU.
+  Windows starts Direct3D 12 first and falls back to Vulkan if it cannot start. Direct3D 12 needs shader model 6.6
+  and waves of at least 32 lanes; Vulkan also requires a compatible driver and GPU.
 - **Your own dumped copy of the game** as a `.nup` file. The file is the player's own dump; Longshot
   does not download, decrypt or provide it.
 - The Longshot release program for your platform (`longshot-builder-<tag>-<platform>.exe`, a single

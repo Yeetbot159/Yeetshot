@@ -114,8 +114,8 @@ The two **Mode** presets are starting points, not promises about what a UWP app 
 
 ### Windows PC
 
-You need your own dumped copy of the game as a `.nup` file, Windows 10/11 x64, and a Direct3D 12 GPU with shader
-model 6.6 and current drivers. The Windows PC release carries the Direct3D 12 renderer, not Vulkan. The build needs
+You need your own dumped copy of the game as a `.nup` file, Windows 10/11 x64, and a compatible GPU with current
+drivers. Windows builds start with Direct3D 12 and fall back to Vulkan if it cannot start. The build needs
 about 10 GB free, 12 GB of RAM (16 GB recommended), and the game's files stay where they are: keep the `.nup` where it is.
 
 1. **Download the PC release** into one folder: `longshot-builder.exe`, `libc++.dll`, `libunwind.dll` and `Play.bat`.
@@ -198,8 +198,8 @@ YeetShot is a work in progress. The Xbox side is the part that is not done.
 - **The Insert menu is drawn by the game-side UI on Direct3D 12**: its tabs, pages, rows and key capture work. The
   renderer's capability lists and renderer actions are still stubbed, so rows that depend on them show defaults; set
   renderer options with the switches in [`docs/install-pc.md`](docs/install-pc.md).
-- **The Direct3D 12 back end needs a shader-model 6.6 GPU on Windows**, Mesa's `spirv_to_dxil.dll` and a `dxil.dll`
-  signer beside it. The host falls back to Vulkan only if a Vulkan renderer is also present.
+- **The Direct3D 12 back end needs shader model 6.6 and waves of at least 32 lanes**, Mesa's `spirv_to_dxil.dll` and a
+  `dxil.dll` signer. Vulkan fallback also requires a compatible Vulkan driver and GPU.
 - **PC releases are Windows x64.** Linux builds from source and runs Vulkan; the D3D12 back end is Windows-only.
 - **The Xbox packages are signed with a self-signed certificate** for sideloading in Developer Mode; they are not
   Microsoft Store packages.
