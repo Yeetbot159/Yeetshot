@@ -117,6 +117,23 @@ jobs:
           CXX_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\clang++.exe
           AR_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\llvm-ar.exe
 
+      - name: Build the Vulkan renderer for nightly testing
+        if: startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-nightly-')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'vulkan-renderer'
+          & $env:BUILDER dev compile --root $env:GITHUB_WORKSPACE --work $work --only renderer
+          if ($LASTEXITCODE) { throw "the Vulkan renderer did not build ($LASTEXITCODE)" }
+          $renderer = Join-Path $work 'build\longshot_vk.dll'
+          if (-not (Test-Path $renderer -PathType Leaf)) { throw "no Vulkan renderer at $renderer" }
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "VULKAN_RENDERER=$renderer`n", [System.Text.UTF8Encoding]::new($false))
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          LONGSHOT_HEADERS: ${{ env.TOOLS }}\cpm
+          LONGSHOT_FFMPEG: ${{ env.TOOLS }}\ffmpeg
+          RX_RELEASE: '1'
+
       - name: Assemble the release
         shell: pwsh
         run: |
@@ -134,6 +151,10 @@ jobs:
           }
           Copy-Item 'scripts\pc\Play.bat' $out
           Copy-Item 'docs\install-pc.md' $out
+          if ($env:GITHUB_REF_NAME -like '*-nightly-*') {
+            if (-not $env:VULKAN_RENDERER -or -not (Test-Path $env:VULKAN_RENDERER -PathType Leaf)) { throw 'no nightly Vulkan renderer' }
+            Copy-Item $env:VULKAN_RENDERER (Join-Path $out 'longshot_vk.dll')
+          }
 
       # (the launcher authorizes a file only through these: SHA256SUMS, one `sha256  name` line per file, and
       # SHA256SUMS.sig, the base64 DER P-256 signature over SHA256SUMS's exact bytes, made with the sealed key)
@@ -173,6 +194,7 @@ jobs:
           $warning = @'
           **Experimental wave-16 test build:** Direct3D 12 still requires waves of at least 32 lanes.
           This build includes a Vulkan fallback, but Vulkan on 16-lane GPUs has not been verified and may not work.
+          The separate Vulkan DLL is for testing; the builder compiles the game's fallback for its selected options.
           '@
           $body = $warning + "`n`n" + (Get-Content 'docs/install-pc.md' -Raw)
           [System.IO.File]::WriteAllText('nightly-pc-notes.md', $body, [System.Text.UTF8Encoding]::new($false))
@@ -187,6 +209,7 @@ jobs:
             pc-release/longshot-builder.exe
             pc-release/libc++.dll
             pc-release/libunwind.dll
+            ${{ contains(github.ref_name, '-nightly-') && 'pc-release/longshot_vk.dll' || '' }}
             pc-release/Play.bat
             pc-release/install-pc.md
             pc-release/SHA256SUMS
