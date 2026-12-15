@@ -2487,6 +2487,20 @@ uint64_t working_set_bytes() {
 }  // namespace
 
 void ws_trim_present(uint64_t present) {
+    // (RX_D3D12_WS_CAP_MB: after shader preparation, when the first frames present, make the working set's quota a hard
+    // maximum of this many MB. HOS_WS_CAP_MB at startup would cap shader preparation too.)
+    static const int64_t cap = (int64_t)std::max(0, env_int("RX_D3D12_WS_CAP_MB", 0)) << 20;
+    if (cap) {
+        static bool applied = false;
+        if (!applied) {
+            applied = true;
+            if (SetProcessWorkingSetSizeEx(GetCurrentProcess(), (SIZE_T)1 << 20, (SIZE_T)cap,
+                                           QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE))
+                logf("d3d12: working-set cap %lld MB applied after shader preparation (RX_D3D12_WS_CAP_MB)", (long long)(cap >> 20));
+            else
+                logf("d3d12: the %lld MB working-set cap was refused (error %lu)", (long long)(cap >> 20), GetLastError());
+        }
+    }
     static const int64_t ceiling = (int64_t)std::max(0, env_int("RX_D3D12_WS_TRIM_MB", 0)) << 20;
     static const int64_t every = std::max(1, env_int("RX_D3D12_WS_TRIM_PRESENTS", 120));
     if (!ceiling) return;
