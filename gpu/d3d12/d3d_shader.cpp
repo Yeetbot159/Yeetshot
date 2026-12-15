@@ -1535,13 +1535,19 @@ void note_wave_use(dxil_spirv_shader_stage stage, const Shader::Info& info) {
                           (info.uses_subgroup_shuffles ? 4u : 0u) | (info.uses_subgroup_mask ? 8u : 0u);
     const int s = (int)stage;
     if (s < 0 || s >= 8) return;
+    static std::atomic<uint64_t> total[8]{}, subgroup[8]{};
+    const uint64_t n = total[s].fetch_add(1) + 1;
+    if (mask) subgroup[s].fetch_add(1);
+    if (n % 2000 == 0)
+        logf("d3d12: wave use count: stage %d %llu subgroup of %llu translated stages", s,
+             (unsigned long long)subgroup[s].load(), (unsigned long long)n);
     static std::mutex mu;
     static uint32_t seen[8]{};
     std::lock_guard lock(mu);
     if (seen[s] & (1u << mask)) return;
     seen[s] |= 1u << mask;
-    logf("d3d12: wave use: stage %d vote %d lane-id %d shuffle %d mask %d", s, info.uses_subgroup_vote,
-         info.uses_subgroup_invocation_id, info.uses_subgroup_shuffles, info.uses_subgroup_mask);
+    logf("d3d12: wave use: key %016llx stage %d vote %d lane-id %d shuffle %d mask %d", (unsigned long long)dump_key, s,
+         info.uses_subgroup_vote, info.uses_subgroup_invocation_id, info.uses_subgroup_shuffles, info.uses_subgroup_mask);
 }
 
 bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, const Shader::Info& info, Stage& st, std::string& why) {
@@ -1552,10 +1558,16 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
     registers_of(info, rb, st);
     st.storage_atomics = storage_atomics(spirv);
     if (const char* dir = getenv("RX_D3D12_DUMP_SPV")) {   // (RX_D3D12_DUMP_SPV=<folder>: each stage's SPIR-V, registers given)
-        char path[600];
-        snprintf(path, sizeof path, "%s/%016llx_%d_%016llx.spv", dir, (unsigned long long)dump_key, (int)stage,
-                 (unsigned long long)hash_bytes(spirv.data(), spirv.size() * 4));
-        if (FILE* f = fopen(path, "wb")) fwrite(spirv.data(), 4, spirv.size(), f), fclose(f);
+        const char* only_key = getenv("RX_D3D12_DUMP_KEY");     // (one program's stages)
+        const char* only_stage = getenv("RX_D3D12_DUMP_STAGE"); // (one stage's program, or all fragment: 4)
+        const bool want = (!only_key || strtoull(only_key, nullptr, 16) == dump_key) &&
+                          (!only_stage || atoi(only_stage) == (int)stage);
+        if (want) {
+            char path[600];
+            snprintf(path, sizeof path, "%s/%016llx_%d_%016llx.spv", dir, (unsigned long long)dump_key, (int)stage,
+                     (unsigned long long)hash_bytes(spirv.data(), spirv.size() * 4));
+            if (FILE* f = fopen(path, "wb")) fwrite(spirv.data(), 4, spirv.size(), f), fclose(f);
+        }
     }
     if (const uint64_t base = blocks_base(); base && dump_key == blocks_key()) {   // (RX_D3D12_BLOCKS; after the dump: it is the
         std::vector<uint32_t> labels;                                              // shader as it was)

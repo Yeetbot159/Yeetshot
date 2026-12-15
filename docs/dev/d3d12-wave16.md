@@ -28,6 +28,18 @@ d3d12: wave use: stage 5 vote 1 lane-id 1 shuffle 1 mask 1   (compute)
 The fragment stages use vote and shuffle. Vertex stages used none in that run. Compute uses vote,
 lane id, shuffle and mask.
 
+`RX_D3D12_DUMP_SPV=<folder>` with `RX_D3D12_DUMP_KEY=<key>` (and optionally `RX_D3D12_DUMP_STAGE=4`)
+writes the SPIR-V of that program. The fragment program with key `dc5db6b9f2ab0da3` has:
+
+- 22 `OpGroupNonUniformBallot` and 8 `OpGroupNonUniformShuffle` instructions;
+- 4 sampled-image descriptors and 5 interpolated inputs, with a `FragCoord` input;
+- a vertex stage that consumes vertex attributes and writes those 5 interpolated outputs.
+
+It is therefore a scene material, not a full-screen post-process that could be swapped for a
+workgroup pass. The `SubgroupLocalInvocationId` in that SPIR-V is the AMD host's warped-guest
+partition path; the guest's `uses_subgroup_invocation_id` flag is false, but its ballot and shuffle
+uses are guest instructions.
+
 ## Why the check cannot simply be removed
 
 - The DXIL has no requirement that forces a 32-lane wave. On a 16-lane adapter the driver would
