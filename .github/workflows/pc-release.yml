@@ -166,11 +166,23 @@ jobs:
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
 
+      - name: Prepare experimental nightly notes
+        if: startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-nightly-')
+        shell: pwsh
+        run: |
+          $warning = @'
+          **Experimental wave-16 test build:** Direct3D 12 still requires waves of at least 32 lanes.
+          This build includes a Vulkan fallback, but Vulkan on 16-lane GPUs has not been verified and may not work.
+          '@
+          $body = $warning + "`n`n" + (Get-Content 'docs/install-pc.md' -Raw)
+          [System.IO.File]::WriteAllText('nightly-pc-notes.md', $body, [System.Text.UTF8Encoding]::new($false))
+
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          body_path: docs/install-pc.md
+          body_path: ${{ contains(github.ref_name, '-nightly-') && 'nightly-pc-notes.md' || 'docs/install-pc.md' }}
+          prerelease: ${{ contains(github.ref_name, '-nightly-') }}
           files: |
             pc-release/longshot-builder.exe
             pc-release/libc++.dll
