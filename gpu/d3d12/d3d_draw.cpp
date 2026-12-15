@@ -37,6 +37,7 @@
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <immintrin.h>   // (_mm_sfence: page_view)
 #include <cmath>
@@ -4660,6 +4661,16 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (p->mesh) return left(st_other, "a mesh program's draw that is no mesh draw");
+    // (RX_D3D12_LOG_PROGRAM_KEY=<program key, hex>: the first 20 draws of that program, with their geometry. Tells
+    // whether a shader that needs 32-lane warps is drawn as a full-screen pass or as scene geometry.)
+    if (const char* e = getenv("RX_D3D12_LOG_PROGRAM_KEY")) {
+        static const uint64_t want = strtoull(e, nullptr, 16);
+        static std::atomic<int> logged{0};
+        if (want && p->key == want && logged.fetch_add(1) < 20)
+            logf("d3d12: program draw: key %016llx prim %d, %d %s x%d, first %d; viewport %g,%g %gx%g", (unsigned long long)p->key,
+                 a.prim, a.count, a.indexed ? "indices" : "vertices", a.instances, a.first, s.viewport[0][0],
+                 s.viewport[0][1], s.viewport[0][2], s.viewport[0][3]);
+    }
     // (its translation's back half and its pipeline are made on the workers: a draw that may be left out meanwhile is. Asked
     // only then: most draws find both made)
     int may_skip = -1;
