@@ -1386,7 +1386,11 @@ fn folder_name(id: &str) -> String {
     id.replace('/', "~")
 }
 
-fn write_files(files: &[(String, Vec<u8>)], to: &Path) -> Result<(), OpError> {
+fn write_files(
+    files: &[(String, Vec<u8>)],
+    copies: &[(String, PathBuf)],
+    to: &Path,
+) -> Result<(), OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
     if to.exists() {
         build_core::fsx::remove_tree(to).map_err(|e| fail(to, &e))?;
@@ -1397,6 +1401,13 @@ fn write_files(files: &[(String, Vec<u8>)], to: &Path) -> Result<(), OpError> {
             std::fs::create_dir_all(parent).map_err(|e| fail(parent, &e))?;
         }
         std::fs::write(&p, bytes).map_err(|e| fail(&p, &e))?;
+    }
+    for (rel, from) in copies {
+        let p = to.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| fail(parent, &e))?;
+        }
+        std::fs::copy(from, &p).map_err(|e| fail(from, &e))?;
     }
     Ok(())
 }
@@ -1470,12 +1481,12 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let rel = match &package {
         _ if zip => {
             let name = folder_name(&m.id);
-            write_files(&m.files, &mods.join(&name))?;
+            write_files(&m.files, &[], &mods.join(&name))?;
             format!("mods/{name}")
         }
         None => {
             let name = folder_name(&m.id);
-            write_files(&m.files, &mods.join(&name))?;
+            write_files(&m.files, &[], &mods.join(&name))?;
             format!("mods/{name}")
         }
         Some(bytes) => {
@@ -1595,7 +1606,7 @@ fn import_found(
         let before = present_hash(env, &dir, &made.id);
         let replaced = before.is_some();
         let off = switched_off(&dir, src)?;
-        write_files(&made.files, &to)?;
+        write_files(&made.files, &made.copies, &to)?;
         let sha256 = crate::hash::of_dir(&to).map_err(|e| OpError::new("failed", e.to_string()))?;
         add_manual(&dir, &made.id, &format!("mods/{}", made.folder))?;
         if off {
