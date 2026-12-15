@@ -21,7 +21,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::ops::OpError;
-use crate::sources::MOD_MAX;
+
+/// A local mod folder's import is not read into memory: its files are copied as they are walked. Large optimiser
+/// mods (the combined texture and model pass) are several GB; the old 512 MB total was for the in-memory conversion.
+pub const IMPORT_MAX: u64 = 16 << 30;
 
 /// An emulator mod converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +33,10 @@ pub struct Converted {
     pub id: String,
     /// Its folder's name in the profile's `mods/`.
     pub folder: String,
-    /// Its files, `mod.toml` among them.
+    /// The files made in memory (its `mod.toml`).
     pub files: Vec<(String, Vec<u8>)>,
+    /// The files copied from the source folder: target path and source path.
+    pub copies: Vec<(String, PathBuf)>,
     /// Whether it has ExeFS patches (code: a build applies them).
     pub exefs: bool,
     /// What of the folder was left out (`cheats`, other files), by their path in it.
@@ -156,7 +161,8 @@ pub fn convert(dir: &Path, name: Option<&str>) -> Result<Converted, OpError> {
     let id = format!("local/{slug}");
     let all = build_core::fsx::files_under(dir).map_err(|e| fail(dir, e))?;
     let set = code_mods::is_patch_set(&code_mods::Fs, dir);
-    let mut files = Vec::new();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut copies: Vec<(String, PathBuf)> = Vec::new();
     let mut left_out = Vec::new();
     let mut total = 0u64;
     for rel in all {
@@ -186,15 +192,14 @@ pub fn convert(dir: &Path, name: Option<&str>) -> Result<Converted, OpError> {
             left_out.push(rel_s);
             continue;
         }
-        let bytes = std::fs::read(&path).map_err(|e| fail(&path, e))?;
-        total = total.saturating_add(bytes.len() as u64);
-        if total > MOD_MAX {
-            return Err(fail(dir, format!("more than {MOD_MAX} bytes")));
+        total = total.saturating_add(meta.len());
+        if total > IMPORT_MAX {
+            return Err(fail(dir, format!("more than {IMPORT_MAX} bytes")));
         }
-        files.push((target, bytes));
+        copies.push((target, path));
     }
-    let exefs = files.iter().any(|(p, _)| p.starts_with("exefs/"));
-    if files.is_empty() {
+    let exefs = copies.iter().any(|(p, _)| p.starts_with("exefs/"));
+    if copies.is_empty() {
         return Err(fail(dir, "no romfs or exefs files to convert (a manifest mod does not run cheats)"));
     }
     // (a mod.toml, as mod init writes: the schema's line first, then the fields in the order a person reads them)
@@ -213,7 +218,8 @@ pub fn convert(dir: &Path, name: Option<&str>) -> Result<Converted, OpError> {
         .map_err(|e| fail(dir, format!("its mod.toml: {e}")))?;
     files.push((api::manifest::file::NAME.into(), text));
     files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    Ok(Converted { id, folder: format!("local~{slug}"), files, exefs, left_out })
+    copies.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    Ok(Converted { id, folder: format!("local~{slug}"), files, copies, exefs, left_out })
 }
 
 #[cfg(test)]
@@ -229,6 +235,16 @@ mod tests {
         (c, manifest)
     }
 
+    /// Every file the conversion produces, the in-memory manifest and the copies read back.
+    fn all_files(c: &Converted) -> Vec<(String, Vec<u8>)> {
+        let mut out = c.files.clone();
+        for (p, src) in &c.copies {
+            out.push((p.clone(), std::fs::read(src).unwrap()));
+        }
+        out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        out
+    }
+
     #[test]
     fn a_romfs_mod() {
         let s = Scratch::new("import-romfs");
@@ -238,7 +254,8 @@ mod tests {
         assert_eq!(c.id, "local/green-grass");
         assert_eq!(m.id, "local/green-grass");
         assert!(m.permissions.is_empty() && !c.exefs);
-        let paths: Vec<&str> = c.files.iter().map(|(p, _)| p.as_str()).collect();
+        let all = all_files(&c);
+        let paths: Vec<&str> = all.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, ["mod.toml", "romfs/Model/grass.bfres"]);
         assert!(paths.iter().all(|p| crate::files::ships(p)), "every file ships");
     }
@@ -285,13 +302,14 @@ mod tests {
         let (c, m) = converted(&s, "all");
         assert_eq!(m.permissions, [api::manifest::ManifestPermission::Plain(api::bindings::Permission::Exefs)]);
         assert_eq!(c.left_out, ["cheats", "readme.txt"]);
-        assert_eq!(c.files.len(), 3);
+        let all = all_files(&c);
+        assert_eq!(all.len(), 3);
         // (the converted folder hashes as its files do: what the profile's entry and trust name)
         let out = Scratch::new("import-mixed-out");
-        for (p, b) in &c.files {
+        for (p, b) in &all {
             out.write(p, b);
         }
-        let want = crate::hash::of_files(c.files.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
+        let want = crate::hash::of_files(all.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
         assert_eq!(crate::hash::of_dir(out.path()).unwrap(), want);
     }
 
@@ -334,11 +352,12 @@ mod tests {
         assert_eq!(m.name, "fps");
         assert_eq!(m.permissions, [api::manifest::ManifestPermission::Plain(api::bindings::Permission::Exefs)]);
         assert!(c.exefs);
-        let got: Vec<(&str, &[u8])> = c.files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+        let all = all_files(&c);
+        let got: Vec<(&str, &[u8])> = all.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
         assert!(got.iter().any(|(p, b)| *p == "exefs/e0.ips" && *b == ips));
         assert!(got.iter().any(|(p, b)| *p == "exefs/more.pchtxt" && b.starts_with(b"@nsobid-e0")));
         assert!(got.iter().any(|(p, _)| *p == "mod.toml"));
-        assert_eq!(c.files.len(), 3);
+        assert_eq!(all.len(), 3);
         assert_eq!(c.left_out, ["readme.txt"]);
         assert!(game_files::patches::patch_files(&set).is_empty(), "the build reads exefs/, not the set itself");
     }
@@ -369,10 +388,10 @@ mod tests {
             ]
         );
         let grass = convert(&s.path().join("contents/0100F2C0115B6000/Faster Text"), None).unwrap();
-        assert!(!grass.exefs && grass.files.iter().any(|(p, _)| p == "romfs/a.bin"));
+        assert!(!grass.exefs && all_files(&grass).iter().any(|(p, _)| p == "romfs/a.bin"));
         let cap = convert(&s.path().join("Upper/ATMOSPHERE/EXEFS_PATCHES/Cap"), None).unwrap();
         assert_eq!(cap.id, "local/cap");
-        assert!(cap.files.iter().any(|(p, b)| p == "exefs/E0.IPS" && b == b"PATCHEOF"));
+        assert!(all_files(&cap).iter().any(|(p, b)| p == "exefs/E0.IPS" && b == b"PATCHEOF"));
     }
 
     /// The files import wrote are what `patches::collect` reads: named under `exefs/`, classified against main.
@@ -387,7 +406,8 @@ mod tests {
         s.write("exefs_patches/fps/readme.txt", "x");
         let c = convert(&s.path().join("exefs_patches/fps"), None).unwrap();
         let out = Scratch::new("import-collect-out");
-        for (p, b) in &c.files {
+        let all = all_files(&c);
+        for (p, b) in &all {
             out.write(p, b);
         }
         let nso = bare_main();
