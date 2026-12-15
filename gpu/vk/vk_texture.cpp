@@ -8982,6 +8982,20 @@ void texture_btree_fast_close() {
 // frames present, the game trims back to this ceiling.)
 void vk_ws_trim_present(int64_t present) {
 #ifdef _WIN32
+    // (RX_VK_WS_CAP_MB: after shader preparation, when the first frames are presenting, make the working set's quota a
+    // hard maximum of this many MB. The host's HOS_WS_CAP_MB would cap shader preparation; this one starts with play.)
+    static const int64_t cap = (int64_t)std::max(0, env_int("RX_VK_WS_CAP_MB", 0)) << 20;
+    if (cap) {
+        static bool applied = false;
+        if (!applied) {
+            applied = true;
+            if (SetProcessWorkingSetSizeEx(GetCurrentProcess(), (SIZE_T)1 << 20, (SIZE_T)cap,
+                                           QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE))
+                logf("vk: working-set cap %lld MB applied after shader preparation (RX_VK_WS_CAP_MB)", (long long)(cap >> 20));
+            else
+                logf("vk: the %lld MB working-set cap was refused (error %lu)", (long long)(cap >> 20), GetLastError());
+        }
+    }
     static const int64_t ceiling = (int64_t)std::max(0, env_int("RX_VK_WS_TRIM_MB", 0)) << 20;
     static const int64_t every = std::max(1, env_int("RX_VK_WS_TRIM_PRESENTS", 60));
     if (!ceiling) return;

@@ -58,6 +58,7 @@ and **9 GB is not reachable with switches alone**. The blockers are concrete:
 | `HOS_MEMORY_MB` | the build's | the guest memory the game is given (heap ≈ 69 % of it) and so most of committed |
 | `HOS_WS_CAP_MB` | off | a working-set quota maximum (`host/ws_floor.h`) — enforced by Windows only under memory pressure, so it is not a guarantee on its own |
 | **`RX_D3D12_WS_TRIM_MB`** | off | **new**: the working set the renderer itself keeps under a ceiling: every `RX_D3D12_WS_TRIM_PRESENTS` presents (120) a working set over it is trimmed with `EmptyWorkingSet` (pages not in use dropped, quota untouched, they fault back in). `d3d_texture.cpp` `ws_trim_present`, called from `d3d_present.cpp`'s present path |
+| **`RX_D3D12_WS_CAP_MB`** | off | **new**: at the first present after shader preparation, make the process's working-set quota this hard maximum (`SetProcessWorkingSetSizeEx`). Shader preparation is not capped; the quota starts with the first presented frame. `d3d_texture.cpp` `ws_trim_present` |
 | `RX_D3D12_TEXTURE_BUDGET_MB` | the card's rule (10,925 MB here) | the sampled textures held in VRAM before the longest-unused go |
 | `RX_D3D12_MIRROR_MB` | 1,536 | GPU-visible copies of guest pools (VRAM), held until the pool is freed |
 | `RX_D3D12_TARGET_POOL_MB` | 256 | render targets kept for reuse |
