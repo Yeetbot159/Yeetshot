@@ -13,16 +13,16 @@ another UAV. Each vertex also carries a UV coordinate.
 It reads those three clip-space triangles and for each tile clips them against the six frustum
 planes (Sutherland-Hodgman, one of the triangles crosses the near plane), triangles the clipped
 polygon, does the perspective divide, computes the barycentrics, coverage, interpolated depth,
-**perspective-correct** colour and UV and writes a 48-byte record per pixel (`colour`, `uv`,
-`depth`, `valid`, `triangle`).
+**perspective-correct** colour and UV, the analytic screen-space UV derivatives, and writes a
+64-byte record per pixel (`colour`, `uv`, `duvdx`, `duvdy`, `depth`, `valid`, `triangle`).
 
 `record_raster_test_shade.comp` is a second 32-thread compute shader. It reads those records
 and emulates a guest warp's 32-lane ballot and shuffle in workgroup shared memory, then writes
 the shaded colour (and the ballot/shuffle values packed into it) to a second UAV. It also
 samples a 2x2 texture through an SRV and a static point sampler at the interpolated UV, and
-derives screen-space UV gradients from the right and up neighbour records for `textureGrad`.
-The texture has one mip and a point sampler, so those gradients do not yet change the sampled
-value. It has no subgroup or wave intrinsics.
+uses the record's analytic screen-space UV gradients for `textureGrad`. It also adds those
+gradients into the checked colour, so the gradients are verified even though the one-mip point
+texture's sample does not depend on them. It has no subgroup or wave intrinsics.
 
 `record_raster_test_resolve.comp` is a per-pixel pass over the three triangle layers in draw
 order. It tests the interpolated depth, blends with source alpha / one-minus-source alpha and
@@ -65,7 +65,6 @@ OK: 0 differences
 ```
 
 This is still a prototype. Its vertex stage is a synthetic transform, it has no stencil,
-multisampling or render-target formats, and the fragment program is synthetic. The record
-gradients are not independently verified (one mip), and implicit texture LOD is still missing.
-The next compiler milestone is still the fragment compute wrapper for the game's fragment
-programs.
+multisampling or render-target formats, and the fragment program is synthetic. Implicit texture
+LOD is still missing, and the next compiler milestone is still the fragment compute wrapper for
+the game's fragment programs.

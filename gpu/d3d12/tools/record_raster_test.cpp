@@ -17,7 +17,7 @@ using Microsoft::WRL::ComPtr;
 static constexpr UINT kSize = 64;
 static constexpr UINT kPixels = kSize * kSize;
 static constexpr UINT kTriangles = 3;
-static constexpr UINT kRecordBytes = 48;
+static constexpr UINT kRecordBytes = 64;
 static constexpr UINT kColorBytes = 16;
 
 static bool warp = false;
@@ -504,6 +504,8 @@ int main(int argc, char** argv) {
     for (UINT tri = 0; tri < kTriangles; ++tri) clipped[tri] = clip_triangles(vertices[tri]);
     float shaded[kTriangles][kPixels][4]{};
     float uvs[kTriangles][kPixels][2]{};
+    float duvdxs[kTriangles][kPixels][2]{};
+    float duvdys[kTriangles][kPixels][2]{};
     float depths[kTriangles][kPixels]{};
     bool valids[kTriangles][kPixels]{};
     for (UINT tri = 0; tri < kTriangles; ++tri) {
@@ -520,6 +522,8 @@ int main(int argc, char** argv) {
                     float depth = 1.0f;
                     float color[4] = {0, 0, 0, 0};
                     float uvout[2] = {0, 0};
+                    float duvdxout[2] = {0, 0};
+                    float duvdyout[2] = {0, 0};
                     for (const ClipTri& ct : clipped[tri]) {
                         float nx[3], ny[3], nz[3], invw[3];
                         for (int v = 0; v < 3; ++v) {
@@ -541,8 +545,28 @@ int main(int argc, char** argv) {
                         color[1] = (b0 * ct.v[0].g * invw[0] + b1 * ct.v[1].g * invw[1] + b2 * ct.v[2].g * invw[2]) / invsum;
                         color[2] = (b0 * ct.v[0].b * invw[0] + b1 * ct.v[1].b * invw[1] + b2 * ct.v[2].b * invw[2]) / invsum;
                         color[3] = (b0 * ct.v[0].a * invw[0] + b1 * ct.v[1].a * invw[1] + b2 * ct.v[2].a * invw[2]) / invsum;
-                        uvout[0] = (b0 * ct.v[0].u * invw[0] + b1 * ct.v[1].u * invw[1] + b2 * ct.v[2].u * invw[2]) / invsum;
-                        uvout[1] = (b0 * ct.v[0].v * invw[0] + b1 * ct.v[1].v * invw[1] + b2 * ct.v[2].v * invw[2]) / invsum;
+                        const float uv_n0 = b0 * ct.v[0].u * invw[0] + b1 * ct.v[1].u * invw[1] + b2 * ct.v[2].u * invw[2];
+                        const float uv_n1 = b0 * ct.v[0].v * invw[0] + b1 * ct.v[1].v * invw[1] + b2 * ct.v[2].v * invw[2];
+                        uvout[0] = uv_n0 / invsum;
+                        uvout[1] = uv_n1 / invsum;
+                        const float db0dx = (ny[1] - ny[2]) / area, db1dx = (ny[2] - ny[0]) / area;
+                        const float db2dx = (ny[0] - ny[1]) / area;
+                        const float db0dy = (nx[2] - nx[1]) / area, db1dy = (nx[0] - nx[2]) / area;
+                        const float db2dy = (nx[1] - nx[0]) / area;
+                        const float d_ddx = db0dx * invw[0] + db1dx * invw[1] + db2dx * invw[2];
+                        const float d_ddy = db0dy * invw[0] + db1dy * invw[1] + db2dy * invw[2];
+                        const float d_nx0 = db0dx * ct.v[0].u * invw[0] + db1dx * ct.v[1].u * invw[1] +
+                                            db2dx * ct.v[2].u * invw[2];
+                        const float d_nx1 = db0dx * ct.v[0].v * invw[0] + db1dx * ct.v[1].v * invw[1] +
+                                            db2dx * ct.v[2].v * invw[2];
+                        const float d_ny0 = db0dy * ct.v[0].u * invw[0] + db1dy * ct.v[1].u * invw[1] +
+                                            db2dy * ct.v[2].u * invw[2];
+                        const float d_ny1 = db0dy * ct.v[0].v * invw[0] + db1dy * ct.v[1].v * invw[1] +
+                                            db2dy * ct.v[2].v * invw[2];
+                        duvdxout[0] = (d_nx0 * invsum - uv_n0 * d_ddx) / (invsum * invsum);
+                        duvdxout[1] = (d_nx1 * invsum - uv_n1 * d_ddx) / (invsum * invsum);
+                        duvdyout[0] = (d_ny0 * invsum - uv_n0 * d_ddy) / (invsum * invsum);
+                        duvdyout[1] = (d_ny1 * invsum - uv_n1 * d_ddy) / (invsum * invsum);
                         depth = b0 * nz[0] + b1 * nz[1] + b2 * nz[2];
                     }
                     tile_valid[lane] = inside;
@@ -553,6 +577,10 @@ int main(int argc, char** argv) {
                     for (int c = 0; c < 4; ++c) shaded[tri][py * kSize + px][c] = inside ? color[c] : 0.0f;
                     uvs[tri][py * kSize + px][0] = inside ? uvout[0] : 0.0f;
                     uvs[tri][py * kSize + px][1] = inside ? uvout[1] : 0.0f;
+                    duvdxs[tri][py * kSize + px][0] = inside ? duvdxout[0] : 0.0f;
+                    duvdxs[tri][py * kSize + px][1] = inside ? duvdxout[1] : 0.0f;
+                    duvdys[tri][py * kSize + px][0] = inside ? duvdyout[0] : 0.0f;
+                    duvdys[tri][py * kSize + px][1] = inside ? duvdyout[1] : 0.0f;
                 }
                 for (UINT lane = 0; lane < 32; ++lane) {
                     if (!tile_valid[lane]) continue;
@@ -570,6 +598,9 @@ int main(int argc, char** argv) {
                     shaded[tri][py * kSize + px][0] += (float)texels[ty][tx][0] / 255.0f * 0.25f;
                     shaded[tri][py * kSize + px][1] += (float)texels[ty][tx][1] / 255.0f * 0.25f;
                     shaded[tri][py * kSize + px][2] += (float)texels[ty][tx][2] / 255.0f * 0.25f;
+                    shaded[tri][py * kSize + px][0] += duvdxs[tri][py * kSize + px][0] * 0.1f;
+                    shaded[tri][py * kSize + px][1] += duvdxs[tri][py * kSize + px][1] * 0.1f;
+                    shaded[tri][py * kSize + px][2] += duvdys[tri][py * kSize + px][0] * 0.1f;
                 }
             }
         }

@@ -2,7 +2,7 @@
 
 Status: design and branch scaffold; the standalone milestone-1 prototype and its later
 prototypes (compute vertex stage with UVs, separate rasterise, shade and depth/blend resolve
-passes, six-plane clip, texture sampling at interpolated UVs with record neighbour gradients)
+passes, six-plane clip, texture sampling at interpolated UVs with analytic record derivatives)
 pass on AMD (32-64 lane waves) and WARP (4-lane waves). Nothing of the renderer path is
 implemented in the game yet.
 
@@ -155,11 +155,11 @@ pass clips the three triangles against the six frustum planes (one crosses the n
 writes per-pixel fragment records (perspective divide and perspective-correct colour),
 then a second 32-thread compute shader reads those records and runs a synthetic fragment
 program whose 32-lane ballot and shuffle are in workgroup memory and which samples a 2x2
-texture at the interpolated UV with `textureGrad` gradients from the right/up neighbour records.
-A third per-pixel pass resolves depth and alpha blending for the layers in draw order. It also
-passes on AMD's 32-64 lane range and WARP's 4-lane range (0 differences on the final 64x64
-image). It is still a prototype: synthetic vertex stage, no stencil, MSAA or game shaders; the
-single-mip point texture does not yet exercise the record gradients, and implicit LOD is missing.
+texture at the interpolated UV with `textureGrad` gradients from the rasteriser's analytic
+record derivatives. A third per-pixel pass resolves depth and alpha blending for the layers in
+draw order. It also passes on AMD's 32-64 lane range and WARP's 4-lane range (0 differences on
+the final 64x64 image). It is still a prototype: synthetic vertex stage, no stencil, MSAA or
+game shaders, and implicit LOD is missing.
 
 ## What the blocking fragment shader looks like
 

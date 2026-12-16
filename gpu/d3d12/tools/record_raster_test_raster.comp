@@ -5,10 +5,12 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 struct Record {
     vec4 color;
     vec4 uv;
+    vec2 duvdx;
+    vec2 duvdy;
     float depth;
     uint valid;
     uint tri;
-    uint pad0;
+    uint pad;
 };
 
 layout(set = 2, binding = 0, std430) buffer Records {
@@ -87,10 +89,12 @@ void main() {
     Record r;
     r.color = vec4(0.0);
     r.uv = vec4(0.0);
+    r.duvdx = vec2(0.0);
+    r.duvdy = vec2(0.0);
     r.depth = 1.0;
     r.valid = 0u;
     r.tri = tri;
-    r.pad0 = 0u;
+    r.pad = 0u;
     for (int k = 1; k + 1 < n; ++k) {
         const vec4 va = poly[0], vb = poly[k], vc = poly[k + 1];
         const vec4 ca = cols[0], cb = cols[k], cc = cols[k + 1];
@@ -109,7 +113,16 @@ void main() {
         const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
         const float invw = b0 / va.w + b1 / vb.w + b2 / vc.w;
         r.color = (b0 * ca / va.w + b1 * cb / vb.w + b2 * cc / vc.w) / invw;
-        r.uv = (b0 * ua / va.w + b1 * ub / vb.w + b2 * uc / vc.w) / invw;
+        const vec4 uv_n = b0 * ua / va.w + b1 * ub / vb.w + b2 * uc / vc.w;
+        r.uv = uv_n / invw;
+        const float db0dx = (b.y - c.y) / area, db1dx = (c.y - a.y) / area, db2dx = (a.y - b.y) / area;
+        const float db0dy = (c.x - b.x) / area, db1dy = (a.x - c.x) / area, db2dy = (b.x - a.x) / area;
+        const float d_ddx = db0dx / va.w + db1dx / vb.w + db2dx / vc.w;
+        const float d_ddy = db0dy / va.w + db1dy / vb.w + db2dy / vc.w;
+        const vec4 d_ndx = db0dx * ua / va.w + db1dx * ub / vb.w + db2dx * uc / vc.w;
+        const vec4 d_ndy = db0dy * ua / va.w + db1dy * ub / vb.w + db2dy * uc / vc.w;
+        r.duvdx = ((d_ndx * invw - uv_n * d_ddx) / (invw * invw)).xy;
+        r.duvdy = ((d_ndy * invw - uv_n * d_ddy) / (invw * invw)).xy;
         r.depth = b0 * (va.z / va.w) + b1 * (vb.z / vb.w) + b2 * (vc.z / vc.w);
         r.valid = 1u;
     }
