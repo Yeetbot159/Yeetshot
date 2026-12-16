@@ -167,7 +167,8 @@ selections, and all come after the last subgroup site.
 
 So this first blocker does not need loop support in the shared-warp planner. It needs:
 
-- the planner to allow an early return when no warp site follows it;
+- the planner to allow an early return when no warp site follows it (done: `PlanSharedWarp` now records the
+  exits and rejects only an exit before a later site; the shared-warp static test passes);
 - the fragment program to be compiled in a 32-thread compute workgroup, with its fragment
   inputs, derivatives and implicit texture LODs supplied by the rasteriser's records.
 

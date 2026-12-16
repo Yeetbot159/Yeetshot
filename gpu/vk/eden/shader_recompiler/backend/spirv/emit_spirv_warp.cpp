@@ -148,7 +148,7 @@ Id BroadcastLane(EmitContext& ctx, Id value, u32 lane) {
 // on however many hardware threads the driver runs them, and what a warp operation needs of the other lanes goes through words of
 // workgroup memory. The lanes that run a block are its region's: the whole warp at the top, and inside an if the lanes that took
 // it, which every lane of the region around it says (WarpOpenRegion) before any goes in. A site (a ballot, a vote, a shuffle) is
-// reached by all of its region's lanes, since the planner (EmitContext::DefineSharedWarp) takes no stage that leaves an if early
+// reached by all of its region's lanes, since the planner (EmitContext::DefineSharedWarp) takes no stage that leaves before a later site
 // or has a site in a loop: each lane writes its part and its arrival, then waits for the arrivals it needs. A lane only waits
 // for lanes behind it in the program, which wait for none ahead of them, so the waits end.
 Id WarpWord(EmitContext& ctx, Id index) {

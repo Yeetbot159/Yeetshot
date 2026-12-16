@@ -2524,7 +2524,7 @@ void EmitContext::DefineInputs(const IR::Program& program) {
 
 /// (longshot, mma_layout.h mesh_fallback_shared_warp) Whether this fallback stage's warp can live in workgroup memory, and if so
 /// how many words it takes. It can when the workgroup is one warp (32 threads), no ballot, vote or shuffle is in a loop (a
-/// site's words serve one pass), nothing leaves the program inside an if (a lane that entered a region reaches its sites), and
+/// site's words serve one pass), no lane leaves the program before a later site, and
 /// nothing depends on the lanes running in one thread in program order: no quad or matrix operation, no subgroup barrier, no
 /// read of the stage buffer's outputs. The ifs with a site inside become regions (emit_spirv_warp.cpp). Nothing is emitted
 /// here: it runs before the stage's inputs are declared (DefineInputs), which depend on the answer.
@@ -2538,7 +2538,10 @@ void EmitContext::PlanSharedWarp(const IR::Program& program) {
     std::unordered_set<const IR::Block*> regions;
     u32 loops{};
     u32 words{};
+    u32 order{}, last_site{};
+    std::vector<u32> exits;
     for (const IR::AbstractSyntaxNode& node : program.syntax_list) {
+        ++order;
         switch (node.type) {
         case IR::AbstractSyntaxNode::Type::Block:
             for (const IR::Inst& inst : std::as_const(*node.data.block).Instructions()) {
@@ -2579,6 +2582,7 @@ void EmitContext::PlanSharedWarp(const IR::Program& program) {
                     return;
                 }
                 words += site;
+                last_site = order;
                 regions.insert(open.begin(), open.end());
             }
             break;
@@ -2604,14 +2608,19 @@ void EmitContext::PlanSharedWarp(const IR::Program& program) {
             break;
         case IR::AbstractSyntaxNode::Type::Return:
         case IR::AbstractSyntaxNode::Type::Unreachable:
-            if (!open.empty() || loops) {
-                return;
-            }
+            // (a lane that leaves after every warp site has already taken part in all of them; one that leaves
+            // before a later site cannot be in that site's region, so the plan still refuses it below)
+            exits.push_back(order);
             break;
         }
     }
     if (!open.empty() || loops) {
         return;
+    }
+    for (const u32 exit : exits) {
+        if (exit < last_site) {
+            return;
+        }
     }
     warp_shared = true;
     warp_shared_check = mesh_fallback_shared_warp_check;

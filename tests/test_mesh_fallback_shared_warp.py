@@ -120,10 +120,13 @@ def planner():
         need(refused, f"case IR::Opcode::{op}:", f"the planner takes a stage with {op}")
     for op in ("SubgroupBallot", "VoteAll", "VoteAny", "VoteEqual", "ShuffleIndex", "ShuffleUp", "ShuffleDown", "ShuffleButterfly"):
         need(plan, f"case IR::Opcode::{op}:", f"the planner gives {op} no words")
-    # (a site's words serve one pass: none in a loop; a lane that entered a region reaches its sites: no return inside one)
+    # (a site's words serve one pass: none in a loop. A return after every site is fine; a return before a later site is not,
+    # since that lane cannot reach that site's region.)
     need(plan, "if (loops) {\n                    return;", "the planner takes a site inside a loop")
-    ret = plan[plan.index("case IR::AbstractSyntaxNode::Type::Return:"):]
-    need(ret[:ret.index("break;")], "if (!open.empty() || loops) {", "the planner takes a return inside an if or a loop")
+    need(plan, "std::vector<u32> exits;", "the planner does not record the exits' order")
+    need(plan, "exits.push_back(order);", "the planner does not record an exit's place")
+    need(plan, "for (const u32 exit : exits) {", "the planner does not check exits against the sites")
+    need(plan, "if (exit < last_site) {", "the planner takes an exit before a later site")
     need(plan, "warp_word_count = (std::max)(words + WARP_REGION_WORDS * static_cast<u32>(warp_region_ifs.size()), 1U);",
          "the words planned are not the sites' and the regions'")
     define = block(ctx, "void EmitContext::DefineSharedWarp(")
