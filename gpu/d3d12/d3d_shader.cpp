@@ -41,6 +41,7 @@
 #include "d3d_shader.h"
 
 #include "spirv_to_dxil.h"   // (third_party/mesa-spirv-to-dxil: the DLL's interface)
+#include "d3d_fragment_wrap.h"   // (longshot: the fragment-to-compute wrapper for the compute rasteriser)
 
 // (collect_shader_info_pass.cpp: NVN2 compute's storage buffer table for the program translated on this thread, and where its c0
 // layout ends; declared by hand as gpu/vk/vk_shader.cpp does, so no Eden header changes)
@@ -1561,6 +1562,38 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
     std::memcpy(st.count, rb.count, sizeof st.count);
     registers_of(info, rb, st);
     st.storage_atomics = storage_atomics(spirv);
+    // (diagnostic: compile the fragment as a compute shader through the wrapper, without using it for
+    // any draw yet; RX_D3D12_WRAP_FRAGMENT=1)
+    const char* wrap_key = getenv("RX_D3D12_WRAP_KEY");
+    const bool wrap_this = !wrap_key || strtoull(wrap_key, nullptr, 16) == dump_key;
+    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && env_on("RX_D3D12_WRAP_FRAGMENT") && wrap_this) {
+        std::vector<uint32_t> wrapped = spirv;
+        std::string wrap_why;
+        if (!wrap_fragment_compute(wrapped, wrap_why)) {
+            logf("d3d12: wrapped fragment %016llx: not wrapped: %s", (unsigned long long)dump_key, wrap_why.c_str());
+        } else {
+            const uint32_t added = bind_fragment_buffers(wrapped, rb.count[kUav]);
+            Stage tmp = st;
+            tmp.dxil.clear();
+            tmp.count[kUav] = (uint16_t)(rb.count[kUav] + added);
+            std::string dxil_why;
+            if (!to_dxil(wrapped, DXIL_SPIRV_SHADER_COMPUTE, tmp, dxil_why)) {
+                logf("d3d12: wrapped fragment %016llx: compute DXIL failed: %s", (unsigned long long)dump_key,
+                     dxil_why.c_str());
+            } else {
+                if (const char* dir = getenv("RX_D3D12_DUMP_WRAP_SPV")) {
+                    char path[600];
+                    snprintf(path, sizeof path, "%s/%016llx_4.spv", dir, (unsigned long long)dump_key);
+                    if (FILE* f = fopen(path, "wb")) fwrite(wrapped.data(), 4, wrapped.size(), f), fclose(f);
+                }
+                static std::atomic<int> wrapped_seen{0};
+                if (wrapped_seen.fetch_add(1) < 8)
+                    logf("d3d12: wrapped fragment %016llx: %u buffers at UAV %u..%u, %zu DXIL bytes",
+                         (unsigned long long)dump_key, added, rb.count[kUav], rb.count[kUav] + added - 1,
+                         tmp.dxil.size());
+            }
+        }
+    }
     if (const char* dir = getenv("RX_D3D12_DUMP_SPV")) {   // (RX_D3D12_DUMP_SPV=<folder>: each stage's SPIR-V, registers given)
         const char* only_key = getenv("RX_D3D12_DUMP_KEY");     // (one program's stages)
         const char* only_stage = getenv("RX_D3D12_DUMP_STAGE"); // (one stage's program, or all fragment: 4)

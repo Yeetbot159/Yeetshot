@@ -661,4 +661,33 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     return true;
 }
 
+uint32_t bind_fragment_buffers(std::vector<uint32_t>& spv, uint32_t uav_base) {
+    std::set<uint32_t> targets;
+    std::map<uint32_t, std::vector<size_t>> set_positions, binding_positions;
+    for (size_t at = 5; at < spv.size();) {
+        const uint32_t wc = spv[at] >> 16;
+        if (!wc || at + wc > spv.size()) break;
+        const uint32_t op = spv[at] & 0xffffu;
+        if (op == OpDecorate && wc >= 4) {
+            const uint32_t target = spv[at + 1], decoration = spv[at + 2];
+            if (decoration == DecDescriptorSet && spv[at + 3] == 3) {
+                targets.insert(target);
+                set_positions[target].push_back(at + 3);
+            } else if (decoration == DecBinding) {
+                binding_positions[target].push_back(at + 3);
+            }
+        }
+        at += wc;
+    }
+    uint32_t moved = 0;
+    for (uint32_t target : targets) {
+        auto set = set_positions.find(target);
+        if (set == set_positions.end() || binding_positions.find(target) == binding_positions.end()) continue;
+        for (size_t pos : set->second) spv[pos] = 2;   // kClassSpace[kUav]
+        for (size_t pos : binding_positions[target]) spv[pos] += uav_base;
+        ++moved;
+    }
+    return moved;
+}
+
 } // namespace d3d

@@ -14,4 +14,8 @@ namespace d3d {
 /// left unspecified.
 bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why);
 
+/// Move the wrapper's three storage-buffer descriptors from descriptor set 3/bindings 0..2 to
+/// the UAV class space (2) at uav_base, uav_base+1, [...]. Returns how many were moved.
+uint32_t bind_fragment_buffers(std::vector<uint32_t>& spv, uint32_t uav_base);
+
 } // namespace d3d

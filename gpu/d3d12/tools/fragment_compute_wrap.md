@@ -92,3 +92,11 @@ spirv-val simple.cpp.spv
 The C++ port wraps the local blocking fragment into the same feature set; its module passes
 `spirv-val` and converts to compute DXIL. Its ID assignment differs from the Python tool, but the
 tested modules have the same word counts and produce the same host results.
+
+The D3D12 shader compiler calls the C++ port behind `RX_D3D12_WRAP_FRAGMENT=1` (and optionally
+`RX_D3D12_WRAP_KEY=<program key>`), after the fragment stage's descriptors have been rebound.
+The wrapper's record, output and validity buffers are moved from set 3 to the UAV class space at
+the first free UAV register. The conversion is diagnostic: the normal graphics fragment stage is
+still compiled and the draw path does not use the compute module yet. `RX_D3D12_DUMP_WRAP_SPV`
+dumps the wrapped module. On a p46 run, the blocking fragment wrapped after rebinding with three
+buffers at UAV 1..3 and produced compute DXIL; the wrapped module passed `spirv-val`.

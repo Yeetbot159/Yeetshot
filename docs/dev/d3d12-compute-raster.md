@@ -193,5 +193,8 @@ quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so 
 legal. It handles one output, attrs at locations 0..7, `FragCoord` and
 `SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
 operations inside divergent control flow. It is not integrated into D3D12's shader compiler yet.
-`gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; it compiles into the
-D3D12 renderer, but no draw path calls it yet.
+`gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; the D3D12 shader
+compiler calls it after descriptor rebinding behind `RX_D3D12_WRAP_FRAGMENT` for diagnostics.
+On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 and converted to
+compute DXIL; the wrapped module validated. The normal graphics fragment stage is still
+compiled and no draw path uses the compute module yet.
