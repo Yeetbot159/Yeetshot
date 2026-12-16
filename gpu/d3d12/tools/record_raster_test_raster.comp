@@ -14,12 +14,12 @@ layout(set = 2, binding = 0, std430) buffer Records {
     Record records[];
 };
 
-const vec3 A = vec3(-0.9, -0.8, 0.2);
-const vec3 B = vec3(0.05, -0.8, 0.4);
-const vec3 C = vec3(-0.45, 0.8, 0.3);
-const vec3 D = vec3(0.0, -0.85, 0.5);
-const vec3 E = vec3(0.95, -0.85, 0.1);
-const vec3 F = vec3(0.45, 0.85, 0.6);
+const vec4 A = vec4(-1.8, -1.6, 0.4, 2.0);
+const vec4 B = vec4(0.0375, -0.6, 0.3, 0.75);
+const vec4 C = vec4(-0.9, 1.6, 0.6, 2.0);
+const vec4 D = vec4(0.0, -1.275, 0.75, 1.5);
+const vec4 E = vec4(1.9, -1.7, 0.2, 2.0);
+const vec4 F = vec4(0.9, 1.7, 1.2, 2.0);
 const vec4 C0 = vec4(1.0, 0.0, 0.0, 0.5);
 const vec4 C1 = vec4(0.0, 1.0, 0.0, 0.5);
 const vec4 C2 = vec4(0.0, 0.0, 1.0, 0.5);
@@ -38,7 +38,7 @@ void main() {
     const vec2 p = (vec2(px, py) + 0.5) / vec2(64.0, 64.0) * 2.0 - 1.0;
     const uint tri = gl_WorkGroupID.z;
 
-    vec3 va, vb, vc;
+    vec4 va, vb, vc;
     vec4 ca, cb, cc;
     if (tri == 0u) {
         va = A; vb = B; vc = C; ca = C0; cb = C1; cc = C2;
@@ -46,14 +46,19 @@ void main() {
         va = D; vb = E; vc = F; ca = C3; cb = C4; cc = C5;
     }
 
-    const float area = edge(va.xy, vb.xy, vc.xy);
-    const float w0 = edge(vb.xy, vc.xy, p);
-    const float w1 = edge(vc.xy, va.xy, p);
-    const float w2 = edge(va.xy, vb.xy, p);
+    const vec2 a = va.xy / va.w;
+    const vec2 b = vb.xy / vb.w;
+    const vec2 c = vc.xy / vc.w;
+    const float area = edge(a, b, c);
+    const float w0 = edge(b, c, p);
+    const float w1 = edge(c, a, p);
+    const float w2 = edge(a, b, p);
     const bool inside = area > 0.0 ? w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
                                    : w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0;
-    const vec4 color = (w0 * ca + w1 * cb + w2 * cc) / area;
-    const float depth = (w0 * va.z + w1 * vb.z + w2 * vc.z) / area;
+    const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
+    const float invw = b0 / va.w + b1 / vb.w + b2 / vc.w;
+    const vec4 color = (b0 * ca / va.w + b1 * cb / vb.w + b2 * cc / vc.w) / invw;
+    const float depth = b0 * (va.z / va.w) + b1 * (vb.z / vb.w) + b2 * (vc.z / vc.w);
 
     Record r;
     r.color = inside ? color : vec4(0.0);

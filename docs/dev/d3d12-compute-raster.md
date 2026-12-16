@@ -148,9 +148,27 @@ with no subgroup or wave operation in the shader. The Intel 16-lane run remains 
 ## Rasterise/shade split prototype
 
 `gpu/d3d12/tools/record_raster_test.cpp` runs the next split: a generic 32-thread rasteriser
-pass writes per-pixel fragment records for two triangles, then a second 32-thread compute
-shader reads those records and runs a synthetic fragment program whose 32-lane ballot and
-shuffle are in workgroup memory. A third per-pixel pass resolves depth and alpha blending for
-the two layers in draw order. It also passes on AMD's 32-64 lane range and WARP's 4-lane range
-(0 differences on the final 64x64 image). It is still a prototype: no vertex stage, clipping,
-textures, stencil, MSAA or game shaders.
+pass writes per-pixel fragment records for two clip-space triangles (perspective divide and
+perspective-correct colour), then a second 32-thread compute shader reads those records and
+runs a synthetic fragment program whose 32-lane ballot and shuffle are in workgroup memory. A
+third per-pixel pass resolves depth and alpha blending for the two layers in draw order. It
+also passes on AMD's 32-64 lane range and WARP's 4-lane range (0 differences on the final
+64x64 image). It is still a prototype: no vertex stage, clipping, textures, stencil, MSAA or
+game shaders.
+
+## What the blocking fragment shader looks like
+
+The wave-16 blocker was dumped from a p46 game build with the D3D12 renderer's program-key
+filter. Its SPIR-V has **no loop merge at all** (442 blocks, 219 selection merges, zero loop
+merges). All 30 subgroup sites — 22 ballots and 8 shuffles — are in three straight-line blocks
+(labels 82, 84 and 86) outside every selection. The two returns (labels 520 and 523) and the
+six unreachable blocks are later; one return and all the unreachable blocks are inside
+selections, and all come after the last subgroup site.
+
+So this first blocker does not need loop support in the shared-warp planner. It needs:
+
+- the planner to allow an early return when no warp site follows it;
+- the fragment program to be compiled in a 32-thread compute workgroup, with its fragment
+  inputs, derivatives and implicit texture LODs supplied by the rasteriser's records.
+
+The second part is still the missing compiler wrapper.

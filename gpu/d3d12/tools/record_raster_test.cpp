@@ -76,7 +76,7 @@ static ComPtr<ID3D12PipelineState> make_pipeline(ID3D12Device* device, ID3D12Roo
 }
 
 struct Vertex {
-    float x, y, z;
+    float x, y, z, w;
     float r, g, b, a;
 };
 
@@ -291,17 +291,25 @@ int main(int argc, char** argv) {
     if (FAILED(final_readback->Map(0, &read_range, (void**)&got))) fail("Map(readback)", E_FAIL);
 
     const Vertex vertices[kTriangles][3] = {
-        {{-0.9f, -0.8f, 0.2f, 1.0f, 0.0f, 0.0f, 0.5f},
-         {0.05f, -0.8f, 0.4f, 0.0f, 1.0f, 0.0f, 0.5f},
-         {-0.45f, 0.8f, 0.3f, 0.0f, 0.0f, 1.0f, 0.5f}},
-        {{0.0f, -0.85f, 0.5f, 0.25f, 0.5f, 0.75f, 0.75f},
-         {0.95f, -0.85f, 0.1f, 0.75f, 0.25f, 0.5f, 0.75f},
-         {0.45f, 0.85f, 0.6f, 0.5f, 0.75f, 0.25f, 0.75f}},
+        {{-1.8f, -1.6f, 0.4f, 2.0f, 1.0f, 0.0f, 0.0f, 0.5f},
+         {0.0375f, -0.6f, 0.3f, 0.75f, 0.0f, 1.0f, 0.0f, 0.5f},
+         {-0.9f, 1.6f, 0.6f, 2.0f, 0.0f, 0.0f, 1.0f, 0.5f}},
+        {{0.0f, -1.275f, 0.75f, 1.5f, 0.25f, 0.5f, 0.75f, 0.75f},
+         {1.9f, -1.7f, 0.2f, 2.0f, 0.75f, 0.25f, 0.5f, 0.75f},
+         {0.9f, 1.7f, 1.2f, 2.0f, 0.5f, 0.75f, 0.25f, 0.75f}},
     };
     float shaded[kTriangles][kPixels][4]{};
     float depths[kTriangles][kPixels]{};
     bool valids[kTriangles][kPixels]{};
     for (UINT tri = 0; tri < kTriangles; ++tri) {
+        float nx[3], ny[3], nz[3], invw[3];
+        for (int v = 0; v < 3; ++v) {
+            const Vertex& p = vertices[tri][v];
+            nx[v] = p.x / p.w;
+            ny[v] = p.y / p.w;
+            nz[v] = p.z / p.w;
+            invw[v] = 1.0f / p.w;
+        }
         for (UINT tile_y = 0; tile_y < kSize / 4; ++tile_y) {
             for (UINT tile_x = 0; tile_x < kSize / 8; ++tile_x) {
                 uint32_t mask = 0;
@@ -312,25 +320,29 @@ int main(int argc, char** argv) {
                     const float p[2] = {((float)px + 0.5f) / 64.0f * 2.0f - 1.0f,
                                         ((float)py + 0.5f) / 64.0f * 2.0f - 1.0f};
                     float w0, w1, w2, area;
-                    edge_weights(vertices[tri][0].x, vertices[tri][0].y, vertices[tri][1].x, vertices[tri][1].y,
-                                 vertices[tri][2].x, vertices[tri][2].y, p[0], p[1], w0, w1, w2, area);
+                    edge_weights(nx[0], ny[0], nx[1], ny[1], nx[2], ny[2], p[0], p[1], w0, w1, w2, area);
                     const bool inside = area > 0.0f ? w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f
                                                     : w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f;
                     tile_valid[lane] = inside;
                     if (inside) mask |= 1u << lane;
                     const UINT index = tri * kPixels + py * kSize + px;
                     valids[tri][py * kSize + px] = inside;
-                    depths[tri][py * kSize + px] = (w0 * vertices[tri][0].z + w1 * vertices[tri][1].z +
-                                                    w2 * vertices[tri][2].z) / area;
+                    const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
+                    const float invsum = b0 * invw[0] + b1 * invw[1] + b2 * invw[2];
+                    depths[tri][py * kSize + px] = b0 * nz[0] + b1 * nz[1] + b2 * nz[2];
                     if (inside) {
                         shaded[tri][py * kSize + px][0] =
-                            (w0 * vertices[tri][0].r + w1 * vertices[tri][1].r + w2 * vertices[tri][2].r) / area;
+                            (b0 * vertices[tri][0].r * invw[0] + b1 * vertices[tri][1].r * invw[1] +
+                             b2 * vertices[tri][2].r * invw[2]) / invsum;
                         shaded[tri][py * kSize + px][1] =
-                            (w0 * vertices[tri][0].g + w1 * vertices[tri][1].g + w2 * vertices[tri][2].g) / area;
+                            (b0 * vertices[tri][0].g * invw[0] + b1 * vertices[tri][1].g * invw[1] +
+                             b2 * vertices[tri][2].g * invw[2]) / invsum;
                         shaded[tri][py * kSize + px][2] =
-                            (w0 * vertices[tri][0].b + w1 * vertices[tri][1].b + w2 * vertices[tri][2].b) / area;
+                            (b0 * vertices[tri][0].b * invw[0] + b1 * vertices[tri][1].b * invw[1] +
+                             b2 * vertices[tri][2].b * invw[2]) / invsum;
                         shaded[tri][py * kSize + px][3] =
-                            (w0 * vertices[tri][0].a + w1 * vertices[tri][1].a + w2 * vertices[tri][2].a) / area;
+                            (b0 * vertices[tri][0].a * invw[0] + b1 * vertices[tri][1].a * invw[1] +
+                             b2 * vertices[tri][2].a * invw[2]) / invsum;
                     } else {
                         shaded[tri][py * kSize + px][0] = 0;
                         shaded[tri][py * kSize + px][1] = 0;
