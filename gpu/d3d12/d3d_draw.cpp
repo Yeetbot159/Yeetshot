@@ -4735,6 +4735,12 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             logf("d3d12: program draw:   targets %u, %ux%u, depth %d, blend %u, mask %#x, cull %u, depth-state %llx",
                  tg.nrt, tg.width, tg.height, tg.ds ? 1 : 0, (unsigned)s.color.blend_en, s.chmask.mask,
                  (unsigned)s.poly.cull, (unsigned long long)dsw);
+            logf("d3d12: program draw:   narrow %d, guest-warp use %d, stages %zu", narrow_wave(),
+                 program_uses_guest_warps(*p) ? 1 : 0, p->stages.size());
+            for (size_t k = 0; k < p->stages.size(); k++)
+                logf("d3d12: program draw:   stage %zu subgroup vote %d lane %d shuffle %d mask %d", k,
+                     p->stages[k].info.uses_subgroup_vote ? 1 : 0, p->stages[k].info.uses_subgroup_invocation_id ? 1 : 0,
+                     p->stages[k].info.uses_subgroup_shuffles ? 1 : 0, p->stages[k].info.uses_subgroup_mask ? 1 : 0);
         }
     }
     if (narrow_wave() && program_uses_guest_warps(*p)) {
