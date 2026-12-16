@@ -36,6 +36,7 @@
 #include "shaders/back_diff_comp_spv.h"                 // (back_diffs')
 #include "shaders/fragment_raster_test_comp_spv.h"      // (the diagnostic fragment rasteriser pass)
 #include "shaders/fragment_resolve_test_comp_spv.h"     // (the diagnostic e40 resolve)
+#include "shaders/fragment_resolve_2d_test_comp_spv.h"  // (the diagnostic 2D blended resolve)
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
 
 #include <algorithm>
@@ -4685,7 +4686,8 @@ namespace {
 bool wrap_buffers_ready();
 bool wrap_view_fill(const Program& p, Tables& t);
 void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
-                               const D3D12_VIEWPORT& vp);
+                               const D3D12_VIEWPORT& vp, int triangle);
+extern uint32_t so_capture_count;
 
 std::atomic<int>& wrap_budget() {
     static std::atomic<int> budget{env_int("RX_D3D12_WRAP_DISPATCH", 0)};
@@ -4730,19 +4732,29 @@ struct SoCaptureDraw {
 };
 bool so_capture_draw(const SoCaptureDraw& d);
 
-/// Whether a draw can be replaced by the diagnostic compute resolve: one plain R10G10B10A2 colour
-/// target with typed UAV support, no depth or MSAA, and the e40 premultiplied-alpha blend state.
-bool compute_resolve_target_ok(const DrawTargets& tg, const State& s) {
-    if (tg.nrt != 1 || tg.ds || tg.samples != 1 || !tg.ct[0] || tg.ct_level[0] != 0) return false;
+/// What the compute resolve can write for this draw: 0 no, 1 one R10G10B10A2 3D slice
+/// (overwrite, e40), 2 one R11G11B10F 2D target (source-alpha blend, dc5).
+int compute_resolve_target_kind(const DrawTargets& tg, const State& s) {
+    if (tg.nrt != 1 || tg.ds || tg.samples != 1 || !tg.ct[0] || tg.ct_level[0] != 0) return 0;
     const Target* t = tg.ct[0];
-    if (!t->res || !t->uav || t->levels != 1 || t->format != DXGI_FORMAT_R10G10B10A2_UNORM) return false;
-    if (t->depth || t->d.target != NVN_TEXTURE_TARGET_3D || t->d.samples > 1) return false;
-    if (tg.ct_layers[0] != 1 || tg.ct_layer[0] >= t->d.depth) return false;
-    return !(s.color.blend_en & 1u) && s.chmask.mask == 0xffffffffu && s.color.logic_op == NVN_LOGIC_OP_COPY;
+    if (!t->res || !t->uav || t->levels != 1 || tg.ct_layers[0] != 1) return 0;
+    if (s.chmask.mask != 0xffffffffu || s.color.logic_op != NVN_LOGIC_OP_COPY) return 0;
+    if (!t->depth && t->d.target == NVN_TEXTURE_TARGET_3D && t->d.samples <= 1 &&
+        t->format == DXGI_FORMAT_R10G10B10A2_UNORM && tg.ct_layer[0] < t->d.depth && !(s.color.blend_en & 1u))
+        return 1;
+    if (!t->depth && t->d.target == NVN_TEXTURE_TARGET_2D && t->d.samples <= 1 &&
+        t->format == DXGI_FORMAT_R11G11B10_FLOAT && (s.color.blend_en & 1u) &&
+        s.blend[0].src_rgb == NVN_BLEND_FUNC_SRC_ALPHA && s.blend[0].dst_rgb == NVN_BLEND_FUNC_ONE_MINUS_SRC_ALPHA &&
+        s.blend[0].src_a == NVN_BLEND_FUNC_ONE && s.blend[0].dst_a == NVN_BLEND_FUNC_ONE_MINUS_SRC_ALPHA &&
+        s.blend[0].eq_rgb == NVN_BLEND_EQUATION_ADD && s.blend[0].eq_a == NVN_BLEND_EQUATION_ADD)
+        return 2;
+    return 0;
 }
 Pipe* resolve_test_pipeline();
+Pipe* resolve_2d_test_pipeline();
+Pipe* resolve_pipeline_for(int kind);
 void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, const DrawTargets& tg,
-                              const D3D12_VIEWPORT& vp);
+                              const D3D12_VIEWPORT& vp, int kind);
 
 bool subgroup_use(const Shader::Info& info) {
     return info.uses_subgroup_vote || info.uses_subgroup_invocation_id || info.uses_subgroup_shuffles ||
@@ -5091,10 +5103,12 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                          (UINT)a.base_instance};
         return so_capture_draw(sc);
     };
+    const int resolve_kind = compute_resolve_target_kind(tg, s);
+    Pipe* resolve_pe = resolve_pipeline_for(resolve_kind);
     bool compute_only = false;
     if (const char* e = getenv("RX_D3D12_COMPUTE_ONLY")) {
         compute_only = strtoull(e, nullptr, 16) == p->key && (so_want_now || so_geometry_ready) && wrap_want && wrap_ct_ok &&
-                       env_on("RX_D3D12_SO_FULL") && compute_resolve_target_ok(tg, s) && resolve_test_pipeline();
+                       env_on("RX_D3D12_SO_FULL") && resolve_kind != 0 && resolve_pe;
         static std::atomic<int> told{0};
         if (!compute_only && strtoull(e, nullptr, 16) == p->key && told++ < 4) {
             const Target* t = tg.ct[0];
@@ -5102,14 +5116,14 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                  "target %p uav %d fmt %d type %d depth %u levels %u, samples %u depthflag %d blend %#x mask %#x logic %u, "
                  "view %u..%u level %u; rtv count %u depth %d samples %d",
                  (unsigned long long)p->key, so_want_now ? 1 : 0, so_geometry_ready ? 1 : 0, wrap_want ? 1 : 0,
-                 wrap_ct_ok ? 1 : 0, env_on("RX_D3D12_SO_FULL") ? 1 : 0, compute_resolve_target_ok(tg, s) ? 1 : 0,
-                 resolve_test_pipeline() ? 1 : 0, (const void*)t, t ? (int)t->uav : -1, t ? (int)t->format : -1,
+                 wrap_ct_ok ? 1 : 0, env_on("RX_D3D12_SO_FULL") ? 1 : 0, resolve_kind != 0 ? 1 : 0,
+                 resolve_pe ? 1 : 0, (const void*)t, t ? (int)t->uav : -1, t ? (int)t->format : -1,
                  t ? t->d.target : -1, t ? t->d.depth : 0, t ? t->levels : 0, t ? t->d.samples : 0, t ? (int)t->depth : -1,
                  (unsigned)s.color.blend_en, (unsigned)s.chmask.mask, (unsigned)s.color.logic_op, tg.ct_layer[0], tg.ct_layers[0],
                  tg.ct_level[0], tg.nrt, tg.ds ? 1 : 0, tg.samples);
         }
     }
-    if (auto_wave16 && wrap_want && wrap_ct_ok && compute_resolve_target_ok(tg, s) && resolve_test_pipeline()) {
+    if (auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind == 1 && resolve_pe) {
         if (so_geometry_ready) {
             compute_only = true;
         } else if (!so_capture_pending.load()) {
@@ -5132,8 +5146,20 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (so_want_now) {
         capture_so();
     }
-    if (wrap_want && wrap_ct_ok) dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0]);
-    if (compute_only) dispatch_compute_resolve(l, *p, tg, vp[0]);
+    if (wrap_want && wrap_ct_ok) {
+        if (compute_only && resolve_kind == 2) {
+            const uint32_t tri_count = std::min<uint32_t>(so_capture_count / 3u, 32u);
+            for (uint32_t t = 0; t < tri_count; t++) {
+                dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], (int)t);
+                dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
+            }
+        } else {
+            dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], -1);
+            if (compute_only) dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
+        }
+    } else if (compute_only) {
+        dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
+    }
     diag_draw_done(l, p->key, !in_place, sysmem_reads - sysmem_before);   // (RX_D3D12_GPU_TIMES=<presents>,draws)
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
@@ -6332,7 +6358,7 @@ Pipe* raster_test_pipeline() {
 }
 
 void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
-                               const D3D12_VIEWPORT& vp) {
+                               const D3D12_VIEWPORT& vp, int triangle) {
     if (!wrap_buffers.ready || !root_compute) return;
     if (p.stages.size() < 2) return;
     const uint32_t base = p.stages[1].count[kUav];
@@ -6378,7 +6404,7 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         set_pso(l, rp->pso.get());
         uint32_t raster_push[kPushWords]{};
         if (use_so) {
-            raster_push[0] = 1;
+            raster_push[0] = triangle >= 0 ? 2u : 1u;
             raster_push[1] = (uint32_t)(wrap_buffers.vertex_offset / 16);
             raster_push[2] = so_capture_stride / 16;
             raster_push[3] = (uint32_t)so_capture_attrs.size();
@@ -6386,6 +6412,7 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
             raster_push[5] = full ? 1u : 0u;
             const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
             std::memcpy(&raster_push[6], v, sizeof v);
+            raster_push[10] = triangle >= 0 ? (uint32_t)triangle : 0u;
         }
         l->SetComputeRoot32BitConstants(0, kPushWords, raster_push, 0);
         compute_runtime(l, groups, 1, 1);
@@ -6444,12 +6471,47 @@ Pipe* resolve_test_pipeline() {
     return pe;
 }
 
+Pipe* resolve_2d_test_pipeline() {
+    static std::mutex mu;
+    static Program prog;
+    static bool tried = false, ok = false;
+    std::lock_guard<std::mutex> g(mu);
+    if (!tried) {
+        tried = true;
+        std::string why;
+        ok = builtin_program(RESOLVE_2D_TEST_COMP_SPV, sizeof RESOLVE_2D_TEST_COMP_SPV / 4, prog, why);
+        if (!ok) logf("d3d12: fragment 2D resolve test pass does not translate: %s", why.c_str());
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 3) {
+            logf("d3d12: fragment 2D resolve test pass has an unexpected resource layout (%u UAVs)",
+                 prog.stages.empty() ? 0u : prog.stages[0].count[kUav]);
+            ok = false;
+        }
+    }
+    if (!ok) return nullptr;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(prog.stages[0], 0, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: fragment 2D resolve test pass: no compute pipeline");
+        return nullptr;
+    }
+    return pe;
+}
+
+Pipe* resolve_pipeline_for(int kind) {
+    if (kind == 1) return resolve_test_pipeline();
+    if (kind == 2) return resolve_2d_test_pipeline();
+    return nullptr;
+}
+
 void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, const DrawTargets& tg,
-                              const D3D12_VIEWPORT& vp) {
+                              const D3D12_VIEWPORT& vp, int kind) {
     if (!wrap_buffers.ready || !root_compute || tg.nrt != 1 || !tg.ct[0]) return;
     Target* target = tg.ct[0];
-    if (!target || !target->res || !target->uav || target->format != DXGI_FORMAT_R10G10B10A2_UNORM) return;
-    Pipe* pe = resolve_test_pipeline();
+    if (!target || !target->res || !target->uav) return;
+    if (kind == 1 && target->format != DXGI_FORMAT_R10G10B10A2_UNORM) return;
+    if (kind == 2 && target->format != DXGI_FORMAT_R11G11B10_FLOAT) return;
+    Pipe* pe = resolve_pipeline_for(kind);
     if (!pe || !pe->pso) return;
     const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
     const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
@@ -6465,10 +6527,16 @@ void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, co
     view_uav(wrap_buffers.outputs.get(), nullptr, &u, view_at(slot + 1));
     D3D12_UNORDERED_ACCESS_VIEW_DESC tu{};
     tu.Format = target->format;
-    tu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
-    tu.Texture3D.MipSlice = 0;
-    tu.Texture3D.FirstWSlice = tg.ct_layer[0];
-    tu.Texture3D.WSize = 1;
+    if (kind == 1) {
+        tu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+        tu.Texture3D.MipSlice = 0;
+        tu.Texture3D.FirstWSlice = tg.ct_layer[0];
+        tu.Texture3D.WSize = 1;
+    } else {
+        tu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        tu.Texture2D.MipSlice = 0;
+        tu.Texture2D.PlaneSlice = 0;
+    }
     view_uav(target->res.get(), nullptr, &tu, view_at(slot + 2));
     target_state(target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     set_heaps(l);

@@ -24,6 +24,14 @@ that the next compute wrapper has to solve. The remaining subgroup graphics draw
 limits of the record layout: `21ace03b63c75a40` and `87a85431f8283435` read attribute locations 6
 and 7, which the eight-vec4 record reserves for FragCoord and the active mask.
 
+The 2D `dc5db6b9f2ab0da3` draw has a compute resolve (`fragment_resolve_2d_test.comp`): an
+R11G11B10F target in the draw's source-alpha / one-minus-source-alpha additive blend, all ten
+triangles rasterised in order by the rasteriser's triangle mode. The normal-wave-64 diagnostic
+(`RX_D3D12_COMPUTE_ONLY=dc5db6b9f2ab0da3`, with the stream-output capture, wrapper and full-grid
+switches) replaced all ten triangles at 115,200 groups each, stayed in the Market at about 22 fps
+with no device loss, and its screenshot looked like the normal draw. The auto wave16 path still
+uses one geometry slot for e40, so wiring both draws needs per-program captured geometry.
+
 ## Why
 
 The Direct3D 12 back end draws with D3D12's graphics rasteriser and pixel shader. On an adapter

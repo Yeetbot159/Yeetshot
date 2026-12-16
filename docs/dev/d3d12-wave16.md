@@ -27,9 +27,14 @@ wraps guest-warp fragment stages as compute, captures the stream-out vertices of
 draw, fills the full tile grid and resolves the e40 3D target (see
 [the compute rasteriser](d3d12-compute-raster.md)). In a Market run with the optimised model and
 texture mods, the e40 slice draws were replaced at 8,192 groups per slice and the frame stayed at
-60 fps. The frame is still washed out because the other guest-warp graphics stages (the 2D dc5
-scene material and the remaining stages) are not covered yet; the default wave16 path is still
-Vulkan. `RX_D3D12_STRICT_WAVES=1` still refuses anything but exactly 32.
+60 fps. The 2D `dc5db6b9f2ab0da3` draw now has a compute resolve of its own: an R11G11B10F target
+with the draw's source-alpha blend, all 10 captured triangles resolved in order
+(`fragment_resolve_2d_test.comp`). A normal-wave-64 diagnostic run replaced it (10 x 115,200
+groups, about 22 fps at the Market, no device loss, visually normal). The separate wave16 mode
+does not schedule it yet because the auto path still has one captured-geometry slot for e40.
+The frame is still washed out because the guest-warp compute dispatches and the two tiny
+subgroup fragment draws (`21ace03b63c75a40`, `87a85431f8283435`) are not covered yet; the default
+wave16 path is still Vulkan. `RX_D3D12_STRICT_WAVES=1` still refuses anything but exactly 32.
 
 ## What still blocks a correct 16-lane frame
 

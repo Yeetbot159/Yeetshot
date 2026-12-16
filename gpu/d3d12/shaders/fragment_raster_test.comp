@@ -21,6 +21,7 @@ layout(push_constant) uniform RasterParams {
     uint vertex_count;
     uint tile_from_group; // 0: tile around the triangle's centroid, 1: the dispatch's 8x4 tile
     float vp_x, vp_y, vp_w, vp_h;
+    uint triangle;      // mode 2: the triangle to rasterise
 } rp;
 
 float edge(vec2 p, vec2 q, vec2 r) {
@@ -32,10 +33,10 @@ void main() {
     const uint group = gl_WorkGroupID.x;
     const uint record = group * 32u + lane;
     const uint at = record * 8u;
-    if (rp.mode == 1u) {
+    if (rp.mode == 1u || rp.mode == 2u) {
         const uint stride = rp.vertex_stride;
         const uint tri_count = min(rp.vertex_count / 3u, 32u);
-        if (tri_count == 0u) {
+        if (tri_count == 0u || (rp.mode == 2u && rp.triangle >= tri_count)) {
             for (uint a = 0u; a < 6u; a++) records.row[at + a] = vec4(0.0);
             records.row[at + 6u] = vec4(0.0);
             records.row[at + 7u] = vec4(0.0);
@@ -43,9 +44,9 @@ void main() {
         }
         // Pick the triangle with the largest screen area. The captured triangle list can contain
         // degenerate setup triangles; this tile test needs a covered triangle.
-        uint best = 0u;
+        uint best = rp.mode == 2u ? rp.triangle : 0u;
         float best_area = -1.0;
-        for (uint t = 0u; t < tri_count; t++) {
+        for (uint t = 0u; rp.mode == 1u && t < tri_count; t++) {
             vec2 ss[3];
             for (uint i = 0u; i < 3u; i++) {
                 const vec4 c = records.row[rp.vertex_offset + (t * 3u + i) * stride];
