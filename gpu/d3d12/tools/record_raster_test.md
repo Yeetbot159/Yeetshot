@@ -14,8 +14,10 @@ polygon, does the perspective divide, computes the barycentrics, coverage, inter
 
 `record_raster_test_shade.comp` is a second 32-thread compute shader. It reads those records
 and emulates a guest warp's 32-lane ballot and shuffle in workgroup shared memory, then writes
-the shaded colour (and the ballot/shuffle values packed into it) to a second UAV. It has no
-subgroup or wave intrinsics.
+the shaded colour (and the ballot/shuffle values packed into it) to a second UAV. It also
+samples a 2x2 texture through an SRV and a static point sampler with `textureGrad` and explicit
+screen-space gradients (the first texture path in the prototype; the gradients do not yet come
+from record attributes). It has no subgroup or wave intrinsics.
 
 `record_raster_test_resolve.comp` is a per-pixel pass over the two triangle layers in draw
 order. It tests the interpolated depth, blends with source alpha / one-minus-source alpha and
@@ -55,6 +57,7 @@ device: wave 4..4, shader model 6.6, warp 1
 OK: 0 differences
 ```
 
-This is still a prototype. It has no vertex stage, texture sampling, stencil, multisampling or
-render-target formats, and the fragment program is synthetic. The next compiler milestone is
-still the fragment compute wrapper for the game's fragment programs.
+This is still a prototype. It has no vertex stage, stencil, multisampling or render-target
+formats, and the fragment program is synthetic. Implicit texture LOD and record-derived
+derivatives are still missing. The next compiler milestone is still the fragment compute
+wrapper for the game's fragment programs.

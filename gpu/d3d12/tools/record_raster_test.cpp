@@ -186,11 +186,35 @@ int main(int argc, char** argv) {
     table.DescriptorTable.NumDescriptorRanges = 1;
     table.DescriptorTable.pDescriptorRanges = &range;
     table.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-    D3D12_ROOT_PARAMETER1 params[] = {runtime, table};
+    D3D12_DESCRIPTOR_RANGE1 srv_range{};
+    srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    srv_range.NumDescriptors = 1;
+    srv_range.BaseShaderRegister = 0;
+    srv_range.RegisterSpace = 1;
+    srv_range.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+    D3D12_ROOT_PARAMETER1 srv_table{};
+    srv_table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    srv_table.DescriptorTable.NumDescriptorRanges = 1;
+    srv_table.DescriptorTable.pDescriptorRanges = &srv_range;
+    srv_table.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_PARAMETER1 params[] = {runtime, table, srv_table};
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.MaxAnisotropy = 1;
+    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    sampler.BorderColor = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
+    sampler.MinLOD = 0.0f;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    sampler.ShaderRegister = 0;
+    sampler.RegisterSpace = 1;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     D3D12_VERSIONED_ROOT_SIGNATURE_DESC rs{};
     rs.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-    rs.Desc_1_1.NumParameters = 2;
+    rs.Desc_1_1.NumParameters = 3;
     rs.Desc_1_1.pParameters = params;
+    rs.Desc_1_1.NumStaticSamplers = 1;
+    rs.Desc_1_1.pStaticSamplers = &sampler;
     rs.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
     ComPtr<ID3DBlob> rs_blob, rs_error;
     if (FAILED(D3D12SerializeVersionedRootSignature(&rs, &rs_blob, &rs_error))) {
@@ -261,9 +285,49 @@ int main(int argc, char** argv) {
     };
     ComPtr<ID3D12Resource> final_readback = make_readback(final_bytes);
 
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC texture_desc{};
+    texture_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    texture_desc.Width = 2;
+    texture_desc.Height = 2;
+    texture_desc.DepthOrArraySize = 1;
+    texture_desc.MipLevels = 1;
+    texture_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texture_desc.SampleDesc.Count = 1;
+    texture_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    ComPtr<ID3D12Resource> texture;
+    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &texture_desc,
+                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture))))
+        fail("CreateCommittedResource(texture)", E_FAIL);
+    hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC upload_desc{};
+    upload_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    upload_desc.Width = 512;
+    upload_desc.Height = 1;
+    upload_desc.DepthOrArraySize = 1;
+    upload_desc.MipLevels = 1;
+    upload_desc.SampleDesc.Count = 1;
+    upload_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> texture_upload;
+    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &upload_desc,
+                                               D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                               IID_PPV_ARGS(&texture_upload))))
+        fail("CreateCommittedResource(texture upload)", E_FAIL);
+    uint8_t* upload_bytes = nullptr;
+    if (FAILED(texture_upload->Map(0, nullptr, (void**)&upload_bytes))) fail("Map(texture upload)", E_FAIL);
+    std::memset(upload_bytes, 0, 512);
+    const uint8_t texels[2][2][4] = {
+        {{255, 0, 0, 255}, {0, 255, 0, 255}},
+        {{0, 0, 255, 255}, {255, 255, 0, 255}},
+    };
+    for (UINT y = 0; y < 2; ++y)
+        for (UINT x = 0; x < 2; ++x)
+            std::memcpy(upload_bytes + y * 256 + x * 4, texels[y][x], 4);
+    texture_upload->Unmap(0, nullptr);
+
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = 3;
+    hd.NumDescriptors = 4;
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     ComPtr<ID3D12DescriptorHeap> heap;
     if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)))) fail("CreateDescriptorHeap", E_FAIL);
@@ -280,6 +344,33 @@ int main(int argc, char** argv) {
         device->CreateUnorderedAccessView(target, nullptr, &u, cpu);
         cpu.ptr += step;
     }
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    device->CreateShaderResourceView(texture.Get(), &sv, cpu);
+
+    D3D12_TEXTURE_COPY_LOCATION copy_dst{};
+    copy_dst.pResource = texture.Get();
+    copy_dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    copy_dst.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION copy_src{};
+    copy_src.pResource = texture_upload.Get();
+    copy_src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    copy_src.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    copy_src.PlacedFootprint.Footprint.Width = 2;
+    copy_src.PlacedFootprint.Footprint.Height = 2;
+    copy_src.PlacedFootprint.Footprint.Depth = 1;
+    copy_src.PlacedFootprint.Footprint.RowPitch = 256;
+    list->CopyTextureRegion(&copy_dst, 0, 0, 0, &copy_src, nullptr);
+    D3D12_RESOURCE_BARRIER texture_barrier{};
+    texture_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    texture_barrier.Transition.pResource = texture.Get();
+    texture_barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    texture_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    texture_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    list->ResourceBarrier(1, &texture_barrier);
 
     list->SetComputeRootSignature(root.Get());
     list->SetDescriptorHeaps(1, heap.GetAddressOf());
@@ -291,6 +382,9 @@ int main(int argc, char** argv) {
     std::memcpy(runtime_words, &rt, sizeof rt);
     list->SetComputeRoot32BitConstants(0, 12, runtime_words, 0);
     list->SetComputeRootDescriptorTable(1, heap->GetGPUDescriptorHandleForHeapStart());
+    D3D12_GPU_DESCRIPTOR_HANDLE srv_table_gpu = heap->GetGPUDescriptorHandleForHeapStart();
+    srv_table_gpu.ptr += 3 * step;
+    list->SetComputeRootDescriptorTable(2, srv_table_gpu);
     list->SetPipelineState(raster.Get());
     list->Dispatch(kSize / 8, kSize / 4, kTriangles);
     D3D12_RESOURCE_BARRIER uav{};
@@ -408,6 +502,11 @@ int main(int argc, char** argv) {
                     shaded[tri][py * kSize + px][0] += (float)(mask & 0xffu) / 255.0f;
                     shaded[tri][py * kSize + px][1] += (float)((mask >> 8u) & 0xffu) / 255.0f;
                     shaded[tri][py * kSize + px][2] += (float)(shuffled & 0xffu) / 255.0f;
+                    const UINT tx = px < 32 ? 0u : 1u;
+                    const UINT ty = py < 32 ? 0u : 1u;
+                    shaded[tri][py * kSize + px][0] += (float)texels[ty][tx][0] / 255.0f * 0.25f;
+                    shaded[tri][py * kSize + px][1] += (float)texels[ty][tx][1] / 255.0f * 0.25f;
+                    shaded[tri][py * kSize + px][2] += (float)texels[ty][tx][2] / 255.0f * 0.25f;
                 }
             }
         }

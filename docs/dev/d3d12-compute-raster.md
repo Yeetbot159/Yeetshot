@@ -1,9 +1,9 @@
 # Compute rasteriser for the Direct3D 12 back end
 
 Status: design and branch scaffold; the standalone milestone-1 prototype and its later
-prototypes (separate rasterise, shade and depth/blend resolve passes, six-plane clip) pass on AMD
-(32-64 lane waves) and WARP (4-lane waves). Nothing of the renderer path is implemented in the
-game yet.
+prototypes (separate rasterise, shade and depth/blend resolve passes, six-plane clip, explicit
+gradient texture sampling) pass on AMD (32-64 lane waves) and WARP (4-lane waves). Nothing of
+the renderer path is implemented in the game yet.
 
 ## Why
 
@@ -152,10 +152,11 @@ with no subgroup or wave operation in the shader. The Intel 16-lane run remains 
 pass clips three clip-space triangles against the six frustum planes (one crosses the near
 plane), writes per-pixel fragment records (perspective divide and perspective-correct colour),
 then a second 32-thread compute shader reads those records and runs a synthetic fragment
-program whose 32-lane ballot and shuffle are in workgroup memory. A third per-pixel pass
-resolves depth and alpha blending for the layers in draw order. It also passes on AMD's 32-64
-lane range and WARP's 4-lane range (0 differences on the final 64x64 image). It is still a
-prototype: no vertex stage, textures, stencil, MSAA or game shaders.
+program whose 32-lane ballot and shuffle are in workgroup memory and which samples a 2x2
+texture with `textureGrad` and explicit gradients. A third per-pixel pass resolves depth and
+alpha blending for the layers in draw order. It also passes on AMD's 32-64 lane range and
+WARP's 4-lane range (0 differences on the final 64x64 image). It is still a prototype: no vertex
+stage, stencil, MSAA, game shaders, or record-derived texture derivatives.
 
 ## What the blocking fragment shader looks like
 

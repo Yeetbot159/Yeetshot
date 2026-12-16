@@ -18,6 +18,8 @@ layout(set = 2, binding = 1, std430) buffer Colors {
     vec4 colors[];
 };
 
+layout(set = 1, binding = 0) uniform sampler2D tex;
+
 shared uint ballot_bits[32];
 shared uint shuffle_values[32];
 
@@ -42,8 +44,10 @@ void main() {
 
     vec4 out_color = vec4(0.0);
     if (r.valid != 0u) {
+        const vec2 uv = (vec2(px, py) + 0.5) / 64.0;
+        const vec4 sampled = textureGrad(tex, uv, vec2(1.0 / 64.0, 0.0), vec2(0.0, 1.0 / 64.0));
         out_color = r.color + vec4(float(mask & 0xffu) / 255.0, float((mask >> 8u) & 0xffu) / 255.0,
-                                   float(shuffled & 0xffu) / 255.0, 0.0);
+                                   float(shuffled & 0xffu) / 255.0, 0.0) + vec4(sampled.rgb * 0.25, 0.0);
     }
     colors[index] = out_color;
 }
