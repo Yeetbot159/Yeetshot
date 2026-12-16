@@ -225,6 +225,8 @@ if implicit_ops:
 row8 = nid(); records_rt = nid(); records_block = nid(); records_block_ptr = nid()
 rtarr = nid(); block = nid(); block_ptr = nid(); v4_sb_ptr = nid(); uint_in_ptr = nid()
 records_var = nid(); outputs_var = nid(); local_index = nid()
+uvec3 = nid(); uvec3_ptr = nid()
+group_id = nid(); group_val = nid(); group_x = nid(); group_base = nid(); record_idx = nid()
 compute_fn = nid(); entry_label = nid(); idx_val = nid(); rec_ptr = nid()
 value = nid(); call_result = nid(); out_val = nid(); out_ptr = nid()
 discarded_val = valid_val = valid_ptr = None
@@ -236,6 +238,8 @@ if new_uint:
     new_types.append(mk(21, uint, 32, 0))
 if new_bool:
     new_types.append(mk(20, bool_type))
+new_types.append(mk(23, uvec3, uint, 3))
+new_types.append(mk(32, uvec3_ptr, 1, uvec3))
 if active_var_needed:
     new_types.append(mk(43, float_type, float_zero, 0))
     new_types.append(mk(32, active_ptr_type, 6, bool_type))
@@ -287,6 +291,7 @@ new_annotations = [
     mk(71, records_var, 34, 3), mk(71, records_var, 33, 0),
     mk(71, outputs_var, 34, 3), mk(71, outputs_var, 33, 1),
     mk(71, local_index, 11, 29),
+    mk(71, group_id, 11, 26),
 ]
 if has_demote:
     new_annotations += [
@@ -299,6 +304,7 @@ new_globals = [
     mk(59, records_block_ptr, records_var, 12),
     mk(59, block_ptr, outputs_var, 12),
     mk(59, uint_in_ptr, local_index, 1),
+    mk(59, uvec3_ptr, group_id, 1),
 ]
 if uint_shared:
     new_globals.append(mk(59, uarr_ptr, uint_shared_var, 4))
@@ -443,11 +449,11 @@ for ins in lowered:
 
 first_fn_i = next(i for i, x in enumerate(new_insts) if op(x) == 54)
 if minor < 4:
-    new_entry_iface = [local_index]
+    new_entry_iface = [local_index, group_id]
 else:
     new_entry_iface = []
     seen = set()
-    for v in [local_index] + original_iface + [records_var, outputs_var] + (
+    for v in [local_index, group_id] + original_iface + [records_var, outputs_var] + (
             [uint_shared_var] if uint_shared else []) + ([float_shared_var] if float_shared else []) + (
             [coord_shared_var] if implicit_ops else []) + (
             [discard_var, valid_var] if has_demote else []) + (
@@ -478,6 +484,10 @@ out.append(mk(54, void, compute_fn, 0, fn_type))
 out += [
     mk(248, entry_label),
     mk(61, uint, idx_val, local_index),
+    mk(61, uvec3, group_val, group_id),
+    mk(81, uint, group_x, group_val, 0),
+    mk(132, uint, group_base, group_x, uint_32),
+    mk(128, uint, record_idx, group_base, idx_val),
 ]
 for v, kind, slot in input_plan:
     if kind == 'lane':
@@ -485,14 +495,14 @@ for v, kind, slot in input_plan:
     else:
         ptr = nid(); val = nid()
         out += [
-            mk(65, v4_sb_ptr, ptr, records_var, uint_zero, idx_val, uint_consts[slot]),
+            mk(65, v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[slot]),
             mk(61, vec4, val, ptr),
             mk(62, v, val),
         ]
 if active_var_needed:
     ptr = nid(); vec = nid(); comp = nid(); active = nid()
     out += [
-        mk(65, v4_sb_ptr, ptr, records_var, uint_zero, idx_val, uint_consts[7]),
+        mk(65, v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[7]),
         mk(61, vec4, vec, ptr),
         mk(81, float_type, comp, vec, 0),
         mk(183, bool_type, active, comp, float_zero),
@@ -501,7 +511,7 @@ if active_var_needed:
 out.append(mk(57, void, call_result, frag_main))
 out += [
     mk(61, vec4, out_val, out_var),
-    mk(65, v4_sb_ptr, out_ptr, outputs_var, uint_zero, idx_val),
+    mk(65, v4_sb_ptr, out_ptr, outputs_var, uint_zero, record_idx),
     mk(62, out_ptr, out_val),
 ]
 if has_demote:
@@ -510,7 +520,7 @@ if has_demote:
         mk(61, bool_type, active_value, active_var),
         mk(169, uint, valid_val, active_value, uint_one, uint_zero),
         mk(169, uint, valid_final, discarded_val, uint_zero, valid_val),
-        mk(65, uint_sb_ptr, valid_ptr, valid_var, uint_zero, idx_val),
+        mk(65, uint_sb_ptr, valid_ptr, valid_var, uint_zero, record_idx),
         mk(62, valid_ptr, valid_final),
     ]
 out += [mk(253), mk(56)]

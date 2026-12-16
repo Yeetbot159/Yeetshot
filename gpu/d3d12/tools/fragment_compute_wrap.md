@@ -132,3 +132,6 @@ workgroup of 32 lanes; only the buffer index is global. The synthetic host's `--
 `--active` and `--multi` with two groups, on AMD (wave 32..64) and WARP (wave 4..4). The
 diagnostic in-game dispatch is still one group; the tiled rasteriser that fills the other groups
 comes next.
+
+The Python reference wrapper mirrors the same workgroup index; its simple module validates and
+passes the host at one and two groups.
