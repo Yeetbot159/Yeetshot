@@ -17,6 +17,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -26,6 +28,16 @@
 #include "../vk/vk_api.h"
 
 namespace d3d {
+
+/// The separate Direct3D 12 renderer for 16-lane adapters. RX_D3D12_WAVE16=1 (or
+/// HOS_RENDERER=d3d12-wave16) turns it on; the stock D3D12 back end still refuses such an
+/// adapter and the host falls back to Vulkan. Ignored on wider adapters.
+inline bool wave16_renderer_selected() {
+    const char* e = getenv("RX_D3D12_WAVE16");
+    if (e && e[0] && e[0] != '0') return true;
+    const char* r = getenv("HOS_RENDERER");
+    return r && (!strcmp(r, "d3d12-wave16") || !strcmp(r, "wave16"));
+}
 
 extern const MkwVkHost* host;
 

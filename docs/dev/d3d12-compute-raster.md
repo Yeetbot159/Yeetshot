@@ -11,9 +11,10 @@ demote-to-helper lane's output validity separately. The synthetic tests pass on 
 the locally dumped p46 blocking fragment module wraps, validates and converts to compute DXIL.
 The game's D3D12 compiler now uses the C++ port and can dispatch the wrapped fragment with its own
 resources. The e40 fragment pass can be rendered through it with `RX_D3D12_COMPUTE_ONLY` (normal
-wave 64, and the gate bypass on a simulated 16-lane wave); other guest-warp stages are still left
-out. On a host wave narrower than 32 the D3D12 back end starts and runs draws whose stages need no
-guest warp operations.
+wave 64), and the separate wave16 renderer does so automatically (see
+[D3D12 on 16-lane GPUs](d3d12-wave16.md)); other guest-warp stages are still left out. The stock
+D3D12 back end still refuses an adapter narrower than 32 and the host falls back to Vulkan; the
+separate mode starts only when selected.
 
 ## Why
 
@@ -108,8 +109,8 @@ backend with a shader that uses all of those operations, at guest warp 32 on a h
 
 - `d3d_draw.cpp`: the draw path, state, target and pipeline selection.
 - `d3d_shader.cpp`: the profile and stage lowering. The D3D12 profile currently sets
-  `max_subgroup_size` to the host wave maximum and refuses wave ranges narrower than 32 through
-  `d3d_draw.cpp::setup`.
+  `max_subgroup_size` to the host wave maximum. The stock back end refuses wave ranges narrower
+  than 32 through `d3d_draw.cpp::setup`; the separate wave16 renderer mode overrides that refusal.
 - `d3d_pipeline.cpp` / `d3d_pipeline.h`: the fixed-function state that the compute rasteriser must
   read instead of D3D12's graphics pipeline.
 - The mesh fallback and compute dispatches: their own wave-32 requirements must be covered by the
@@ -277,4 +278,6 @@ the next requirement for a correct 16-lane render.
 
 On a host wave narrower than 32, a program named by `RX_D3D12_COMPUTE_ONLY` is allowed past the
 narrow-wave gate; if the compute path's checks fail it is left out rather than drawn with the
-wrong wave width.
+wrong wave width. In the separate wave16 renderer (`RX_D3D12_WAVE16=1`) the same gate, wrapper,
+stream-out capture, full-grid buffer and compute resolve are enabled automatically for a
+supported target; the PC launcher's `wave16` option sets that mode.

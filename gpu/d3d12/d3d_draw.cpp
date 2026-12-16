@@ -604,9 +604,13 @@ bool setup() {
              dev.caps.wave_min, dev.caps.wave_max);
         return false;
     }
+    if (narrow && !wave16_renderer_selected()) {
+        logf("d3d12: draws: waves of %u to %u lanes: Direct3D 12 needs 32; the separate wave16 renderer is off; nothing is drawn",
+             dev.caps.wave_min, dev.caps.wave_max);
+        return false;
+    }
     if (narrow)
-        logf("d3d12: draws: waves of %u to %u lanes: guest 32-lane-warp stages are left out until the compute rasteriser "
-             "covers them; the other draws use the host rasteriser",
+        logf("d3d12: draws: waves of %u to %u lanes: the separate wave16 compute renderer is on",
              dev.caps.wave_min, dev.caps.wave_max);
     if (wider)
         logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps are lowered as partitioned guest warps "
@@ -4689,8 +4693,12 @@ std::atomic<int>& wrap_budget() {
 }
 
 bool wrap_dispatch_want(const Program& p) {
-    if (p.compute_fragment.dxil.empty() || wrap_budget().load() <= 0) return false;
-    if (const char* only = getenv("RX_D3D12_WRAP_KEY")) return strtoull(only, nullptr, 16) == p.key;
+    if (p.compute_fragment.dxil.empty()) return false;
+    const bool auto_mode = dev.caps.wave_min < 32 && wave16_renderer_selected();
+    if (!auto_mode) {
+        if (wrap_budget().load() <= 0) return false;
+        if (const char* only = getenv("RX_D3D12_WRAP_KEY")) return strtoull(only, nullptr, 16) == p.key;
+    }
     return true;
 }
 
@@ -4792,14 +4800,15 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         }
     }
     const bool narrow_group = narrow_wave() && program_uses_guest_warps(*p);
+    const bool auto_wave16 = narrow_wave() && wave16_renderer_selected();
     if (narrow_group) {
         const char* only = getenv("RX_D3D12_COMPUTE_ONLY");
-        if (!only || strtoull(only, nullptr, 16) != p->key) {
-        static std::atomic<int> told{0};
-        if (told++ < 8)
-            logf("d3d12: draws: program %016llx left out: it needs the guest's 32-lane warps on a %u-lane host wave",
-                 (unsigned long long)p->key, dev.caps.wave_min);
-        return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
+        if (!auto_wave16 && (!only || strtoull(only, nullptr, 16) != p->key)) {
+            static std::atomic<int> told{0};
+            if (told++ < 8)
+                logf("d3d12: draws: program %016llx left out: it needs the guest's 32-lane warps on a %u-lane host wave",
+                     (unsigned long long)p->key, dev.caps.wave_min);
+            return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
         }
     }
     // (its translation's back half and its pipeline are made on the workers: a draw that may be left out meanwhile is. Asked
@@ -5057,7 +5066,23 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     const bool count_blocks = dlog && blocks_buf.get() && p->key == blocks_key();
     if (count_blocks && !blocks_copied) blocks_copy(l, 0);
     draw_bounce.recorded = true;
-    const bool so_want_now = so_capture_want(*p);
+    if (indexed) l->IASetIndexBuffer(&ibv);
+    bool so_want_now = so_capture_want(*p);
+    const auto capture_so = [&] {
+        SoCaptureDraw sc{l,
+                         p,
+                         pso,
+                         &il,
+                         &fx,
+                         &tg,
+                         indexed,
+                         indexed ? (UINT)index_count : (UINT)a.count,
+                         (UINT)a.instances,
+                         indexed ? 0u : (UINT)(a.first - first_vertex),
+                         indexed ? (UINT)(base - first_vertex) : 0u,
+                         (UINT)a.base_instance};
+        return so_capture_draw(sc);
+    };
     bool compute_only = false;
     if (const char* e = getenv("RX_D3D12_COMPUTE_ONLY")) {
         compute_only = strtoull(e, nullptr, 16) == p->key && (so_want_now || so_geometry_ready) && wrap_want && wrap_ct_ok &&
@@ -5076,6 +5101,13 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                  tg.ct_level[0], tg.nrt, tg.ds ? 1 : 0, tg.samples);
         }
     }
+    if (auto_wave16 && wrap_want && wrap_ct_ok && compute_resolve_target_ok(tg, s) && resolve_test_pipeline()) {
+        if (so_geometry_ready) {
+            compute_only = true;
+        } else if (!so_capture_pending.load()) {
+            if (capture_so()) compute_only = true, so_want_now = false;
+        }
+    }
     if (narrow_group && !compute_only) {
         static std::atomic<int> told{0};
         if (told++ < 8)
@@ -5083,7 +5115,6 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                  (unsigned long long)p->key, dev.caps.wave_min);
         return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
     }
-    if (indexed) l->IASetIndexBuffer(&ibv);
     if (!compute_only) {
         if (indexed)
             l->DrawIndexedInstanced((UINT)index_count, (UINT)a.instances, 0, (INT)(base - first_vertex), (UINT)a.base_instance);
@@ -5091,19 +5122,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             l->DrawInstanced((UINT)a.count, (UINT)a.instances, (UINT)(a.first - first_vertex), (UINT)a.base_instance);
     }
     if (so_want_now) {
-        SoCaptureDraw sc{l,
-                         p,
-                         pso,
-                         &il,
-                         &fx,
-                         &tg,
-                         indexed,
-                         indexed ? (UINT)index_count : (UINT)a.count,
-                         (UINT)a.instances,
-                         indexed ? 0u : (UINT)(a.first - first_vertex),
-                         indexed ? (UINT)(base - first_vertex) : 0u,
-                         (UINT)a.base_instance};
-        so_capture_draw(sc);
+        capture_so();
     }
     if (wrap_want && wrap_ct_ok) dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0]);
     if (compute_only) dispatch_compute_resolve(l, *p, tg, vp[0]);
@@ -6200,7 +6219,7 @@ struct WrapBuffers {
 bool wrap_buffers_ready() {
     if (wrap_buffers.ready) return true;
     if (wrap_buffers.failed) return false;
-    const bool full = env_on("RX_D3D12_SO_FULL");
+    const bool full = env_on("RX_D3D12_SO_FULL") || (dev.caps.wave_min < 32 && wave16_renderer_selected());
     const uint64_t groups = full ? kWrapMaxGroups : 1;
     wrap_buffers.vertex_offset = full ? groups * kWrapRecordBytes : kWrapVertexOffset;
     wrap_buffers.record_alloc = full ? groups * kWrapRecordBytes + (4ull << 20) : kWrapBufferBytes;
@@ -6311,7 +6330,7 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         if (so_capture_attrs[i] != i) use_so = false;
     const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
     const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
-    const bool full = use_so && env_on("RX_D3D12_SO_FULL");
+    const bool full = use_so && (env_on("RX_D3D12_SO_FULL") || (dev.caps.wave_min < 32 && wave16_renderer_selected()));
     const uint32_t groups = full ? std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapMaxGroups) : 1u;
     bool fresh = false;
     Pipe* pe = stage_pipeline(p.compute_fragment, p.key, true, &fresh);

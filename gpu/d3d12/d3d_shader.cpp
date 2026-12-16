@@ -1563,11 +1563,15 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
     std::memcpy(st.count, rb.count, sizeof st.count);
     registers_of(info, rb, st);
     st.storage_atomics = storage_atomics(spirv);
-    // (diagnostic: compile the fragment as a compute shader through the wrapper, without using it for
-    // any draw yet; RX_D3D12_WRAP_FRAGMENT=1)
+    // (compile a fragment as compute through the wrapper: the separate wave16 renderer does it for a
+    // guest-warp fragment, and RX_D3D12_WRAP_FRAGMENT=1 does it for a diagnostic run)
     const char* wrap_key = getenv("RX_D3D12_WRAP_KEY");
     const bool wrap_this = !wrap_key || strtoull(wrap_key, nullptr, 16) == dump_key;
-    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && env_on("RX_D3D12_WRAP_FRAGMENT") && wrap_this) {
+    const bool auto_wave16 = dev.caps.wave_min < 32 && wave16_renderer_selected();
+    const bool guest_warps = info.uses_subgroup_vote || info.uses_subgroup_invocation_id ||
+                             info.uses_subgroup_shuffles || info.uses_subgroup_mask;
+    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && (env_on("RX_D3D12_WRAP_FRAGMENT") || (auto_wave16 && guest_warps)) &&
+        wrap_this) {
         std::vector<uint32_t> wrapped = spirv;
         std::string wrap_why;
         if (!wrap_fragment_compute(wrapped, wrap_why)) {

@@ -11,13 +11,25 @@ warning: the guest is translated to subgroup operations whose results depend on 
 The shader profile in `gpu/d3d12/d3d_shader.cpp` has a path for host waves **wider** than 32
 (partitioned guest warps), but no path for a guest warp that spans two narrower host waves.
 
-The current branch accepts a narrower wave. A draw or dispatch whose stages use guest warp
-operations (`uses_subgroup_*`) is logged and left out; the other draws use the normal host
-rasteriser. `RX_D3D12_FAKE_WAVES=16` exercises this gate on a wider PC. In that run the game
-reached `Market_Child` with the optimised model and texture mods and kept rendering the draws
-that do not need a 32-lane warp. The affected stages still have to be moved to the compute
-rasteriser; leaving them out is not the finished state. `RX_D3D12_STRICT_WAVES=1` still refuses
-anything but exactly 32.
+The stock Direct3D 12 back end still refuses an adapter whose wave is below 32 lanes; the host
+then falls back to Vulkan, as it always has. A **separate experimental Direct3D 12 renderer** for
+16-lane adapters is turned on by `RX_D3D12_WAVE16=1` (or `HOS_RENDERER=d3d12-wave16`). It is
+ignored on wider adapters. The PC launcher scripts expose it as `Play.bat wave16` and
+`Play-Wave16.bat`; `Play.bat vulkan` selects Vulkan, and the default (`Play.bat` or
+`Play.bat d3d12`) is the stock Direct3D 12 back end. The separate mode therefore does not change
+the normal wave-32/64 path. It is a mode inside `longshot_d3d12.dll`, not a second binary, so both
+paths share the backend and the normal path's behaviour is unchanged.
+
+In that mode a draw or dispatch whose stages use guest warp operations (`uses_subgroup_*`) is
+logged and left out unless it reaches the compute path. The other draws use the normal host
+rasteriser. `RX_D3D12_FAKE_WAVES=16` exercises the mode on a wider PC. The mode automatically
+wraps guest-warp fragment stages as compute, captures the stream-out vertices of a supported
+draw, fills the full tile grid and resolves the e40 3D target (see
+[the compute rasteriser](d3d12-compute-raster.md)). In a Market run with the optimised model and
+texture mods, the e40 slice draws were replaced at 8,192 groups per slice and the frame stayed at
+60 fps. The frame is still washed out because the other guest-warp graphics stages (the 2D dc5
+scene material and the remaining stages) are not covered yet; the default wave16 path is still
+Vulkan. `RX_D3D12_STRICT_WAVES=1` still refuses anything but exactly 32.
 
 ## What the game actually uses
 

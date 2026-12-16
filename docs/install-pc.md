@@ -61,6 +61,19 @@ That produces game data — do not share the result.
 `longshot-builder play --profile <profile-dir>` builds the profile's game folder when it must, then
 starts the game. On Windows the program is `Longshot.exe` in a version folder, or `Longshot`.
 
+### Renderer choice
+
+Windows starts the stock Direct3D 12 back end and falls back to Vulkan when it cannot start; a
+Direct3D 12 adapter narrower than 32 lanes is such a case. The PC launcher scripts in
+`scripts/pc` expose the choices as an optional first argument:
+
+- `Play.bat` or `Play.bat d3d12`: the stock Direct3D 12 back end (the default);
+- `Play.bat vulkan`: Vulkan (`RX_D3D12=0`);
+- `Play.bat wave16`, or `Play-Wave16.bat`: the **separate experimental Direct3D 12 renderer for
+  16-lane adapters**, selected with `RX_D3D12_WAVE16=1` (also
+  `HOS_RENDERER=d3d12-wave16`). It is ignored on wider adapters, so normal wave-64 rendering is
+  unchanged. It is still incomplete: see `docs/dev/d3d12-wave16.md`.
+
 ## Memory settings that matter
 
 Pass switches with `--env NAME=VALUE` in this project's launcher tooling, or as environment
