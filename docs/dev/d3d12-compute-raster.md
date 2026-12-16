@@ -3,8 +3,10 @@
 Status: design and branch scaffold; the standalone milestone-1 prototype and its later
 prototypes (compute vertex stage with UVs, separate rasterise, shade and depth/blend resolve
 passes, six-plane clip, texture sampling at interpolated UVs with analytic record derivatives)
-pass on AMD (32-64 lane waves) and WARP (4-lane waves). Nothing of the renderer path is
-implemented in the game yet.
+pass on AMD (32-64 lane waves) and WARP (4-lane waves). A separate SPIR-V prototype now turns a
+trivial single-input/single-output fragment shader into a 32-thread compute shader and reads its
+input/output from storage buffers; it also passes on AMD and WARP. Nothing of the renderer path
+is implemented in the game yet.
 
 ## Why
 
@@ -178,3 +180,9 @@ So this first blocker does not need loop support in the shared-warp planner. It 
   inputs, derivatives and implicit texture LODs supplied by the rasteriser's records.
 
 The second part is still the missing compiler wrapper.
+
+`gpu/d3d12/tools/fragment_compute_wrap.py` is the first piece of that wrapper. It renames the
+fragment entry into an ordinary function, makes its input/output globals Private, adds a compute
+entry point that reads `vec4` records and writes `vec4` outputs, and validates/converts/runs the
+result. It handles only one `vec4` input and output and no builtins, images, derivatives or
+subgroup operations; it is not integrated into D3D12's shader compiler yet.
