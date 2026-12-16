@@ -54,6 +54,7 @@ enum : uint16_t {
     OpFSub = 131,
     OpSelect = 169,
     OpIEqual = 170,
+    OpINotEqual = 171,
     OpShiftLeftLogical = 196,
     OpBitwiseOr = 197,
     OpBitwiseXor = 198,
@@ -62,6 +63,8 @@ enum : uint16_t {
     OpReturn = 253,
     OpUnreachable = 255,
     OpGroupNonUniformBallot = 339,
+    OpGroupNonUniformAll = 334,
+    OpGroupNonUniformAny = 335,
     OpGroupNonUniformShuffle = 345,
     OpDemoteToHelperInvocation = 5380,
 };
@@ -264,12 +267,26 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     for (size_t i = fn_start; i < insts.size(); ++i)
         if (op_of(insts[i]) == OpFunctionEnd) { fn_end = i; break; }
     std::vector<size_t> group_ops, implicit_ops;
+    const auto is_group_op = [](uint16_t o) {
+        return (o >= OpGroupNonUniformAll && o <= 366) || o == 4431 || o == 5110 || o == 5111 || o == 5296;
+    };
+    for (size_t i = 0; i < insts.size(); i++)
+        if (is_group_op(op_of(insts[i])) && (i < fn_start || i >= fn_end)) {
+            why = "subgroup operation outside the fragment entry";
+            return false;
+        }
     for (size_t i = fn_start; i < fn_end; ++i) {
-        if (op_of(insts[i]) == OpGroupNonUniformBallot || op_of(insts[i]) == OpGroupNonUniformShuffle)
+        const uint16_t o = op_of(insts[i]);
+        if (o == OpGroupNonUniformBallot || o == OpGroupNonUniformShuffle || o == OpGroupNonUniformAll ||
+            o == OpGroupNonUniformAny)
             group_ops.push_back(i);
+        else if (is_group_op(o)) {
+            why = "unsupported subgroup operation";
+            return false;
+        }
         if (op_of(insts[i]) == OpImageSampleImplicitLod) implicit_ops.push_back(i);
     }
-    bool ballot = false, uint_shared = false, float_shared = false;
+    bool ballot = false, any_all = false, all_op = false, uint_shared = false, float_shared = false;
     std::set<uint32_t> shuffle_types;
     for (size_t i : group_ops) {
         const Ins& ins = insts[i];
@@ -281,6 +298,9 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
             }
         } else if (op_of(ins) == OpGroupNonUniformShuffle) {
             shuffle_types.insert(ins[1]);
+        } else {
+            any_all = true;
+            if (op_of(ins) == OpGroupNonUniformAll) all_op = true;
         }
     }
     for (uint32_t t : shuffle_types) {
@@ -288,7 +308,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         else if (t == float_type) float_shared = true;
         else { why = "only uint and float shuffles are supported"; return false; }
     }
-    if (ballot) uint_shared = true;
+    if (ballot || any_all) uint_shared = true;
 
     const Ids type_ids = [&] {
         Ids s;
@@ -347,6 +367,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     for (int i = 1; i < 32; ++i) uint_consts.push_back(nid());
     const uint32_t uint_one = uint_consts[1];
     const uint32_t uint_32 = nid();
+    const uint32_t uint_all = all_op ? nid() : 0;
     const uint32_t uint_sem = need_barrier ? nid() : 0;
     const uint32_t lane_id = need_barrier ? nid() : 0;
 
@@ -385,6 +406,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     for (uint32_t i = 0; i < 32; ++i)
         new_types.push_back(mk(OpConstant, {uint_id, uint_consts[i], i}));
     new_types.push_back(mk(OpConstant, {uint_id, uint_32, 32}));
+    if (all_op) new_types.push_back(mk(OpConstant, {uint_id, uint_all, 0xFFFFFFFFu}));
     if (need_barrier) new_types.push_back(mk(OpConstant, {uint_id, uint_sem, 264}));
     if (has_demote) {
         new_types.push_back(mk(OpConstantTrue, {bool_id, bool_true}));
@@ -465,9 +487,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
            insts[lane_insert].size() > 3 && insts[lane_insert][3] == StorageFunction)
         ++lane_insert;
 
-    auto lower_ballot = [&](const Ins& ins) {
-        std::vector<Ins> out;
-        const uint32_t res_type = ins[1], res_id = ins[2], pred = ins[4];
+    auto make_mask = [&](std::vector<Ins>& out, uint32_t pred) -> uint32_t {
         const uint32_t bit = nid(), sel = nid(), slot = nid();
         out.push_back(mk(OpShiftLeftLogical, {uint_id, bit, uint_one, lane_id}));
         out.push_back(mk(OpSelect, {uint_id, sel, pred, bit, uint_zero}));
@@ -487,7 +507,27 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
             }
         }
         out.push_back(mk(OpControlBarrier, {uint_consts[2], uint_consts[2], uint_sem}));
+        return acc;
+    };
+    auto lower_ballot = [&](const Ins& ins) {
+        std::vector<Ins> out;
+        const uint32_t res_type = ins[1], res_id = ins[2];
+        const uint32_t acc = make_mask(out, ins[4]);
         out.push_back(mk(OpCompositeConstruct, {res_type, res_id, acc, uint_zero, uint_zero, uint_zero}));
+        return out;
+    };
+    auto lower_any = [&](const Ins& ins) {
+        std::vector<Ins> out;
+        const uint32_t res_type = ins[1], res_id = ins[2];
+        const uint32_t acc = make_mask(out, ins[4]);
+        out.push_back(mk(OpINotEqual, {res_type, res_id, acc, uint_zero}));
+        return out;
+    };
+    auto lower_all = [&](const Ins& ins) {
+        std::vector<Ins> out;
+        const uint32_t res_type = ins[1], res_id = ins[2];
+        const uint32_t acc = make_mask(out, ins[4]);
+        out.push_back(mk(OpIEqual, {res_type, res_id, acc, uint_all}));
         return out;
     };
     auto lower_shuffle = [&](const Ins& ins) {
@@ -537,6 +577,12 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
             lowered.insert(lowered.end(), seq.begin(), seq.end());
         } else if (o == OpGroupNonUniformBallot) {
             auto seq = lower_ballot(insts[idx]);
+            lowered.insert(lowered.end(), seq.begin(), seq.end());
+        } else if (o == OpGroupNonUniformAny) {
+            auto seq = lower_any(insts[idx]);
+            lowered.insert(lowered.end(), seq.begin(), seq.end());
+        } else if (o == OpGroupNonUniformAll) {
+            auto seq = lower_all(insts[idx]);
             lowered.insert(lowered.end(), seq.begin(), seq.end());
         } else if (o == OpGroupNonUniformShuffle) {
             auto seq = lower_shuffle(insts[idx]);

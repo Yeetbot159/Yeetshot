@@ -5,11 +5,12 @@ prototypes (compute vertex stage with UVs, separate rasterise, shade and depth/b
 passes, six-plane clip, texture sampling at interpolated UVs with analytic record derivatives)
 pass on AMD (32-64 lane waves) and WARP (4-lane waves). A separate SPIR-V prototype now turns a
 small fragment shader into a 32-thread compute shader, reads/writes its input/output through
-storage buffers, lowers straight-line subgroup ballot and uint/float shuffle to Workgroup shared
+storage buffers, lowers straight-line subgroup any/all, ballot and uint/float shuffle to Workgroup shared
 memory with barriers, lowers implicit image samples to explicit quad gradients, and carries a
 demote-to-helper lane's output validity separately. The synthetic tests pass on AMD and WARP, and
 the locally dumped p46 blocking fragment module wraps, validates and converts to compute DXIL.
-Nothing of the renderer path is implemented in the game yet.
+The game's D3D12 compiler now uses the C++ port and can dispatch the wrapped fragment with its own
+resources; no draw is rendered with it yet.
 
 ## Why
 
@@ -182,17 +183,17 @@ So this first blocker does not need loop support in the shared-warp planner. It 
 - the fragment program to be compiled in a 32-thread compute workgroup, with its fragment
   inputs, derivatives and implicit texture LODs supplied by the rasteriser's records.
 
-The second part is still the missing compiler wrapper.
+The compiler wrapper is now in place.
 
 `gpu/d3d12/tools/fragment_compute_wrap.py` is the first piece of that wrapper. It renames the
 fragment entry into an ordinary function, makes its input/output globals Private, adds a compute
 entry point that reads a row of `vec4` records, writes the `vec4` output plus a validity word,
-and validates/converts/runs the result. It lowers straight-line subgroup ballots and uint/float
-shuffles to Workgroup shared memory, implicit image samples to explicit gradients from the 2x2
+and validates/converts/runs the result. It lowers straight-line subgroup any/all, ballots and
+uint/float shuffles to Workgroup shared memory, implicit image samples to explicit gradients from the 2x2
 quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so barriers stay
 legal. It handles one output, attrs at locations 0..7, `FragCoord` and
 `SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
-operations inside divergent control flow. It is not integrated into D3D12's shader compiler yet.
+operations inside divergent control flow. Unsupported subgroup operations are refused.
 `gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; the D3D12 shader
 compiler calls it after descriptor rebinding behind `RX_D3D12_WRAP_FRAGMENT` for diagnostics.
 On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 and converted to
@@ -200,6 +201,12 @@ compute DXIL; the wrapped module validated. The resulting compute stage is store
 `Program::compute_fragment` (program cache format 6) and `pipelines_early` creates its compute
 pipeline, which a p46 run logged. The normal graphics fragment stage is still compiled and no
 draw is rendered from the compute module yet.
+
+The lowering now covers the blocking fragment's seven `OpGroupNonUniformAny` sites as well. In a
+p46 run the wrapped module had no `OpGroupNonUniform` instructions at all; the blocking fragment's
+8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. The active-lane mask is
+still all 32 lanes: the rasteriser must supply the per-lane active bit before this is correct for
+partial warps.
 
 `RX_D3D12_WRAP_DISPATCH` adds a diagnostic dispatch after a matching draw. It builds the
 fragment stage's descriptor tables, binds the wrapper's record/output/validity buffers at the

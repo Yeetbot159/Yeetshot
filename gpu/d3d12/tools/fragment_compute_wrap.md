@@ -9,8 +9,9 @@ It currently supports:
 
 - one `vec4` output;
 - `vec4` attributes at locations 0..7, `FragCoord`, and `SubgroupLocalInvocationId`;
-- straight-line `OpGroupNonUniformBallot` and uint/float `OpGroupNonUniformShuffle` lowered to
-  Workgroup shared arrays with `OpControlBarrier`;
+- straight-line `OpGroupNonUniformAny`, `OpGroupNonUniformAll`, `OpGroupNonUniformBallot` and
+  uint/float `OpGroupNonUniformShuffle` lowered to Workgroup shared arrays with
+  `OpControlBarrier`; an unsupported subgroup operation is refused;
 - implicit image samples lowered to `OpImageSampleExplicitLod`, with each coordinate exchanged
   with its 2x2 quad neighbours (`lane ^ 1` is x, `lane ^ 2` is y);
 - `OpDemoteToHelperInvocation`, which keeps the lane running (so shared-memory barriers stay
@@ -22,8 +23,7 @@ three buffers are in descriptor set 3, leaving the game's sets 0/1/2 free.
 
 Still unsupported: group operations or image samples inside divergent control flow or loops,
 other builtins, extra image operands, `OpKill`, multiple outputs, and fragment-only operations
-other than the ones above. The wrapper is not integrated into the D3D12 shader compiler or the
-rasteriser yet.
+other than the ones above.
 
 ## Run it
 
@@ -92,6 +92,11 @@ spirv-val simple.cpp.spv
 The C++ port wraps the local blocking fragment into the same feature set; its module passes
 `spirv-val` and converts to compute DXIL. Its ID assignment differs from the Python tool, but the
 tested modules have the same word counts and produce the same host results.
+
+The C++ port also lowers `OpGroupNonUniformAny` and `OpGroupNonUniformAll` to the same Workgroup
+shared memory ballots. The blocking fragment on the game's D3D12 path has 8 ballots, 8 shuffles
+and 7 any operations; after wrapping, its in-game module had no `OpGroupNonUniform` instructions.
+The active-lane mask is still assumed to be all 32 lanes until the rasteriser supplies it.
 
 The D3D12 shader compiler calls the C++ port behind `RX_D3D12_WRAP_FRAGMENT=1` (and optionally
 `RX_D3D12_WRAP_KEY=<program key>`), after the fragment stage's descriptors have been rebound.

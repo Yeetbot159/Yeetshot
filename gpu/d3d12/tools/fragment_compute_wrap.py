@@ -1,10 +1,11 @@
 """Turn a fragment SPIR-V module into a 32-thread compute module.
 
-Compiler prototype, not yet wired into the D3D12 shader compiler. It supports:
+Compiler prototype; the production C++ port is gpu/d3d12/d3d_fragment_wrap.cpp. It supports:
 - one vec4 output;
 - vec4 fragment attributes at locations 0..7, FragCoord, and SubgroupLocalInvocationId;
-- straight-line OpGroupNonUniformBallot and uint/float OpGroupNonUniformShuffle, lowered to
-  Workgroup shared memory with OpControlBarrier (the workgroup owns the 32 guest lanes);
+- straight-line OpGroupNonUniformAny, OpGroupNonUniformAll, OpGroupNonUniformBallot and
+  uint/float OpGroupNonUniformShuffle, lowered to Workgroup shared memory with OpControlBarrier
+  (the workgroup owns the 32 guest lanes); unsupported subgroup operations are refused;
 - implicit image samples: the coordinate is exchanged with the 2x2 quad neighbours and the
   sample becomes OpImageSampleExplicitLod with the resulting screen-space gradients;
 - OpDemoteToHelperInvocation: the lane keeps running (so barriers stay legal) and its output is
@@ -124,18 +125,28 @@ out_var = outputs[0]
 assert ptr_type[var_by_id[out_var][1]][1] == vec4, 'only a vec4 output is supported'
 
 # Group operations.
-group_ops = [(i, ins) for i, ins in enumerate(insts) if op(ins) in (339, 345)]
+def is_group_op(o):
+    return 334 <= o <= 366 or o in (4431, 5110, 5111, 5296)
+
+group_ops = [(i, ins) for i, ins in enumerate(insts) if op(ins) in (334, 335, 339, 345)]
 fn_start = next(i for i, x in enumerate(insts) if op(x) == 54 and x[2] == frag_main)
 fn_end = next(i for i in range(fn_start, len(insts)) if op(insts[i]) == 56)
 for i, ins in group_ops:
     assert fn_start <= i < fn_end, 'group operation outside the fragment entry function'
+for i, ins in enumerate(insts):
+    assert not (is_group_op(op(ins)) and not (fn_start <= i < fn_end)), \
+        'subgroup operation outside the fragment entry function'
+    assert not (fn_start <= i < fn_end and is_group_op(op(ins)) and op(ins) not in (334, 335, 339, 345)), \
+        'unsupported subgroup operation'
 ballot = any(op(ins) == 339 for _, ins in group_ops)
+any_all = any(op(ins) in (334, 335) for _, ins in group_ops)
+all_op = any(op(ins) == 334 for _, ins in group_ops)
 shuffle_types = set(ins[1] for _, ins in group_ops if op(ins) == 345)
 assert shuffle_types <= {uint, float_type}, 'only uint and float shuffles are supported'
 for _, ins in group_ops:
     if op(ins) == 339:
         assert vec_types.get(ins[1]) == (uint, 4), 'ballot result is not a vector of four uint'
-uint_shared = ballot or uint in shuffle_types
+uint_shared = ballot or any_all or uint in shuffle_types
 float_shared = float_type in shuffle_types
 
 # Implicit image samples. Each site exchanges its coordinate with the 2x2 quad neighbours
@@ -191,6 +202,7 @@ uint_consts = [nid() for _ in range(32)]
 uint_zero = uint_consts[0]
 uint_one = uint_consts[1]
 uint_32 = nid()
+uint_all = nid() if all_op else None
 need_barrier = bool(group_ops) or bool(implicit_ops)
 uint_sem = nid() if need_barrier else None
 lane_id = nid() if need_barrier else None
@@ -220,6 +232,8 @@ if new_bool:
 for i in range(32):
     new_types.append(mk(43, uint, uint_consts[i], i))
 new_types.append(mk(43, uint, uint_32, 32))
+if all_op:
+    new_types.append(mk(43, uint, uint_all, 0xFFFFFFFF))
 if need_barrier:
     new_types.append(mk(43, uint, uint_sem, 264))
 if has_demote:
@@ -297,9 +311,7 @@ lane_insert = label_i + 1
 while lane_insert < fn_end and op(insts[lane_insert]) == 59 and insts[lane_insert][3] == 7:
     lane_insert += 1
 
-def lower_ballot(ins):
-    res_type, res_id, pred = ins[1], ins[2], ins[4]
-    out = []
+def make_mask(out, pred):
     bit = nid(); sel = nid(); slot = nid()
     out += [
         mk(196, uint, bit, uint_one, lane_id),
@@ -318,7 +330,27 @@ def lower_ballot(ins):
         else:
             nxt = nid(); out.append(mk(197, uint, nxt, acc, val)); acc = nxt
     out.append(mk(224, uint_consts[2], uint_consts[2], uint_sem))
+    return acc
+
+def lower_ballot(ins):
+    res_type, res_id, pred = ins[1], ins[2], ins[4]
+    out = []
+    acc = make_mask(out, pred)
     out.append(mk(80, res_type, res_id, acc, uint_zero, uint_zero, uint_zero))
+    return out
+
+def lower_any(ins):
+    res_type, res_id, pred = ins[1], ins[2], ins[4]
+    out = []
+    acc = make_mask(out, pred)
+    out.append(mk(171, res_type, res_id, acc, uint_zero))
+    return out
+
+def lower_all(ins):
+    res_type, res_id, pred = ins[1], ins[2], ins[4]
+    out = []
+    acc = make_mask(out, pred)
+    out.append(mk(170, res_type, res_id, acc, uint_all))
     return out
 
 def lower_shuffle(ins):
@@ -372,6 +404,8 @@ for idx, ins in enumerate(insts):
         lowered.extend(lower_implicit(ins))
     elif op(ins) in (339, 345):
         lowered.extend(lower_ballot(ins) if op(ins) == 339 else lower_shuffle(ins))
+    elif op(ins) in (334, 335):
+        lowered.extend(lower_all(ins) if op(ins) == 334 else lower_any(ins))
     else:
         lowered.append(ins)
 
