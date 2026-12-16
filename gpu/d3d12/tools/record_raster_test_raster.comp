@@ -4,10 +4,11 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
 struct Record {
     vec4 color;
+    vec4 uv;
     float depth;
     uint valid;
     uint tri;
-    uint pad;
+    uint pad0;
 };
 
 layout(set = 2, binding = 0, std430) buffer Records {
@@ -17,6 +18,7 @@ layout(set = 2, binding = 0, std430) buffer Records {
 struct Vertex {
     vec4 clip;
     vec4 color;
+    vec4 uv;
 };
 
 layout(set = 2, binding = 3, std430) buffer Vertices {
@@ -43,12 +45,15 @@ void main() {
     const Vertex v2 = vertices[tri * 3u + 2u];
     vec4 poly[16];
     vec4 cols[16];
+    vec4 uvs[16];
     poly[0] = v0.clip; poly[1] = v1.clip; poly[2] = v2.clip;
     cols[0] = v0.color; cols[1] = v1.color; cols[2] = v2.color;
+    uvs[0] = v0.uv; uvs[1] = v1.uv; uvs[2] = v2.uv;
     int n = 3;
     for (int pl = 0; pl < 6; ++pl) {
         vec4 next_poly[16];
         vec4 next_cols[16];
+        vec4 next_uvs[16];
         int m = 0;
         for (int i = 0; i < n; ++i) {
             const int j = (i + 1) % n;
@@ -59,12 +64,14 @@ void main() {
             if (in_i) {
                 next_poly[m] = poly[i];
                 next_cols[m] = cols[i];
+                next_uvs[m] = uvs[i];
                 ++m;
             }
             if (in_i != in_j) {
                 const float t = di / (di - dj);
                 next_poly[m] = mix(poly[i], poly[j], t);
                 next_cols[m] = mix(cols[i], cols[j], t);
+                next_uvs[m] = mix(uvs[i], uvs[j], t);
                 ++m;
             }
         }
@@ -72,19 +79,22 @@ void main() {
         for (int i = 0; i < n; ++i) {
             poly[i] = next_poly[i];
             cols[i] = next_cols[i];
+            uvs[i] = next_uvs[i];
         }
         if (n == 0) break;
     }
 
     Record r;
     r.color = vec4(0.0);
+    r.uv = vec4(0.0);
     r.depth = 1.0;
     r.valid = 0u;
     r.tri = tri;
-    r.pad = 0u;
+    r.pad0 = 0u;
     for (int k = 1; k + 1 < n; ++k) {
         const vec4 va = poly[0], vb = poly[k], vc = poly[k + 1];
         const vec4 ca = cols[0], cb = cols[k], cc = cols[k + 1];
+        const vec4 ua = uvs[0], ub = uvs[k], uc = uvs[k + 1];
         const vec2 a = va.xy / va.w;
         const vec2 b = vb.xy / vb.w;
         const vec2 c = vc.xy / vc.w;
@@ -99,6 +109,7 @@ void main() {
         const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
         const float invw = b0 / va.w + b1 / vb.w + b2 / vc.w;
         r.color = (b0 * ca / va.w + b1 * cb / vb.w + b2 * cc / vc.w) / invw;
+        r.uv = (b0 * ua / va.w + b1 * ub / vb.w + b2 * uc / vc.w) / invw;
         r.depth = b0 * (va.z / va.w) + b1 * (vb.z / vb.w) + b2 * (vc.z / vc.w);
         r.valid = 1u;
     }

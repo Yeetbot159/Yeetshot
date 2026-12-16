@@ -4,10 +4,11 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
 struct Record {
     vec4 color;
+    vec4 uv;
     float depth;
     uint valid;
     uint tri;
-    uint pad;
+    uint pad0;
 };
 
 layout(set = 2, binding = 0, std430) buffer Records {
@@ -44,8 +45,17 @@ void main() {
 
     vec4 out_color = vec4(0.0);
     if (r.valid != 0u) {
-        const vec2 uv = (vec2(px, py) + 0.5) / 64.0;
-        const vec4 sampled = textureGrad(tex, uv, vec2(1.0 / 64.0, 0.0), vec2(0.0, 1.0 / 64.0));
+        vec2 duvdx = vec2(0.0);
+        vec2 duvdy = vec2(0.0);
+        if (px + 1u < 64u) {
+            const Record rn = records[index + 1u];
+            if (rn.valid != 0u && rn.tri == tri) duvdx = rn.uv.xy - r.uv.xy;
+        }
+        if (py + 1u < 64u) {
+            const Record ru = records[index + 64u];
+            if (ru.valid != 0u && ru.tri == tri) duvdy = ru.uv.xy - r.uv.xy;
+        }
+        const vec4 sampled = textureGrad(tex, r.uv.xy, duvdx, duvdy);
         out_color = r.color + vec4(float(mask & 0xffu) / 255.0, float((mask >> 8u) & 0xffu) / 255.0,
                                    float(shuffled & 0xffu) / 255.0, 0.0) + vec4(sampled.rgb * 0.25, 0.0);
     }

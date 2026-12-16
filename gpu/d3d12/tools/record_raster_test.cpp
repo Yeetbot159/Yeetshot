@@ -17,7 +17,7 @@ using Microsoft::WRL::ComPtr;
 static constexpr UINT kSize = 64;
 static constexpr UINT kPixels = kSize * kSize;
 static constexpr UINT kTriangles = 3;
-static constexpr UINT kRecordBytes = 32;
+static constexpr UINT kRecordBytes = 48;
 static constexpr UINT kColorBytes = 16;
 
 static bool warp = false;
@@ -78,18 +78,19 @@ static ComPtr<ID3D12PipelineState> make_pipeline(ID3D12Device* device, ID3D12Roo
 struct Vertex {
     float x, y, z, w;
     float r, g, b, a;
+    float u, v, pad0, pad1;
 };
 
 static const Vertex kBaseVertices[3][3] = {
-    {{-1.8f, -1.6f, 0.4f, 2.0f, 1.0f, 0.0f, 0.0f, 0.5f},
-     {0.0375f, -0.6f, 0.3f, 0.75f, 0.0f, 1.0f, 0.0f, 0.5f},
-     {-0.9f, 1.6f, 0.6f, 2.0f, 0.0f, 0.0f, 1.0f, 0.5f}},
-    {{0.0f, -1.275f, 0.75f, 1.5f, 0.25f, 0.5f, 0.75f, 0.75f},
-     {1.9f, -1.7f, 0.2f, 2.0f, 0.75f, 0.25f, 0.5f, 0.75f},
-     {0.9f, 1.7f, 1.2f, 2.0f, 0.5f, 0.75f, 0.25f, 0.75f}},
-    {{-1.5f, -1.2f, -0.5f, 2.0f, 0.9f, 0.9f, 0.2f, 0.5f},
-     {0.5f, -1.0f, 0.4f, 1.0f, 0.2f, 0.9f, 0.9f, 0.5f},
-     {0.0f, 1.0f, 0.5f, 1.0f, 0.9f, 0.2f, 0.9f, 0.5f}},
+    {{-1.8f, -1.6f, 0.4f, 2.0f, 1.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+     {0.0375f, -0.6f, 0.3f, 0.75f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f},
+     {-0.9f, 1.6f, 0.6f, 2.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f}},
+    {{0.0f, -1.275f, 0.75f, 1.5f, 0.25f, 0.5f, 0.75f, 0.75f, 0.0f, 1.0f, 0.0f, 0.0f},
+     {1.9f, -1.7f, 0.2f, 2.0f, 0.75f, 0.25f, 0.5f, 0.75f, 1.0f, 0.0f, 0.0f, 0.0f},
+     {0.9f, 1.7f, 1.2f, 2.0f, 0.5f, 0.75f, 0.25f, 0.75f, 1.0f, 1.0f, 0.0f, 0.0f}},
+    {{-1.5f, -1.2f, -0.5f, 2.0f, 0.9f, 0.9f, 0.2f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+     {0.5f, -1.0f, 0.4f, 1.0f, 0.2f, 0.9f, 0.9f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f},
+     {0.0f, 1.0f, 0.5f, 1.0f, 0.9f, 0.2f, 0.9f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f}},
 };
 
 static void edge_weights(float ax, float ay, float bx, float by, float cx, float cy, float px, float py, float& w0,
@@ -135,6 +136,8 @@ static std::vector<ClipTri> clip_triangles(const Vertex tri[3]) {
                 v.g = a.g + (b.g - a.g) * t;
                 v.b = a.b + (b.b - a.b) * t;
                 v.a = a.a + (b.a - a.a) * t;
+                v.u = a.u + (b.u - a.u) * t;
+                v.v = a.v + (b.v - a.v) * t;
                 next[m++] = v;
             }
         }
@@ -500,6 +503,7 @@ int main(int argc, char** argv) {
     std::vector<ClipTri> clipped[kTriangles];
     for (UINT tri = 0; tri < kTriangles; ++tri) clipped[tri] = clip_triangles(vertices[tri]);
     float shaded[kTriangles][kPixels][4]{};
+    float uvs[kTriangles][kPixels][2]{};
     float depths[kTriangles][kPixels]{};
     bool valids[kTriangles][kPixels]{};
     for (UINT tri = 0; tri < kTriangles; ++tri) {
@@ -515,6 +519,7 @@ int main(int argc, char** argv) {
                     bool inside = false;
                     float depth = 1.0f;
                     float color[4] = {0, 0, 0, 0};
+                    float uvout[2] = {0, 0};
                     for (const ClipTri& ct : clipped[tri]) {
                         float nx[3], ny[3], nz[3], invw[3];
                         for (int v = 0; v < 3; ++v) {
@@ -536,6 +541,8 @@ int main(int argc, char** argv) {
                         color[1] = (b0 * ct.v[0].g * invw[0] + b1 * ct.v[1].g * invw[1] + b2 * ct.v[2].g * invw[2]) / invsum;
                         color[2] = (b0 * ct.v[0].b * invw[0] + b1 * ct.v[1].b * invw[1] + b2 * ct.v[2].b * invw[2]) / invsum;
                         color[3] = (b0 * ct.v[0].a * invw[0] + b1 * ct.v[1].a * invw[1] + b2 * ct.v[2].a * invw[2]) / invsum;
+                        uvout[0] = (b0 * ct.v[0].u * invw[0] + b1 * ct.v[1].u * invw[1] + b2 * ct.v[2].u * invw[2]) / invsum;
+                        uvout[1] = (b0 * ct.v[0].v * invw[0] + b1 * ct.v[1].v * invw[1] + b2 * ct.v[2].v * invw[2]) / invsum;
                         depth = b0 * nz[0] + b1 * nz[1] + b2 * nz[2];
                     }
                     tile_valid[lane] = inside;
@@ -544,6 +551,8 @@ int main(int argc, char** argv) {
                     valids[tri][py * kSize + px] = inside;
                     depths[tri][py * kSize + px] = inside ? depth : 1.0f;
                     for (int c = 0; c < 4; ++c) shaded[tri][py * kSize + px][c] = inside ? color[c] : 0.0f;
+                    uvs[tri][py * kSize + px][0] = inside ? uvout[0] : 0.0f;
+                    uvs[tri][py * kSize + px][1] = inside ? uvout[1] : 0.0f;
                 }
                 for (UINT lane = 0; lane < 32; ++lane) {
                     if (!tile_valid[lane]) continue;
@@ -554,8 +563,10 @@ int main(int argc, char** argv) {
                     shaded[tri][py * kSize + px][0] += (float)(mask & 0xffu) / 255.0f;
                     shaded[tri][py * kSize + px][1] += (float)((mask >> 8u) & 0xffu) / 255.0f;
                     shaded[tri][py * kSize + px][2] += (float)(shuffled & 0xffu) / 255.0f;
-                    const UINT tx = px < 32 ? 0u : 1u;
-                    const UINT ty = py < 32 ? 0u : 1u;
+                    const float u = uvs[tri][py * kSize + px][0];
+                    const float v = uvs[tri][py * kSize + px][1];
+                    const UINT tx = u < 0.5f ? 0u : 1u;
+                    const UINT ty = v < 0.5f ? 0u : 1u;
                     shaded[tri][py * kSize + px][0] += (float)texels[ty][tx][0] / 255.0f * 0.25f;
                     shaded[tri][py * kSize + px][1] += (float)texels[ty][tx][1] / 255.0f * 0.25f;
                     shaded[tri][py * kSize + px][2] += (float)texels[ty][tx][2] / 255.0f * 0.25f;
