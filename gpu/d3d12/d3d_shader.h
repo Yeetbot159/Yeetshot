@@ -8,6 +8,7 @@
 // as its texture. The push block is b0 in space 30, Mesa's runtime data b0 in space 31 (the root signature's root constants).
 #pragma once
 #include <memory>
+#include <string>
 #include <vector>
 
 // (Eden's headers before windows.h, whose macros name some of its identifiers)
@@ -40,6 +41,15 @@ struct Stage {
     bool runtime_data = false;    // it reads Mesa's runtime data
     bool storage_atomics = false; // it has atomics on storage buffers (Eden's float adds among them: compare-and-swap loops)
 };
+
+/// One entry of a DXIL input signature (ISG1). system is the DXIL signature's system-value kind.
+struct InputSignature {
+    std::string name;
+    uint32_t index = 0;
+    uint32_t system = 0;
+};
+/// The input signature of a stage's DXIL: semantic names, indices and system-value kinds.
+bool dxil_input_signature(const std::vector<uint8_t>& dxil, std::vector<InputSignature>& out);
 
 struct Program {
     uint64_t key = 0;

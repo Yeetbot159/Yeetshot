@@ -558,7 +558,8 @@ ID3D12RootSignature* make_root(bool compute) {
     // (heap indexing: Mesa's lowered pointers, kReservedViews)
     d.Desc_1_1.Flags = compute ? D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
                                : D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
-                                     D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+                                     D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+                                     D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT;
     const char* kind = compute ? "compute" : "graphics";
     Ref<ID3DBlob> blob, err;
     if (FAILED(D3D12SerializeVersionedRootSignature(&d, blob.put(), err.put()))) {
@@ -4688,6 +4689,33 @@ bool wrap_dispatch_want(const Program& p) {
     return true;
 }
 
+std::atomic<bool> so_capture_pending{false};
+bool so_capture_spent = false;
+bool so_capture_want(const Program& p) {
+    if (so_capture_pending.load() || so_capture_spent) return false;
+    const char* e = getenv("RX_D3D12_SO_CAPTURE");
+    if (!e) return false;
+    if (!(!strcmp(e, "any") || strtoull(e, nullptr, 16) == p.key)) return false;
+    if (!logging_now()) {
+        int64_t present = 0;
+        frame_info(&present, nullptr, nullptr, nullptr);
+        log_at.store(present);
+    }
+    so_capture_spent = true;
+    return true;
+}
+struct SoCaptureDraw {
+    ID3D12GraphicsCommandList* l;
+    const Program* p;
+    ID3D12PipelineState* normal_pso;
+    const InputLayout* il;
+    const Fixed* fx;
+    const DrawTargets* tg;
+    bool indexed;
+    UINT count, instances, start, base_vertex, base_instance;
+};
+bool so_capture_draw(const SoCaptureDraw& d);
+
 bool subgroup_use(const Shader::Info& info) {
     return info.uses_subgroup_vote || info.uses_subgroup_invocation_id || info.uses_subgroup_shuffles ||
            info.uses_subgroup_mask;
@@ -5010,6 +5038,21 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         l->DrawIndexedInstanced((UINT)index_count, (UINT)a.instances, 0, (INT)(base - first_vertex), (UINT)a.base_instance);
     } else {
         l->DrawInstanced((UINT)a.count, (UINT)a.instances, (UINT)(a.first - first_vertex), (UINT)a.base_instance);
+    }
+    if (so_capture_want(*p)) {
+        SoCaptureDraw sc{l,
+                         p,
+                         pso,
+                         &il,
+                         &fx,
+                         &tg,
+                         indexed,
+                         indexed ? (UINT)index_count : (UINT)a.count,
+                         (UINT)a.instances,
+                         indexed ? 0u : (UINT)(a.first - first_vertex),
+                         indexed ? (UINT)(base - first_vertex) : 0u,
+                         (UINT)a.base_instance};
+        so_capture_draw(sc);
     }
     if (wrap_want && wrap_ct_ok) dispatch_wrapped_fragment(l, *p, wrap_ct, push);
     diag_draw_done(l, p->key, !in_place, sysmem_reads - sysmem_before);   // (RX_D3D12_GPU_TIMES=<presents>,draws)
@@ -5885,6 +5928,136 @@ bool make_buffer(Ref<ID3D12Resource>& out, uint64_t bytes, D3D12_HEAP_TYPE type,
     }
     out.reset();
     return false;
+}
+
+// (longshot, compute rasteriser) A one-shot stream-output capture of the vertex stage, to see what geometry the
+// compute rasteriser will have to consume. RX_D3D12_SO_CAPTURE=<program key, hex> with RX_D3D12_LOG_DRAWS:
+// the logged frame's matching draw is issued a second time with a stream-output PSO, and the records are read
+// back when draw_log_after runs. This is a diagnostic step; the normal draw still runs.
+struct SoCaptureBuffers {
+    Ref<ID3D12Resource> buf, seen;
+    const float* seen_map = nullptr;
+    uint64_t bytes = 4ull << 20;
+    bool ready = false, failed = false;
+} so_cap;
+uint32_t so_capture_count = 0, so_capture_stride = 0;
+std::vector<uint32_t> so_capture_attrs;
+
+bool so_capture_buffers() {
+    if (so_cap.ready) return true;
+    if (so_cap.failed) return false;
+    if (!make_buffer(so_cap.buf, so_cap.bytes + 8, D3D12_HEAP_TYPE_DEFAULT, "the stream-output capture buffer")) {
+        so_cap.failed = true;
+        return false;
+    }
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = so_cap.bytes;
+    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    void* m = nullptr;
+    const D3D12_RANGE all{0, (SIZE_T)so_cap.bytes};
+    if (FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                IID_PPV_ARGS(so_cap.seen.put()))) ||
+        FAILED(so_cap.seen->Map(0, &all, &m))) {
+        so_cap.buf.reset(), so_cap.seen.reset();
+        so_cap.failed = true;
+        return false;
+    }
+    so_cap.seen_map = static_cast<const float*>(m);
+    name_object(so_cap.buf.get(), "RX_D3D12_SO_CAPTURE's stream output");
+    name_object(so_cap.seen.get(), "RX_D3D12_SO_CAPTURE's stream output, read back");
+    so_cap.ready = true;
+    logf("d3d12: SO capture: a %llu MB stream-output buffer", (unsigned long long)(so_cap.bytes >> 20));
+    return true;
+}
+
+bool so_capture_draw(const SoCaptureDraw& d) {
+    if (!so_capture_buffers()) return false;
+    if (!d.p || d.p->stages.size() < 2 || d.p->stages[0].dxil.empty() || d.p->stages[1].dxil.empty()) return false;
+    std::vector<InputSignature> sig;
+    if (!dxil_input_signature(d.p->stages[1].dxil, sig)) {
+        logf("d3d12: SO capture: program %016llx: its fragment DXIL has no input signature",
+             (unsigned long long)d.p->key);
+        return false;
+    }
+    std::vector<uint32_t> attrs;
+    for (const InputSignature& in : sig)
+        if (in.name == "TEXCOORD" && in.index < 32) attrs.push_back(in.index);
+    std::sort(attrs.begin(), attrs.end());
+    attrs.erase(std::unique(attrs.begin(), attrs.end()), attrs.end());
+    const uint32_t stride = (uint32_t)(1 + attrs.size()) * 16;
+    const uint64_t records = (uint64_t)d.count * d.instances;
+    if (!records || records * stride > so_cap.bytes) {
+        logf("d3d12: SO capture: program %016llx: %llu records of %u bytes do not fit in %llu bytes",
+             (unsigned long long)d.p->key, (unsigned long long)records, stride, (unsigned long long)so_cap.bytes);
+        return false;
+    }
+    std::vector<D3D12_SO_DECLARATION_ENTRY> decl;
+    decl.push_back({0, "SV_Position", 0, 0, 4, 0});
+    for (uint32_t at : attrs) decl.push_back({0, "TEXCOORD", at, 0, 4, 0});
+    uint32_t stride_word = stride;
+    D3D12_STREAM_OUTPUT_DESC so{};
+    so.pSODeclaration = decl.data();
+    so.NumEntries = (UINT)decl.size();
+    so.pBufferStrides = &stride_word;
+    so.NumStrides = 1;
+    so.RasterizedStream = D3D12_SO_NO_RASTERIZED_STREAM;
+
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = root_graphics.get();
+    pd.VS = {d.p->stages[0].dxil.data(), (UINT)d.p->stages[0].dxil.size()};
+    pd.StreamOutput = so;
+    pd.BlendState = d.fx->blend;
+    pd.SampleMask = d.fx->sample_mask;
+    pd.RasterizerState = d.fx->raster;
+    pd.DepthStencilState = d.fx->depth;
+    pd.InputLayout = {d.il->e, d.il->n};
+    pd.IBStripCutValue = d.fx->strip_cut;
+    pd.PrimitiveTopologyType = d.fx->topology_type;
+    pd.NumRenderTargets = d.tg->nrt;
+    for (UINT i = 0; i < d.tg->nrt && i < 8; i++) pd.RTVFormats[i] = d.tg->rtv[i];
+    pd.DSVFormat = d.tg->dsv;
+    pd.SampleDesc.Count = (UINT)d.tg->samples;
+    pd.SampleDesc.Quality = 0;
+    static Ref<ID3D12PipelineState> so_pso;
+    Ref<ID3D12PipelineState> made;
+    bool stored = false;
+    const HRESULT hr = make_pipeline(pd, made, &stored);
+    if (FAILED(hr)) {
+        logf("d3d12: SO capture: program %016llx: the stream-output pipeline failed (%#lx)",
+             (unsigned long long)d.p->key, (unsigned long)hr);
+        return false;
+    }
+    so_pso.reset();
+    so_pso.p = made.p;
+    made.p = nullptr;
+    buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_STREAM_OUT);
+    set_pso(d.l, so_pso.get());
+    D3D12_STREAM_OUTPUT_BUFFER_VIEW view{};
+    view.BufferLocation = so_cap.buf->GetGPUVirtualAddress();
+    view.SizeInBytes = (so_cap.bytes / stride) * stride;
+    view.BufferFilledSizeLocation = so_cap.buf->GetGPUVirtualAddress() + so_cap.bytes;
+    d.l->SOSetTargets(0, 1, &view);
+    if (d.indexed)
+        d.l->DrawIndexedInstanced(d.count, d.instances, 0, (INT)d.base_vertex, d.base_instance);
+    else
+        d.l->DrawInstanced(d.count, d.instances, d.start, d.base_instance);
+    d.l->SOSetTargets(0, 0, nullptr);
+    set_pso(d.l, d.normal_pso);
+    buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    d.l->CopyBufferRegion(so_cap.seen.get(), 0, so_cap.buf.get(), 0, records * stride);
+    buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_STREAM_OUT);
+    so_capture_attrs = std::move(attrs);
+    so_capture_count = (uint32_t)records;
+    so_capture_stride = stride;
+    so_capture_pending.store(true);
+    logf("d3d12: SO capture: program %016llx, %u records, stride %u, %zu attributes", (unsigned long long)d.p->key,
+         so_capture_count, stride, so_capture_attrs.size());
+    return true;
 }
 
 /// A raw view of a whole buffer at heap slot `slot` (one of kReservedViews, not the ring's)
@@ -6798,15 +6971,21 @@ bool draw_mesh(const State& s, const Attachment color[8], const Attachment& dept
 }
 
 std::function<void()> draw_log_after() {
-    if (args_logged.empty() && !blocks_copied) return nullptr;
+    const bool so = so_capture_pending.load();
+    if (args_logged.empty() && !blocks_copied && !so) return nullptr;
     std::vector<ArgsLogged> args = std::move(args_logged);
     args_logged.clear();
     const bool blocks = blocks_copied;
     const int blocks_at = blocks_number;
     std::vector<uint32_t> labels = blocks ? blocks_labels() : std::vector<uint32_t>();
     std::vector<Probe> probes = blocks && probe_seen_map ? blocks_probes() : std::vector<Probe>();
+    const uint32_t so_count = so_capture_count, so_stride = so_capture_stride;
+    std::vector<uint32_t> so_attrs = so_capture_attrs;
+    const float* so_map = so_cap.seen_map;
+    if (so) so_capture_pending.store(false);
     blocks_copied = false;
-    return [args = std::move(args), blocks, blocks_at, labels = std::move(labels), probes = std::move(probes)] {
+    return [args = std::move(args), blocks, blocks_at, labels = std::move(labels), probes = std::move(probes), so, so_count,
+            so_stride, so_attrs = std::move(so_attrs), so_map] {
         if (!probes.empty()) {   // (RX_D3D12_PROBE: each value's threads, range and commonest values)
             std::string w = "d3d12: the logged frame ran: RX_D3D12_PROBE's values, by thread:";
             for (size_t k = 0; k < probes.size(); k++) {
@@ -6883,6 +7062,27 @@ std::function<void()> draw_log_after() {
                      (unsigned long long)blocks_key(), blocks_at, widths.empty() ? "none counted" : widths.c_str(), started,
                      labels.size());
             log_long(std::string(h) + w);
+        }
+        if (so && so_map && so_count && so_stride >= 16) {   // (RX_D3D12_SO_CAPTURE: the captured vertex records)
+            std::string w = "d3d12: the logged frame ran: SO capture, " + std::to_string(so_count) + " records, stride " +
+                            std::to_string(so_stride) + " bytes, attributes:";
+            for (uint32_t at : so_attrs) w += " " + std::to_string(at);
+            w += ";";
+            const uint32_t floats = so_stride / 4;
+            const uint32_t show = std::min<uint32_t>(so_count, 2);
+            for (uint32_t v = 0; v < show; v++) {
+                const float* r = so_map + (size_t)v * floats;
+                char b[256];
+                snprintf(b, sizeof b, " v%u pos %g %g %g %g", v, r[0], r[1], r[2], r[3]);
+                w += b;
+                for (size_t k = 0; k < so_attrs.size() && 4 * (k + 1) + 3 < floats; k++) {
+                    const float* q = r + 4 * (k + 1);
+                    snprintf(b, sizeof b, "; t%u %g %g %g %g", so_attrs[k], q[0], q[1], q[2], q[3]);
+                    w += b;
+                }
+                w += ";";
+            }
+            log_long(w);
         }
         if (args.empty()) return;
         // (as the GPU read them, where it did; then guest memory's, after the frame)

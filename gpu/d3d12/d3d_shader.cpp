@@ -2217,6 +2217,26 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
 
 }  // namespace
 
+bool dxil_input_signature(const std::vector<uint8_t>& c, std::vector<InputSignature>& out) {
+    out.clear();
+    uint32_t n = 0;
+    const uint8_t* p = dxil_part(c, "ISG1", &n);
+    if (!p || n < 8) return false;
+    uint32_t count, first;
+    std::memcpy(&count, p, 4);
+    std::memcpy(&first, p + 4, 4);
+    for (uint32_t i = 0; i < count && first + 32 * (i + 1) <= n; i++) {
+        uint32_t e[8];
+        std::memcpy(e, p + first + 32 * i, 32);
+        if (e[1] >= n) continue;
+        const char* s = (const char*)p + e[1];
+        size_t len = 0;
+        while (e[1] + len < n && s[len]) len++;
+        out.push_back({std::string(s, len), e[2], e[3]});
+    }
+    return true;
+}
+
 int gp_table_mode() {
     static const int mode = [] {
         // (3, not 4, since 2026-11-28: OoT's market windows drew white with 4's table-alone program and right with 3's

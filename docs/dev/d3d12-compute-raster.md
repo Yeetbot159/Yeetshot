@@ -225,3 +225,13 @@ colour target, with no depth target and blending enabled. On `RX_D3D12_FAKE_WAVE
 reaches Market and renders the unaffected draws; the program whose fragment uses the 32-lane
 warp operations is gated out. Its fragment program key changes with the wave range, so the old
 dump key is not the key on the 16-lane run.
+
+`RX_D3D12_SO_CAPTURE=<program key, hex | any>` is a one-shot diagnostic of the geometry capture
+the compute rasteriser needs next. It records a matching draw a second time with a graphics PSO
+that keeps the vertex stage and the input layout, has no pixel stage, and uses stream output with
+`D3D12_SO_NO_RASTERIZED_STREAM`; the game's graphics root signature now allows stream output.
+The vertex outputs are copied to a readback buffer and printed when the frame runs. In the normal
+wave-64 Market this captured `dc5db6b9f2ab0da3`'s 30 vertices as position + TEXCOORD0..4, 96 bytes
+each. The capture is separate from rendering; the narrow-wave gate still leaves the affected draw
+out, so that path needs the capture/draw bypass before the captured vertices can drive the compute
+rasteriser.
