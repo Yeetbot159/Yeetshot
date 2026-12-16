@@ -200,7 +200,7 @@ operations inside divergent control flow. Unsupported subgroup operations are re
 compiler calls it after descriptor rebinding behind `RX_D3D12_WRAP_FRAGMENT` for diagnostics.
 On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 and converted to
 compute DXIL; the wrapped module validated. The resulting compute stage is stored in
-`Program::compute_fragment` (program cache format 6) and `pipelines_early` creates its compute
+`Program::compute_fragment` (program cache format 7) and `pipelines_early` creates its compute
 pipeline, which a p46 run logged. The normal graphics fragment stage is still compiled and no
 draw is rendered from the compute module yet.
 

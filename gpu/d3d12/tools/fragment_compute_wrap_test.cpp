@@ -1,7 +1,9 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -30,12 +32,14 @@ int main(int argc, char** argv){
     bool multi = false;
     bool active_test = false;
     bool raster = false;
+    UINT groups = 1;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--warp")) warp = true;
         if (!std::strcmp(argv[i], "--subgroup")) subgroup = true;
         if (!std::strcmp(argv[i], "--multi")) multi = true;
         if (!std::strcmp(argv[i], "--active")) active_test = true;
         if (!std::strcmp(argv[i], "--raster")) raster = true;
+        if (!std::strncmp(argv[i], "--groups=", 9)) groups = (UINT)std::max(1, atoi(argv[i] + 9));
     }
     mesa=LoadLibraryA("spirv_to_dxil.dll"); if(!mesa) fail("LoadLibrary",E_FAIL);
     convert_fn=(Convert)(void*)GetProcAddress(mesa,"spirv_to_dxil"); free_fn=(FreeObject)(void*)GetProcAddress(mesa,"spirv_to_dxil_free");
@@ -59,15 +63,16 @@ int main(int argc, char** argv){
     ComPtr<ID3D12GraphicsCommandList> list; if(FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,alloc.Get(),pso.Get(),IID_PPV_ARGS(&list)))) fail("list",E_FAIL);
     D3D12_HEAP_PROPERTIES hp{}; hp.Type=D3D12_HEAP_TYPE_DEFAULT;
     auto make_buf=[&](UINT64 bytes,D3D12_RESOURCE_STATES state,D3D12_RESOURCE_FLAGS flags){ D3D12_RESOURCE_DESC d{}; d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; d.Width=bytes; d.Height=1; d.DepthOrArraySize=1; d.MipLevels=1; d.SampleDesc.Count=1; d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; d.Flags=flags; ComPtr<ID3D12Resource> r; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&r)))) fail("buffer",E_FAIL); return r; };
-    UINT64 record_bytes=32*8*16, output_bytes=32*16; ComPtr<ID3D12Resource> records=make_buf(record_bytes,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), outputs=make_buf(output_bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    UINT64 record_bytes=(UINT64)groups*32*8*16, output_bytes=(UINT64)groups*32*16; ComPtr<ID3D12Resource> records=make_buf(record_bytes,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), outputs=make_buf(output_bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     hp.Type=D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC ud{}; ud.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; ud.Width=record_bytes; ud.Height=1; ud.DepthOrArraySize=1; ud.MipLevels=1; ud.SampleDesc.Count=1; ud.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; ComPtr<ID3D12Resource> upload; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&ud,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&upload)))) fail("upload",E_FAIL);
     float* up=nullptr; if(FAILED(upload->Map(0,nullptr,(void**)&up))) fail("map up",E_FAIL);
     std::memset(up,0,(size_t)record_bytes);
-    for(UINT i=0;i<32;i++){
+    for(UINT i=0;i<32*groups;i++){
+        const UINT lane = i & 31u;
         up[i*32+28]=1.0f;   // (slot 7: the lane is active)
         if (subgroup || active_test) {
-            up[i*32+0]=active_test ? 1.0f : ((i&1u)?1.0f:-1.0f); up[i*32+1]=(float)i; up[i*32+2]=(float)i; up[i*32+3]=1.0f;
-            if (active_test) up[i*32+28]=(i&1u)?1.0f:0.0f;
+            up[i*32+0]=active_test ? 1.0f : ((lane&1u)?1.0f:-1.0f); up[i*32+1]=(float)lane; up[i*32+2]=(float)lane; up[i*32+3]=1.0f;
+            if (active_test) up[i*32+28]=(lane&1u)?1.0f:0.0f;
         } else if (multi) {
             up[i*32+0]=(float)i; up[i*32+1]=10.0f+(float)i; up[i*32+2]=20.0f+(float)i; up[i*32+3]=1.0f;
             up[i*32+8]=30.0f+(float)i; up[i*32+9]=40.0f+(float)i; up[i*32+10]=50.0f+(float)i; up[i*32+11]=1.0f;
@@ -84,7 +89,7 @@ int main(int argc, char** argv){
     for(UINT i=0;i<2;i++){ D3D12_UNORDERED_ACCESS_VIEW_DESC u{}; u.Format=DXGI_FORMAT_R32_TYPELESS; u.ViewDimension=D3D12_UAV_DIMENSION_BUFFER; u.Buffer.Flags=D3D12_BUFFER_UAV_FLAG_RAW; u.Buffer.NumElements=(UINT)((i==0?record_bytes:output_bytes)/4); device->CreateUnorderedAccessView(i==0?records.Get():outputs.Get(),nullptr,&u,cpu); cpu.ptr+=step; }
     list->CopyBufferRegion(records.Get(),0,upload.Get(),0,record_bytes);
     D3D12_RESOURCE_BARRIER b{}; b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource=records.Get(); b.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter=D3D12_RESOURCE_STATE_UNORDERED_ACCESS; b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; list->ResourceBarrier(1,&b);
-    list->SetComputeRootSignature(root.Get()); list->SetDescriptorHeaps(1,heap.GetAddressOf()); dxil_spirv_compute_runtime_data rt{}; rt.group_count_x=1; rt.group_count_y=1; rt.group_count_z=1; uint32_t rw[12]{}; std::memcpy(rw,&rt,sizeof rt); list->SetComputeRoot32BitConstants(0,12,rw,0); list->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart()); list->SetPipelineState(pso.Get()); list->Dispatch(1,1,1);
+    list->SetComputeRootSignature(root.Get()); list->SetDescriptorHeaps(1,heap.GetAddressOf()); dxil_spirv_compute_runtime_data rt{}; rt.group_count_x=groups; rt.group_count_y=1; rt.group_count_z=1; uint32_t rw[12]{}; std::memcpy(rw,&rt,sizeof rt); list->SetComputeRoot32BitConstants(0,12,rw,0); list->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart()); list->SetPipelineState(pso.Get()); list->Dispatch(groups,1,1);
     D3D12_RESOURCE_BARRIER uav{}; uav.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV; uav.UAV.pResource=raster ? records.Get() : outputs.Get(); list->ResourceBarrier(1,&uav);
     D3D12_RESOURCE_BARRIER t{}; t.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; t.Transition.pResource=raster ? records.Get() : outputs.Get(); t.Transition.StateBefore=D3D12_RESOURCE_STATE_UNORDERED_ACCESS; t.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE; t.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; list->ResourceBarrier(1,&t);
     list->CopyBufferRegion(readback.Get(),0,raster ? records.Get() : outputs.Get(),0,readback_bytes); list->Close();
@@ -107,12 +112,13 @@ int main(int argc, char** argv){
                 if (std::fabs(g-w)>1e-5f) { if(bad++<8) std::printf("lane %u slot %u c%d got %f want %f\n",i,s,c,g,w); }
             }
         }
-    } else for(UINT i=0;i<32;i++) for(int c=0;c<4;c++){
+    } else for(UINT i=0;i<32*groups;i++) for(int c=0;c<4;c++){
+        const UINT lane = i & 31u;
         float w;
         if (subgroup || active_test) {
             if (c == 0) w = (float)0xAAAAAAAAu;
             else if (c == 1) w = 2.0f;
-            else if (c == 2) w = (float)i;
+            else if (c == 2) w = (float)lane;
             else w = 1.0f;
         } else if (multi) {
             if (c == 0) w = 100.0f + (float)i;

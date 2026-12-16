@@ -51,7 +51,9 @@ enum : uint16_t {
     OpCompositeExtract = 81,
     OpImageSampleImplicitLod = 87,
     OpImageSampleExplicitLod = 88,
+    OpIAdd = 128,
     OpFSub = 131,
+    OpIMul = 132,
     OpFUnordNotEqual = 183,
     OpSelect = 169,
     OpIEqual = 170,
@@ -86,6 +88,7 @@ enum : uint32_t {
     ExecGLCompute = 5,
     ExecLocalSize = 17,
     BuiltinFragCoord = 15,
+    BuiltinWorkgroupId = 26,
     BuiltinLocalInvocationIndex = 29,
     BuiltinSubgroupLocalInvocationId = 41,
     ImageOperandGrad = 4,
@@ -404,6 +407,8 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     const uint32_t rtarr = nid(), block = nid(), block_ptr = nid();
     const uint32_t v4_sb_ptr = nid(), uint_in_ptr = nid();
     const uint32_t records_var = nid(), outputs_var = nid(), local_index = nid();
+    const uint32_t uvec3 = nid(), uvec3_ptr = nid();
+    const uint32_t group_id = nid(), group_val = nid(), group_x = nid(), group_base = nid(), record_idx = nid();
     const uint32_t compute_fn = nid(), entry_label = nid(), idx_val = nid(), call_result = nid();
     const uint32_t out_val = nid(), out_ptr = nid();
     uint32_t discarded_val = 0, valid_val = 0, valid_ptr = 0;
@@ -412,6 +417,8 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     std::vector<Ins> new_types, new_annotations, new_globals;
     if (new_uint) new_types.push_back(mk(OpTypeInt, {uint_id, 32, 0}));
     if (new_bool) new_types.push_back(mk(OpTypeBool, {bool_id}));
+    new_types.push_back(mk(OpTypeVector, {uvec3, uint_id, 3}));
+    new_types.push_back(mk(OpTypePointer, {uvec3_ptr, StorageInput, uvec3}));
     if (active_var_needed) {
         new_types.push_back(mk(OpConstant, {float_type, float_zero, 0}));
         new_types.push_back(mk(OpTypePointer, {active_ptr, StoragePrivate, bool_id}));
@@ -471,6 +478,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     new_annotations.push_back(mk(OpDecorate, {outputs_var, DecDescriptorSet, 3}));
     new_annotations.push_back(mk(OpDecorate, {outputs_var, DecBinding, 1}));
     new_annotations.push_back(mk(OpDecorate, {local_index, DecBuiltIn, BuiltinLocalInvocationIndex}));
+    new_annotations.push_back(mk(OpDecorate, {group_id, DecBuiltIn, BuiltinWorkgroupId}));
     if (has_demote) {
         new_annotations.push_back(mk(OpDecorate, {valid_rt, DecArrayStride, 4}));
         new_annotations.push_back(mk(OpDecorate, {valid_block, DecBlock}));
@@ -481,6 +489,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     new_globals.push_back(mk(OpVariable, {records_block_ptr, records_var, StorageStorageBuffer}));
     new_globals.push_back(mk(OpVariable, {block_ptr, outputs_var, StorageStorageBuffer}));
     new_globals.push_back(mk(OpVariable, {uint_in_ptr, local_index, StorageInput}));
+    new_globals.push_back(mk(OpVariable, {uvec3_ptr, group_id, StorageInput}));
     if (uint_shared) new_globals.push_back(mk(OpVariable, {uarr_ptr, uint_shared_var, StorageWorkgroup}));
     if (float_shared) new_globals.push_back(mk(OpVariable, {farr_ptr, float_shared_var, StorageWorkgroup}));
     if (!implicit_ops.empty())
@@ -632,12 +641,14 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     std::vector<uint32_t> new_iface;
     if (minor < 4) {
         new_iface.push_back(local_index);
+        new_iface.push_back(group_id);
     } else {
         std::set<uint32_t> seen;
         auto add = [&](uint32_t v) {
             if (seen.insert(v).second) new_iface.push_back(v);
         };
         add(local_index);
+        add(group_id);
         for (uint32_t v : original_iface) add(v);
         add(records_var); add(outputs_var);
         if (uint_shared) add(uint_shared_var);
@@ -693,19 +704,23 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     out.push_back(mk(OpFunction, {void_type, compute_fn, 0, frag_fn_type}));
     out.push_back(mk(OpLabel, {entry_label}));
     out.push_back(mk(OpLoad, {uint_id, idx_val, local_index}));
+    out.push_back(mk(OpLoad, {uvec3, group_val, group_id}));
+    out.push_back(mk(OpCompositeExtract, {uint_id, group_x, group_val, 0}));
+    out.push_back(mk(OpIMul, {uint_id, group_base, group_x, uint_32}));
+    out.push_back(mk(OpIAdd, {uint_id, record_idx, group_base, idx_val}));
     for (const InputPlan& p : input_plan) {
         if (p.kind == 2) {
             out.push_back(mk(OpStore, {p.var, idx_val}));
         } else {
             const uint32_t ptr = nid(), val = nid();
-            out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, idx_val, uint_consts[p.slot]}));
+            out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[p.slot]}));
             out.push_back(mk(OpLoad, {vec4, val, ptr}));
             out.push_back(mk(OpStore, {p.var, val}));
         }
     }
     if (active_var_needed) {
         const uint32_t ptr = nid(), vec = nid(), comp = nid(), active = nid();
-        out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, idx_val, uint_consts[7]}));
+        out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[7]}));
         out.push_back(mk(OpLoad, {vec4, vec, ptr}));
         out.push_back(mk(OpCompositeExtract, {float_type, comp, vec, 0}));
         out.push_back(mk(OpFUnordNotEqual, {bool_id, active, comp, float_zero}));
@@ -713,14 +728,14 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     }
     out.push_back(mk(OpFunctionCall, {void_type, call_result, frag_main}));
     out.push_back(mk(OpLoad, {vec4, out_val, out_var}));
-    out.push_back(mk(OpAccessChain, {v4_sb_ptr, out_ptr, outputs_var, uint_zero, idx_val}));
+    out.push_back(mk(OpAccessChain, {v4_sb_ptr, out_ptr, outputs_var, uint_zero, record_idx}));
     out.push_back(mk(OpStore, {out_ptr, out_val}));
     if (has_demote) {
         out.push_back(mk(OpLoad, {bool_id, discarded_val, discard_var}));
         out.push_back(mk(OpLoad, {bool_id, active_value, active_var}));
         out.push_back(mk(OpSelect, {uint_id, valid_val, active_value, uint_one, uint_zero}));
         out.push_back(mk(OpSelect, {uint_id, valid_final, discarded_val, uint_zero, valid_val}));
-        out.push_back(mk(OpAccessChain, {uint_sb_ptr, valid_ptr, valid_var, uint_zero, idx_val}));
+        out.push_back(mk(OpAccessChain, {uint_sb_ptr, valid_ptr, valid_var, uint_zero, record_idx}));
         out.push_back(mk(OpStore, {valid_ptr, valid_final}));
     }
     out.push_back(mk(OpReturn, {}));

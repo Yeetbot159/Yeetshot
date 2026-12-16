@@ -109,7 +109,7 @@ dumps the wrapped module. On a p46 run, the blocking fragment wrapped after rebi
 buffers at UAV 1..3 and produced compute DXIL; the wrapped module passed `spirv-val`.
 
 The resulting compute `Stage` is kept in `Program::compute_fragment` (the program cache format is
-now 6) and `pipelines_early` makes its compute pipeline with the compute root signature. A p46 run
+now 7) and `pipelines_early` makes its compute pipeline with the compute root signature. A p46 run
 logged both the wrapper result and `compute pipeline made (23884 DXIL bytes)`. The draw path
 still renders with the normal graphics fragment stage; the compute module is only diagnostic.
 
@@ -124,3 +124,11 @@ UAV registers, and runs on the compute root signature. A p46 run with the blocki
 logged the rasteriser, the fragment dispatch and 60 fps rendering without a device loss. The
 triangle is hard-coded, there is one tile, the output is not read, and nothing is resolved to a
 render target yet.
+
+The record, output and validity indices are `gl_WorkGroupID.x * 32 + gl_LocalInvocationIndex`, so
+one dispatch can cover a grid of 32-lane record groups. The subgroup operations still run in the
+workgroup of 32 lanes; only the buffer index is global. The synthetic host's `--groups=<n>` fills
+`n * 32` records and checks every output; `--groups=1`, `2` and `4` pass, as do `--subgroup`,
+`--active` and `--multi` with two groups, on AMD (wave 32..64) and WARP (wave 4..4). The
+diagnostic in-game dispatch is still one group; the tiled rasteriser that fills the other groups
+comes next.
