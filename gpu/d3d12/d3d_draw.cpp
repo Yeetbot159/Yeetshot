@@ -4687,7 +4687,6 @@ bool wrap_buffers_ready();
 bool wrap_view_fill(const Program& p, Tables& t);
 void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
                                const D3D12_VIEWPORT& vp, int triangle);
-extern uint32_t so_capture_count;
 
 std::atomic<int>& wrap_budget() {
     static std::atomic<int> budget{env_int("RX_D3D12_WRAP_DISPATCH", 0)};
@@ -4706,7 +4705,23 @@ bool wrap_dispatch_want(const Program& p) {
 
 std::atomic<bool> so_capture_pending{false};
 bool so_capture_spent = false;
-bool so_geometry_ready = false;   // the captured vertices are in the record buffer at wrap_buffers.vertex_offset
+struct SoGeometry {
+    uint64_t offset = 0;          // (bytes from wrap_buffers.vertex_offset)
+    uint32_t count = 0, stride = 0;
+    std::vector<uint32_t> attrs;
+    bool has_offset = false, ready = false;
+};
+std::map<uint64_t, SoGeometry> so_geoms;
+uint64_t so_pending_key = 0;      // (the capture in so_cap.buf not yet copied to its program's slot)
+uint64_t so_vertex_used = 0;
+bool so_geometry_ready_for(uint64_t key) {
+    const auto it = so_geoms.find(key);
+    return it != so_geoms.end() && it->second.ready;
+}
+uint32_t so_geometry_count_for(uint64_t key) {
+    const auto it = so_geoms.find(key);
+    return it == so_geoms.end() ? 0u : it->second.count;
+}
 bool so_capture_want(const Program& p) {
     if (so_capture_pending.load() || so_capture_spent) return false;
     const char* e = getenv("RX_D3D12_SO_CAPTURE");
@@ -5105,9 +5120,11 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     };
     const int resolve_kind = compute_resolve_target_kind(tg, s);
     Pipe* resolve_pe = resolve_pipeline_for(resolve_kind);
+    const bool geom_ready = so_geometry_ready_for(p->key);
     bool compute_only = false;
     if (const char* e = getenv("RX_D3D12_COMPUTE_ONLY")) {
-        compute_only = strtoull(e, nullptr, 16) == p->key && (so_want_now || so_geometry_ready) && wrap_want && wrap_ct_ok &&
+        compute_only = strtoull(e, nullptr, 16) == p->key && (so_want_now || geom_ready || so_pending_key == p->key) &&
+                       wrap_want && wrap_ct_ok &&
                        env_on("RX_D3D12_SO_FULL") && resolve_kind != 0 && resolve_pe;
         static std::atomic<int> told{0};
         if (!compute_only && strtoull(e, nullptr, 16) == p->key && told++ < 4) {
@@ -5115,7 +5132,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             logf("d3d12: compute-only not taken: key %016llx, geometry %d/%d, wrap %d/%d, full %d, target-ok %d, pipeline %d; "
                  "target %p uav %d fmt %d type %d depth %u levels %u, samples %u depthflag %d blend %#x mask %#x logic %u, "
                  "view %u..%u level %u; rtv count %u depth %d samples %d",
-                 (unsigned long long)p->key, so_want_now ? 1 : 0, so_geometry_ready ? 1 : 0, wrap_want ? 1 : 0,
+                 (unsigned long long)p->key, so_want_now ? 1 : 0, geom_ready ? 1 : 0, wrap_want ? 1 : 0,
                  wrap_ct_ok ? 1 : 0, env_on("RX_D3D12_SO_FULL") ? 1 : 0, resolve_kind != 0 ? 1 : 0,
                  resolve_pe ? 1 : 0, (const void*)t, t ? (int)t->uav : -1, t ? (int)t->format : -1,
                  t ? t->d.target : -1, t ? t->d.depth : 0, t ? t->levels : 0, t ? t->d.samples : 0, t ? (int)t->depth : -1,
@@ -5123,10 +5140,10 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                  tg.ct_level[0], tg.nrt, tg.ds ? 1 : 0, tg.samples);
         }
     }
-    if (auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind == 1 && resolve_pe) {
-        if (so_geometry_ready) {
+    if (auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe) {
+        if (geom_ready || so_pending_key == p->key) {
             compute_only = true;
-        } else if (!so_capture_pending.load()) {
+        } else if (!so_pending_key) {
             if (capture_so()) compute_only = true, so_want_now = false;
         }
     }
@@ -5148,7 +5165,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     }
     if (wrap_want && wrap_ct_ok) {
         if (compute_only && resolve_kind == 2) {
-            const uint32_t tri_count = std::min<uint32_t>(so_capture_count / 3u, 32u);
+            const uint32_t tri_count = std::min<uint32_t>(so_geometry_count_for(p->key) / 3u, 32u);
             for (uint32_t t = 0; t < tri_count; t++) {
                 dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], (int)t);
                 dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
@@ -6163,6 +6180,12 @@ bool so_capture_draw(const SoCaptureDraw& d) {
     buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
     d.l->CopyBufferRegion(so_cap.seen.get(), 0, so_cap.buf.get(), 0, records * stride);
     buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_STREAM_OUT);
+    SoGeometry& geom = so_geoms[d.p->key];
+    geom.count = (uint32_t)records;
+    geom.stride = stride;
+    geom.attrs = attrs;
+    geom.ready = false;
+    so_pending_key = d.p->key;
     so_capture_attrs = std::move(attrs);
     so_capture_count = (uint32_t)records;
     so_capture_stride = stride;
@@ -6241,7 +6264,7 @@ void compute_runtime(ID3D12GraphicsCommandList* l, uint32_t x, uint32_t y, uint3
 // (longshot, compute rasteriser) A wrapped fragment's records/output/validity buffers and its first dispatch. These are
 // diagnostic until the rasteriser writes records into them: zero records exercise the generated compute module with
 // the draw's own resources, and the two output buffers are left for the rasteriser's resolve pass.
-constexpr uint64_t kWrapRecordBytes = 32ull * 8 * 16;
+constexpr uint64_t kWrapRecordBytes = 32ull * 10 * 16;
 constexpr uint64_t kWrapOutputBytes = 32ull * 16;
 constexpr uint64_t kWrapValidBytes = 32ull * 4;
 // (the rasteriser reads captured vertex records from the same buffer, past the 32 wrapper records)
@@ -6365,10 +6388,23 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     const uint64_t uav0 = t.first + t.n[kCbv] + t.n[kSrv];
     if (base >= t.n[kUav]) return;
     const uint64_t record_slot = uav0 + base;
-    bool use_so = (so_capture_pending.load() || so_geometry_ready) && so_capture_count >= 3 && so_capture_stride >= 16;
-    if (use_so && so_capture_attrs.size() > 6) use_so = false;
-    for (size_t i = 0; use_so && i < so_capture_attrs.size(); i++)
-        if (so_capture_attrs[i] != i) use_so = false;
+    SoGeometry* geom = nullptr;
+    if (const auto it = so_geoms.find(p.key); it != so_geoms.end()) geom = &it->second;
+    bool use_so = geom && (geom->ready || so_pending_key == p.key) && geom->count >= 3 && geom->stride >= 16;
+    if (use_so && geom->attrs.size() > 8) use_so = false;
+    for (size_t i = 0; use_so && i < geom->attrs.size(); i++)
+        if (geom->attrs[i] != i) use_so = false;
+    if (use_so && !geom->ready && !geom->has_offset) {
+        const uint64_t bytes = (uint64_t)geom->count * geom->stride;
+        const uint64_t area = wrap_buffers.record_alloc - wrap_buffers.vertex_offset;
+        if (bytes > area || so_vertex_used + bytes > area) {
+            use_so = false;
+        } else {
+            geom->offset = so_vertex_used;
+            so_vertex_used += (bytes + 15ull) & ~15ull;
+            geom->has_offset = true;
+        }
+    }
     const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
     const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
     const bool full = use_so && (env_on("RX_D3D12_SO_FULL") || (dev.caps.wave_min < 32 && wave16_renderer_selected()));
@@ -6390,12 +6426,13 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         l->CopyBufferRegion(wrap_buffers.records.get(), 0, wrap_buffers.upload.get(), 0, kWrapRecordBytes);
         wrap_buffers.copied = true;
     }
-    if (use_so && !so_geometry_ready) {
+    if (use_so && !geom->ready) {
         buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
         buffer_use(l, so_cap.buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        l->CopyBufferRegion(wrap_buffers.records.get(), wrap_buffers.vertex_offset, so_cap.buf.get(), 0,
-                            (uint64_t)so_capture_count * so_capture_stride);
-        so_geometry_ready = true;
+        l->CopyBufferRegion(wrap_buffers.records.get(), wrap_buffers.vertex_offset + geom->offset, so_cap.buf.get(), 0,
+                            (uint64_t)geom->count * geom->stride);
+        geom->ready = true;
+        so_pending_key = 0;
     }
     buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, wrap_buffers.outputs.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -6405,10 +6442,10 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         uint32_t raster_push[kPushWords]{};
         if (use_so) {
             raster_push[0] = triangle >= 0 ? 2u : 1u;
-            raster_push[1] = (uint32_t)(wrap_buffers.vertex_offset / 16);
-            raster_push[2] = so_capture_stride / 16;
-            raster_push[3] = (uint32_t)so_capture_attrs.size();
-            raster_push[4] = so_capture_count;
+            raster_push[1] = (uint32_t)((wrap_buffers.vertex_offset + geom->offset) / 16);
+            raster_push[2] = geom->stride / 16;
+            raster_push[3] = (uint32_t)geom->attrs.size();
+            raster_push[4] = geom->count;
             raster_push[5] = full ? 1u : 0u;
             const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
             std::memcpy(&raster_push[6], v, sizeof v);

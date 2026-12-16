@@ -246,14 +246,14 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         const auto lo = var_location.find(v);
         if (bi != var_builtin.end() && bi->second == BuiltinFragCoord) {
             if (ty != vec4) { why = "FragCoord is not vec4"; return false; }
-            input_plan.push_back({v, 1, 6});
+            input_plan.push_back({v, 1, 8});
         } else if (bi != var_builtin.end() &&
                    (bi->second == BuiltinLocalInvocationIndex || bi->second == BuiltinSubgroupLocalInvocationId)) {
             if (ty != uint_id) { why = "lane builtin is not uint"; return false; }
             input_plan.push_back({v, 2, 0});
         } else if (lo != var_location.end()) {
             if (ty != vec4) { why = "only vec4 fragment attributes are supported"; return false; }
-            if (lo->second >= 6) { why = "fragment attribute location 6 or 7 is reserved in the compute record"; return false; }
+            if (lo->second >= 8) { why = "fragment attribute location 8 or above is outside the compute record"; return false; }
             input_plan.push_back({v, 0, lo->second});
         } else {
             why = "unsupported fragment input";
@@ -454,7 +454,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         new_types.push_back(mk(OpTypePointer, {coord_arr_ptr, StorageWorkgroup, coord_arr}));
         new_types.push_back(mk(OpTypePointer, {coord_wg_ptr, StorageWorkgroup, coord_type}));
     }
-    new_types.push_back(mk(OpTypeArray, {row8, vec4, uint_consts[8]}));
+    new_types.push_back(mk(OpTypeArray, {row8, vec4, uint_consts[10]}));
     new_types.push_back(mk(OpTypeRuntimeArray, {records_rt, row8}));
     new_types.push_back(mk(OpTypeStruct, {records_block, records_rt}));
     new_types.push_back(mk(OpTypePointer, {records_block_ptr, StorageStorageBuffer, records_block}));
@@ -467,7 +467,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         new_types.push_back(mk(OpTypePointer, {priv, StoragePrivate, pointee}));
 
     new_annotations.push_back(mk(OpDecorate, {row8, DecArrayStride, 16}));
-    new_annotations.push_back(mk(OpDecorate, {records_rt, DecArrayStride, 128}));
+    new_annotations.push_back(mk(OpDecorate, {records_rt, DecArrayStride, 160}));
     new_annotations.push_back(mk(OpDecorate, {records_block, DecBlock}));
     new_annotations.push_back(mk(OpMemberDecorate, {records_block, 0, DecOffset, 0}));
     new_annotations.push_back(mk(OpDecorate, {rtarr, DecArrayStride, 16}));
@@ -720,7 +720,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     }
     if (active_var_needed) {
         const uint32_t ptr = nid(), vec = nid(), comp = nid(), active = nid();
-        out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[7]}));
+        out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[9]}));
         out.push_back(mk(OpLoad, {vec4, vec, ptr}));
         out.push_back(mk(OpCompositeExtract, {float_type, comp, vec, 0}));
         out.push_back(mk(OpFUnordNotEqual, {bool_id, active, comp, float_zero}));

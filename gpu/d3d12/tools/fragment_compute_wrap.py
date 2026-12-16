@@ -2,7 +2,7 @@
 
 Compiler prototype; the production C++ port is gpu/d3d12/d3d_fragment_wrap.cpp. It supports:
 - one vec4 output;
-- vec4 fragment attributes at locations 0..5, FragCoord, and SubgroupLocalInvocationId;
+- vec4 fragment attributes at locations 0..7, FragCoord, and SubgroupLocalInvocationId;
 - straight-line OpGroupNonUniformAny, OpGroupNonUniformAll, OpGroupNonUniformBallot and
   uint/float OpGroupNonUniformShuffle, lowered to Workgroup shared memory with OpControlBarrier
   (the workgroup owns the 32 guest lanes); unsupported subgroup operations are refused;
@@ -15,8 +15,8 @@ Still unsupported: loops/divergent control flow around the barriers, other built
 image operands, OpKill, more than one output, and other fragment-only operations.
 
 The fragment entry becomes a regular function. A new compute entry (workgroup 32) loads each
-input from a record buffer (row 8 x vec4 per invocation; attributes at their location,
-FragCoord at slot 6, active at slot 7.x) and stores the output to a second buffer. The fragment input/output globals
+input from a record buffer (row 10 x vec4 per invocation; attributes at their location,
+FragCoord at slot 8, active at slot 9.x) and stores the output to a second buffer. The fragment input/output globals
 become Private variables. New buffers live in descriptor set 3 so the game's sets 0/1/2 are free.
 """
 
@@ -110,13 +110,13 @@ for v in inputs:
     loc = var_location(v)
     if builtin == 15:                       # FragCoord
         assert ty == vec4
-        input_plan.append((v, 'fragcoord', 6))
+        input_plan.append((v, 'fragcoord', 8))
     elif builtin in (29, 41):               # LocalInvocationIndex, SubgroupLocalInvocationId
         assert ty == uint
         input_plan.append((v, 'lane', None))
     elif loc is not None:
         assert ty == vec4, 'only vec4 fragment attributes are supported'
-        assert 0 <= loc < 6, 'attribute locations 6 and 7 are reserved in the compute record'
+        assert 0 <= loc < 8, 'attribute locations 8 and above are outside the compute record'
         input_plan.append((v, 'attr', loc))
     else:
         raise SystemExit(f'unsupported fragment input {v}: builtin={builtin} location={loc}')
@@ -267,7 +267,7 @@ if implicit_ops:
     new_types += [mk(28, coord_arr, coord_type, uint_32), mk(32, coord_arr_ptr, 4, coord_arr),
                   mk(32, coord_wg_ptr, 4, coord_type)]
 new_types += [
-    mk(28, row8, vec4, uint_consts[8]),
+    mk(28, row8, vec4, uint_consts[10]),
     mk(29, records_rt, row8),
     mk(30, records_block, records_rt),
     mk(32, records_block_ptr, 12, records_block),
@@ -282,7 +282,7 @@ for pointee, ptr in priv_ptr_by_pointee.items():
 
 new_annotations = [
     mk(71, row8, 6, 16),
-    mk(71, records_rt, 6, 128),
+    mk(71, records_rt, 6, 160),
     mk(71, records_block, 2),
     mk(72, records_block, 0, 35, 0),
     mk(71, rtarr, 6, 16),
@@ -502,7 +502,7 @@ for v, kind, slot in input_plan:
 if active_var_needed:
     ptr = nid(); vec = nid(); comp = nid(); active = nid()
     out += [
-        mk(65, v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[7]),
+        mk(65, v4_sb_ptr, ptr, records_var, uint_zero, record_idx, uint_consts[9]),
         mk(61, vec4, vec, ptr),
         mk(81, float_type, comp, vec, 0),
         mk(183, bool_type, active, comp, float_zero),

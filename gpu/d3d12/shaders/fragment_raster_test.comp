@@ -1,16 +1,16 @@
 #version 450
 // (longshot) Diagnostic rasteriser pass for the compute rasteriser.
 //
-// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one eight-vec4
-// record per lane in the layout the wrapped fragment reads (attributes 0..5, FragCoord 6,
-// active/helper 7). Mode 0 is the fixed synthetic triangle used by the host test. Mode 1 reads
+// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one ten-vec4
+// record per lane in the layout the wrapped fragment reads (attributes 0..7, FragCoord 8,
+// active/helper 9). Mode 0 is the fixed synthetic triangle used by the host test. Mode 1 reads
 // stream-output vertex records at a byte offset in the same records buffer, picks the largest-area
 // triangle and writes the tile around its centroid; this is the first connection between the
 // captured vertex stage and the wrapper's record format, not a full-screen path yet.
 layout(local_size_x = 32) in;
 
 layout(std430, set = 3, binding = 0) buffer Records {
-    vec4 row[];   // 8 vec4 a lane; the fragment wrapper's record layout
+    vec4 row[];   // 10 vec4 a lane; the fragment wrapper's record layout
 } records;
 
 layout(push_constant) uniform RasterParams {
@@ -32,14 +32,14 @@ void main() {
     const uint lane = gl_LocalInvocationIndex;
     const uint group = gl_WorkGroupID.x;
     const uint record = group * 32u + lane;
-    const uint at = record * 8u;
+    const uint at = record * 10u;
     if (rp.mode == 1u || rp.mode == 2u) {
         const uint stride = rp.vertex_stride;
         const uint tri_count = min(rp.vertex_count / 3u, 32u);
         if (tri_count == 0u || (rp.mode == 2u && rp.triangle >= tri_count)) {
-            for (uint a = 0u; a < 6u; a++) records.row[at + a] = vec4(0.0);
-            records.row[at + 6u] = vec4(0.0);
-            records.row[at + 7u] = vec4(0.0);
+            for (uint a = 0u; a < 8u; a++) records.row[at + a] = vec4(0.0);
+            records.row[at + 8u] = vec4(0.0);
+            records.row[at + 9u] = vec4(0.0);
             return;
         }
         // Pick the triangle with the largest screen area. The captured triangle list can contain
@@ -63,11 +63,11 @@ void main() {
         }
         const uint base = rp.vertex_offset + best * 3u * stride;
         vec4 clip[3];
-        vec4 attr[3][6];
+        vec4 attr[3][8];
         for (uint i = 0u; i < 3u; i++) {
             const uint off = base + i * stride;
             clip[i] = records.row[off];
-            for (uint a = 0u; a < 6u; a++)
+            for (uint a = 0u; a < 8u; a++)
                 attr[i][a] = a < rp.attr_count ? records.row[off + 1u + a] : vec4(0.0);
         }
 
@@ -120,13 +120,13 @@ void main() {
             frag.z = pw.x * (clip[0].z * iw[0]) + pw.y * (clip[1].z * iw[1]) + pw.z * (clip[2].z * iw[2]);
             frag.w = wsum;
         }
-        for (uint a = 0u; a < 6u; a++) {
+        for (uint a = 0u; a < 8u; a++) {
             vec4 v = vec4(0.0);
             if (a < rp.attr_count) v = pw.x * attr[0][a] + pw.y * attr[1][a] + pw.z * attr[2][a];
             records.row[at + a] = v;
         }
-        records.row[at + 6u] = frag;
-        records.row[at + 7u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+        records.row[at + 8u] = frag;
+        records.row[at + 9u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -151,6 +151,8 @@ void main() {
     records.row[at + 3u] = vec4(0.5, 0.25, 0.0, 1.0);
     records.row[at + 4u] = vec4(0.25, 0.5, 0.0, 1.0);
     records.row[at + 5u] = vec4(0.75, 0.75, 0.0, 1.0);
-    records.row[at + 6u] = vec4(p.x, p.y, 0.5, 1.0);
-    records.row[at + 7u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+    records.row[at + 6u] = vec4(0.0);
+    records.row[at + 7u] = vec4(0.0);
+    records.row[at + 8u] = vec4(p.x, p.y, 0.5, 1.0);
+    records.row[at + 9u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
 }

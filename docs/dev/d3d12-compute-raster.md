@@ -21,16 +21,18 @@ dispatches on normal wave 64 (`RX_D3D12_GATE_COMPUTE=1`) reproduces the Market's
 while skipping the subgroup graphics draw `dc5db6b9f2ab0da3` alone leaves the 3D scene normal; see
 [D3D12 on 16-lane GPUs](d3d12-wave16.md) for the eight compute programs and the active-mask problem
 that the next compute wrapper has to solve. The remaining subgroup graphics draws also expose
-limits of the record layout: `21ace03b63c75a40` and `87a85431f8283435` read attribute locations 6
-and 7, which the eight-vec4 record reserves for FragCoord and the active mask.
+limits of the record layout: `21ace03b63c75a40` and `87a85431f8283435` read attribute locations
+8 and above, while the ten-vec4 record holds locations 0..7, FragCoord at slot 8 and the active
+mask at slot 9. (The record grew from eight to ten vec4s; older caches are invalidated by the new
+program-cache format.)
 
 The 2D `dc5db6b9f2ab0da3` draw has a compute resolve (`fragment_resolve_2d_test.comp`): an
 R11G11B10F target in the draw's source-alpha / one-minus-source-alpha additive blend, all ten
 triangles rasterised in order by the rasteriser's triangle mode. The normal-wave-64 diagnostic
 (`RX_D3D12_COMPUTE_ONLY=dc5db6b9f2ab0da3`, with the stream-output capture, wrapper and full-grid
 switches) replaced all ten triangles at 115,200 groups each, stayed in the Market at about 22 fps
-with no device loss, and its screenshot looked like the normal draw. The auto wave16 path still
-uses one geometry slot for e40, so wiring both draws needs per-program captured geometry.
+with no device loss, and its screenshot looked like the normal draw. The auto wave16 path keeps
+captured geometry per program now, so it schedules both e40 and dc5 without env switches.
 
 ## Why
 
@@ -211,20 +213,20 @@ entry point that reads a row of `vec4` records, writes the `vec4` output plus a 
 and validates/converts/runs the result. It lowers straight-line subgroup any/all, ballots and
 uint/float shuffles to Workgroup shared memory, implicit image samples to explicit gradients from the 2x2
 quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so barriers stay
-legal. It handles one output, attrs at locations 0..5, `FragCoord`, the active mask at slot 7 and
+legal. It handles one output, attrs at locations 0..7, `FragCoord` at slot 8, the active mask at slot 9 and
 `SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
 operations inside divergent control flow. Unsupported subgroup operations are refused.
 `gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; the D3D12 shader
 compiler calls it after descriptor rebinding behind `RX_D3D12_WRAP_FRAGMENT` for diagnostics.
 On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 and converted to
 compute DXIL; the wrapped module validated. The resulting compute stage is stored in
-`Program::compute_fragment` (program cache format 7) and `pipelines_early` creates its compute
+`Program::compute_fragment` (program cache format 8) and `pipelines_early` creates its compute
 pipeline, which a p46 run logged. The normal graphics fragment stage is still compiled and no
 draw is rendered from the compute module yet.
 
 The lowering now covers the blocking fragment's seven `OpGroupNonUniformAny` sites as well. In a
 p46 run the wrapped module had no `OpGroupNonUniform` instructions at all; the blocking fragment's
-8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. Record slot 7.x is the
+8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. Record slot 9.x is the
 per-lane active/helper mask used by any/all/ballot; the synthetic `--active` test (only odd lanes
 active) passes on AMD and WARP.
 
