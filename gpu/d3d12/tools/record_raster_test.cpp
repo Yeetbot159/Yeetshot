@@ -80,6 +80,18 @@ struct Vertex {
     float r, g, b, a;
 };
 
+static const Vertex kBaseVertices[3][3] = {
+    {{-1.8f, -1.6f, 0.4f, 2.0f, 1.0f, 0.0f, 0.0f, 0.5f},
+     {0.0375f, -0.6f, 0.3f, 0.75f, 0.0f, 1.0f, 0.0f, 0.5f},
+     {-0.9f, 1.6f, 0.6f, 2.0f, 0.0f, 0.0f, 1.0f, 0.5f}},
+    {{0.0f, -1.275f, 0.75f, 1.5f, 0.25f, 0.5f, 0.75f, 0.75f},
+     {1.9f, -1.7f, 0.2f, 2.0f, 0.75f, 0.25f, 0.5f, 0.75f},
+     {0.9f, 1.7f, 1.2f, 2.0f, 0.5f, 0.75f, 0.25f, 0.75f}},
+    {{-1.5f, -1.2f, -0.5f, 2.0f, 0.9f, 0.9f, 0.2f, 0.5f},
+     {0.5f, -1.0f, 0.4f, 1.0f, 0.2f, 0.9f, 0.9f, 0.5f},
+     {0.0f, 1.0f, 0.5f, 1.0f, 0.9f, 0.2f, 0.9f, 0.5f}},
+};
+
 static void edge_weights(float ax, float ay, float bx, float by, float cx, float cy, float px, float py, float& w0,
                          float& w1, float& w2, float& area) {
     auto edge = [](float x0, float y0, float x1, float y1, float x2, float y2) {
@@ -153,6 +165,7 @@ int main(int argc, char** argv) {
     const std::vector<uint8_t> raster_dxil = make_dxil("raster.spv");
     const std::vector<uint8_t> shade_dxil = make_dxil("shade.spv");
     const std::vector<uint8_t> resolve_dxil = make_dxil("resolve.spv");
+    const std::vector<uint8_t> vertex_dxil = make_dxil("vertex.spv");
 
     ComPtr<IDXGIFactory4> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) fail("CreateDXGIFactory1", E_FAIL);
@@ -171,7 +184,7 @@ int main(int argc, char** argv) {
 
     D3D12_DESCRIPTOR_RANGE1 range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-    range.NumDescriptors = 3;
+    range.NumDescriptors = 5;
     range.BaseShaderRegister = 0;
     range.RegisterSpace = 2;
     range.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
@@ -228,6 +241,7 @@ int main(int argc, char** argv) {
     const ComPtr<ID3D12PipelineState> raster = make_pipeline(device.Get(), root.Get(), raster_dxil);
     const ComPtr<ID3D12PipelineState> shade = make_pipeline(device.Get(), root.Get(), shade_dxil);
     const ComPtr<ID3D12PipelineState> resolve = make_pipeline(device.Get(), root.Get(), resolve_dxil);
+    const ComPtr<ID3D12PipelineState> vertex = make_pipeline(device.Get(), root.Get(), vertex_dxil);
 
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -267,6 +281,29 @@ int main(int argc, char** argv) {
         make_buffer(color_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     ComPtr<ID3D12Resource> final_color =
         make_buffer(final_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    const UINT64 vertex_bytes = (UINT64)9 * sizeof(Vertex);
+    ComPtr<ID3D12Resource> vertices_in =
+        make_buffer(vertex_bytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    ComPtr<ID3D12Resource> vertices_out =
+        make_buffer(vertex_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC vertex_upload_desc{};
+    vertex_upload_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    vertex_upload_desc.Width = vertex_bytes;
+    vertex_upload_desc.Height = 1;
+    vertex_upload_desc.DepthOrArraySize = 1;
+    vertex_upload_desc.MipLevels = 1;
+    vertex_upload_desc.SampleDesc.Count = 1;
+    vertex_upload_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> vertex_upload;
+    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vertex_upload_desc,
+                                               D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                               IID_PPV_ARGS(&vertex_upload))))
+        fail("CreateCommittedResource(vertex upload)", E_FAIL);
+    Vertex* vertex_upload_bytes = nullptr;
+    if (FAILED(vertex_upload->Map(0, nullptr, (void**)&vertex_upload_bytes))) fail("Map(vertex upload)", E_FAIL);
+    std::memcpy(vertex_upload_bytes, kBaseVertices, vertex_bytes);
+    vertex_upload->Unmap(0, nullptr);
     hp.Type = D3D12_HEAP_TYPE_READBACK;
     auto make_readback = [&](UINT64 bytes) {
         D3D12_RESOURCE_DESC d{};
@@ -327,19 +364,23 @@ int main(int argc, char** argv) {
 
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = 4;
+    hd.NumDescriptors = 6;
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     ComPtr<ID3D12DescriptorHeap> heap;
     if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)))) fail("CreateDescriptorHeap", E_FAIL);
     const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
-    for (UINT i = 0; i < 3; ++i) {
+    for (UINT i = 0; i < 5; ++i) {
         D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
         u.Format = DXGI_FORMAT_R32_TYPELESS;
         u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
         u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-        ID3D12Resource* target = i == 0 ? records.Get() : i == 1 ? colors.Get() : final_color.Get();
-        const UINT64 bytes = i == 0 ? record_bytes : i == 1 ? color_bytes : final_bytes;
+        ID3D12Resource* target = i == 0   ? records.Get()
+                                 : i == 1 ? colors.Get()
+                                 : i == 2 ? final_color.Get()
+                                 : i == 3 ? vertices_out.Get()
+                                          : vertices_in.Get();
+        const UINT64 bytes = i == 0 ? record_bytes : i == 1 ? color_bytes : i == 2 ? final_bytes : vertex_bytes;
         u.Buffer.NumElements = (UINT)(bytes / 4);
         device->CreateUnorderedAccessView(target, nullptr, &u, cpu);
         cpu.ptr += step;
@@ -372,6 +413,15 @@ int main(int argc, char** argv) {
     texture_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     list->ResourceBarrier(1, &texture_barrier);
 
+    list->CopyBufferRegion(vertices_in.Get(), 0, vertex_upload.Get(), 0, vertex_bytes);
+    D3D12_RESOURCE_BARRIER vertex_in_barrier{};
+    vertex_in_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    vertex_in_barrier.Transition.pResource = vertices_in.Get();
+    vertex_in_barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    vertex_in_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    vertex_in_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    list->ResourceBarrier(1, &vertex_in_barrier);
+
     list->SetComputeRootSignature(root.Get());
     list->SetDescriptorHeaps(1, heap.GetAddressOf());
     dxil_spirv_compute_runtime_data rt{};
@@ -383,8 +433,14 @@ int main(int argc, char** argv) {
     list->SetComputeRoot32BitConstants(0, 12, runtime_words, 0);
     list->SetComputeRootDescriptorTable(1, heap->GetGPUDescriptorHandleForHeapStart());
     D3D12_GPU_DESCRIPTOR_HANDLE srv_table_gpu = heap->GetGPUDescriptorHandleForHeapStart();
-    srv_table_gpu.ptr += 3 * step;
+    srv_table_gpu.ptr += 5 * step;
     list->SetComputeRootDescriptorTable(2, srv_table_gpu);
+    list->SetPipelineState(vertex.Get());
+    list->Dispatch(1, 1, 1);
+    D3D12_RESOURCE_BARRIER vertex_barrier{};
+    vertex_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    vertex_barrier.UAV.pResource = vertices_out.Get();
+    list->ResourceBarrier(1, &vertex_barrier);
     list->SetPipelineState(raster.Get());
     list->Dispatch(kSize / 8, kSize / 4, kTriangles);
     D3D12_RESOURCE_BARRIER uav{};
@@ -434,17 +490,13 @@ int main(int argc, char** argv) {
     const D3D12_RANGE read_range{0, final_bytes};
     if (FAILED(final_readback->Map(0, &read_range, (void**)&got))) fail("Map(readback)", E_FAIL);
 
-    const Vertex vertices[kTriangles][3] = {
-        {{-1.8f, -1.6f, 0.4f, 2.0f, 1.0f, 0.0f, 0.0f, 0.5f},
-         {0.0375f, -0.6f, 0.3f, 0.75f, 0.0f, 1.0f, 0.0f, 0.5f},
-         {-0.9f, 1.6f, 0.6f, 2.0f, 0.0f, 0.0f, 1.0f, 0.5f}},
-        {{0.0f, -1.275f, 0.75f, 1.5f, 0.25f, 0.5f, 0.75f, 0.75f},
-         {1.9f, -1.7f, 0.2f, 2.0f, 0.75f, 0.25f, 0.5f, 0.75f},
-         {0.9f, 1.7f, 1.2f, 2.0f, 0.5f, 0.75f, 0.25f, 0.75f}},
-        {{-1.5f, -1.2f, -0.5f, 2.0f, 0.9f, 0.9f, 0.2f, 0.5f},
-         {0.5f, -1.0f, 0.4f, 1.0f, 0.2f, 0.9f, 0.9f, 0.5f},
-         {0.0f, 1.0f, 0.5f, 1.0f, 0.9f, 0.2f, 0.9f, 0.5f}},
-    };
+    Vertex vertices[kTriangles][3];
+    for (UINT tri = 0; tri < kTriangles; ++tri)
+        for (UINT i = 0; i < 3; ++i) {
+            vertices[tri][i] = kBaseVertices[tri][i];
+            vertices[tri][i].x *= 0.75f;
+            vertices[tri][i].y *= 0.75f;
+        }
     std::vector<ClipTri> clipped[kTriangles];
     for (UINT tri = 0; tri < kTriangles; ++tri) clipped[tri] = clip_triangles(vertices[tri]);
     float shaded[kTriangles][kPixels][4]{};

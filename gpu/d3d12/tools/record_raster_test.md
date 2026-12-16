@@ -5,8 +5,12 @@ split the design needs: a generic compute pass writes **fragment invocation reco
 separate compute pass runs the fragment program over them, and a third pass resolves depth
 and alpha blending.
 
+`record_raster_test_vertex.comp` is a 32-thread compute vertex stage. It reads the nine
+pre-transform vertices from a UAV, scales their clip-space x/y by 0.75 and writes them to
+another UAV.
+
 `record_raster_test_raster.comp` is a 32-thread workgroup (one 8x4 pixel tile, one guest warp).
-For each of three hard-coded clip-space triangles and each tile it clips against the six frustum
+It reads those three clip-space triangles and for each tile clips them against the six frustum
 planes (Sutherland-Hodgman, one of the triangles crosses the near plane), triangles the clipped
 polygon, does the perspective divide, computes the barycentrics, coverage, interpolated depth,
 **perspective-correct** colour and writes a 32-byte record per pixel (`colour`, `depth`, `valid`,
@@ -19,11 +23,11 @@ samples a 2x2 texture through an SRV and a static point sampler with `textureGra
 screen-space gradients (the first texture path in the prototype; the gradients do not yet come
 from record attributes). It has no subgroup or wave intrinsics.
 
-`record_raster_test_resolve.comp` is a per-pixel pass over the two triangle layers in draw
+`record_raster_test_resolve.comp` is a per-pixel pass over the three triangle layers in draw
 order. It tests the interpolated depth, blends with source alpha / one-minus-source alpha and
 writes the final image.
 
-`record_raster_test.cpp` runs all three pipelines in one command list (with UAV barriers
+`record_raster_test.cpp` runs all four pipelines in one command list (with UAV barriers
 between them), reads the final image back and compares every pixel with a CPU reference.
 
 ## Run it
@@ -32,6 +36,8 @@ Use the same environment and `host.exe` compile command as `compute_raster_test.
 the shader and host file names:
 
 ```powershell
+& $env:LONGSHOT_GLSLANG -V --target-env vulkan1.1 -S comp `
+  -o vertex.spv gpu\d3d12\tools\record_raster_test_vertex.comp
 & $env:LONGSHOT_GLSLANG -V --target-env vulkan1.1 -S comp `
   -o raster.spv gpu\d3d12\tools\record_raster_test_raster.comp
 & $env:LONGSHOT_GLSLANG -V --target-env vulkan1.1 -S comp `
@@ -57,7 +63,7 @@ device: wave 4..4, shader model 6.6, warp 1
 OK: 0 differences
 ```
 
-This is still a prototype. It has no vertex stage, stencil, multisampling or render-target
-formats, and the fragment program is synthetic. Implicit texture LOD and record-derived
-derivatives are still missing. The next compiler milestone is still the fragment compute
-wrapper for the game's fragment programs.
+This is still a prototype. Its vertex stage is a synthetic transform, it has no stencil,
+multisampling or render-target formats, and the fragment program is synthetic. Implicit texture
+LOD and record-derived derivatives are still missing. The next compiler milestone is still the
+fragment compute wrapper for the game's fragment programs.
