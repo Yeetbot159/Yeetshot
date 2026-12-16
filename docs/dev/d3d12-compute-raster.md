@@ -4,9 +4,10 @@ Status: design and branch scaffold; the standalone milestone-1 prototype and its
 prototypes (compute vertex stage with UVs, separate rasterise, shade and depth/blend resolve
 passes, six-plane clip, texture sampling at interpolated UVs with analytic record derivatives)
 pass on AMD (32-64 lane waves) and WARP (4-lane waves). A separate SPIR-V prototype now turns a
-trivial single-input/single-output fragment shader into a 32-thread compute shader and reads its
-input/output from storage buffers; it also passes on AMD and WARP. Nothing of the renderer path
-is implemented in the game yet.
+small fragment shader into a 32-thread compute shader, reads/writes its input/output through
+storage buffers, and lowers straight-line subgroup ballot and float shuffle to Workgroup shared
+memory with barriers; it also passes on AMD and WARP. Nothing of the renderer path is
+implemented in the game yet.
 
 ## Why
 
@@ -184,5 +185,7 @@ The second part is still the missing compiler wrapper.
 `gpu/d3d12/tools/fragment_compute_wrap.py` is the first piece of that wrapper. It renames the
 fragment entry into an ordinary function, makes its input/output globals Private, adds a compute
 entry point that reads `vec4` records and writes `vec4` outputs, and validates/converts/runs the
-result. It handles only one `vec4` input and output and no builtins, images, derivatives or
-subgroup operations; it is not integrated into D3D12's shader compiler yet.
+result. It also lowers straight-line subgroup ballot and float shuffle to Workgroup shared
+memory with barriers (32 lanes owned by the workgroup). It handles only one `vec4` input and
+output, no builtins/images/derivatives, and no subgroup operations inside divergent control
+flow; it is not integrated into D3D12's shader compiler yet.

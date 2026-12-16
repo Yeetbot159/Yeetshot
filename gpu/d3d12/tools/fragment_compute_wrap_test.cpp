@@ -26,7 +26,11 @@ static std::vector<uint8_t> make_dxil(const char* path){
 }
 int main(int argc, char** argv){
     bool warp = false;
-    for (int i = 1; i < argc; ++i) if (!std::strcmp(argv[i], "--warp")) warp = true;
+    bool subgroup = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--warp")) warp = true;
+        if (!std::strcmp(argv[i], "--subgroup")) subgroup = true;
+    }
     mesa=LoadLibraryA("spirv_to_dxil.dll"); if(!mesa) fail("LoadLibrary",E_FAIL);
     convert_fn=(Convert)(void*)GetProcAddress(mesa,"spirv_to_dxil"); free_fn=(FreeObject)(void*)GetProcAddress(mesa,"spirv_to_dxil_free");
     std::vector<uint8_t> dxil=make_dxil("wrap.spv");
@@ -51,7 +55,15 @@ int main(int argc, char** argv){
     auto make_buf=[&](UINT64 bytes,D3D12_RESOURCE_STATES state,D3D12_RESOURCE_FLAGS flags){ D3D12_RESOURCE_DESC d{}; d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; d.Width=bytes; d.Height=1; d.DepthOrArraySize=1; d.MipLevels=1; d.SampleDesc.Count=1; d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; d.Flags=flags; ComPtr<ID3D12Resource> r; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&r)))) fail("buffer",E_FAIL); return r; };
     UINT64 bytes=32*16; ComPtr<ID3D12Resource> records=make_buf(bytes,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), outputs=make_buf(bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     hp.Type=D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC ud{}; ud.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; ud.Width=bytes; ud.Height=1; ud.DepthOrArraySize=1; ud.MipLevels=1; ud.SampleDesc.Count=1; ud.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; ComPtr<ID3D12Resource> upload; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&ud,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&upload)))) fail("upload",E_FAIL);
-    float* up=nullptr; if(FAILED(upload->Map(0,nullptr,(void**)&up))) fail("map up",E_FAIL); for(UINT i=0;i<32;i++){ up[i*4+0]=(float)i; up[i*4+1]=(float)i+0.5f; up[i*4+2]=-(float)i; up[i*4+3]=1.0f; } upload->Unmap(0,nullptr);
+    float* up=nullptr; if(FAILED(upload->Map(0,nullptr,(void**)&up))) fail("map up",E_FAIL);
+    for(UINT i=0;i<32;i++){
+        if (subgroup) {
+            up[i*4+0]=(i&1u)?1.0f:-1.0f; up[i*4+1]=(float)i; up[i*4+2]=(float)i; up[i*4+3]=1.0f;
+        } else {
+            up[i*4+0]=(float)i; up[i*4+1]=(float)i+0.5f; up[i*4+2]=-(float)i; up[i*4+3]=1.0f;
+        }
+    }
+    upload->Unmap(0,nullptr);
     hp.Type=D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC rd{}; rd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width=bytes; rd.Height=1; rd.DepthOrArraySize=1; rd.MipLevels=1; rd.SampleDesc.Count=1; rd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; ComPtr<ID3D12Resource> readback; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&rd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&readback)))) fail("readback",E_FAIL);
     D3D12_DESCRIPTOR_HEAP_DESC hd{}; hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors=2; hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE; ComPtr<ID3D12DescriptorHeap> heap; if(FAILED(device->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)))) fail("heap",E_FAIL);
     UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV); D3D12_CPU_DESCRIPTOR_HANDLE cpu=heap->GetCPUDescriptorHandleForHeapStart();
@@ -64,5 +76,21 @@ int main(int argc, char** argv){
     list->CopyBufferRegion(readback.Get(),0,outputs.Get(),0,bytes); list->Close();
     ComPtr<ID3D12Fence> fence; if(FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)))) fail("fence",E_FAIL); HANDLE ev=CreateEventA(nullptr,FALSE,FALSE,nullptr); ID3D12CommandList* ls[]={list.Get()}; queue->ExecuteCommandLists(1,ls); queue->Signal(fence.Get(),1); fence->SetEventOnCompletion(1,ev); WaitForSingleObject(ev,5000); CloseHandle(ev);
     HRESULT rem=device->GetDeviceRemovedReason(); if(FAILED(rem)){ std::printf("device removed %08lx\n",(unsigned long)rem); return 1; }
-    float* got=nullptr; if(FAILED(readback->Map(0,nullptr,(void**)&got))) fail("map",E_FAIL); int bad=0; for(UINT i=0;i<32;i++) for(int c=0;c<4;c++){ float w; if(c==0) w=(float)i; else if(c==1) w=(float)i+0.5f; else if(c==2) w=-(float)i; else w=1.0f; if(std::fabs(got[i*4+c]-w)>1e-5f){ if(bad++<8) std::printf("mismatch %u c%d got %f want %f\n",i,c,got[i*4+c],w); } } readback->Unmap(0,nullptr); std::printf("%s: %d differences\n",bad?"FAIL":"OK",bad); return bad?1:0;
+    float* got=nullptr; if(FAILED(readback->Map(0,nullptr,(void**)&got))) fail("map",E_FAIL); int bad=0;
+    for(UINT i=0;i<32;i++) for(int c=0;c<4;c++){
+        float w;
+        if (subgroup) {
+            if (c == 0) w = (float)0xAAAAAAAAu;
+            else if (c == 1) w = 1.0f;
+            else if (c == 2) w = (float)i;
+            else w = 1.0f;
+        } else {
+            if (c == 0) w = (float)i;
+            else if (c == 1) w = (float)i + 0.5f;
+            else if (c == 2) w = -(float)i;
+            else w = 1.0f;
+        }
+        if(std::fabs(got[i*4+c]-w)>1e-5f){ if(bad++<8) std::printf("mismatch %u c%d got %f want %f\n",i,c,got[i*4+c],w); }
+    }
+    readback->Unmap(0,nullptr); std::printf("%s: %d differences\n",bad?"FAIL":"OK",bad); return bad?1:0;
 }
