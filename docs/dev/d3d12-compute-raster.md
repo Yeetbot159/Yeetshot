@@ -193,3 +193,5 @@ quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so 
 legal. It handles one output, attrs at locations 0..7, `FragCoord` and
 `SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
 operations inside divergent control flow. It is not integrated into D3D12's shader compiler yet.
+`gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; it compiles into the
+D3D12 renderer, but no draw path calls it yet.

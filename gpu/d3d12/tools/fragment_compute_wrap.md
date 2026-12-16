@@ -73,3 +73,22 @@ and converts; it does not have a host check yet.
 
 On 2026-12-16 the simple, subgroup and multi tests passed on AMD (wave 32..64) and WARP (wave
 4..4), and their wrapped modules passed `spirv-val` from Vulkan SDK 1.4.363.
+
+## C++ port
+
+`gpu/d3d12/d3d_fragment_wrap.cpp` is the production port. It is compiled into the D3D12
+renderer (205 files in the build) even though the draw path does not call it yet. The standalone
+driver exercises the same transforms without D3D12:
+
+```powershell
+& "$env:LONGSHOT_MINGW\bin\x86_64-w64-mingw32-clang++.exe" `
+  --target=x86_64-w64-mingw32 -std=c++20 -O2 -static -fuse-ld=lld `
+  -I gpu\d3d12 gpu\d3d12\d3d_fragment_wrap.cpp `
+  gpu\d3d12\tools\fragment_compute_wrap_cpp_test.cpp -o cppwrap.exe
+.\cppwrap.exe simple.spv simple.cpp.spv
+spirv-val simple.cpp.spv
+```
+
+The C++ port wraps the local blocking fragment into the same feature set; its module passes
+`spirv-val` and converts to compute DXIL. Its ID assignment differs from the Python tool, but the
+tested modules have the same word counts and produce the same host results.
