@@ -136,6 +136,12 @@ with `RX_D3D12_SO_CAPTURE=dc5db6b9f2ab0da3`, `RX_D3D12_WRAP_FRAGMENT=1`,
 rasteriser and the wrapped fragment, and logged all 32 lanes active in the chosen tile. The normal
 draw still renders; this is a diagnostic path, not the replacement renderer yet.
 
+With `RX_D3D12_SO_FULL=1` the record buffer holds the whole 2560x1440 tile grid and the rasteriser
+uses the dispatch's tile index instead of the centroid tile. In a normal wave-64 Market run the
+single full-screen e40 triangle (512x512, one attribute) filled 8192 tiles and the wrapper
+dispatched 8192 groups; the first tile read back with all 32 lanes active and the frame stayed at
+60 fps. The normal graphics draw is still what reaches the screen.
+
 The record, output and validity indices are `gl_WorkGroupID.x * 32 + gl_LocalInvocationIndex`, so
 one dispatch can cover a grid of 32-lane record groups. The subgroup operations still run in the
 workgroup of 32 lanes; only the buffer index is global. The synthetic host's `--groups=<n>` fills

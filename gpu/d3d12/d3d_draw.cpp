@@ -6136,9 +6136,12 @@ constexpr uint64_t kWrapValidBytes = 32ull * 4;
 // (the rasteriser reads captured vertex records from the same buffer, past the 32 wrapper records)
 constexpr uint64_t kWrapBufferBytes = 4ull << 20;
 constexpr uint64_t kWrapVertexOffset = 1ull << 20;
+constexpr uint64_t kWrapMaxGroups = 320ull * 360ull;   // (2560x1440 in 8x4 tiles)
 struct WrapBuffers {
     Ref<ID3D12Resource> records, outputs, valid, upload, seen;
     const float* seen_map = nullptr;
+    uint64_t record_alloc = kWrapRecordBytes, vertex_offset = kWrapVertexOffset;
+    uint64_t output_bytes = kWrapOutputBytes, valid_bytes = kWrapValidBytes;
     bool seen_pending = false;
     bool ready = false, failed = false, copied = false;
 } wrap_buffers;
@@ -6146,9 +6149,15 @@ struct WrapBuffers {
 bool wrap_buffers_ready() {
     if (wrap_buffers.ready) return true;
     if (wrap_buffers.failed) return false;
-    if (!make_buffer(wrap_buffers.records, kWrapBufferBytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's records") ||
-        !make_buffer(wrap_buffers.outputs, kWrapOutputBytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's outputs") ||
-        !make_buffer(wrap_buffers.valid, kWrapValidBytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's validity") ||
+    const bool full = env_on("RX_D3D12_SO_FULL");
+    const uint64_t groups = full ? kWrapMaxGroups : 1;
+    wrap_buffers.vertex_offset = full ? groups * kWrapRecordBytes : kWrapVertexOffset;
+    wrap_buffers.record_alloc = full ? groups * kWrapRecordBytes + (4ull << 20) : kWrapBufferBytes;
+    wrap_buffers.output_bytes = full ? groups * kWrapOutputBytes : kWrapOutputBytes;
+    wrap_buffers.valid_bytes = full ? groups * kWrapValidBytes : kWrapValidBytes;
+    if (!make_buffer(wrap_buffers.records, wrap_buffers.record_alloc, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's records") ||
+        !make_buffer(wrap_buffers.outputs, wrap_buffers.output_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's outputs") ||
+        !make_buffer(wrap_buffers.valid, wrap_buffers.valid_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's validity") ||
         !make_buffer(wrap_buffers.upload, kWrapRecordBytes, D3D12_HEAP_TYPE_UPLOAD, "the wrapped fragment's zero records")) {
         wrap_buffers.failed = true;
         logf("d3d12: wrapped fragment: buffers could not be made");
@@ -6182,7 +6191,8 @@ bool wrap_buffers_ready() {
     }
     wrap_buffers.seen_map = static_cast<const float*>(seen);
     wrap_buffers.ready = true;
-    logf("d3d12: wrapped fragment: records, output and validity buffers made");
+    logf("d3d12: wrapped fragment: records, output and validity buffers made%s",
+         full ? " for the full tile grid" : "");
     return true;
 }
 
@@ -6196,7 +6206,9 @@ bool wrap_view_fill(const Program& p, Tables& t) {
         ID3D12Resource* r = i == 0   ? wrap_buffers.records.get()
                             : i == 1 ? wrap_buffers.outputs.get()
                                      : wrap_buffers.valid.get();
-        const uint64_t bytes = i == 0 ? kWrapBufferBytes : i == 1 ? kWrapOutputBytes : kWrapValidBytes;
+        const uint64_t bytes = i == 0 ? wrap_buffers.record_alloc
+                              : i == 1 ? wrap_buffers.output_bytes
+                                       : wrap_buffers.valid_bytes;
         if (!r) return false;
         D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
         u.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -6246,6 +6258,10 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     if (use_so && so_capture_attrs.size() > 6) use_so = false;
     for (size_t i = 0; use_so && i < so_capture_attrs.size(); i++)
         if (so_capture_attrs[i] != i) use_so = false;
+    const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
+    const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
+    const bool full = use_so && env_on("RX_D3D12_SO_FULL");
+    const uint32_t groups = full ? std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapMaxGroups) : 1u;
     bool fresh = false;
     Pipe* pe = stage_pipeline(p.compute_fragment, p.key, true, &fresh);
     if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
@@ -6266,7 +6282,7 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     if (use_so) {
         buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
         buffer_use(l, so_cap.buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        l->CopyBufferRegion(wrap_buffers.records.get(), kWrapVertexOffset, so_cap.buf.get(), 0,
+        l->CopyBufferRegion(wrap_buffers.records.get(), wrap_buffers.vertex_offset, so_cap.buf.get(), 0,
                             (uint64_t)so_capture_count * so_capture_stride);
     }
     buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -6277,19 +6293,19 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         uint32_t raster_push[kPushWords]{};
         if (use_so) {
             raster_push[0] = 1;
-            raster_push[1] = (uint32_t)(kWrapVertexOffset / 16);
+            raster_push[1] = (uint32_t)(wrap_buffers.vertex_offset / 16);
             raster_push[2] = so_capture_stride / 16;
             raster_push[3] = (uint32_t)so_capture_attrs.size();
             raster_push[4] = so_capture_count;
-            raster_push[5] = 0;
+            raster_push[5] = full ? 1u : 0u;
             const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
             std::memcpy(&raster_push[6], v, sizeof v);
         }
         l->SetComputeRoot32BitConstants(0, kPushWords, raster_push, 0);
-        compute_runtime(l, 1, 1, 1);
+        compute_runtime(l, groups, 1, 1);
         // (the wrapped fragment's record descriptor is the rasteriser's UAV 0)
         l->SetComputeRootDescriptorTable(4, view_gpu_at(record_slot));
-        l->Dispatch(1, 1, 1);
+        l->Dispatch(groups, 1, 1);
         uav_barrier(l);
         if (use_so && !wrap_buffers.seen_pending) {
             buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -6299,20 +6315,20 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         }
         static std::atomic<int> told{0};
         if (told++ < 8)
-            logf("d3d12: fragment rasteriser test pass: wrote one 8x4 tile of records for program %016llx%s",
-                 (unsigned long long)p.key, use_so ? " from the captured vertex records" : "");
+            logf("d3d12: fragment rasteriser test pass: wrote %u 8x4 tile(s) of records for program %016llx%s",
+                 groups, (unsigned long long)p.key, use_so ? " from the captured vertex records" : "");
     }
     set_pso(l, pe->pso.get());
     l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
-    compute_runtime(l, 1, 1, 1);
+    compute_runtime(l, groups, 1, 1);
     set_stage_tables(l, true, 0, t);
-    l->Dispatch(1, 1, 1);
+    l->Dispatch(groups, 1, 1);
     int left = wrap_budget().load();
     while (left > 0 && !wrap_budget().compare_exchange_weak(left, left - 1)) {}
     static std::atomic<int> told{0};
     if (told++ < 8)
-        logf("d3d12: wrapped fragment %016llx: dispatched one 32-lane workgroup over the rasteriser's records",
-             (unsigned long long)p.key);
+        logf("d3d12: wrapped fragment %016llx: dispatched %u 32-lane workgroup(s) over the rasteriser's records",
+             (unsigned long long)p.key, groups);
 }
 
 // doc: docs/d3d12.md#72-mesh-batches

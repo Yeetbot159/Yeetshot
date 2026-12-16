@@ -19,7 +19,7 @@ layout(push_constant) uniform RasterParams {
     uint vertex_stride; // in vec4 units (clip position + attributes)
     uint attr_count;
     uint vertex_count;
-    uint triangle;
+    uint tile_from_group; // 0: tile around the triangle's centroid, 1: the dispatch's 8x4 tile
     float vp_x, vp_y, vp_w, vp_h;
 } rp;
 
@@ -29,7 +29,8 @@ float edge(vec2 p, vec2 q, vec2 r) {
 
 void main() {
     const uint lane = gl_LocalInvocationIndex;
-    const uint record = gl_WorkGroupID.x * 32u + lane;
+    const uint group = gl_WorkGroupID.x;
+    const uint record = group * 32u + lane;
     const uint at = record * 8u;
     if (rp.mode == 1u) {
         const uint stride = rp.vertex_stride;
@@ -87,9 +88,16 @@ void main() {
         int maxy = int(ceil(rp.vp_y + rp.vp_h)) - 4;
         if (maxx < minx) maxx = minx;
         if (maxy < miny) maxy = miny;
-        const vec2 center = (s[0] + s[1] + s[2]) / 3.0;
-        const int tx = clamp(int(floor(center.x / 8.0)) * 8, minx, maxx);
-        const int ty = clamp(int(floor(center.y / 4.0)) * 4, miny, maxy);
+        int tx, ty;
+        if (rp.tile_from_group != 0u) {
+            const int tiles_x = max(1, int(ceil(rp.vp_w / 8.0)));
+            tx = minx + int(group % uint(tiles_x)) * 8;
+            ty = miny + int(group / uint(tiles_x)) * 4;
+        } else {
+            const vec2 center = (s[0] + s[1] + s[2]) / 3.0;
+            tx = clamp(int(floor(center.x / 8.0)) * 8, minx, maxx);
+            ty = clamp(int(floor(center.y / 4.0)) * 4, miny, maxy);
+        }
 
         const uint q = lane >> 2;
         const uint px = uint(tx) + (q & 3u) * 2u + (lane & 1u);

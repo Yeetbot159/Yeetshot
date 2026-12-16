@@ -247,3 +247,14 @@ about 1856, 456) from the real captured vertices; the wrapper dispatch followed 
 logged no device loss. The readback prints the tile's lane records. This is still one triangle
 and one tile, and the normal graphics draw still renders; all triangles, the full screen grid,
 and the resolve are still to come.
+
+`RX_D3D12_SO_FULL=1` fills the whole screen grid instead of the centroid tile. It allocates the
+2560x1440 record grid (115200 8x4 tiles) up front, copies the captured vertices past the record
+region, and dispatches the rasteriser and wrapper over the viewport's tile count. The e40 program
+(`e40dc98fca54ad01`, the wave-16 blocker) is a better first full-grid target: it is a single
+full-screen triangle with one attribute into a 512x512 colour target, no depth, blending on. The
+normal wave-64 Market run captured its 3 vertices (`pos (-1,1), (-1,-3), (3,1)`, UV 0/2), wrote
+8192 tiles and dispatched 8192 wrapper groups. The first tile's readback had all 32 lanes active
+at FragCoord (0.5,0.5) and the frame ran at 60 fps without device loss. The normal graphics draw
+still renders; the compute result is not resolved to the target yet, and only one triangle is
+shaded per tile.
