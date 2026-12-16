@@ -30,7 +30,7 @@ void main() {
 
     vec4 out_color = vec4(0.1, 0.2, 0.3, 1.0);
     float depth = 1.0;
-    for (uint tri = 0u; tri < 2u; ++tri) {
+    for (uint tri = 0u; tri < 3u; ++tri) {
         const uint at = tri * 4096u + index;
         const Record r = records[at];
         if (r.valid != 0u && r.depth < depth) {

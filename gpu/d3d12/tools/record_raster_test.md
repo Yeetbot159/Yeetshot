@@ -6,9 +6,11 @@ separate compute pass runs the fragment program over them, and a third pass reso
 and alpha blending.
 
 `record_raster_test_raster.comp` is a 32-thread workgroup (one 8x4 pixel tile, one guest warp).
-For each of two hard-coded clip-space triangles and each tile it does the perspective divide,
-computes the barycentrics, coverage, interpolated depth, **perspective-correct** colour and
-writes a 32-byte record per pixel (`colour`, `depth`, `valid`, `triangle`).
+For each of three hard-coded clip-space triangles and each tile it clips against the six frustum
+planes (Sutherland-Hodgman, one of the triangles crosses the near plane), triangles the clipped
+polygon, does the perspective divide, computes the barycentrics, coverage, interpolated depth,
+**perspective-correct** colour and writes a 32-byte record per pixel (`colour`, `depth`, `valid`,
+`triangle`).
 
 `record_raster_test_shade.comp` is a second 32-thread compute shader. It reads those records
 and emulates a guest warp's 32-lane ballot and shuffle in workgroup shared memory, then writes
@@ -53,6 +55,6 @@ device: wave 4..4, shader model 6.6, warp 1
 OK: 0 differences
 ```
 
-This is still a prototype. It has no vertex stage, clipping, texture sampling, stencil,
-multisampling or render-target formats, and the fragment program is synthetic. The next
-compiler milestone is still the general shared-warp lowering for the game's fragment programs.
+This is still a prototype. It has no vertex stage, texture sampling, stencil, multisampling or
+render-target formats, and the fragment program is synthetic. The next compiler milestone is
+still the fragment compute wrapper for the game's fragment programs.

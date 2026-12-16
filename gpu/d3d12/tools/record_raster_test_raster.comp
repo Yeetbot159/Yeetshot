@@ -20,12 +20,21 @@ const vec4 C = vec4(-0.9, 1.6, 0.6, 2.0);
 const vec4 D = vec4(0.0, -1.275, 0.75, 1.5);
 const vec4 E = vec4(1.9, -1.7, 0.2, 2.0);
 const vec4 F = vec4(0.9, 1.7, 1.2, 2.0);
+const vec4 G = vec4(-1.5, -1.2, -0.5, 2.0);
+const vec4 H = vec4(0.5, -1.0, 0.4, 1.0);
+const vec4 I = vec4(0.0, 1.0, 0.5, 1.0);
 const vec4 C0 = vec4(1.0, 0.0, 0.0, 0.5);
 const vec4 C1 = vec4(0.0, 1.0, 0.0, 0.5);
 const vec4 C2 = vec4(0.0, 0.0, 1.0, 0.5);
 const vec4 C3 = vec4(0.25, 0.5, 0.75, 0.75);
 const vec4 C4 = vec4(0.75, 0.25, 0.5, 0.75);
 const vec4 C5 = vec4(0.5, 0.75, 0.25, 0.75);
+const vec4 C6 = vec4(0.9, 0.9, 0.2, 0.5);
+const vec4 C7 = vec4(0.2, 0.9, 0.9, 0.5);
+const vec4 C8 = vec4(0.9, 0.2, 0.9, 0.5);
+const vec4 PLANES[6] = vec4[6](vec4(1.0, 0.0, 0.0, 1.0), vec4(-1.0, 0.0, 0.0, 1.0),
+                               vec4(0.0, 1.0, 0.0, 1.0), vec4(0.0, -1.0, 0.0, 1.0),
+                               vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, -1.0, 1.0));
 
 float edge(vec2 p, vec2 q, vec2 r) {
     return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
@@ -38,33 +47,74 @@ void main() {
     const vec2 p = (vec2(px, py) + 0.5) / vec2(64.0, 64.0) * 2.0 - 1.0;
     const uint tri = gl_WorkGroupID.z;
 
-    vec4 va, vb, vc;
-    vec4 ca, cb, cc;
+    vec4 poly[16];
+    vec4 cols[16];
     if (tri == 0u) {
-        va = A; vb = B; vc = C; ca = C0; cb = C1; cc = C2;
+        poly[0] = A; poly[1] = B; poly[2] = C;
+        cols[0] = C0; cols[1] = C1; cols[2] = C2;
+    } else if (tri == 1u) {
+        poly[0] = D; poly[1] = E; poly[2] = F;
+        cols[0] = C3; cols[1] = C4; cols[2] = C5;
     } else {
-        va = D; vb = E; vc = F; ca = C3; cb = C4; cc = C5;
+        poly[0] = G; poly[1] = H; poly[2] = I;
+        cols[0] = C6; cols[1] = C7; cols[2] = C8;
+    }
+    int n = 3;
+    for (int pl = 0; pl < 6; ++pl) {
+        vec4 next_poly[16];
+        vec4 next_cols[16];
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            const float di = dot(PLANES[pl].xyz, poly[i].xyz) + PLANES[pl].w * poly[i].w;
+            const float dj = dot(PLANES[pl].xyz, poly[j].xyz) + PLANES[pl].w * poly[j].w;
+            const bool in_i = di >= 0.0;
+            const bool in_j = dj >= 0.0;
+            if (in_i) {
+                next_poly[m] = poly[i];
+                next_cols[m] = cols[i];
+                ++m;
+            }
+            if (in_i != in_j) {
+                const float t = di / (di - dj);
+                next_poly[m] = mix(poly[i], poly[j], t);
+                next_cols[m] = mix(cols[i], cols[j], t);
+                ++m;
+            }
+        }
+        n = m;
+        for (int i = 0; i < n; ++i) {
+            poly[i] = next_poly[i];
+            cols[i] = next_cols[i];
+        }
+        if (n == 0) break;
     }
 
-    const vec2 a = va.xy / va.w;
-    const vec2 b = vb.xy / vb.w;
-    const vec2 c = vc.xy / vc.w;
-    const float area = edge(a, b, c);
-    const float w0 = edge(b, c, p);
-    const float w1 = edge(c, a, p);
-    const float w2 = edge(a, b, p);
-    const bool inside = area > 0.0 ? w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
-                                   : w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0;
-    const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
-    const float invw = b0 / va.w + b1 / vb.w + b2 / vc.w;
-    const vec4 color = (b0 * ca / va.w + b1 * cb / vb.w + b2 * cc / vc.w) / invw;
-    const float depth = b0 * (va.z / va.w) + b1 * (vb.z / vb.w) + b2 * (vc.z / vc.w);
-
     Record r;
-    r.color = inside ? color : vec4(0.0);
-    r.depth = inside ? depth : 1.0;
-    r.valid = inside ? 1u : 0u;
+    r.color = vec4(0.0);
+    r.depth = 1.0;
+    r.valid = 0u;
     r.tri = tri;
     r.pad = 0u;
+    for (int k = 1; k + 1 < n; ++k) {
+        const vec4 va = poly[0], vb = poly[k], vc = poly[k + 1];
+        const vec4 ca = cols[0], cb = cols[k], cc = cols[k + 1];
+        const vec2 a = va.xy / va.w;
+        const vec2 b = vb.xy / vb.w;
+        const vec2 c = vc.xy / vc.w;
+        const float area = edge(a, b, c);
+        if (area == 0.0) continue;
+        const float w0 = edge(b, c, p);
+        const float w1 = edge(c, a, p);
+        const float w2 = edge(a, b, p);
+        const bool inside = area > 0.0 ? w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
+                                       : w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0;
+        if (!inside) continue;
+        const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
+        const float invw = b0 / va.w + b1 / vb.w + b2 / vc.w;
+        r.color = (b0 * ca / va.w + b1 * cb / vb.w + b2 * cc / vc.w) / invw;
+        r.depth = b0 * (va.z / va.w) + b1 * (vb.z / vb.w) + b2 * (vc.z / vc.w);
+        r.valid = 1u;
+    }
     records[tri * 4096u + py * 64u + px] = r;
 }

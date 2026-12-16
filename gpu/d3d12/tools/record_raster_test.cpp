@@ -16,7 +16,7 @@ using Microsoft::WRL::ComPtr;
 
 static constexpr UINT kSize = 64;
 static constexpr UINT kPixels = kSize * kSize;
-static constexpr UINT kTriangles = 2;
+static constexpr UINT kTriangles = 3;
 static constexpr UINT kRecordBytes = 32;
 static constexpr UINT kColorBytes = 16;
 
@@ -89,6 +89,56 @@ static void edge_weights(float ax, float ay, float bx, float by, float cx, float
     w0 = edge(bx, by, cx, cy, px, py);
     w1 = edge(cx, cy, ax, ay, px, py);
     w2 = edge(ax, ay, bx, by, px, py);
+}
+
+struct ClipTri {
+    Vertex v[3];
+};
+
+static std::vector<ClipTri> clip_triangles(const Vertex tri[3]) {
+    const float planes[6][4] = {{1, 0, 0, 1}, {-1, 0, 0, 1}, {0, 1, 0, 1},
+                                {0, -1, 0, 1}, {0, 0, 1, 0}, {0, 0, -1, 1}};
+    Vertex poly[16], next[16];
+    for (int i = 0; i < 3; ++i) poly[i] = tri[i];
+    int n = 3;
+    for (const auto& pl : planes) {
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            const float di = pl[0] * poly[i].x + pl[1] * poly[i].y + pl[2] * poly[i].z + pl[3] * poly[i].w;
+            const float dj = pl[0] * poly[j].x + pl[1] * poly[j].y + pl[2] * poly[j].z + pl[3] * poly[j].w;
+            const bool in_i = di >= 0.0f;
+            const bool in_j = dj >= 0.0f;
+            if (in_i) next[m++] = poly[i];
+            if (in_i != in_j) {
+                const float t = di / (di - dj);
+                const Vertex& a = poly[i];
+                const Vertex& b = poly[j];
+                Vertex v{};
+                v.x = a.x + (b.x - a.x) * t;
+                v.y = a.y + (b.y - a.y) * t;
+                v.z = a.z + (b.z - a.z) * t;
+                v.w = a.w + (b.w - a.w) * t;
+                v.r = a.r + (b.r - a.r) * t;
+                v.g = a.g + (b.g - a.g) * t;
+                v.b = a.b + (b.b - a.b) * t;
+                v.a = a.a + (b.a - a.a) * t;
+                next[m++] = v;
+            }
+        }
+        n = m;
+        for (int i = 0; i < n; ++i) poly[i] = next[i];
+        if (n == 0) break;
+    }
+    std::vector<ClipTri> out;
+    for (int k = 1; k + 1 < n; ++k) {
+        ClipTri t{};
+        t.v[0] = poly[0];
+        t.v[1] = poly[k];
+        t.v[2] = poly[k + 1];
+        out.push_back(t);
+    }
+    return out;
 }
 
 int main(int argc, char** argv) {
@@ -297,19 +347,16 @@ int main(int argc, char** argv) {
         {{0.0f, -1.275f, 0.75f, 1.5f, 0.25f, 0.5f, 0.75f, 0.75f},
          {1.9f, -1.7f, 0.2f, 2.0f, 0.75f, 0.25f, 0.5f, 0.75f},
          {0.9f, 1.7f, 1.2f, 2.0f, 0.5f, 0.75f, 0.25f, 0.75f}},
+        {{-1.5f, -1.2f, -0.5f, 2.0f, 0.9f, 0.9f, 0.2f, 0.5f},
+         {0.5f, -1.0f, 0.4f, 1.0f, 0.2f, 0.9f, 0.9f, 0.5f},
+         {0.0f, 1.0f, 0.5f, 1.0f, 0.9f, 0.2f, 0.9f, 0.5f}},
     };
+    std::vector<ClipTri> clipped[kTriangles];
+    for (UINT tri = 0; tri < kTriangles; ++tri) clipped[tri] = clip_triangles(vertices[tri]);
     float shaded[kTriangles][kPixels][4]{};
     float depths[kTriangles][kPixels]{};
     bool valids[kTriangles][kPixels]{};
     for (UINT tri = 0; tri < kTriangles; ++tri) {
-        float nx[3], ny[3], nz[3], invw[3];
-        for (int v = 0; v < 3; ++v) {
-            const Vertex& p = vertices[tri][v];
-            nx[v] = p.x / p.w;
-            ny[v] = p.y / p.w;
-            nz[v] = p.z / p.w;
-            invw[v] = 1.0f / p.w;
-        }
         for (UINT tile_y = 0; tile_y < kSize / 4; ++tile_y) {
             for (UINT tile_x = 0; tile_x < kSize / 8; ++tile_x) {
                 uint32_t mask = 0;
@@ -319,36 +366,38 @@ int main(int argc, char** argv) {
                     const UINT py = tile_y * 4 + (lane >> 3);
                     const float p[2] = {((float)px + 0.5f) / 64.0f * 2.0f - 1.0f,
                                         ((float)py + 0.5f) / 64.0f * 2.0f - 1.0f};
-                    float w0, w1, w2, area;
-                    edge_weights(nx[0], ny[0], nx[1], ny[1], nx[2], ny[2], p[0], p[1], w0, w1, w2, area);
-                    const bool inside = area > 0.0f ? w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f
+                    bool inside = false;
+                    float depth = 1.0f;
+                    float color[4] = {0, 0, 0, 0};
+                    for (const ClipTri& ct : clipped[tri]) {
+                        float nx[3], ny[3], nz[3], invw[3];
+                        for (int v = 0; v < 3; ++v) {
+                            nx[v] = ct.v[v].x / ct.v[v].w;
+                            ny[v] = ct.v[v].y / ct.v[v].w;
+                            nz[v] = ct.v[v].z / ct.v[v].w;
+                            invw[v] = 1.0f / ct.v[v].w;
+                        }
+                        float w0, w1, w2, area;
+                        edge_weights(nx[0], ny[0], nx[1], ny[1], nx[2], ny[2], p[0], p[1], w0, w1, w2, area);
+                        if (area == 0.0f) continue;
+                        const bool in = area > 0.0f ? w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f
                                                     : w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f;
+                        if (!in) continue;
+                        inside = true;
+                        const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
+                        const float invsum = b0 * invw[0] + b1 * invw[1] + b2 * invw[2];
+                        color[0] = (b0 * ct.v[0].r * invw[0] + b1 * ct.v[1].r * invw[1] + b2 * ct.v[2].r * invw[2]) / invsum;
+                        color[1] = (b0 * ct.v[0].g * invw[0] + b1 * ct.v[1].g * invw[1] + b2 * ct.v[2].g * invw[2]) / invsum;
+                        color[2] = (b0 * ct.v[0].b * invw[0] + b1 * ct.v[1].b * invw[1] + b2 * ct.v[2].b * invw[2]) / invsum;
+                        color[3] = (b0 * ct.v[0].a * invw[0] + b1 * ct.v[1].a * invw[1] + b2 * ct.v[2].a * invw[2]) / invsum;
+                        depth = b0 * nz[0] + b1 * nz[1] + b2 * nz[2];
+                    }
                     tile_valid[lane] = inside;
                     if (inside) mask |= 1u << lane;
                     const UINT index = tri * kPixels + py * kSize + px;
                     valids[tri][py * kSize + px] = inside;
-                    const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
-                    const float invsum = b0 * invw[0] + b1 * invw[1] + b2 * invw[2];
-                    depths[tri][py * kSize + px] = b0 * nz[0] + b1 * nz[1] + b2 * nz[2];
-                    if (inside) {
-                        shaded[tri][py * kSize + px][0] =
-                            (b0 * vertices[tri][0].r * invw[0] + b1 * vertices[tri][1].r * invw[1] +
-                             b2 * vertices[tri][2].r * invw[2]) / invsum;
-                        shaded[tri][py * kSize + px][1] =
-                            (b0 * vertices[tri][0].g * invw[0] + b1 * vertices[tri][1].g * invw[1] +
-                             b2 * vertices[tri][2].g * invw[2]) / invsum;
-                        shaded[tri][py * kSize + px][2] =
-                            (b0 * vertices[tri][0].b * invw[0] + b1 * vertices[tri][1].b * invw[1] +
-                             b2 * vertices[tri][2].b * invw[2]) / invsum;
-                        shaded[tri][py * kSize + px][3] =
-                            (b0 * vertices[tri][0].a * invw[0] + b1 * vertices[tri][1].a * invw[1] +
-                             b2 * vertices[tri][2].a * invw[2]) / invsum;
-                    } else {
-                        shaded[tri][py * kSize + px][0] = 0;
-                        shaded[tri][py * kSize + px][1] = 0;
-                        shaded[tri][py * kSize + px][2] = 0;
-                        shaded[tri][py * kSize + px][3] = 0;
-                    }
+                    depths[tri][py * kSize + px] = inside ? depth : 1.0f;
+                    for (int c = 0; c < 4; ++c) shaded[tri][py * kSize + px][c] = inside ? color[c] : 0.0f;
                 }
                 for (UINT lane = 0; lane < 32; ++lane) {
                     if (!tile_valid[lane]) continue;
@@ -369,7 +418,6 @@ int main(int argc, char** argv) {
             float out[4] = {0.1f, 0.2f, 0.3f, 1.0f};
             float depth = 1.0f;
             for (UINT tri = 0; tri < kTriangles; ++tri) {
-                const UINT at = tri * kPixels + py * kSize + px;
                 if (!valids[tri][py * kSize + px] || !(depths[tri][py * kSize + px] < depth)) continue;
                 const float c[4] = {shaded[tri][py * kSize + px][0], shaded[tri][py * kSize + px][1],
                                     shaded[tri][py * kSize + px][2], shaded[tri][py * kSize + px][3]};
