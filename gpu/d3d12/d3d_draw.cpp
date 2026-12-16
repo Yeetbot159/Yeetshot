@@ -4657,6 +4657,26 @@ const void* program_ahead(const State& s, bool compute, const uint8_t types[8]) 
     return p && !program_made(*p) ? p : nullptr;
 }
 
+namespace {
+// (longshot, compute rasteriser) The wrapped fragment's records/output/validity buffers and the first
+// dispatch that exercises them. The buffers are made once; the first dispatch clears the records so the
+// wrapped fragment reads defined zeros until the rasteriser writes real records.
+bool wrap_buffers_ready();
+bool wrap_view_fill(const Program& p, Tables& t);
+void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push);
+
+std::atomic<int>& wrap_budget() {
+    static std::atomic<int> budget{env_int("RX_D3D12_WRAP_DISPATCH", 0)};
+    return budget;
+}
+
+bool wrap_dispatch_want(const Program& p) {
+    if (p.compute_fragment.dxil.empty() || wrap_budget().load() <= 0) return false;
+    if (const char* only = getenv("RX_D3D12_WRAP_KEY")) return strtoull(only, nullptr, 16) == p.key;
+    return true;
+}
+}  // namespace
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -4773,6 +4793,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (!in_place)
         if (const char* why = read_geometry()) return left(st_other, why);
     Tables tables[2];
+    const bool wrap_want = wrap_dispatch_want(*p) && wrap_buffers_ready();
+    Tables wrap_ct;
+    bool wrap_ct_ok = false;
     // (a storage buffer its atomics write runs on a home in VRAM, as a dispatch's: the copies made live for it are fresh until it
     // is drawn or left out, its every way out. RX_D3D12_NO_DRAW_BOUNCE=1: in place, in system memory across PCIe)
     static const bool no_draw_bounce = env_on("RX_D3D12_NO_DRAW_BOUNCE");
@@ -4794,6 +4817,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             [&] {
                 if (ID3D12GraphicsCommandList* l = cmd())
                     for (int i = 0; i < pools.n; i++) buffer_use(l, pools.r[i], kGeometryRead);
+                if (wrap_want) wrap_ct_ok = stage_tables(s, p->compute_fragment, &wrap_ct) && wrap_view_fill(*p, wrap_ct);
                 return program_tables(s, *p, tables);
             },
             global ? 2 : 1);
@@ -4812,6 +4836,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                 if (indexed && !(scanned ? upload_scanned(scanned, wide ? 4 : 2, (uint64_t)a.count, restart, &ibv)
                                          : upload_indices(draw_indices, wide, restart, &ibv)))
                     return false;
+                if (wrap_want) wrap_ct_ok = stage_tables(s, p->compute_fragment, &wrap_ct) && wrap_view_fill(*p, wrap_ct);
                 return upload_vertices(s, il.streams, a, first_vertex, last_vertex, vbv) && program_tables(s, *p, tables);
             },
             global ? 2 : 1);
@@ -4935,6 +4960,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     } else {
         l->DrawInstanced((UINT)a.count, (UINT)a.instances, (UINT)(a.first - first_vertex), (UINT)a.base_instance);
     }
+    if (wrap_want && wrap_ct_ok) dispatch_wrapped_fragment(l, *p, wrap_ct, push);
     diag_draw_done(l, p->key, !in_place, sysmem_reads - sysmem_before);   // (RX_D3D12_GPU_TIMES=<presents>,draws)
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
@@ -5872,6 +5898,98 @@ void compute_runtime(ID3D12GraphicsCommandList* l, uint32_t x, uint32_t y, uint3
     static_assert(sizeof rt <= sizeof words, "the runtime data in its root constants");
     std::memcpy(words, &rt, sizeof rt);
     l->SetComputeRoot32BitConstants(1, kRuntimeWords, words, 0);
+}
+
+// (longshot, compute rasteriser) A wrapped fragment's records/output/validity buffers and its first dispatch. These are
+// diagnostic until the rasteriser writes records into them: zero records exercise the generated compute module with
+// the draw's own resources, and the two output buffers are left for the rasteriser's resolve pass.
+constexpr uint64_t kWrapRecordBytes = 32ull * 8 * 16;
+constexpr uint64_t kWrapOutputBytes = 32ull * 16;
+constexpr uint64_t kWrapValidBytes = 32ull * 4;
+struct WrapBuffers {
+    Ref<ID3D12Resource> records, outputs, valid, upload;
+    bool ready = false, failed = false, copied = false;
+} wrap_buffers;
+
+bool wrap_buffers_ready() {
+    if (wrap_buffers.ready) return true;
+    if (wrap_buffers.failed) return false;
+    if (!make_buffer(wrap_buffers.records, kWrapRecordBytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's records") ||
+        !make_buffer(wrap_buffers.outputs, kWrapOutputBytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's outputs") ||
+        !make_buffer(wrap_buffers.valid, kWrapValidBytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's validity") ||
+        !make_buffer(wrap_buffers.upload, kWrapRecordBytes, D3D12_HEAP_TYPE_UPLOAD, "the wrapped fragment's zero records")) {
+        wrap_buffers.failed = true;
+        logf("d3d12: wrapped fragment: buffers could not be made");
+        return false;
+    }
+    void* p = nullptr;
+    const D3D12_RANGE none{0, 0};
+    if (FAILED(wrap_buffers.upload->Map(0, &none, &p)) || !p) {
+        wrap_buffers.failed = true;
+        logf("d3d12: wrapped fragment: zero records could not be mapped");
+        return false;
+    }
+    std::memset(p, 0, (size_t)kWrapRecordBytes);
+    wrap_buffers.upload->Unmap(0, nullptr);
+    wrap_buffers.ready = true;
+    logf("d3d12: wrapped fragment: records, output and validity buffers made");
+    return true;
+}
+
+bool wrap_view_fill(const Program& p, Tables& t) {
+    if (!wrap_buffers.ready || p.stages.size() < 2) return false;
+    const uint32_t base = p.stages[1].count[kUav];
+    const uint32_t added = p.compute_fragment.count[kUav] > base ? p.compute_fragment.count[kUav] - base : 0;
+    if (!added || added > 3 || base + added > t.n[kUav]) return false;
+    const uint64_t uav0 = t.first + t.n[kCbv] + t.n[kSrv];
+    for (uint32_t i = 0; i < added; i++) {
+        ID3D12Resource* r = i == 0   ? wrap_buffers.records.get()
+                            : i == 1 ? wrap_buffers.outputs.get()
+                                     : wrap_buffers.valid.get();
+        const uint64_t bytes = i == 0 ? kWrapRecordBytes : i == 1 ? kWrapOutputBytes : kWrapValidBytes;
+        if (!r) return false;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = DXGI_FORMAT_R32_TYPELESS;
+        u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        u.Buffer.NumElements = (UINT)(bytes / 4);
+        u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        view_uav(r, nullptr, &u, view_at(uav0 + base + i));
+    }
+    return true;
+}
+
+void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push) {
+    if (!wrap_buffers.ready || !root_compute) return;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(p.compute_fragment, p.key, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 8) logf("d3d12: wrapped fragment %016llx: no compute pipeline for dispatch", (unsigned long long)p.key);
+        return;
+    }
+    set_heaps(l);
+    if (compute_root_at != flushes) {
+        l->SetComputeRootSignature(root_compute.get());
+        compute_root_at = flushes;
+    }
+    set_pso(l, pe->pso.get());
+    l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
+    compute_runtime(l, 1, 1, 1);
+    set_stage_tables(l, true, 0, t);
+    if (!wrap_buffers.copied) {
+        buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyBufferRegion(wrap_buffers.records.get(), 0, wrap_buffers.upload.get(), 0, kWrapRecordBytes);
+        wrap_buffers.copied = true;
+    }
+    buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    buffer_use(l, wrap_buffers.outputs.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    buffer_use(l, wrap_buffers.valid.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    l->Dispatch(1, 1, 1);
+    int left = wrap_budget().load();
+    while (left > 0 && !wrap_budget().compare_exchange_weak(left, left - 1)) {}
+    static std::atomic<int> told{0};
+    if (told++ < 8)
+        logf("d3d12: wrapped fragment %016llx: dispatched one 32-lane workgroup over zero records", (unsigned long long)p.key);
 }
 
 // doc: docs/d3d12.md#72-mesh-batches

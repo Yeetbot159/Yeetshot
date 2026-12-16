@@ -199,4 +199,11 @@ On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 
 compute DXIL; the wrapped module validated. The resulting compute stage is stored in
 `Program::compute_fragment` (program cache format 6) and `pipelines_early` creates its compute
 pipeline, which a p46 run logged. The normal graphics fragment stage is still compiled and no
-draw path dispatches the compute module yet.
+draw is rendered from the compute module yet.
+
+`RX_D3D12_WRAP_DISPATCH` adds a diagnostic dispatch after a matching draw. It builds the
+fragment stage's descriptor tables, binds the wrapper's record/output/validity buffers at the
+first free UAV registers and dispatches one 32-lane workgroup of zero records on the compute
+root signature. On a p46 run the blocking fragment's generated module ran with the game's own
+resources for 4500 frames at 60 fps with no device loss. The records are still zeros, the output
+is not read, and no rasteriser or resolve pass is connected yet.

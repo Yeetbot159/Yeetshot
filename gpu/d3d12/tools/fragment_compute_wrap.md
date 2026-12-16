@@ -104,4 +104,13 @@ buffers at UAV 1..3 and produced compute DXIL; the wrapped module passed `spirv-
 The resulting compute `Stage` is kept in `Program::compute_fragment` (the program cache format is
 now 6) and `pipelines_early` makes its compute pipeline with the compute root signature. A p46 run
 logged both the wrapper result and `compute pipeline made (23884 DXIL bytes)`. The draw path
-still does not dispatch it.
+still renders with the normal graphics fragment stage; the compute module is only diagnostic.
+
+`RX_D3D12_WRAP_DISPATCH=<count>` now dispatches that pipeline after a matching draw over one
+32-lane workgroup of zero records. The dispatch builds the fragment stage's descriptor tables
+from the draw's own state, puts the wrapper's raw record/output/validity UAVs at the first free
+UAV registers, copies zero records once, and runs on the compute root signature. A p46 run with
+the blocking fragment logged the buffer creation and the dispatch and kept rendering at 60 fps
+without a device loss. This proves the generated compute module executes with the game's
+resources and with workgroup shared memory and barriers on hardware; the rasteriser does not
+write real records, the output is not read, and no pixel is resolved from it yet.
