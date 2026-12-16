@@ -391,6 +391,10 @@ const Shader::Profile& profile() {
         // 32-to-64 range are correct; a range that can go narrower is refused at startup, d3d_draw.cpp)
         q.warp_size_potentially_larger_than_guest = dev.caps.wave_max > 32;
         q.max_subgroup_size = dev.caps.wave_max > 32 ? dev.caps.wave_max : 32;
+        if (getenv("RX_D3D12_WARP32")) {   // (diagnostic only: compile the guest's 32-lane subgroups directly)
+            q.warp_size_potentially_larger_than_guest = false;
+            q.max_subgroup_size = 32;
+        }
         q.lower_left_origin_mode = false;
         q.need_declared_frag_colors = false;
         q.has_broken_spirv_fragment_shuffle = false;

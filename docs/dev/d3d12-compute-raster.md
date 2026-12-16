@@ -5,9 +5,11 @@ prototypes (compute vertex stage with UVs, separate rasterise, shade and depth/b
 passes, six-plane clip, texture sampling at interpolated UVs with analytic record derivatives)
 pass on AMD (32-64 lane waves) and WARP (4-lane waves). A separate SPIR-V prototype now turns a
 small fragment shader into a 32-thread compute shader, reads/writes its input/output through
-storage buffers, and lowers straight-line subgroup ballot and float shuffle to Workgroup shared
-memory with barriers; it also passes on AMD and WARP. Nothing of the renderer path is
-implemented in the game yet.
+storage buffers, lowers straight-line subgroup ballot and uint/float shuffle to Workgroup shared
+memory with barriers, lowers implicit image samples to explicit quad gradients, and carries a
+demote-to-helper lane's output validity separately. The synthetic tests pass on AMD and WARP, and
+the locally dumped p46 blocking fragment module wraps, validates and converts to compute DXIL.
+Nothing of the renderer path is implemented in the game yet.
 
 ## Why
 
@@ -184,8 +186,10 @@ The second part is still the missing compiler wrapper.
 
 `gpu/d3d12/tools/fragment_compute_wrap.py` is the first piece of that wrapper. It renames the
 fragment entry into an ordinary function, makes its input/output globals Private, adds a compute
-entry point that reads `vec4` records and writes `vec4` outputs, and validates/converts/runs the
-result. It also lowers straight-line subgroup ballot and float shuffle to Workgroup shared
-memory with barriers (32 lanes owned by the workgroup). It handles only one `vec4` input and
-output, no builtins/images/derivatives, and no subgroup operations inside divergent control
-flow; it is not integrated into D3D12's shader compiler yet.
+entry point that reads a row of `vec4` records, writes the `vec4` output plus a validity word,
+and validates/converts/runs the result. It lowers straight-line subgroup ballots and uint/float
+shuffles to Workgroup shared memory, implicit image samples to explicit gradients from the 2x2
+quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so barriers stay
+legal. It handles one output, attrs at locations 0..7, `FragCoord` and
+`SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
+operations inside divergent control flow. It is not integrated into D3D12's shader compiler yet.

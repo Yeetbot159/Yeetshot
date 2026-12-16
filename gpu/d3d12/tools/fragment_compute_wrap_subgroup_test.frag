@@ -9,5 +9,6 @@ layout(location = 0) out vec4 color;
 void main() {
     uvec4 ballot = subgroupBallot(attr.x > 0.0);
     float shuffled = subgroupShuffle(attr.y, 1);
-    color = vec4(float(ballot.x), shuffled, attr.z, 1.0);
+    uint ushuffled = subgroupShuffle(uint(attr.z), 1);
+    color = vec4(float(ballot.x), shuffled + float(ushuffled), attr.z, 1.0);
 }
