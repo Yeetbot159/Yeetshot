@@ -1,0 +1,138 @@
+# Compute rasteriser for the Direct3D 12 back end
+
+Status: design and branch scaffold. Nothing in this document is implemented in the game yet.
+
+## Why
+
+The Direct3D 12 back end draws with D3D12's graphics rasteriser and pixel shader. On an adapter
+whose D3D12 wave range is 16 lanes, a guest NVN2 fragment shader that uses 32-lane warp operations
+cannot run correctly: there are 16 lanes, two such waves cannot exchange a ballot or shuffle, and a
+fragment shader has no workgroup memory or workgroup barrier. The check in `d3d_draw.cpp` is a
+correctness guard.
+
+The Vulkan back end avoids the problem on the same PCs because Vulkan exposes subgroup size control:
+`vk_main.cpp` pins graphics stages to 32 lanes when `VK_EXT_subgroup_size_control` allows it. D3D12
+has no equivalent API. This is not a shader compiler difference and cannot be ported from the
+Vulkan back end.
+
+## Aim
+
+Replace the D3D12 rasteriser path for affected draws with a compute rasteriser. A workgroup owns all
+32 lanes of each guest warp, so the renderer is correct at host wave 16, 32, 64 or any other wave
+size the adapter uses. The guest shaders must keep their 32-lane warp semantics.
+
+The first target is correctness on the wave-16 Intel adapters. Performance comes after the path
+renders the game correctly.
+
+## What is already here
+
+- `gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_warp.cpp`: a **shared-warp** emulation in
+  which a 32-lane guest warp lives in a 32-thread workgroup's shared memory. It is currently limited
+  to mesh-fallback Task/Mesh stages and to kernels with no warp operation in a loop, no early return
+  inside an `if`, no quad/matrix/subgroup-barrier operation, and no stage-buffer output read.
+  `PlanSharedWarp` in `spirv_emit_context.cpp` enforces those conditions.
+- `gpu/d3d12`: the existing mesh fallback uses compute for task/mesh stages, then D3D12 graphics for
+  the mesh's records. That is not a compute rasteriser: the pixel stage is still the hardware
+  rasteriser's wave-size pixel shader.
+- `game/crates/occ-raster`: a CPU AVX2 occlusion heightfield rasteriser for one game function. It
+  is not a general colour rasteriser and is not a base for this work.
+
+## Architecture
+
+The working proposal is three passes per draw (or per draw batch), with the rasteriser generic and
+the guest shaders compiled separately:
+
+1. **Rasterise.** A compute shader reads the draw's transformed vertices and the draw state
+   (viewport, scissor, cull, depth bias, topology, index/instance ranges, MSAA sample positions),
+   bins triangles, and writes fragment invocation records: pixel coordinates, sample mask, primitive
+   and instance ids, and interpolated guest attributes. It does not run the guest fragment shader.
+2. **Shade.** The guest fragment program is compiled as a compute shader (see below). One dispatch
+   runs it over the fragment invocation records and writes the guest outputs (colour attachments and
+   the depth the guest writes, if any) to per-record buffers.
+3. **Resolve.** A compute pass applies depth/stencil test, depth write, alpha-to-coverage, blending,
+   logic ops, colour write masks and multiple render targets in the draw's primitive order, then
+   writes the actual render-target resources.
+
+Separating rasterisation and shading avoids generating a different combined shader for every
+fragment program and render state. The cost is extra invocation buffers and passes; that is
+acceptable for the correctness phase.
+
+Some consequences to settle before coding:
+
+- Shading every covered fragment (rather than only the winner of the depth test) preserves the
+  fragment shader's discard, depth output and alpha test. It means overdraw is shaded; early-z is a
+  later optimisation, not a correctness requirement.
+- The resolve pass must preserve primitive and draw order for blending. A tile-local record list
+  ordered by primitive is enough; records of different draws are not mixed.
+- Render-target formats must have a compute-writable representation. Where the game's render-target
+  format cannot be a UAV, the path needs a compatible UAV format plus a conversion at resolve.
+- `SV_Position`, derivatives, helper invocations, `SampleMask`, sample positions, depth output and
+  multiple colour outputs belong to the fragment compute wrapper. Implicit texture LODs need explicit
+  gradients, or neighbouring pixels in the workgroup, in the compute translation.
+- The vertex stage can stay a D3D12 vertex shader only while its guest program has no 32-lane warp
+  operation. The general path needs a compute vertex stage too, with the same shared-warp substrate.
+- Compute programs themselves need the same 32-lane substrate when their workgroup is not one guest
+  warp or when they use warp operations. The existing D3D12 compute path still assumes a host wave of
+  at least 32.
+
+## Shared-warp substrate
+
+The current shared-warp planner is not enough for arbitrary game shaders. It rejects warp
+operations inside loops and early returns inside `if`s. The rasteriser needs a general lowering:
+
+- a 32-thread workgroup is one guest warp;
+- guest `Vote`, `Ballot`, `Shuffle`, `ShuffleUp`, `ShuffleDown`, `ShuffleXor`, quad operations and
+  lane ids are lowered through workgroup memory and barriers;
+- loops, divergent branches, helper invocations and early exits are represented so every lane
+  reaches the barrier;
+- quads are the guest's 2x2 groups, and the fragment wrapper must provide their pixel grouping;
+- derivatives and implicit texture LODs use the guest's fragment quad layout.
+
+This is the first substantive compiler milestone. It must be tested independently of the D3D12
+backend with a shader that uses all of those operations, at guest warp 32 on a host wave of 16.
+
+## Integration points
+
+- `d3d_draw.cpp`: the draw path, state, target and pipeline selection.
+- `d3d_shader.cpp`: the profile and stage lowering. The D3D12 profile currently sets
+  `max_subgroup_size` to the host wave maximum and refuses wave ranges narrower than 32 through
+  `d3d_draw.cpp::setup`.
+- `d3d_pipeline.cpp` / `d3d_pipeline.h`: the fixed-function state that the compute rasteriser must
+  read instead of D3D12's graphics pipeline.
+- The mesh fallback and compute dispatches: their own wave-32 requirements must be covered by the
+  same substrate or by a workgroup of 32.
+- `d3d_replay.cpp`: the draw and state commands remain the source of truth; no game-side shader
+  changes.
+
+## Milestones
+
+1. A standalone D3D12 compute test that rasterises a triangle into a UAV and runs a fragment program
+   containing ballot/shuffle lane operations from a 32-thread workgroup. Test at a forced 16-lane
+   profile and at 32/64-lane profiles. This proves the wave-size independence before game state is
+   involved.
+2. A general shared-warp shader lowering, with tests for loops, early exits, quads, lane ids and
+   shuffles, and a fragment compute wrapper for derivatives, `FragCoord`, discard and depth output.
+3. The game's draw path behind a switch: use the compute rasteriser for simple draws with one colour
+   target, no depth or with depth, no blending, no MSAA. Compare frames against the D3D12 path.
+4. Add depth/stencil, blending, alpha test/discard, sample masks, MSAA, multiple render targets,
+   format conversions, scissor and viewport.
+5. Route every draw through it when the host's D3D12 wave range is narrower than 32; keep the
+   D3D12 graphics path where it is correct.
+6. Profile and add tile-local scheduling, early depth and draw batching.
+
+## Non-goals for the first milestone
+
+- Not a Vulkan port. Vulkan's 32-lane pinning is a driver capability; it is not reproduced in
+  D3D12.
+- Not a shader flag or a wave-size clamp. Removing the check without this path is known to render
+  wrong.
+- Not a claim that the game runs on the Intel PCs until frames from the new path have been compared
+  with the D3D12 path on a wave-32 PC and with the known shader output.
+
+## References
+
+- `docs/dev/d3d12-wave16.md`: the blocker and the instrumentation used to identify the blocking program.
+- `gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_warp.cpp`: the shared-warp lowering and
+  its current restrictions.
+- `gpu/vk/vk_main.cpp`, `gpu/vk/vk_draw.cpp`: Vulkan's 32-lane pinning (the capability D3D12 lacks).
+- `docs/d3d12.md`: the D3D12 back end's draw, pipeline and state model.
