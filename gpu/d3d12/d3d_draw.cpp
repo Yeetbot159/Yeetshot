@@ -574,6 +574,12 @@ ID3D12RootSignature* make_root(bool compute) {
     return rs;
 }
 
+/// Whether the host can run a narrower wave than the guest's 32 lanes. RX_D3D12_FAKE_WAVES can exercise this gate on
+/// a wider adapter.
+bool narrow_wave() {
+    return dev.caps.wave_min < 32;
+}
+
 bool setup() {
     if (ready) return true;
     if (given_up || dev.lost) return false;
@@ -586,15 +592,20 @@ bool setup() {
         logf("d3d12: draws: shader model 6.%d: the draws need 6.6; nothing is drawn", dev.caps.shader_model_minor);
         return false;
     }
-    // (the guest's warps are 32 lanes. A narrower host wave is refused; a wider range is accepted, since the shader profile
-    // lowers it as partitioned guest warps (d3d_shader.cpp), and RX_D3D12_STRICT_WAVES=1 requires exactly 32)
-    const bool narrow = dev.caps.wave_min < 32;
+    // (the guest's warps are 32 lanes. A narrower host wave cannot hold one: the stages that use guest warp operations
+    // are left out until the compute rasteriser covers them, while the rest draw with the host rasteriser. A wider range
+    // is accepted as partitioned guest warps (d3d_shader.cpp). RX_D3D12_STRICT_WAVES=1 requires exactly 32)
+    const bool narrow = narrow_wave();
     const bool wider = dev.caps.wave_max > 32;
-    if (narrow || (wider && env_on("RX_D3D12_STRICT_WAVES"))) {
-        logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps need a 32-lane wave%s; nothing is drawn",
-             dev.caps.wave_min, dev.caps.wave_max, wider ? " (RX_D3D12_STRICT_WAVES=1)" : "");
+    if (env_on("RX_D3D12_STRICT_WAVES") && (narrow || wider)) {
+        logf("d3d12: draws: waves of %u to %u lanes: RX_D3D12_STRICT_WAVES=1 needs exactly 32; nothing is drawn",
+             dev.caps.wave_min, dev.caps.wave_max);
         return false;
     }
+    if (narrow)
+        logf("d3d12: draws: waves of %u to %u lanes: guest 32-lane-warp stages are left out until the compute rasteriser "
+             "covers them; the other draws use the host rasteriser",
+             dev.caps.wave_min, dev.caps.wave_max);
     if (wider)
         logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps are lowered as partitioned guest warps "
              "(RX_D3D12_STRICT_WAVES=1 refuses these adapters)",
@@ -4676,6 +4687,26 @@ bool wrap_dispatch_want(const Program& p) {
     if (const char* only = getenv("RX_D3D12_WRAP_KEY")) return strtoull(only, nullptr, 16) == p.key;
     return true;
 }
+
+bool subgroup_use(const Shader::Info& info) {
+    return info.uses_subgroup_vote || info.uses_subgroup_invocation_id || info.uses_subgroup_shuffles ||
+           info.uses_subgroup_mask;
+}
+
+/// Whether any stage a draw or dispatch of p can run uses the guest's 32-lane warp operations.
+bool program_uses_guest_warps(const Program& p) {
+    for (const Stage& st : p.stages)
+        if (subgroup_use(st.info)) return true;
+    for (const Stage& st : p.search)
+        if (subgroup_use(st.info)) return true;
+    if (p.mesh) {
+        for (const Stage& st : p.mesh_cs)
+            if (subgroup_use(st.info)) return true;
+        for (const Stage& st : p.mesh_cs_search)
+            if (subgroup_use(st.info)) return true;
+    }
+    return false;
+}
 }  // namespace
 
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
@@ -4695,10 +4726,23 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (const char* e = getenv("RX_D3D12_LOG_PROGRAM_KEY")) {
         static const uint64_t want = strtoull(e, nullptr, 16);
         static std::atomic<int> logged{0};
-        if (want && p->key == want && logged.fetch_add(1) < 20)
+        if (want && p->key == want && logged.fetch_add(1) < 20) {
+            uint64_t dsw = 0;
+            std::memcpy(&dsw, &s.ds, std::min(sizeof dsw, sizeof s.ds));
             logf("d3d12: program draw: key %016llx prim %d, %d %s x%d, first %d; viewport %g,%g %gx%g", (unsigned long long)p->key,
                  a.prim, a.count, a.indexed ? "indices" : "vertices", a.instances, a.first, s.viewport[0][0],
                  s.viewport[0][1], s.viewport[0][2], s.viewport[0][3]);
+            logf("d3d12: program draw:   targets %u, %ux%u, depth %d, blend %u, mask %#x, cull %u, depth-state %llx",
+                 tg.nrt, tg.width, tg.height, tg.ds ? 1 : 0, (unsigned)s.color.blend_en, s.chmask.mask,
+                 (unsigned)s.poly.cull, (unsigned long long)dsw);
+        }
+    }
+    if (narrow_wave() && program_uses_guest_warps(*p)) {
+        static std::atomic<int> told{0};
+        if (told++ < 8)
+            logf("d3d12: draws: program %016llx left out: it needs the guest's 32-lane warps on a %u-lane host wave",
+                 (unsigned long long)p->key, dev.caps.wave_min);
+        return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
     }
     // (its translation's back half and its pipeline are made on the workers: a draw that may be left out meanwhile is. Asked
     // only then: most draws find both made)
@@ -5686,6 +5730,8 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
+    if (translated && narrow_wave() && program_uses_guest_warps(*p))
+        return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
     bool fresh = false;
     Pipe* pipe = translated ? compute_pipeline(*p, &fresh) : nullptr;
     static const bool compute_wait = env_on("RX_D3D12_COMPUTE_WAIT");
@@ -6445,6 +6491,8 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (!p->mesh || p->mesh_cs.size() != (p->mesh_task ? 2u : 1u)) return left(st_other, "a mesh draw of a program with no mesh stage");
+    if (narrow_wave() && program_uses_guest_warps(*p))
+        return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
     if (dlog) {
         char b[64];
         snprintf(b, sizeof b, " key %016llx;", (unsigned long long)p->key);

@@ -10,7 +10,9 @@ memory with barriers, lowers implicit image samples to explicit quad gradients, 
 demote-to-helper lane's output validity separately. The synthetic tests pass on AMD and WARP, and
 the locally dumped p46 blocking fragment module wraps, validates and converts to compute DXIL.
 The game's D3D12 compiler now uses the C++ port and can dispatch the wrapped fragment with its own
-resources; no draw is rendered with it yet.
+resources; no draw is rendered with it yet. On a host wave narrower than 32 the D3D12 back end now
+starts, runs draws whose stages need no guest warp operations, and leaves out the stages that do
+until this path covers them.
 
 ## Why
 
@@ -217,3 +219,9 @@ reads the records back and checks the lane mapping, `FragCoord`, attributes, ext
 attributes and active mask on AMD (wave 32..64) and WARP (wave 4..4). A p46 run logged the
 rasteriser, the fragment dispatch and 60 fps rendering with no device loss. The geometry is
 hard-coded, only one tile is produced, the output is not read, and no resolve pass exists yet.
+
+The blocking fragment's draw in `Market_Child` is 10 triangles (30 indices) into one 2560x1440
+colour target, with no depth target and blending enabled. On `RX_D3D12_FAKE_WAVES=16` the back end
+reaches Market and renders the unaffected draws; the program whose fragment uses the 32-lane
+warp operations is gated out. Its fragment program key changes with the wave range, so the old
+dump key is not the key on the 16-lane run.

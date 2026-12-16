@@ -6,10 +6,18 @@ This branch exists to investigate making the Direct3D 12 back end work on adapte
 
 ## What the backend needs
 
-`gpu/d3d12/d3d_draw.cpp` refuses an adapter with `wave_min < 32`. That check is not a conservative
+The backend originally refused an adapter with `wave_min < 32`. That was not a conservative
 warning: the guest is translated to subgroup operations whose results depend on the wave width.
 The shader profile in `gpu/d3d12/d3d_shader.cpp` has a path for host waves **wider** than 32
 (partitioned guest warps), but no path for a guest warp that spans two narrower host waves.
+
+The current branch accepts a narrower wave. A draw or dispatch whose stages use guest warp
+operations (`uses_subgroup_*`) is logged and left out; the other draws use the normal host
+rasteriser. `RX_D3D12_FAKE_WAVES=16` exercises this gate on a wider PC. In that run the game
+reached `Market_Child` with the optimised model and texture mods and kept rendering the draws
+that do not need a 32-lane warp. The affected stages still have to be moved to the compute
+rasteriser; leaving them out is not the finished state. `RX_D3D12_STRICT_WAVES=1` still refuses
+anything but exactly 32.
 
 ## What the game actually uses
 

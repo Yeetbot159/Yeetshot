@@ -447,8 +447,8 @@ bool device_create() {
     dev.caps.vp_rt_index_any = o0.VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation != FALSE;
     dev.caps.wave_min = o1.WaveLaneCountMin;
     dev.caps.wave_max = o1.WaveLaneCountMax;
-    // (test: RX_D3D12_FAKE_WAVES=16 makes this GPU report 16-lane waves, so the wave-16 fallback can be exercised on a
-    // 32-lane PC. The draw check refuses the D3D12 back end and the host falls back to Vulkan; nothing else changes.)
+    // (test: RX_D3D12_FAKE_WAVES=16 makes this GPU report 16-lane waves, so the wave-16 path can be exercised on a
+    // 32-lane PC. Stages that use guest 32-lane warp operations are left out until the compute rasteriser covers them.)
     if (const char* fake_waves = getenv("RX_D3D12_FAKE_WAVES")) {
         const int lanes = atoi(fake_waves);
         if (lanes > 0) dev.caps.wave_min = dev.caps.wave_max = (uint32_t)lanes;
