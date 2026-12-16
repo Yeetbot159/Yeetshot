@@ -4,10 +4,10 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
 struct Record {
     vec4 color;
+    float depth;
     uint valid;
     uint tri;
-    uint pad0;
-    uint pad1;
+    uint pad;
 };
 
 layout(set = 2, binding = 0, std430) buffer Records {

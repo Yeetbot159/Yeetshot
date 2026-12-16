@@ -76,7 +76,7 @@ static ComPtr<ID3D12PipelineState> make_pipeline(ID3D12Device* device, ID3D12Roo
 }
 
 struct Vertex {
-    float x, y;
+    float x, y, z;
     float r, g, b, a;
 };
 
@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
     if (!convert_fn || !free_fn) fail("GetProcAddress(spirv_to_dxil)", E_FAIL);
     const std::vector<uint8_t> raster_dxil = make_dxil("raster.spv");
     const std::vector<uint8_t> shade_dxil = make_dxil("shade.spv");
+    const std::vector<uint8_t> resolve_dxil = make_dxil("resolve.spv");
 
     ComPtr<IDXGIFactory4> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) fail("CreateDXGIFactory1", E_FAIL);
@@ -120,7 +121,7 @@ int main(int argc, char** argv) {
 
     D3D12_DESCRIPTOR_RANGE1 range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-    range.NumDescriptors = 2;
+    range.NumDescriptors = 3;
     range.BaseShaderRegister = 0;
     range.RegisterSpace = 2;
     range.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
@@ -152,6 +153,7 @@ int main(int argc, char** argv) {
         fail("CreateRootSignature", E_FAIL);
     const ComPtr<ID3D12PipelineState> raster = make_pipeline(device.Get(), root.Get(), raster_dxil);
     const ComPtr<ID3D12PipelineState> shade = make_pipeline(device.Get(), root.Get(), shade_dxil);
+    const ComPtr<ID3D12PipelineState> resolve = make_pipeline(device.Get(), root.Get(), resolve_dxil);
 
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -167,6 +169,7 @@ int main(int argc, char** argv) {
 
     const UINT64 record_bytes = (UINT64)kTriangles * kPixels * kRecordBytes;
     const UINT64 color_bytes = (UINT64)kTriangles * kPixels * kColorBytes;
+    const UINT64 final_bytes = (UINT64)kPixels * kColorBytes;
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     auto make_buffer = [&](UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags) {
@@ -188,6 +191,8 @@ int main(int argc, char** argv) {
         make_buffer(record_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     ComPtr<ID3D12Resource> colors =
         make_buffer(color_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    ComPtr<ID3D12Resource> final_color =
+        make_buffer(final_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     hp.Type = D3D12_HEAP_TYPE_READBACK;
     auto make_readback = [&](UINT64 bytes) {
         D3D12_RESOURCE_DESC d{};
@@ -204,24 +209,25 @@ int main(int argc, char** argv) {
             fail("CreateCommittedResource(readback)", E_FAIL);
         return r;
     };
-    ComPtr<ID3D12Resource> color_readback = make_readback(color_bytes);
+    ComPtr<ID3D12Resource> final_readback = make_readback(final_bytes);
 
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = 2;
+    hd.NumDescriptors = 3;
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     ComPtr<ID3D12DescriptorHeap> heap;
     if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)))) fail("CreateDescriptorHeap", E_FAIL);
     const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
-    for (UINT i = 0; i < 2; ++i) {
+    for (UINT i = 0; i < 3; ++i) {
         D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
         u.Format = DXGI_FORMAT_R32_TYPELESS;
         u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
         u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-        const UINT64 bytes = i == 0 ? record_bytes : color_bytes;
+        ID3D12Resource* target = i == 0 ? records.Get() : i == 1 ? colors.Get() : final_color.Get();
+        const UINT64 bytes = i == 0 ? record_bytes : i == 1 ? color_bytes : final_bytes;
         u.Buffer.NumElements = (UINT)(bytes / 4);
-        device->CreateUnorderedAccessView(i == 0 ? records.Get() : colors.Get(), nullptr, &u, cpu);
+        device->CreateUnorderedAccessView(target, nullptr, &u, cpu);
         cpu.ptr += step;
     }
 
@@ -243,14 +249,23 @@ int main(int argc, char** argv) {
     list->ResourceBarrier(1, &uav);
     list->SetPipelineState(shade.Get());
     list->Dispatch(kSize / 8, kSize / 4, kTriangles);
+    D3D12_RESOURCE_BARRIER uav_shaded{};
+    uav_shaded.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    uav_shaded.UAV.pResource = colors.Get();
+    list->ResourceBarrier(1, &uav_shaded);
+    rt.group_count_z = 1;
+    std::memcpy(runtime_words, &rt, sizeof rt);
+    list->SetComputeRoot32BitConstants(0, 12, runtime_words, 0);
+    list->SetPipelineState(resolve.Get());
+    list->Dispatch(kSize / 8, kSize / 4, 1);
     D3D12_RESOURCE_BARRIER to_copy{};
     to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    to_copy.Transition.pResource = colors.Get();
+    to_copy.Transition.pResource = final_color.Get();
     to_copy.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     list->ResourceBarrier(1, &to_copy);
-    list->CopyBufferRegion(color_readback.Get(), 0, colors.Get(), 0, color_bytes);
+    list->CopyBufferRegion(final_readback.Get(), 0, final_color.Get(), 0, final_bytes);
     list->Close();
 
     ComPtr<ID3D12Fence> fence;
@@ -272,21 +287,24 @@ int main(int argc, char** argv) {
     }
 
     float* got = nullptr;
-    const D3D12_RANGE read_range{0, color_bytes};
-    if (FAILED(color_readback->Map(0, &read_range, (void**)&got))) fail("Map(readback)", E_FAIL);
+    const D3D12_RANGE read_range{0, final_bytes};
+    if (FAILED(final_readback->Map(0, &read_range, (void**)&got))) fail("Map(readback)", E_FAIL);
 
     const Vertex vertices[kTriangles][3] = {
-        {{-0.9f, -0.8f, 1.0f, 0.0f, 0.0f, 1.0f}, {0.05f, -0.8f, 0.0f, 1.0f, 0.0f, 1.0f},
-         {-0.45f, 0.8f, 0.0f, 0.0f, 1.0f, 1.0f}},
-        {{0.0f, -0.85f, 0.25f, 0.5f, 0.75f, 1.0f}, {0.95f, -0.85f, 0.75f, 0.25f, 0.5f, 1.0f},
-         {0.45f, 0.85f, 0.5f, 0.75f, 0.25f, 1.0f}},
+        {{-0.9f, -0.8f, 0.2f, 1.0f, 0.0f, 0.0f, 0.5f},
+         {0.05f, -0.8f, 0.4f, 0.0f, 1.0f, 0.0f, 0.5f},
+         {-0.45f, 0.8f, 0.3f, 0.0f, 0.0f, 1.0f, 0.5f}},
+        {{0.0f, -0.85f, 0.5f, 0.25f, 0.5f, 0.75f, 0.75f},
+         {0.95f, -0.85f, 0.1f, 0.75f, 0.25f, 0.5f, 0.75f},
+         {0.45f, 0.85f, 0.6f, 0.5f, 0.75f, 0.25f, 0.75f}},
     };
-    int bad = 0;
+    float shaded[kTriangles][kPixels][4]{};
+    float depths[kTriangles][kPixels]{};
+    bool valids[kTriangles][kPixels]{};
     for (UINT tri = 0; tri < kTriangles; ++tri) {
         for (UINT tile_y = 0; tile_y < kSize / 4; ++tile_y) {
             for (UINT tile_x = 0; tile_x < kSize / 8; ++tile_x) {
                 uint32_t mask = 0;
-                float tile_color[32][4]{};
                 bool tile_valid[32]{};
                 for (UINT lane = 0; lane < 32; ++lane) {
                     const UINT px = tile_x * 8 + (lane & 7);
@@ -300,38 +318,63 @@ int main(int argc, char** argv) {
                                                     : w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f;
                     tile_valid[lane] = inside;
                     if (inside) mask |= 1u << lane;
-                    const float color[4] = {(w0 * vertices[tri][0].r + w1 * vertices[tri][1].r + w2 * vertices[tri][2].r) / area,
-                                            (w0 * vertices[tri][0].g + w1 * vertices[tri][1].g + w2 * vertices[tri][2].g) / area,
-                                            (w0 * vertices[tri][0].b + w1 * vertices[tri][1].b + w2 * vertices[tri][2].b) / area,
-                                            (w0 * vertices[tri][0].a + w1 * vertices[tri][1].a + w2 * vertices[tri][2].a) / area};
-                    for (int c = 0; c < 4; ++c) tile_color[lane][c] = color[c];
+                    const UINT index = tri * kPixels + py * kSize + px;
+                    valids[tri][py * kSize + px] = inside;
+                    depths[tri][py * kSize + px] = (w0 * vertices[tri][0].z + w1 * vertices[tri][1].z +
+                                                    w2 * vertices[tri][2].z) / area;
+                    if (inside) {
+                        shaded[tri][py * kSize + px][0] =
+                            (w0 * vertices[tri][0].r + w1 * vertices[tri][1].r + w2 * vertices[tri][2].r) / area;
+                        shaded[tri][py * kSize + px][1] =
+                            (w0 * vertices[tri][0].g + w1 * vertices[tri][1].g + w2 * vertices[tri][2].g) / area;
+                        shaded[tri][py * kSize + px][2] =
+                            (w0 * vertices[tri][0].b + w1 * vertices[tri][1].b + w2 * vertices[tri][2].b) / area;
+                        shaded[tri][py * kSize + px][3] =
+                            (w0 * vertices[tri][0].a + w1 * vertices[tri][1].a + w2 * vertices[tri][2].a) / area;
+                    } else {
+                        shaded[tri][py * kSize + px][0] = 0;
+                        shaded[tri][py * kSize + px][1] = 0;
+                        shaded[tri][py * kSize + px][2] = 0;
+                        shaded[tri][py * kSize + px][3] = 0;
+                    }
                 }
                 for (UINT lane = 0; lane < 32; ++lane) {
+                    if (!tile_valid[lane]) continue;
                     const UINT px = tile_x * 8 + (lane & 7);
                     const UINT py = tile_y * 4 + (lane >> 3);
-                    const UINT index = tri * kPixels + py * kSize + px;
                     const UINT src = (lane + 17u) & 31u;
                     const uint32_t shuffled = src * 7u + (tile_valid[src] ? 3u : 0u);
-                    float want[4] = {0, 0, 0, 0};
-                    if (tile_valid[lane]) {
-                        want[0] = tile_color[lane][0] + (float)(mask & 0xffu) / 255.0f;
-                        want[1] = tile_color[lane][1] + (float)((mask >> 8u) & 0xffu) / 255.0f;
-                        want[2] = tile_color[lane][2] + (float)(shuffled & 0xffu) / 255.0f;
-                        want[3] = tile_color[lane][3];
-                    }
-                    for (int c = 0; c < 4; ++c) {
-                        const float have = got[(size_t)index * 4 + c];
-                        if (std::fabs(have - want[c]) > 1e-4f) {
-                            if (bad++ < 8)
-                                std::printf("mismatch tri %u at %u,%u c%d: got %.6f want %.6f\n", tri, px, py, c, have,
-                                            want[c]);
-                        }
-                    }
+                    shaded[tri][py * kSize + px][0] += (float)(mask & 0xffu) / 255.0f;
+                    shaded[tri][py * kSize + px][1] += (float)((mask >> 8u) & 0xffu) / 255.0f;
+                    shaded[tri][py * kSize + px][2] += (float)(shuffled & 0xffu) / 255.0f;
                 }
             }
         }
     }
-    color_readback->Unmap(0, nullptr);
+    int bad = 0;
+    for (UINT py = 0; py < kSize; ++py) {
+        for (UINT px = 0; px < kSize; ++px) {
+            float out[4] = {0.1f, 0.2f, 0.3f, 1.0f};
+            float depth = 1.0f;
+            for (UINT tri = 0; tri < kTriangles; ++tri) {
+                const UINT at = tri * kPixels + py * kSize + px;
+                if (!valids[tri][py * kSize + px] || !(depths[tri][py * kSize + px] < depth)) continue;
+                const float c[4] = {shaded[tri][py * kSize + px][0], shaded[tri][py * kSize + px][1],
+                                    shaded[tri][py * kSize + px][2], shaded[tri][py * kSize + px][3]};
+                for (int k = 0; k < 3; ++k) out[k] = c[k] * c[3] + out[k] * (1.0f - c[3]);
+                out[3] = c[3] + out[3] * (1.0f - c[3]);
+                depth = depths[tri][py * kSize + px];
+            }
+            for (int k = 0; k < 4; ++k) {
+                const float have = got[((size_t)py * kSize + px) * 4 + k];
+                if (std::fabs(have - out[k]) > 1e-4f) {
+                    if (bad++ < 8)
+                        std::printf("mismatch at %u,%u c%d: got %.6f want %.6f\n", px, py, k, have, out[k]);
+                }
+            }
+        }
+    }
+    final_readback->Unmap(0, nullptr);
     std::printf("%s: %d differences\n", bad ? "FAIL" : "OK", bad);
     return bad ? 1 : 0;
 }

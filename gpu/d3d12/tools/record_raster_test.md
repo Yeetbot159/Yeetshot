@@ -1,8 +1,9 @@
 # Rasterise/shade split prototype
 
-This is the second compute-rasteriser prototype, after `compute_raster_test.md`. It tests the
-split the design needs: a generic compute pass writes **fragment invocation records** and a
-separate compute pass runs the fragment program over them.
+This is the newest compute-rasteriser prototype, after `compute_raster_test.md`. It tests the
+split the design needs: a generic compute pass writes **fragment invocation records**, a
+separate compute pass runs the fragment program over them, and a third pass resolves depth
+and alpha blending.
 
 `record_raster_test_raster.comp` is a 32-thread workgroup (one 8x4 pixel tile, one guest warp).
 For each of two hard-coded triangles and each tile it computes the barycentrics, coverage bit
@@ -13,9 +14,12 @@ and emulates a guest warp's 32-lane ballot and shuffle in workgroup shared memor
 the shaded colour (and the ballot/shuffle values packed into it) to a second UAV. It has no
 subgroup or wave intrinsics.
 
-`record_raster_test.cpp` runs both pipelines in one command list (with a UAV barrier between
-them), reads the colour buffer back and compares every pixel of both triangle layers with a
-CPU reference.
+`record_raster_test_resolve.comp` is a per-pixel pass over the two triangle layers in draw
+order. It tests the interpolated depth, blends with source alpha / one-minus-source alpha and
+writes the final image.
+
+`record_raster_test.cpp` runs all three pipelines in one command list (with UAV barriers
+between them), reads the final image back and compares every pixel with a CPU reference.
 
 ## Run it
 
@@ -27,6 +31,8 @@ the shader and host file names:
   -o raster.spv gpu\d3d12\tools\record_raster_test_raster.comp
 & $env:LONGSHOT_GLSLANG -V --target-env vulkan1.1 -S comp `
   -o shade.spv gpu\d3d12\tools\record_raster_test_shade.comp
+& $env:LONGSHOT_GLSLANG -V --target-env vulkan1.1 -S comp `
+  -o resolve.spv gpu\d3d12\tools\record_raster_test_resolve.comp
 & "$env:LONGSHOT_MINGW\bin\x86_64-w64-mingw32-clang++.exe" `
   --target=x86_64-w64-mingw32 -std=c++20 -O2 `
   -I "$env:LONGSHOT_DIRECTX_HEADERS\include" `
@@ -46,7 +52,7 @@ device: wave 4..4, shader model 6.6, warp 1
 OK: 0 differences
 ```
 
-This is still a prototype. It has no vertex stage, clipping, texture sampling, depth/stencil,
-blending, multisampling or render-target formats, and the fragment program is synthetic. The
-next compiler milestone is still the general shared-warp lowering for the game's fragment
-programs (loops, divergent branches and early exits).
+This is still a prototype. It has no vertex stage, clipping, texture sampling, stencil,
+multisampling or render-target formats, and the fragment program is synthetic. The next
+compiler milestone is still the general shared-warp lowering for the game's fragment programs
+(loops, divergent branches and early exits).

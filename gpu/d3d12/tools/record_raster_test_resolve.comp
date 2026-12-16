@@ -1,0 +1,43 @@
+#version 450
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+struct Record {
+    vec4 color;
+    float depth;
+    uint valid;
+    uint tri;
+    uint pad;
+};
+
+layout(set = 2, binding = 0, std430) buffer Records {
+    Record records[];
+};
+
+layout(set = 2, binding = 1, std430) buffer Shaded {
+    vec4 shaded[];
+};
+
+layout(set = 2, binding = 2, std430) buffer Final {
+    vec4 final_color[];
+};
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    const uint px = gl_WorkGroupID.x * 8u + (lane & 7u);
+    const uint py = gl_WorkGroupID.y * 4u + (lane >> 3);
+    const uint index = py * 64u + px;
+
+    vec4 out_color = vec4(0.1, 0.2, 0.3, 1.0);
+    float depth = 1.0;
+    for (uint tri = 0u; tri < 2u; ++tri) {
+        const uint at = tri * 4096u + index;
+        const Record r = records[at];
+        if (r.valid != 0u && r.depth < depth) {
+            const vec4 c = shaded[at];
+            out_color = vec4(c.rgb * c.a + out_color.rgb * (1.0 - c.a), c.a + out_color.a * (1.0 - c.a));
+            depth = r.depth;
+        }
+    }
+    final_color[index] = out_color;
+}

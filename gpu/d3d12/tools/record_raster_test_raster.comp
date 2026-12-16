@@ -4,28 +4,28 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
 struct Record {
     vec4 color;
+    float depth;
     uint valid;
     uint tri;
-    uint pad0;
-    uint pad1;
+    uint pad;
 };
 
 layout(set = 2, binding = 0, std430) buffer Records {
     Record records[];
 };
 
-const vec2 A = vec2(-0.9, -0.8);
-const vec2 B = vec2(0.05, -0.8);
-const vec2 C = vec2(-0.45, 0.8);
-const vec2 D = vec2(0.0, -0.85);
-const vec2 E = vec2(0.95, -0.85);
-const vec2 F = vec2(0.45, 0.85);
-const vec4 C0 = vec4(1.0, 0.0, 0.0, 1.0);
-const vec4 C1 = vec4(0.0, 1.0, 0.0, 1.0);
-const vec4 C2 = vec4(0.0, 0.0, 1.0, 1.0);
-const vec4 C3 = vec4(0.25, 0.5, 0.75, 1.0);
-const vec4 C4 = vec4(0.75, 0.25, 0.5, 1.0);
-const vec4 C5 = vec4(0.5, 0.75, 0.25, 1.0);
+const vec3 A = vec3(-0.9, -0.8, 0.2);
+const vec3 B = vec3(0.05, -0.8, 0.4);
+const vec3 C = vec3(-0.45, 0.8, 0.3);
+const vec3 D = vec3(0.0, -0.85, 0.5);
+const vec3 E = vec3(0.95, -0.85, 0.1);
+const vec3 F = vec3(0.45, 0.85, 0.6);
+const vec4 C0 = vec4(1.0, 0.0, 0.0, 0.5);
+const vec4 C1 = vec4(0.0, 1.0, 0.0, 0.5);
+const vec4 C2 = vec4(0.0, 0.0, 1.0, 0.5);
+const vec4 C3 = vec4(0.25, 0.5, 0.75, 0.75);
+const vec4 C4 = vec4(0.75, 0.25, 0.5, 0.75);
+const vec4 C5 = vec4(0.5, 0.75, 0.25, 0.75);
 
 float edge(vec2 p, vec2 q, vec2 r) {
     return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
@@ -38,7 +38,7 @@ void main() {
     const vec2 p = (vec2(px, py) + 0.5) / vec2(64.0, 64.0) * 2.0 - 1.0;
     const uint tri = gl_WorkGroupID.z;
 
-    vec2 va, vb, vc;
+    vec3 va, vb, vc;
     vec4 ca, cb, cc;
     if (tri == 0u) {
         va = A; vb = B; vc = C; ca = C0; cb = C1; cc = C2;
@@ -46,19 +46,20 @@ void main() {
         va = D; vb = E; vc = F; ca = C3; cb = C4; cc = C5;
     }
 
-    const float area = edge(va, vb, vc);
-    const float w0 = edge(vb, vc, p);
-    const float w1 = edge(vc, va, p);
-    const float w2 = edge(va, vb, p);
+    const float area = edge(va.xy, vb.xy, vc.xy);
+    const float w0 = edge(vb.xy, vc.xy, p);
+    const float w1 = edge(vc.xy, va.xy, p);
+    const float w2 = edge(va.xy, vb.xy, p);
     const bool inside = area > 0.0 ? w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
                                    : w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0;
     const vec4 color = (w0 * ca + w1 * cb + w2 * cc) / area;
+    const float depth = (w0 * va.z + w1 * vb.z + w2 * vc.z) / area;
 
     Record r;
     r.color = inside ? color : vec4(0.0);
+    r.depth = inside ? depth : 1.0;
     r.valid = inside ? 1u : 0u;
     r.tri = tri;
-    r.pad0 = 0u;
-    r.pad1 = 0u;
+    r.pad = 0u;
     records[tri * 4096u + py * 64u + px] = r;
 }
