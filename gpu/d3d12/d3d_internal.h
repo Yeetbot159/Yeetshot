@@ -321,6 +321,7 @@ struct Attachment {
     D3D12_CPU_DESCRIPTOR_HANDLE view{};        // RTV or DSV
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;  // the view's
     uint32_t level = 0;                        // the level it draws into
+    uint32_t first_layer = 0, layers = 0;      // its array slices
 };
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
 /// is drawn), some of its layers, or another level; its own, the whole first level, for none. Each other view is made once

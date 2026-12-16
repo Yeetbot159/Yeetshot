@@ -140,15 +140,18 @@ With `RX_D3D12_SO_FULL=1` the record buffer holds the whole 2560x1440 tile grid 
 uses the dispatch's tile index instead of the centroid tile. In a normal wave-64 Market run the
 single full-screen e40 triangle (512x512, one attribute) filled 8192 tiles and the wrapper
 dispatched 8192 groups; the first tile read back with all 32 lanes active and the frame stayed at
-60 fps. The normal graphics draw is still what reaches the screen.
+60 fps. The e40 target is one slice of a 512x512x64 R10G10B10A2 3D texture (63 draws a frame),
+with blending off. With `RX_D3D12_COMPUTE_ONLY` the normal e40 draw is skipped and a compute
+resolve stores the wrapped output into that target slice; normal wave 64 then reaches the screen
+through the compute path at about 55 fps.
 
 The record, output and validity indices are `gl_WorkGroupID.x * 32 + gl_LocalInvocationIndex`, so
 one dispatch can cover a grid of 32-lane record groups. The subgroup operations still run in the
 workgroup of 32 lanes; only the buffer index is global. The synthetic host's `--groups=<n>` fills
 `n * 32` records and checks every output; `--groups=1`, `2` and `4` pass, as do `--subgroup`,
-`--active` and `--multi` with two groups, on AMD (wave 32..64) and WARP (wave 4..4). The
-diagnostic in-game dispatch is still one group; the tiled rasteriser that fills the other groups
-comes next.
+`--active` and `--multi` with two groups, on AMD (wave 32..64) and WARP (wave 4..4). The game's
+full-grid *e40* dispatch uses 8192 groups; other guest-warp draws still need the multi-triangle
+and resolve work before they can be replaced.
 
 The Python reference wrapper mirrors the same workgroup index; its simple module validates and
 passes the host at one and two groups.

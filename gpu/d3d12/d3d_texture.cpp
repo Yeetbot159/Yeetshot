@@ -751,6 +751,7 @@ Attachment target_view(Target* t, const nvn_view* v) {
     Attachment a;
     if (!t) return a;
     a.t = t, a.view = t->view, a.format = t->format;
+    a.first_layer = 0, a.layers = target_slices(t->d);
     if (!v) return a;
     const uint32_t level = v->set_levels ? v->base_level : 0;   // (the view's first level: the one drawn into)
     if (level >= t->levels) {
@@ -780,6 +781,7 @@ Attachment target_view(Target* t, const nvn_view* v) {
         first = std::min<uint32_t>(v->min_layer, layers - 1);
         count = v->nlayers ? std::clamp<uint32_t>(v->nlayers, 1, layers - first) : layers - first;
     }
+    a.first_layer = first, a.layers = count;
     if (f == t->format && first == 0 && count == layers && level == 0) return a;
     a.level = level;
     const uint64_t key = (uint64_t)f | (uint64_t)first << 16 | (uint64_t)count << 32 | (uint64_t)level << 48;

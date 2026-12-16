@@ -10,9 +10,10 @@ memory with barriers, lowers implicit image samples to explicit quad gradients, 
 demote-to-helper lane's output validity separately. The synthetic tests pass on AMD and WARP, and
 the locally dumped p46 blocking fragment module wraps, validates and converts to compute DXIL.
 The game's D3D12 compiler now uses the C++ port and can dispatch the wrapped fragment with its own
-resources; no draw is rendered with it yet. On a host wave narrower than 32 the D3D12 back end now
-starts, runs draws whose stages need no guest warp operations, and leaves out the stages that do
-until this path covers them.
+resources. The e40 fragment pass can be rendered through it with `RX_D3D12_COMPUTE_ONLY` (normal
+wave 64, and the gate bypass on a simulated 16-lane wave); other guest-warp stages are still left
+out. On a host wave narrower than 32 the D3D12 back end starts and runs draws whose stages need no
+guest warp operations.
 
 ## Why
 
@@ -252,9 +253,28 @@ and the resolve are still to come.
 2560x1440 record grid (115200 8x4 tiles) up front, copies the captured vertices past the record
 region, and dispatches the rasteriser and wrapper over the viewport's tile count. The e40 program
 (`e40dc98fca54ad01`, the wave-16 blocker) is a better first full-grid target: it is a single
-full-screen triangle with one attribute into a 512x512 colour target, no depth, blending on. The
-normal wave-64 Market run captured its 3 vertices (`pos (-1,1), (-1,-3), (3,1)`, UV 0/2), wrote
-8192 tiles and dispatched 8192 wrapper groups. The first tile's readback had all 32 lanes active
-at FragCoord (0.5,0.5) and the frame ran at 60 fps without device loss. The normal graphics draw
-still renders; the compute result is not resolved to the target yet, and only one triangle is
-shaded per tile.
+full-screen triangle with one attribute into one slice of a 512x512x64 R10G10B10A2 3D colour
+target, no depth, blending off (its target-0 blend enable bit is clear). The normal wave-64 Market
+run captured its 3 vertices (`pos (-1,1), (-1,-3), (3,1)`, UV 0/2), wrote 8192 tiles and
+dispatched 8192 wrapper groups. The first tile's readback had all 32 lanes active at FragCoord
+(0.5,0.5). The 63 e40 draws of a frame each name one W slice; a `Target` view's array/W slice is
+now carried through `Attachment` and `DrawTargets` (the 3D target is viewed with
+`FirstWSlice`/`WSize`).
+
+`RX_D3D12_COMPUTE_ONLY=<program key>` (with the SO-capture, full-grid and wrapper switches) skips
+the matching normal graphics draw and runs the wrapped fragment plus a compute resolve. The
+resolve reads the wrapper's records and output and stores the active lanes into the current 3D
+target slice with an `image3D` UAV view. The e40 target is a typed UAV (`Target::uav`), and its
+63 slice draws overwrite each slice (blend off, full colour mask, logic op COPY). On normal wave 64
+this replaced the e40 draw: the Market frame stayed at about 55 fps without device loss and its
+screenshot was visually close to the normal render. Across the full image, 8.4% of pixels differed
+by more than 8 levels from a normal screenshot, against 6.6% between two normal screenshots taken
+seconds apart (the flowers and characters animate). On `RX_D3D12_FAKE_WAVES=16` the same compute path ran
+at 60 fps, but the Market frame is still washed out — the same washed-out image as the
+wave-16 run where e40 and the other guest-warp stages are merely gated out. That washout is caused
+by the remaining gated subgroup compute stages, not by the e40 resolve; those compute stages are
+the next requirement for a correct 16-lane render.
+
+On a host wave narrower than 32, a program named by `RX_D3D12_COMPUTE_ONLY` is allowed past the
+narrow-wave gate; if the compute path's checks fail it is left out rather than drawn with the
+wrong wave width.
