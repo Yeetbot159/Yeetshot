@@ -1,0 +1,49 @@
+#version 450
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+struct Record {
+    vec4 color;
+    uint valid;
+    uint tri;
+    uint pad0;
+    uint pad1;
+};
+
+layout(set = 2, binding = 0, std430) buffer Records {
+    Record records[];
+};
+
+layout(set = 2, binding = 1, std430) buffer Colors {
+    vec4 colors[];
+};
+
+shared uint ballot_bits[32];
+shared uint shuffle_values[32];
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    const uint px = gl_WorkGroupID.x * 8u + (lane & 7u);
+    const uint py = gl_WorkGroupID.y * 4u + (lane >> 3);
+    const uint tri = gl_WorkGroupID.z;
+    const uint index = tri * 4096u + py * 64u + px;
+    const Record r = records[index];
+
+    ballot_bits[lane] = r.valid;
+    shuffle_values[lane] = lane * 7u + (r.valid != 0u ? 3u : 0u);
+    barrier();
+
+    uint mask = 0u;
+    for (uint i = 0u; i < 32u; ++i) {
+        mask |= ballot_bits[i] << i;
+    }
+    const uint shuffled = shuffle_values[(lane + 17u) & 31u];
+    barrier();
+
+    vec4 out_color = vec4(0.0);
+    if (r.valid != 0u) {
+        out_color = r.color + vec4(float(mask & 0xffu) / 255.0, float((mask >> 8u) & 0xffu) / 255.0,
+                                   float(shuffled & 0xffu) / 255.0, 0.0);
+    }
+    colors[index] = out_color;
+}

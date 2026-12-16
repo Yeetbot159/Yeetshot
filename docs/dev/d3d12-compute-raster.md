@@ -1,8 +1,9 @@
 # Compute rasteriser for the Direct3D 12 back end
 
-Status: design and branch scaffold; the standalone milestone-1 prototype passes on AMD
-(32-64 lane waves) and WARP (4-lane waves). Nothing of the renderer path is implemented in
-the game yet.
+Status: design and branch scaffold; the standalone milestone-1 prototype and its second
+prototype (a separate rasterise pass writing fragment records and a shade pass reading them)
+pass on AMD (32-64 lane waves) and WARP (4-lane waves). Nothing of the renderer path is
+implemented in the game yet.
 
 ## Why
 
@@ -144,3 +145,12 @@ backend with a shader that uses all of those operations, at guest warp 32 on a h
 `gpu/d3d12/tools/compute_raster_test.comp` and `compute_raster_test.cpp` now run that test. On
 2026-12-16 it passed on the AMD adapter's 32-64 lane wave range and on WARP's 4-lane wave range,
 with no subgroup or wave operation in the shader. The Intel 16-lane run remains to be done.
+
+## Rasterise/shade split prototype
+
+`gpu/d3d12/tools/record_raster_test.cpp` runs the next split: a generic 32-thread rasteriser
+pass writes per-pixel fragment records for two triangles, then a second 32-thread compute
+shader reads those records and runs a synthetic fragment program whose 32-lane ballot and
+shuffle are in workgroup memory. It also passes on AMD's 32-64 lane range and WARP's 4-lane
+range (0 differences out of two triangle layers of 4096 pixels). It is still a prototype:
+no vertex stage, clipping, textures, depth, blending, MSAA or game shaders.

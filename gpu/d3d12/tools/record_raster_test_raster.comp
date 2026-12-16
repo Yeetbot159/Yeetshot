@@ -1,0 +1,64 @@
+#version 450
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+struct Record {
+    vec4 color;
+    uint valid;
+    uint tri;
+    uint pad0;
+    uint pad1;
+};
+
+layout(set = 2, binding = 0, std430) buffer Records {
+    Record records[];
+};
+
+const vec2 A = vec2(-0.9, -0.8);
+const vec2 B = vec2(0.05, -0.8);
+const vec2 C = vec2(-0.45, 0.8);
+const vec2 D = vec2(0.0, -0.85);
+const vec2 E = vec2(0.95, -0.85);
+const vec2 F = vec2(0.45, 0.85);
+const vec4 C0 = vec4(1.0, 0.0, 0.0, 1.0);
+const vec4 C1 = vec4(0.0, 1.0, 0.0, 1.0);
+const vec4 C2 = vec4(0.0, 0.0, 1.0, 1.0);
+const vec4 C3 = vec4(0.25, 0.5, 0.75, 1.0);
+const vec4 C4 = vec4(0.75, 0.25, 0.5, 1.0);
+const vec4 C5 = vec4(0.5, 0.75, 0.25, 1.0);
+
+float edge(vec2 p, vec2 q, vec2 r) {
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    const uint px = gl_WorkGroupID.x * 8u + (lane & 7u);
+    const uint py = gl_WorkGroupID.y * 4u + (lane >> 3);
+    const vec2 p = (vec2(px, py) + 0.5) / vec2(64.0, 64.0) * 2.0 - 1.0;
+    const uint tri = gl_WorkGroupID.z;
+
+    vec2 va, vb, vc;
+    vec4 ca, cb, cc;
+    if (tri == 0u) {
+        va = A; vb = B; vc = C; ca = C0; cb = C1; cc = C2;
+    } else {
+        va = D; vb = E; vc = F; ca = C3; cb = C4; cc = C5;
+    }
+
+    const float area = edge(va, vb, vc);
+    const float w0 = edge(vb, vc, p);
+    const float w1 = edge(vc, va, p);
+    const float w2 = edge(va, vb, p);
+    const bool inside = area > 0.0 ? w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
+                                   : w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0;
+    const vec4 color = (w0 * ca + w1 * cb + w2 * cc) / area;
+
+    Record r;
+    r.color = inside ? color : vec4(0.0);
+    r.valid = inside ? 1u : 0u;
+    r.tri = tri;
+    r.pad0 = 0u;
+    r.pad1 = 0u;
+    records[tri * 4096u + py * 64u + px] = r;
+}

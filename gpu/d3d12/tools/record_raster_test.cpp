@@ -1,0 +1,337 @@
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "spirv_to_dxil.h"
+
+using Microsoft::WRL::ComPtr;
+
+static constexpr UINT kSize = 64;
+static constexpr UINT kPixels = kSize * kSize;
+static constexpr UINT kTriangles = 2;
+static constexpr UINT kRecordBytes = 32;
+static constexpr UINT kColorBytes = 16;
+
+static bool warp = false;
+static HMODULE mesa;
+using Convert = bool (*)(const uint32_t*, size_t, struct dxil_spirv_specialization*, unsigned, dxil_spirv_shader_stage,
+                         const char*, enum dxil_validator_version, const struct dxil_spirv_debug_options*,
+                         const struct dxil_spirv_runtime_conf*, const struct dxil_spirv_logger*, struct dxil_spirv_object*);
+using FreeObject = void (*)(struct dxil_spirv_object*);
+static Convert convert_fn;
+static FreeObject free_fn;
+
+static void fail(const char* what, HRESULT hr) {
+    std::printf("%s failed: 0x%08lx\n", what, (unsigned long)hr);
+    std::exit(1);
+}
+
+static std::vector<uint8_t> make_dxil(const char* path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        std::printf("cannot read %s\n", path);
+        std::exit(1);
+    }
+    f.seekg(0, std::ios::end);
+    const size_t n = (size_t)f.tellg();
+    f.seekg(0, std::ios::beg);
+    std::vector<uint32_t> words(n / 4);
+    f.read((char*)words.data(), (std::streamsize)words.size() * 4);
+    dxil_spirv_runtime_conf conf{};
+    conf.runtime_data_cbv = {30, 0};
+    conf.push_constant_cbv = {30, 0};
+    conf.workgroup_id_mode = DXIL_SPIRV_SYSVAL_TYPE_NATIVE;
+    conf.shader_model_max = SHADER_MODEL_6_6;
+    std::string log;
+    dxil_spirv_logger logger{&log, [](void* p, const char* s) { *(std::string*)p += s; }};
+    dxil_spirv_debug_options dbg{};
+    dxil_spirv_object obj{};
+    if (!convert_fn(words.data(), words.size(), nullptr, 0, DXIL_SPIRV_SHADER_COMPUTE, "main", NO_DXIL_VALIDATION, &dbg,
+                    &conf, &logger, &obj)) {
+        std::printf("spirv_to_dxil(%s) failed: %s\n", path, log.c_str());
+        std::exit(1);
+    }
+    std::vector<uint8_t> out((uint8_t*)obj.binary.buffer, (uint8_t*)obj.binary.buffer + obj.binary.size);
+    free_fn(&obj);
+    if (out.size() >= 20) std::memset(out.data() + 4, 1, 16);
+    return out;
+}
+
+static ComPtr<ID3D12PipelineState> make_pipeline(ID3D12Device* device, ID3D12RootSignature* root,
+                                                 const std::vector<uint8_t>& dxil) {
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = root;
+    pso.CS = {dxil.data(), dxil.size()};
+    ComPtr<ID3D12PipelineState> out;
+    if (FAILED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)))) fail("CreateComputePipelineState", E_FAIL);
+    return out;
+}
+
+struct Vertex {
+    float x, y;
+    float r, g, b, a;
+};
+
+static void edge_weights(float ax, float ay, float bx, float by, float cx, float cy, float px, float py, float& w0,
+                         float& w1, float& w2, float& area) {
+    auto edge = [](float x0, float y0, float x1, float y1, float x2, float y2) {
+        return (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    };
+    area = edge(ax, ay, bx, by, cx, cy);
+    w0 = edge(bx, by, cx, cy, px, py);
+    w1 = edge(cx, cy, ax, ay, px, py);
+    w2 = edge(ax, ay, bx, by, px, py);
+}
+
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--warp")) warp = true;
+
+    mesa = LoadLibraryA("spirv_to_dxil.dll");
+    if (!mesa) fail("LoadLibrary(spirv_to_dxil.dll)", HRESULT_FROM_WIN32(GetLastError()));
+    convert_fn = (Convert)(void*)GetProcAddress(mesa, "spirv_to_dxil");
+    free_fn = (FreeObject)(void*)GetProcAddress(mesa, "spirv_to_dxil_free");
+    if (!convert_fn || !free_fn) fail("GetProcAddress(spirv_to_dxil)", E_FAIL);
+    const std::vector<uint8_t> raster_dxil = make_dxil("raster.spv");
+    const std::vector<uint8_t> shade_dxil = make_dxil("shade.spv");
+
+    ComPtr<IDXGIFactory4> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) fail("CreateDXGIFactory1", E_FAIL);
+    ComPtr<IDXGIAdapter1> adapter;
+    if (warp && FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)))) fail("EnumWarpAdapter", E_FAIL);
+    ComPtr<ID3D12Device> device;
+    if (FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device))))
+        fail("D3D12CreateDevice", E_FAIL);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 o1{};
+    D3D12_FEATURE_DATA_SHADER_MODEL sm{};
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &o1, sizeof o1);
+    sm.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+    device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm);
+    std::printf("device: wave %u..%u, shader model 6.%u, warp %d\n", o1.WaveLaneCountMin, o1.WaveLaneCountMax,
+                (unsigned)sm.HighestShaderModel - (unsigned)D3D_SHADER_MODEL_6_0, (int)warp);
+
+    D3D12_DESCRIPTOR_RANGE1 range{};
+    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    range.NumDescriptors = 2;
+    range.BaseShaderRegister = 0;
+    range.RegisterSpace = 2;
+    range.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+    D3D12_ROOT_PARAMETER1 runtime{};
+    runtime.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    runtime.Constants.ShaderRegister = 0;
+    runtime.Constants.RegisterSpace = 30;
+    runtime.Constants.Num32BitValues = 12;
+    runtime.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_PARAMETER1 table{};
+    table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    table.DescriptorTable.NumDescriptorRanges = 1;
+    table.DescriptorTable.pDescriptorRanges = &range;
+    table.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_PARAMETER1 params[] = {runtime, table};
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC rs{};
+    rs.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    rs.Desc_1_1.NumParameters = 2;
+    rs.Desc_1_1.pParameters = params;
+    rs.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+    ComPtr<ID3DBlob> rs_blob, rs_error;
+    if (FAILED(D3D12SerializeVersionedRootSignature(&rs, &rs_blob, &rs_error))) {
+        if (rs_error) std::printf("root signature: %s\n", (const char*)rs_error->GetBufferPointer());
+        fail("D3D12SerializeVersionedRootSignature", E_FAIL);
+    }
+    ComPtr<ID3D12RootSignature> root;
+    if (FAILED(device->CreateRootSignature(0, rs_blob->GetBufferPointer(), rs_blob->GetBufferSize(),
+                                           IID_PPV_ARGS(&root))))
+        fail("CreateRootSignature", E_FAIL);
+    const ComPtr<ID3D12PipelineState> raster = make_pipeline(device.Get(), root.Get(), raster_dxil);
+    const ComPtr<ID3D12PipelineState> shade = make_pipeline(device.Get(), root.Get(), shade_dxil);
+
+    D3D12_COMMAND_QUEUE_DESC qd{};
+    qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    ComPtr<ID3D12CommandQueue> queue;
+    if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) fail("CreateCommandQueue", E_FAIL);
+    ComPtr<ID3D12CommandAllocator> allocator;
+    if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))))
+        fail("CreateCommandAllocator", E_FAIL);
+    ComPtr<ID3D12GraphicsCommandList> list;
+    if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), raster.Get(),
+                                         IID_PPV_ARGS(&list))))
+        fail("CreateCommandList", E_FAIL);
+
+    const UINT64 record_bytes = (UINT64)kTriangles * kPixels * kRecordBytes;
+    const UINT64 color_bytes = (UINT64)kTriangles * kPixels * kColorBytes;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    auto make_buffer = [&](UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags) {
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        d.Width = bytes;
+        d.Height = 1;
+        d.DepthOrArraySize = 1;
+        d.MipLevels = 1;
+        d.SampleDesc.Count = 1;
+        d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        d.Flags = flags;
+        ComPtr<ID3D12Resource> r;
+        if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&r))))
+            fail("CreateCommittedResource", E_FAIL);
+        return r;
+    };
+    ComPtr<ID3D12Resource> records =
+        make_buffer(record_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    ComPtr<ID3D12Resource> colors =
+        make_buffer(color_bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    auto make_readback = [&](UINT64 bytes) {
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        d.Width = bytes;
+        d.Height = 1;
+        d.DepthOrArraySize = 1;
+        d.MipLevels = 1;
+        d.SampleDesc.Count = 1;
+        d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> r;
+        if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                   nullptr, IID_PPV_ARGS(&r))))
+            fail("CreateCommittedResource(readback)", E_FAIL);
+        return r;
+    };
+    ComPtr<ID3D12Resource> color_readback = make_readback(color_bytes);
+
+    D3D12_DESCRIPTOR_HEAP_DESC hd{};
+    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    hd.NumDescriptors = 2;
+    hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    ComPtr<ID3D12DescriptorHeap> heap;
+    if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)))) fail("CreateDescriptorHeap", E_FAIL);
+    const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
+    for (UINT i = 0; i < 2; ++i) {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = DXGI_FORMAT_R32_TYPELESS;
+        u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        const UINT64 bytes = i == 0 ? record_bytes : color_bytes;
+        u.Buffer.NumElements = (UINT)(bytes / 4);
+        device->CreateUnorderedAccessView(i == 0 ? records.Get() : colors.Get(), nullptr, &u, cpu);
+        cpu.ptr += step;
+    }
+
+    list->SetComputeRootSignature(root.Get());
+    list->SetDescriptorHeaps(1, heap.GetAddressOf());
+    dxil_spirv_compute_runtime_data rt{};
+    rt.group_count_x = kSize / 8;
+    rt.group_count_y = kSize / 4;
+    rt.group_count_z = kTriangles;
+    uint32_t runtime_words[12]{};
+    std::memcpy(runtime_words, &rt, sizeof rt);
+    list->SetComputeRoot32BitConstants(0, 12, runtime_words, 0);
+    list->SetComputeRootDescriptorTable(1, heap->GetGPUDescriptorHandleForHeapStart());
+    list->SetPipelineState(raster.Get());
+    list->Dispatch(kSize / 8, kSize / 4, kTriangles);
+    D3D12_RESOURCE_BARRIER uav{};
+    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    uav.UAV.pResource = records.Get();
+    list->ResourceBarrier(1, &uav);
+    list->SetPipelineState(shade.Get());
+    list->Dispatch(kSize / 8, kSize / 4, kTriangles);
+    D3D12_RESOURCE_BARRIER to_copy{};
+    to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    to_copy.Transition.pResource = colors.Get();
+    to_copy.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    list->ResourceBarrier(1, &to_copy);
+    list->CopyBufferRegion(color_readback.Get(), 0, colors.Get(), 0, color_bytes);
+    list->Close();
+
+    ComPtr<ID3D12Fence> fence;
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) fail("CreateFence", E_FAIL);
+    ID3D12CommandList* lists[] = {list.Get()};
+    queue->ExecuteCommandLists(1, lists);
+    HANDLE event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    queue->Signal(fence.Get(), 1);
+    fence->SetEventOnCompletion(1, event);
+    if (WaitForSingleObject(event, 10000) != WAIT_OBJECT_0) {
+        std::printf("fence wait failed\n");
+        return 1;
+    }
+    CloseHandle(event);
+    const HRESULT removed = device->GetDeviceRemovedReason();
+    if (FAILED(removed)) {
+        std::printf("device removed: 0x%08lx\n", (unsigned long)removed);
+        return 1;
+    }
+
+    float* got = nullptr;
+    const D3D12_RANGE read_range{0, color_bytes};
+    if (FAILED(color_readback->Map(0, &read_range, (void**)&got))) fail("Map(readback)", E_FAIL);
+
+    const Vertex vertices[kTriangles][3] = {
+        {{-0.9f, -0.8f, 1.0f, 0.0f, 0.0f, 1.0f}, {0.05f, -0.8f, 0.0f, 1.0f, 0.0f, 1.0f},
+         {-0.45f, 0.8f, 0.0f, 0.0f, 1.0f, 1.0f}},
+        {{0.0f, -0.85f, 0.25f, 0.5f, 0.75f, 1.0f}, {0.95f, -0.85f, 0.75f, 0.25f, 0.5f, 1.0f},
+         {0.45f, 0.85f, 0.5f, 0.75f, 0.25f, 1.0f}},
+    };
+    int bad = 0;
+    for (UINT tri = 0; tri < kTriangles; ++tri) {
+        for (UINT tile_y = 0; tile_y < kSize / 4; ++tile_y) {
+            for (UINT tile_x = 0; tile_x < kSize / 8; ++tile_x) {
+                uint32_t mask = 0;
+                float tile_color[32][4]{};
+                bool tile_valid[32]{};
+                for (UINT lane = 0; lane < 32; ++lane) {
+                    const UINT px = tile_x * 8 + (lane & 7);
+                    const UINT py = tile_y * 4 + (lane >> 3);
+                    const float p[2] = {((float)px + 0.5f) / 64.0f * 2.0f - 1.0f,
+                                        ((float)py + 0.5f) / 64.0f * 2.0f - 1.0f};
+                    float w0, w1, w2, area;
+                    edge_weights(vertices[tri][0].x, vertices[tri][0].y, vertices[tri][1].x, vertices[tri][1].y,
+                                 vertices[tri][2].x, vertices[tri][2].y, p[0], p[1], w0, w1, w2, area);
+                    const bool inside = area > 0.0f ? w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f
+                                                    : w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f;
+                    tile_valid[lane] = inside;
+                    if (inside) mask |= 1u << lane;
+                    const float color[4] = {(w0 * vertices[tri][0].r + w1 * vertices[tri][1].r + w2 * vertices[tri][2].r) / area,
+                                            (w0 * vertices[tri][0].g + w1 * vertices[tri][1].g + w2 * vertices[tri][2].g) / area,
+                                            (w0 * vertices[tri][0].b + w1 * vertices[tri][1].b + w2 * vertices[tri][2].b) / area,
+                                            (w0 * vertices[tri][0].a + w1 * vertices[tri][1].a + w2 * vertices[tri][2].a) / area};
+                    for (int c = 0; c < 4; ++c) tile_color[lane][c] = color[c];
+                }
+                for (UINT lane = 0; lane < 32; ++lane) {
+                    const UINT px = tile_x * 8 + (lane & 7);
+                    const UINT py = tile_y * 4 + (lane >> 3);
+                    const UINT index = tri * kPixels + py * kSize + px;
+                    const UINT src = (lane + 17u) & 31u;
+                    const uint32_t shuffled = src * 7u + (tile_valid[src] ? 3u : 0u);
+                    float want[4] = {0, 0, 0, 0};
+                    if (tile_valid[lane]) {
+                        want[0] = tile_color[lane][0] + (float)(mask & 0xffu) / 255.0f;
+                        want[1] = tile_color[lane][1] + (float)((mask >> 8u) & 0xffu) / 255.0f;
+                        want[2] = tile_color[lane][2] + (float)(shuffled & 0xffu) / 255.0f;
+                        want[3] = tile_color[lane][3];
+                    }
+                    for (int c = 0; c < 4; ++c) {
+                        const float have = got[(size_t)index * 4 + c];
+                        if (std::fabs(have - want[c]) > 1e-4f) {
+                            if (bad++ < 8)
+                                std::printf("mismatch tri %u at %u,%u c%d: got %.6f want %.6f\n", tri, px, py, c, have,
+                                            want[c]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    color_readback->Unmap(0, nullptr);
+    std::printf("%s: %d differences\n", bad ? "FAIL" : "OK", bad);
+    return bad ? 1 : 0;
+}
