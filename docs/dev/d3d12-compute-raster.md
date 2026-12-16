@@ -16,6 +16,14 @@ wave 64), and the separate wave16 renderer does so automatically (see
 D3D12 back end still refuses an adapter narrower than 32 and the host falls back to Vulkan; the
 separate mode starts only when selected.
 
+The separate wave16 renderer still leaves guest-warp compute dispatches out. Gating only those
+dispatches on normal wave 64 (`RX_D3D12_GATE_COMPUTE=1`) reproduces the Market's overexposed look,
+while skipping the subgroup graphics draw `dc5db6b9f2ab0da3` alone leaves the 3D scene normal; see
+[D3D12 on 16-lane GPUs](d3d12-wave16.md) for the eight compute programs and the active-mask problem
+that the next compute wrapper has to solve. The remaining subgroup graphics draws also expose
+limits of the record layout: `21ace03b63c75a40` and `87a85431f8283435` read attribute locations 6
+and 7, which the eight-vec4 record reserves for FragCoord and the active mask.
+
 ## Why
 
 The Direct3D 12 back end draws with D3D12's graphics rasteriser and pixel shader. On an adapter

@@ -31,6 +31,39 @@ texture mods, the e40 slice draws were replaced at 8,192 groups per slice and th
 scene material and the remaining stages) are not covered yet; the default wave16 path is still
 Vulkan. `RX_D3D12_STRICT_WAVES=1` still refuses anything but exactly 32.
 
+## What still blocks a correct 16-lane frame
+
+The washout is not the e40 resolve or the missing graphics draws. Measurement isolated it to the
+**guest-warp compute dispatches**:
+
+- On normal wave 64, gating only those dispatches (`RX_D3D12_GATE_COMPUTE=1`) reproduces the
+  overexposed Market while every ordinary draw still runs. The UI title text is affected too.
+- Skipping the 2D `dc5db6b9f2ab0da3` draw alone on wave 64 leaves the Market looking normal;
+  skipping the subgroup fragment draw `87a85431f8283435` alone corrupts the UI title text without
+  washing out the 3D scene, so neither explains the washout.
+- The separate wave16 renderer currently leaves out these guest-warp compute programs (the eight
+  the diagnostic log reports first in the Market):
+
+| key | workgroup | group operations in its SPIR-V |
+|---|---|---|
+| `499dbfd0721d2858` | 32x32x1 | 92 shuffle, 60 shuffle-xor, 8 ballot, 1 elect |
+| `a54f19e927d8faef` | 128x1x1 | 32 broadcast, 8 ballot, 5 shuffle |
+| `3e6fe279463b020e` | 32x1x1 | 192 broadcast, 9 ballot, 21 shuffle |
+| `4247f1b4c3ce6cf3` | 32x1x1 | 32 broadcast, 5 ballot, 2 shuffle |
+| `bdcc9ddf7ca7cabd` | 96x1x1 | 33 broadcast, 2 ballot, 11 shuffle |
+| `6b176c683d045857` | 96x1x1 | 1 broadcast, 1 ballot |
+| `8cdd2e05de450b67` | 96x1x1 | 1 broadcast, 1 ballot |
+| `5b9ba94d1c822e80` | 96x1x1 | 161 broadcast, 14 any, 18 ballot, 35 shuffle; one barrier |
+
+All eight have workgroup sizes that are multiples of 32 and none uses workgroup shared memory
+(only the last has a barrier). That is why a workgroup-owned 32-lane warp is still the right
+substrate. The hard part is the **active mask**: `499dbfd0721d2858`'s helper loop elects one
+`Elect` lane at a time and lanes leave as they are elected, so a lowering that simply replaces
+`Elect` with `lane == 0` or that barriers all 32 lanes at every operation gives the wrong result
+(or hangs). The next step is a compute-stage wrapper that owns a guest warp per 32-thread
+workgroup and carries the guest's active mask through those operations, the same way the fragment
+wrapper does for pixels.
+
 ## What the game actually uses
 
 `RX_D3D12_LOG_WAVE_USE=1` (in `d3d_shader.cpp`) logs one line per shader stage and subgroup-operation

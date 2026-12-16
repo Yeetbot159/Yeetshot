@@ -4791,6 +4791,14 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             logf("d3d12: program draw:   targets %u, %ux%u, depth %d, blend %u, mask %#x, cull %u, depth-state %llx",
                  tg.nrt, tg.width, tg.height, tg.ds ? 1 : 0, (unsigned)s.color.blend_en, s.chmask.mask,
                  (unsigned)s.poly.cull, (unsigned long long)dsw);
+            const Target* t0 = tg.ct[0];
+            logf("d3d12: program draw:   rt0 fmt %d type %d depth %u uav %d layers %u; blend0 en %#x src %u dst %u "
+                 "srcA %u dstA %u eq %u/%u logic %u; mask %#x",
+                 t0 ? (int)t0->format : -1, t0 ? t0->d.target : -1, t0 ? t0->d.depth : 0, t0 ? (int)t0->uav : -1,
+                 tg.ct_layers[0], (unsigned)s.color.blend_en, (unsigned)s.blend[0].src_rgb,
+                 (unsigned)s.blend[0].dst_rgb, (unsigned)s.blend[0].src_a, (unsigned)s.blend[0].dst_a,
+                 (unsigned)s.blend[0].eq_rgb, (unsigned)s.blend[0].eq_a, (unsigned)s.color.logic_op,
+                 s.chmask.mask);
             logf("d3d12: program draw:   narrow %d, guest-warp use %d, stages %zu", narrow_wave(),
                  program_uses_guest_warps(*p) ? 1 : 0, p->stages.size());
             for (size_t k = 0; k < p->stages.size(); k++)
@@ -5850,8 +5858,15 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
-    if (translated && narrow_wave() && program_uses_guest_warps(*p))
+    const bool gate_compute = narrow_wave() || env_on("RX_D3D12_GATE_COMPUTE");
+    if (translated && gate_compute && program_uses_guest_warps(*p)) {
+        static std::atomic<int> told{0};
+        if (told++ < 8)
+            logf("d3d12: dispatches: program %016llx left out: a guest 32-lane warp stage needs the compute rasteriser; "
+                 "workgroup %ux%ux%u, %zu stages",
+                 (unsigned long long)p->key, p->workgroup[0], p->workgroup[1], p->workgroup[2], p->stages.size());
         return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
+    }
     bool fresh = false;
     Pipe* pipe = translated ? compute_pipeline(*p, &fresh) : nullptr;
     static const bool compute_wait = env_on("RX_D3D12_COMPUTE_WAIT");
