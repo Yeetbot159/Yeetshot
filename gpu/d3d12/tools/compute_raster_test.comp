@@ -1,0 +1,44 @@
+#version 450
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 2, binding = 0, std430) buffer Out {
+    uint pixels[];
+};
+
+shared uint ballot_bits[32];
+shared uint shuffle_values[32];
+
+const vec2 A = vec2(-0.9, -0.9);
+const vec2 B = vec2(0.9, -0.9);
+const vec2 C = vec2(0.0, 0.9);
+
+float edge(vec2 p, vec2 q, vec2 r) {
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    const uint px = gl_WorkGroupID.x * 8u + (lane & 7u);
+    const uint py = gl_WorkGroupID.y * 4u + (lane >> 3);
+    const vec2 ndc = (vec2(px, py) + 0.5) / vec2(64.0, 64.0) * 2.0 - 1.0;
+
+    const float w0 = edge(B, C, ndc);
+    const float w1 = edge(C, A, ndc);
+    const float w2 = edge(A, B, ndc);
+    const bool inside = w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0;
+
+    // The guest warp's 32-lane ballot and shuffle, through a 32-thread workgroup's shared memory.
+    ballot_bits[lane] = inside ? 1u : 0u;
+    shuffle_values[lane] = lane * 3u + 1u;
+    barrier();
+
+    uint mask = 0u;
+    for (uint i = 0u; i < 32u; ++i) {
+        mask |= ballot_bits[i] << i;
+    }
+    const uint shuffled = shuffle_values[(lane + 17u) & 31u];
+    barrier();
+
+    pixels[py * 64u + px] = inside ? (mask | (shuffled << 1)) : 0u;
+}
