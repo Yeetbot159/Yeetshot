@@ -8,17 +8,17 @@ lanes.
 It currently supports:
 
 - one `vec4` output;
-- `vec4` attributes at locations 0..7, `FragCoord`, and `SubgroupLocalInvocationId`;
+- `vec4` attributes at locations 0..5, `FragCoord`, and `SubgroupLocalInvocationId`;
 - straight-line `OpGroupNonUniformAny`, `OpGroupNonUniformAll`, `OpGroupNonUniformBallot` and
   uint/float `OpGroupNonUniformShuffle` lowered to Workgroup shared arrays with
-  `OpControlBarrier`; an unsupported subgroup operation is refused;
+  `OpControlBarrier`, using the active-lane mask; an unsupported subgroup operation is refused;
 - implicit image samples lowered to `OpImageSampleExplicitLod`, with each coordinate exchanged
   with its 2x2 quad neighbours (`lane ^ 1` is x, `lane ^ 2` is y);
 - `OpDemoteToHelperInvocation`, which keeps the lane running (so shared-memory barriers stay
   legal) and writes a zero validity word in a third buffer.
 
-The input record is a row of eight `vec4`s per invocation (attributes at their locations,
-`FragCoord` at slot 6); the output and validity buffers have one entry per invocation. These
+The input record is a row of eight `vec4`s per invocation (attributes at locations 0..5,
+`FragCoord` at slot 6, active at slot 7.x); the output and validity buffers have one entry per invocation. These
 three buffers are in descriptor set 3, leaving the game's sets 0/1/2 free.
 
 Still unsupported: group operations or image samples inside divergent control flow or loops,
@@ -96,7 +96,9 @@ tested modules have the same word counts and produce the same host results.
 The C++ port also lowers `OpGroupNonUniformAny` and `OpGroupNonUniformAll` to the same Workgroup
 shared memory ballots. The blocking fragment on the game's D3D12 path has 8 ballots, 8 shuffles
 and 7 any operations; after wrapping, its in-game module had no `OpGroupNonUniform` instructions.
-The active-lane mask is still assumed to be all 32 lanes until the rasteriser supplies it.
+The active/helper mask is slot 7.x of the record. The synthetic host's new `--active` mode marks
+only odd lanes active and checks that a ballot of an all-true predicate becomes `0xAAAAAAAA`;
+it passes on AMD (wave 32..64) and WARP (wave 4..4). The rasteriser still has to write the mask.
 
 The D3D12 shader compiler calls the C++ port behind `RX_D3D12_WRAP_FRAGMENT=1` (and optionally
 `RX_D3D12_WRAP_KEY=<program key>`), after the fragment stage's descriptors have been rebound.

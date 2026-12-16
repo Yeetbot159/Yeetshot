@@ -52,6 +52,7 @@ enum : uint16_t {
     OpImageSampleImplicitLod = 87,
     OpImageSampleExplicitLod = 88,
     OpFSub = 131,
+    OpFUnordNotEqual = 183,
     OpSelect = 169,
     OpIEqual = 170,
     OpINotEqual = 171,
@@ -249,7 +250,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
             input_plan.push_back({v, 2, 0});
         } else if (lo != var_location.end()) {
             if (ty != vec4) { why = "only vec4 fragment attributes are supported"; return false; }
-            if (lo->second >= 8) { why = "fragment attribute location above 7"; return false; }
+            if (lo->second >= 6) { why = "fragment attribute location 6 or 7 is reserved in the compute record"; return false; }
             input_plan.push_back({v, 0, lo->second});
         } else {
             why = "unsupported fragment input";
@@ -286,7 +287,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         }
         if (op_of(insts[i]) == OpImageSampleImplicitLod) implicit_ops.push_back(i);
     }
-    bool ballot = false, any_all = false, all_op = false, uint_shared = false, float_shared = false;
+    bool ballot = false, any_all = false, uint_shared = false, float_shared = false;
     std::set<uint32_t> shuffle_types;
     for (size_t i : group_ops) {
         const Ins& ins = insts[i];
@@ -300,7 +301,6 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
             shuffle_types.insert(ins[1]);
         } else {
             any_all = true;
-            if (op_of(ins) == OpGroupNonUniformAll) all_op = true;
         }
     }
     for (uint32_t t : shuffle_types) {
@@ -342,13 +342,15 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     for (size_t i = fn_start; i < fn_end; ++i)
         if (op_of(insts[i]) == OpDemoteToHelperInvocation) demote_ops.push_back(i);
     const bool has_demote = !demote_ops.empty();
+    const bool has_active_mask = ballot || any_all;
+    const bool active_var_needed = has_active_mask || has_demote;
     const uint32_t bool_type = [&] {
         for (const Ins& i : insts)
             if (op_of(i) == OpTypeBool && i.size() == 2) return i[1];
         return 0u;
     }();
-    const bool new_bool = has_demote && bool_type == 0;
-    const uint32_t bool_id = has_demote ? (new_bool ? nid() : bool_type) : 0;
+    const bool new_bool = active_var_needed && bool_type == 0;
+    const uint32_t bool_id = active_var_needed ? (new_bool ? nid() : bool_type) : 0;
     uint32_t bool_true = 0, bool_false = 0;
     uint32_t discard_ptr = 0, discard_var = 0;
     uint32_t valid_rt = 0, valid_block = 0, valid_block_ptr = 0, valid_var = 0, uint_sb_ptr = 0;
@@ -357,6 +359,14 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         discard_ptr = nid(); discard_var = nid();
         valid_rt = nid(); valid_block = nid(); valid_block_ptr = nid(); valid_var = nid();
         uint_sb_ptr = nid();
+    }
+    uint32_t active_ptr = 0, active_var = 0, float_zero = 0, active_local = 0, active_value = 0, valid_final = 0;
+    if (active_var_needed) {
+        active_ptr = nid(); active_var = nid(); float_zero = nid();
+    }
+    if (has_active_mask) active_local = nid();
+    if (has_demote) {
+        active_value = nid(); valid_final = nid();
     }
 
     const bool need_barrier = !group_ops.empty() || !implicit_ops.empty();
@@ -367,7 +377,6 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     for (int i = 1; i < 32; ++i) uint_consts.push_back(nid());
     const uint32_t uint_one = uint_consts[1];
     const uint32_t uint_32 = nid();
-    const uint32_t uint_all = all_op ? nid() : 0;
     const uint32_t uint_sem = need_barrier ? nid() : 0;
     const uint32_t lane_id = need_barrier ? nid() : 0;
 
@@ -403,10 +412,13 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     std::vector<Ins> new_types, new_annotations, new_globals;
     if (new_uint) new_types.push_back(mk(OpTypeInt, {uint_id, 32, 0}));
     if (new_bool) new_types.push_back(mk(OpTypeBool, {bool_id}));
+    if (active_var_needed) {
+        new_types.push_back(mk(OpConstant, {float_type, float_zero, 0}));
+        new_types.push_back(mk(OpTypePointer, {active_ptr, StoragePrivate, bool_id}));
+    }
     for (uint32_t i = 0; i < 32; ++i)
         new_types.push_back(mk(OpConstant, {uint_id, uint_consts[i], i}));
     new_types.push_back(mk(OpConstant, {uint_id, uint_32, 32}));
-    if (all_op) new_types.push_back(mk(OpConstant, {uint_id, uint_all, 0xFFFFFFFFu}));
     if (need_barrier) new_types.push_back(mk(OpConstant, {uint_id, uint_sem, 264}));
     if (has_demote) {
         new_types.push_back(mk(OpConstantTrue, {bool_id, bool_true}));
@@ -477,6 +489,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         new_globals.push_back(mk(OpVariable, {discard_ptr, discard_var, StoragePrivate, bool_false}));
         new_globals.push_back(mk(OpVariable, {valid_block_ptr, valid_var, StorageStorageBuffer}));
     }
+    if (active_var_needed) new_globals.push_back(mk(OpVariable, {active_ptr, active_var, StoragePrivate}));
 
     // Lane insertion after the entry block's function variables.
     size_t label_i = fn_end;
@@ -487,12 +500,14 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
            insts[lane_insert].size() > 3 && insts[lane_insert][3] == StorageFunction)
         ++lane_insert;
 
-    auto make_mask = [&](std::vector<Ins>& out, uint32_t pred) -> uint32_t {
-        const uint32_t bit = nid(), sel = nid(), slot = nid();
+    auto make_mask = [&](std::vector<Ins>& out, uint32_t pred, bool invert) -> uint32_t {
+        const uint32_t bit = nid(), sel = nid(), active_sel = nid(), slot = nid();
         out.push_back(mk(OpShiftLeftLogical, {uint_id, bit, uint_one, lane_id}));
-        out.push_back(mk(OpSelect, {uint_id, sel, pred, bit, uint_zero}));
+        if (invert) out.push_back(mk(OpSelect, {uint_id, sel, pred, uint_zero, bit}));
+        else out.push_back(mk(OpSelect, {uint_id, sel, pred, bit, uint_zero}));
+        out.push_back(mk(OpSelect, {uint_id, active_sel, active_local, sel, uint_zero}));
         out.push_back(mk(OpAccessChain, {uint_wg_ptr, slot, uint_shared_var, lane_id}));
-        out.push_back(mk(OpStore, {slot, sel}));
+        out.push_back(mk(OpStore, {slot, active_sel}));
         out.push_back(mk(OpControlBarrier, {uint_consts[2], uint_consts[2], uint_sem}));
         uint32_t acc = 0;
         for (uint32_t i = 0; i < 32; ++i) {
@@ -512,22 +527,22 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     auto lower_ballot = [&](const Ins& ins) {
         std::vector<Ins> out;
         const uint32_t res_type = ins[1], res_id = ins[2];
-        const uint32_t acc = make_mask(out, ins[4]);
+        const uint32_t acc = make_mask(out, ins[4], false);
         out.push_back(mk(OpCompositeConstruct, {res_type, res_id, acc, uint_zero, uint_zero, uint_zero}));
         return out;
     };
     auto lower_any = [&](const Ins& ins) {
         std::vector<Ins> out;
         const uint32_t res_type = ins[1], res_id = ins[2];
-        const uint32_t acc = make_mask(out, ins[4]);
+        const uint32_t acc = make_mask(out, ins[4], false);
         out.push_back(mk(OpINotEqual, {res_type, res_id, acc, uint_zero}));
         return out;
     };
     auto lower_all = [&](const Ins& ins) {
         std::vector<Ins> out;
         const uint32_t res_type = ins[1], res_id = ins[2];
-        const uint32_t acc = make_mask(out, ins[4]);
-        out.push_back(mk(OpIEqual, {res_type, res_id, acc, uint_all}));
+        const uint32_t acc = make_mask(out, ins[4], true);
+        out.push_back(mk(OpIEqual, {res_type, res_id, acc, uint_zero}));
         return out;
     };
     auto lower_shuffle = [&](const Ins& ins) {
@@ -569,6 +584,8 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
     for (size_t idx = 0; idx < insts.size(); ++idx) {
         if (need_barrier && idx == lane_insert)
             lowered.push_back(mk(OpLoad, {uint_id, lane_id, local_index}));
+        if (has_active_mask && idx == lane_insert)
+            lowered.push_back(mk(OpLoad, {bool_id, active_local, active_var}));
         const uint16_t o = op_of(insts[idx]);
         if (o == OpDemoteToHelperInvocation)
             lowered.push_back(mk(OpStore, {discard_var, bool_true}));
@@ -627,6 +644,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
         if (float_shared) add(float_shared_var);
         if (!implicit_ops.empty()) add(coord_shared_var);
         if (has_demote) { add(discard_var); add(valid_var); }
+        if (active_var_needed) add(active_var);
     }
     std::vector<uint32_t> entry_args;
     entry_args.push_back(ExecGLCompute);
@@ -685,15 +703,25 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why) {
             out.push_back(mk(OpStore, {p.var, val}));
         }
     }
+    if (active_var_needed) {
+        const uint32_t ptr = nid(), vec = nid(), comp = nid(), active = nid();
+        out.push_back(mk(OpAccessChain, {v4_sb_ptr, ptr, records_var, uint_zero, idx_val, uint_consts[7]}));
+        out.push_back(mk(OpLoad, {vec4, vec, ptr}));
+        out.push_back(mk(OpCompositeExtract, {float_type, comp, vec, 0}));
+        out.push_back(mk(OpFUnordNotEqual, {bool_id, active, comp, float_zero}));
+        out.push_back(mk(OpStore, {active_var, active}));
+    }
     out.push_back(mk(OpFunctionCall, {void_type, call_result, frag_main}));
     out.push_back(mk(OpLoad, {vec4, out_val, out_var}));
     out.push_back(mk(OpAccessChain, {v4_sb_ptr, out_ptr, outputs_var, uint_zero, idx_val}));
     out.push_back(mk(OpStore, {out_ptr, out_val}));
     if (has_demote) {
         out.push_back(mk(OpLoad, {bool_id, discarded_val, discard_var}));
-        out.push_back(mk(OpSelect, {uint_id, valid_val, discarded_val, uint_zero, uint_one}));
+        out.push_back(mk(OpLoad, {bool_id, active_value, active_var}));
+        out.push_back(mk(OpSelect, {uint_id, valid_val, active_value, uint_one, uint_zero}));
+        out.push_back(mk(OpSelect, {uint_id, valid_final, discarded_val, uint_zero, valid_val}));
         out.push_back(mk(OpAccessChain, {uint_sb_ptr, valid_ptr, valid_var, uint_zero, idx_val}));
-        out.push_back(mk(OpStore, {valid_ptr, valid_val}));
+        out.push_back(mk(OpStore, {valid_ptr, valid_final}));
     }
     out.push_back(mk(OpReturn, {}));
     out.push_back(mk(OpFunctionEnd, {}));

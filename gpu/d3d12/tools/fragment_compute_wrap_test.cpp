@@ -28,10 +28,12 @@ int main(int argc, char** argv){
     bool warp = false;
     bool subgroup = false;
     bool multi = false;
+    bool active_test = false;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--warp")) warp = true;
         if (!std::strcmp(argv[i], "--subgroup")) subgroup = true;
         if (!std::strcmp(argv[i], "--multi")) multi = true;
+        if (!std::strcmp(argv[i], "--active")) active_test = true;
     }
     mesa=LoadLibraryA("spirv_to_dxil.dll"); if(!mesa) fail("LoadLibrary",E_FAIL);
     convert_fn=(Convert)(void*)GetProcAddress(mesa,"spirv_to_dxil"); free_fn=(FreeObject)(void*)GetProcAddress(mesa,"spirv_to_dxil_free");
@@ -60,8 +62,10 @@ int main(int argc, char** argv){
     float* up=nullptr; if(FAILED(upload->Map(0,nullptr,(void**)&up))) fail("map up",E_FAIL);
     std::memset(up,0,(size_t)record_bytes);
     for(UINT i=0;i<32;i++){
-        if (subgroup) {
-            up[i*32+0]=(i&1u)?1.0f:-1.0f; up[i*32+1]=(float)i; up[i*32+2]=(float)i; up[i*32+3]=1.0f;
+        up[i*32+28]=1.0f;   // (slot 7: the lane is active)
+        if (subgroup || active_test) {
+            up[i*32+0]=active_test ? 1.0f : ((i&1u)?1.0f:-1.0f); up[i*32+1]=(float)i; up[i*32+2]=(float)i; up[i*32+3]=1.0f;
+            if (active_test) up[i*32+28]=(i&1u)?1.0f:0.0f;
         } else if (multi) {
             up[i*32+0]=(float)i; up[i*32+1]=10.0f+(float)i; up[i*32+2]=20.0f+(float)i; up[i*32+3]=1.0f;
             up[i*32+8]=30.0f+(float)i; up[i*32+9]=40.0f+(float)i; up[i*32+10]=50.0f+(float)i; up[i*32+11]=1.0f;
@@ -86,7 +90,7 @@ int main(int argc, char** argv){
     float* got=nullptr; if(FAILED(readback->Map(0,nullptr,(void**)&got))) fail("map",E_FAIL); int bad=0;
     for(UINT i=0;i<32;i++) for(int c=0;c<4;c++){
         float w;
-        if (subgroup) {
+        if (subgroup || active_test) {
             if (c == 0) w = (float)0xAAAAAAAAu;
             else if (c == 1) w = 2.0f;
             else if (c == 2) w = (float)i;

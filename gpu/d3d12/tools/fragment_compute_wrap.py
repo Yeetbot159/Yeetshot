@@ -2,7 +2,7 @@
 
 Compiler prototype; the production C++ port is gpu/d3d12/d3d_fragment_wrap.cpp. It supports:
 - one vec4 output;
-- vec4 fragment attributes at locations 0..7, FragCoord, and SubgroupLocalInvocationId;
+- vec4 fragment attributes at locations 0..5, FragCoord, and SubgroupLocalInvocationId;
 - straight-line OpGroupNonUniformAny, OpGroupNonUniformAll, OpGroupNonUniformBallot and
   uint/float OpGroupNonUniformShuffle, lowered to Workgroup shared memory with OpControlBarrier
   (the workgroup owns the 32 guest lanes); unsupported subgroup operations are refused;
@@ -16,7 +16,7 @@ image operands, OpKill, more than one output, and other fragment-only operations
 
 The fragment entry becomes a regular function. A new compute entry (workgroup 32) loads each
 input from a record buffer (row 8 x vec4 per invocation; attributes at their location,
-FragCoord at slot 6) and stores the output to a second buffer. The fragment input/output globals
+FragCoord at slot 6, active at slot 7.x) and stores the output to a second buffer. The fragment input/output globals
 become Private variables. New buffers live in descriptor set 3 so the game's sets 0/1/2 are free.
 """
 
@@ -116,7 +116,7 @@ for v in inputs:
         input_plan.append((v, 'lane', None))
     elif loc is not None:
         assert ty == vec4, 'only vec4 fragment attributes are supported'
-        assert 0 <= loc < 8, 'attribute location must fit the 8-slot record'
+        assert 0 <= loc < 6, 'attribute locations 6 and 7 are reserved in the compute record'
         input_plan.append((v, 'attr', loc))
     else:
         raise SystemExit(f'unsupported fragment input {v}: builtin={builtin} location={loc}')
@@ -140,7 +140,7 @@ for i, ins in enumerate(insts):
         'unsupported subgroup operation'
 ballot = any(op(ins) == 339 for _, ins in group_ops)
 any_all = any(op(ins) in (334, 335) for _, ins in group_ops)
-all_op = any(op(ins) == 334 for _, ins in group_ops)
+has_active_mask = ballot or any_all
 shuffle_types = set(ins[1] for _, ins in group_ops if op(ins) == 345)
 assert shuffle_types <= {uint, float_type}, 'only uint and float shuffles are supported'
 for _, ins in group_ops:
@@ -172,6 +172,7 @@ for i, ins in implicit_ops:
 
 demote_ops = [i for i, ins in enumerate(insts) if op(ins) == 5380]
 has_demote = bool(demote_ops)
+active_var_needed = has_active_mask or has_demote
 bool_type = next((ins[1] for ins in insts if op(ins) == 20), None)
 new_bool = bool_type is None
 if new_bool:
@@ -184,6 +185,13 @@ if has_demote:
     discard_ptr_type = nid(); discard_var = nid()
     valid_rt = nid(); valid_block = nid(); valid_block_ptr = nid(); valid_var = nid()
     uint_sb_ptr = nid()
+active_ptr_type = active_var = float_zero = active_local = active_value = valid_final = None
+if active_var_needed:
+    active_ptr_type = nid(); active_var = nid(); float_zero = nid()
+if has_active_mask:
+    active_local = nid()
+if has_demote:
+    active_value = nid(); valid_final = nid()
 
 # Allocate the private pointer types for every Input/Output pointer the shader may access.
 priv_ptr_by_pointee = {}
@@ -202,7 +210,6 @@ uint_consts = [nid() for _ in range(32)]
 uint_zero = uint_consts[0]
 uint_one = uint_consts[1]
 uint_32 = nid()
-uint_all = nid() if all_op else None
 need_barrier = bool(group_ops) or bool(implicit_ops)
 uint_sem = nid() if need_barrier else None
 lane_id = nid() if need_barrier else None
@@ -229,11 +236,12 @@ if new_uint:
     new_types.append(mk(21, uint, 32, 0))
 if new_bool:
     new_types.append(mk(20, bool_type))
+if active_var_needed:
+    new_types.append(mk(43, float_type, float_zero, 0))
+    new_types.append(mk(32, active_ptr_type, 6, bool_type))
 for i in range(32):
     new_types.append(mk(43, uint, uint_consts[i], i))
 new_types.append(mk(43, uint, uint_32, 32))
-if all_op:
-    new_types.append(mk(43, uint, uint_all, 0xFFFFFFFF))
 if need_barrier:
     new_types.append(mk(43, uint, uint_sem, 264))
 if has_demote:
@@ -303,6 +311,8 @@ if has_demote:
         mk(59, discard_ptr_type, discard_var, 6, bool_false),
         mk(59, valid_block_ptr, valid_var, 12),
     ]
+if active_var_needed:
+    new_globals.append(mk(59, active_ptr_type, active_var, 6))
 
 # Lower group operations into Workgroup memory.
 group_i = next((i for i, x in enumerate(insts) if op(x) == 54 and x[2] == frag_main), None)
@@ -311,13 +321,19 @@ lane_insert = label_i + 1
 while lane_insert < fn_end and op(insts[lane_insert]) == 59 and insts[lane_insert][3] == 7:
     lane_insert += 1
 
-def make_mask(out, pred):
-    bit = nid(); sel = nid(); slot = nid()
+def make_mask(out, pred, invert):
+    bit = nid(); sel = nid(); active_sel = nid(); slot = nid()
     out += [
         mk(196, uint, bit, uint_one, lane_id),
-        mk(169, uint, sel, pred, bit, uint_zero),
+    ]
+    if invert:
+        out.append(mk(169, uint, sel, pred, uint_zero, bit))
+    else:
+        out.append(mk(169, uint, sel, pred, bit, uint_zero))
+    out += [
+        mk(169, uint, active_sel, active_local, sel, uint_zero),
         mk(65, uint_wg_ptr, slot, uint_shared_var, lane_id),
-        mk(62, slot, sel),
+        mk(62, slot, active_sel),
         mk(224, uint_consts[2], uint_consts[2], uint_sem),
     ]
     acc = None
@@ -335,22 +351,22 @@ def make_mask(out, pred):
 def lower_ballot(ins):
     res_type, res_id, pred = ins[1], ins[2], ins[4]
     out = []
-    acc = make_mask(out, pred)
+    acc = make_mask(out, pred, False)
     out.append(mk(80, res_type, res_id, acc, uint_zero, uint_zero, uint_zero))
     return out
 
 def lower_any(ins):
     res_type, res_id, pred = ins[1], ins[2], ins[4]
     out = []
-    acc = make_mask(out, pred)
+    acc = make_mask(out, pred, False)
     out.append(mk(171, res_type, res_id, acc, uint_zero))
     return out
 
 def lower_all(ins):
     res_type, res_id, pred = ins[1], ins[2], ins[4]
     out = []
-    acc = make_mask(out, pred)
-    out.append(mk(170, res_type, res_id, acc, uint_all))
+    acc = make_mask(out, pred, True)
+    out.append(mk(170, res_type, res_id, acc, uint_zero))
     return out
 
 def lower_shuffle(ins):
@@ -398,6 +414,8 @@ lowered = []
 for idx, ins in enumerate(insts):
     if need_barrier and idx == lane_insert:
         lowered.append(mk(61, uint, lane_id, local_index))
+    if has_active_mask and idx == lane_insert:
+        lowered.append(mk(61, bool_type, active_local, active_var))
     if op(ins) == 5380:
         lowered.append(mk(62, discard_var, bool_true))
     elif op(ins) == 87:
@@ -432,7 +450,8 @@ else:
     for v in [local_index] + original_iface + [records_var, outputs_var] + (
             [uint_shared_var] if uint_shared else []) + ([float_shared_var] if float_shared else []) + (
             [coord_shared_var] if implicit_ops else []) + (
-            [discard_var, valid_var] if has_demote else []):
+            [discard_var, valid_var] if has_demote else []) + (
+            [active_var] if active_var_needed else []):
         if v not in seen:
             seen.add(v); new_entry_iface.append(v)
 new_entry = mk(15, 5, compute_fn, *name, *new_entry_iface)
@@ -470,6 +489,15 @@ for v, kind, slot in input_plan:
             mk(61, vec4, val, ptr),
             mk(62, v, val),
         ]
+if active_var_needed:
+    ptr = nid(); vec = nid(); comp = nid(); active = nid()
+    out += [
+        mk(65, v4_sb_ptr, ptr, records_var, uint_zero, idx_val, uint_consts[7]),
+        mk(61, vec4, vec, ptr),
+        mk(81, float_type, comp, vec, 0),
+        mk(183, bool_type, active, comp, float_zero),
+        mk(62, active_var, active),
+    ]
 out.append(mk(57, void, call_result, frag_main))
 out += [
     mk(61, vec4, out_val, out_var),
@@ -479,9 +507,11 @@ out += [
 if has_demote:
     out += [
         mk(61, bool_type, discarded_val, discard_var),
-        mk(169, uint, valid_val, discarded_val, uint_zero, uint_one),
+        mk(61, bool_type, active_value, active_var),
+        mk(169, uint, valid_val, active_value, uint_one, uint_zero),
+        mk(169, uint, valid_final, discarded_val, uint_zero, valid_val),
         mk(65, uint_sb_ptr, valid_ptr, valid_var, uint_zero, idx_val),
-        mk(62, valid_ptr, valid_val),
+        mk(62, valid_ptr, valid_final),
     ]
 out += [mk(253), mk(56)]
 

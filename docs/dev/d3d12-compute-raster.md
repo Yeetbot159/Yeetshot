@@ -191,7 +191,7 @@ entry point that reads a row of `vec4` records, writes the `vec4` output plus a 
 and validates/converts/runs the result. It lowers straight-line subgroup any/all, ballots and
 uint/float shuffles to Workgroup shared memory, implicit image samples to explicit gradients from the 2x2
 quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so barriers stay
-legal. It handles one output, attrs at locations 0..7, `FragCoord` and
+legal. It handles one output, attrs at locations 0..5, `FragCoord`, the active mask at slot 7 and
 `SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
 operations inside divergent control flow. Unsupported subgroup operations are refused.
 `gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; the D3D12 shader
@@ -204,9 +204,10 @@ draw is rendered from the compute module yet.
 
 The lowering now covers the blocking fragment's seven `OpGroupNonUniformAny` sites as well. In a
 p46 run the wrapped module had no `OpGroupNonUniform` instructions at all; the blocking fragment's
-8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. The active-lane mask is
-still all 32 lanes: the rasteriser must supply the per-lane active bit before this is correct for
-partial warps.
+8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. Record slot 7.x is the
+per-lane active/helper mask used by any/all/ballot; the synthetic `--active` test (only odd lanes
+active) passes on AMD and WARP. The rasteriser must still write that mask; until it does, the
+diagnostic dispatch reads the zero records and all lanes are inactive.
 
 `RX_D3D12_WRAP_DISPATCH` adds a diagnostic dispatch after a matching draw. It builds the
 fragment stage's descriptor tables, binds the wrapper's record/output/validity buffers at the
