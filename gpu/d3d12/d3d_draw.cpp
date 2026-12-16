@@ -3492,6 +3492,12 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                      (unsigned long long)key, nvn_stage, (double)ns / 1e6, (size_t)d.CS.BytecodeLength);
         }
         if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx, NVN stage %d", (unsigned long long)key, nvn_stage);
+        if (SUCCEEDED(hr) && nvn_stage == 1) {   // (longshot: the wrapped fragment's compute pipeline)
+            static std::atomic<int> told{0};
+            if (told++ < 8)
+                logf("d3d12: wrapped fragment %016llx: compute pipeline made (%zu DXIL bytes)",
+                     (unsigned long long)key, (size_t)d.CS.BytecodeLength);
+        }
         if (FAILED(hr)) {
             pe->pso.reset();
             static std::atomic<int> told{0};
@@ -3547,6 +3553,8 @@ void pipelines_early(const Program& p) {
         for (const Stage& st : p.mesh_cs) start(st);   // (the fallback's task and mesh stages: a mesh draw's, as a dispatch's)
     if (p.mesh)
         for (const Stage& st : p.mesh_cs_search) start(st);   // (RX_D3D12_GP_TABLE=4: their search's, for a batch that searches)
+    if (!p.compute_fragment.dxil.empty())
+        start(p.compute_fragment);   // (longshot, compute rasteriser: the wrapped fragment's compute pipeline)
 }
 
 namespace {

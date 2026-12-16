@@ -196,5 +196,7 @@ operations inside divergent control flow. It is not integrated into D3D12's shad
 `gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; the D3D12 shader
 compiler calls it after descriptor rebinding behind `RX_D3D12_WRAP_FRAGMENT` for diagnostics.
 On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 and converted to
-compute DXIL; the wrapped module validated. The normal graphics fragment stage is still
-compiled and no draw path uses the compute module yet.
+compute DXIL; the wrapped module validated. The resulting compute stage is stored in
+`Program::compute_fragment` (program cache format 6) and `pipelines_early` creates its compute
+pipeline, which a p46 run logged. The normal graphics fragment stage is still compiled and no
+draw path dispatches the compute module yet.

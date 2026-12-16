@@ -45,6 +45,9 @@ struct Program {
     uint64_t key = 0;
     bool compute = false, failed = false;
     std::vector<Stage> stages;   // compute: one; graphics: vertex, then fragment if any
+    // (longshot, compute rasteriser) The fragment stage as a compute shader, when the wrapper compiled it.
+    // Its info/registers are the graphics fragment's plus the wrapper's buffers; dxil is the compute module.
+    Stage compute_fragment;
     uint32_t workgroup[3]{1, 1, 1};
     // What the translator was told about the bound textures when it asked (most texture instructions carry their type): the
     // variant stands while the textures still answer the same

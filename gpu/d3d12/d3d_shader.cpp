@@ -1555,7 +1555,8 @@ void note_wave_use(dxil_spirv_shader_stage stage, const Shader::Info& info) {
          info.uses_subgroup_vote, info.uses_subgroup_invocation_id, info.uses_subgroup_shuffles, info.uses_subgroup_mask);
 }
 
-bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, const Shader::Info& info, Stage& st, std::string& why) {
+bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, const Shader::Info& info, Stage& st,
+                  std::string& why, Stage* compute_out = nullptr) {
     note_wave_use(stage, info);
     Rebound rb;
     if (!rebind(spirv, rb, why)) return false;
@@ -1581,6 +1582,7 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
                 logf("d3d12: wrapped fragment %016llx: compute DXIL failed: %s", (unsigned long long)dump_key,
                      dxil_why.c_str());
             } else {
+                if (compute_out) *compute_out = tmp;
                 if (const char* dir = getenv("RX_D3D12_DUMP_WRAP_SPV")) {
                     char path[600];
                     snprintf(path, sizeof path, "%s/%016llx_4.spv", dir, (unsigned long long)dump_key);
@@ -1709,7 +1711,9 @@ void translate_back(Program& p, Back& b) {
             }
             const bool own_s = !spirv_s.empty() && spirv_s != spirv;
             Stage& st = p.stages[k];
-            if (!finish_stage(std::move(spirv), o.stage, st.info, st, why)) throw std::runtime_error(o.name + why);
+            if (!finish_stage(std::move(spirv), o.stage, st.info, st, why,
+                              o.stage == DXIL_SPIRV_SHADER_FRAGMENT ? &p.compute_fragment : nullptr))
+                throw std::runtime_error(o.name + why);
             if (own_s && search_why.empty()) {
                 Stage ss = search_stage(st);
                 std::string why_s;
@@ -2006,7 +2010,7 @@ void translate_mesh_back(Program& p, MeshBack& b) {
             b.fs.reset();
             std::vector<uint32_t> spirv_s = emit_s(b.fs_rt, b.fs_s, spirv);
             Stage& f = p.stages[1];
-            if (!finish_stage(std::move(spirv), DXIL_SPIRV_SHADER_FRAGMENT, f.info, f, why))
+            if (!finish_stage(std::move(spirv), DXIL_SPIRV_SHADER_FRAGMENT, f.info, f, why, &p.compute_fragment))
                 throw std::runtime_error("fragment: " + why);
             finish_s(spirv_s, DXIL_SPIRV_SHADER_FRAGMENT, f, "fragment: ", found, 1, p.stages.size());
         }

@@ -100,3 +100,8 @@ the first free UAV register. The conversion is diagnostic: the normal graphics f
 still compiled and the draw path does not use the compute module yet. `RX_D3D12_DUMP_WRAP_SPV`
 dumps the wrapped module. On a p46 run, the blocking fragment wrapped after rebinding with three
 buffers at UAV 1..3 and produced compute DXIL; the wrapped module passed `spirv-val`.
+
+The resulting compute `Stage` is kept in `Program::compute_fragment` (the program cache format is
+now 6) and `pipelines_early` makes its compute pipeline with the compute root signature. A p46 run
+logged both the wrapper result and `compute pipeline made (23884 DXIL bytes)`. The draw path
+still does not dispatch it.

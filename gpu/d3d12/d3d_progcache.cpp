@@ -39,7 +39,7 @@ constexpr uint32_t kMagic = 0x5033444C;   // ("LD3P")
 /// The layout of the file and its records (the stamp holds this file too: a file another layout made is started again either
 /// way). 2: RX_D3D12_GP_TABLE=4's search stages after the others; 3: a mesh program's too; 4: each record's check; 5: the
 /// search's stages right after a mesh program's task and mesh stages
-constexpr uint32_t kFormat = 5;
+constexpr uint32_t kFormat = 6;
 constexpr int64_t kFileHead = 16;     // (magic, format, the translator's stamp)
 constexpr int64_t kRecordHead = 24;   // (the program's key, its payload's bytes, their check)
 constexpr uint64_t kPayloadMost = 64ull << 20;   // (a larger size is no record's: the file is read no further)
@@ -215,6 +215,8 @@ std::vector<uint8_t> record_of(const Program& p) {
         put(o, (uint64_t)stages->size());
         for (const Stage& st : *stages) put_stage(o, st);
     }
+    put(o, (uint32_t)(p.compute_fragment.dxil.empty() ? 0u : 1u));
+    if (!p.compute_fragment.dxil.empty()) put_stage(o, p.compute_fragment);
     return o;
 }
 
@@ -249,6 +251,7 @@ std::unique_ptr<Program> program_of(uint64_t key, const uint8_t* d, size_t n) {
         stages->resize((size_t)r.count(sizeof(Shader::Info)));   // (each stage at least its Shader::Info's bytes)
         for (Stage& st : *stages) get_stage(r, st);
     }
+    if (r.get<uint32_t>()) get_stage(r, p->compute_fragment);
     if (r.bad || r.p != r.end || !answers_fit(*p)) return nullptr;
     return p;
 }
