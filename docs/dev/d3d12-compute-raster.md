@@ -206,12 +206,14 @@ The lowering now covers the blocking fragment's seven `OpGroupNonUniformAny` sit
 p46 run the wrapped module had no `OpGroupNonUniform` instructions at all; the blocking fragment's
 8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. Record slot 7.x is the
 per-lane active/helper mask used by any/all/ballot; the synthetic `--active` test (only odd lanes
-active) passes on AMD and WARP. The rasteriser must still write that mask; until it does, the
-diagnostic dispatch reads the zero records and all lanes are inactive.
+active) passes on AMD and WARP.
 
 `RX_D3D12_WRAP_DISPATCH` adds a diagnostic dispatch after a matching draw. It builds the
 fragment stage's descriptor tables, binds the wrapper's record/output/validity buffers at the
-first free UAV registers and dispatches one 32-lane workgroup of zero records on the compute
-root signature. On a p46 run the blocking fragment's generated module ran with the game's own
-resources for 4500 frames at 60 fps with no device loss. The records are still zeros, the output
-is not read, and no rasteriser or resolve pass is connected yet.
+first free UAV registers and runs one 32-lane workgroup on the compute root signature. Before
+that it dispatches `fragment_raster_test.comp`, a diagnostic rasteriser pass that writes one 8x4
+tile of wrapper-layout records for a fixed triangle in 2x2 quad order. Its `--raster` host test
+reads the records back and checks the lane mapping, `FragCoord`, attributes, extrapolated helper
+attributes and active mask on AMD (wave 32..64) and WARP (wave 4..4). A p46 run logged the
+rasteriser, the fragment dispatch and 60 fps rendering with no device loss. The geometry is
+hard-coded, only one tile is produced, the output is not read, and no resolve pass exists yet.

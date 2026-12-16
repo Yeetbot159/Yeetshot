@@ -34,6 +34,7 @@
 #include "../vk/shaders/taau_upscale_comp_spv.h"
 #include "../vk/host_shaders/astc_decoder_comp_spv.h"   // (astc_decode's, the Vulkan back end's decoder)
 #include "shaders/back_diff_comp_spv.h"                 // (back_diffs')
+#include "shaders/fragment_raster_test_comp_spv.h"      // (the diagnostic fragment rasteriser pass)
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
 
 #include <algorithm>
@@ -5958,8 +5959,39 @@ bool wrap_view_fill(const Program& p, Tables& t) {
     return true;
 }
 
+Pipe* raster_test_pipeline() {
+    static std::mutex mu;
+    static Program prog;
+    static bool tried = false, ok = false;
+    std::lock_guard<std::mutex> g(mu);
+    if (!tried) {
+        tried = true;
+        std::string why;
+        ok = builtin_program(RASTER_TEST_COMP_SPV, sizeof RASTER_TEST_COMP_SPV / 4, prog, why);
+        if (!ok) logf("d3d12: fragment rasteriser test pass does not translate: %s", why.c_str());
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 1) {
+            logf("d3d12: fragment rasteriser test pass has an unexpected resource layout");
+            ok = false;
+        }
+    }
+    if (!ok) return nullptr;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(prog.stages[0], 0, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: fragment rasteriser test pass: no compute pipeline");
+        return nullptr;
+    }
+    return pe;
+}
+
 void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push) {
     if (!wrap_buffers.ready || !root_compute) return;
+    if (p.stages.size() < 2) return;
+    const uint32_t base = p.stages[1].count[kUav];
+    const uint64_t uav0 = t.first + t.n[kCbv] + t.n[kSrv];
+    if (base >= t.n[kUav]) return;
+    const uint64_t record_slot = uav0 + base;
     bool fresh = false;
     Pipe* pe = stage_pipeline(p.compute_fragment, p.key, true, &fresh);
     if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
@@ -5972,10 +6004,6 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         l->SetComputeRootSignature(root_compute.get());
         compute_root_at = flushes;
     }
-    set_pso(l, pe->pso.get());
-    l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
-    compute_runtime(l, 1, 1, 1);
-    set_stage_tables(l, true, 0, t);
     if (!wrap_buffers.copied) {
         buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
         l->CopyBufferRegion(wrap_buffers.records.get(), 0, wrap_buffers.upload.get(), 0, kWrapRecordBytes);
@@ -5984,12 +6012,31 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, wrap_buffers.outputs.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, wrap_buffers.valid.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (Pipe* rp = raster_test_pipeline()) {
+        set_pso(l, rp->pso.get());
+        uint32_t zero_push[kPushWords]{};
+        l->SetComputeRoot32BitConstants(0, kPushWords, zero_push, 0);
+        compute_runtime(l, 1, 1, 1);
+        // (the wrapped fragment's record descriptor is the rasteriser's UAV 0)
+        l->SetComputeRootDescriptorTable(4, view_gpu_at(record_slot));
+        l->Dispatch(1, 1, 1);
+        uav_barrier(l);
+        static std::atomic<int> told{0};
+        if (told++ < 8)
+            logf("d3d12: fragment rasteriser test pass: wrote one 8x4 tile of records for program %016llx",
+                 (unsigned long long)p.key);
+    }
+    set_pso(l, pe->pso.get());
+    l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
+    compute_runtime(l, 1, 1, 1);
+    set_stage_tables(l, true, 0, t);
     l->Dispatch(1, 1, 1);
     int left = wrap_budget().load();
     while (left > 0 && !wrap_budget().compare_exchange_weak(left, left - 1)) {}
     static std::atomic<int> told{0};
     if (told++ < 8)
-        logf("d3d12: wrapped fragment %016llx: dispatched one 32-lane workgroup over zero records", (unsigned long long)p.key);
+        logf("d3d12: wrapped fragment %016llx: dispatched one 32-lane workgroup over the rasteriser's records",
+             (unsigned long long)p.key);
 }
 
 // doc: docs/d3d12.md#72-mesh-batches

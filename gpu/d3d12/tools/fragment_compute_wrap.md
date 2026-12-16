@@ -98,7 +98,7 @@ shared memory ballots. The blocking fragment on the game's D3D12 path has 8 ball
 and 7 any operations; after wrapping, its in-game module had no `OpGroupNonUniform` instructions.
 The active/helper mask is slot 7.x of the record. The synthetic host's new `--active` mode marks
 only odd lanes active and checks that a ballot of an all-true predicate becomes `0xAAAAAAAA`;
-it passes on AMD (wave 32..64) and WARP (wave 4..4). The rasteriser still has to write the mask.
+it passes on AMD (wave 32..64) and WARP (wave 4..4).
 
 The D3D12 shader compiler calls the C++ port behind `RX_D3D12_WRAP_FRAGMENT=1` (and optionally
 `RX_D3D12_WRAP_KEY=<program key>`), after the fragment stage's descriptors have been rebound.
@@ -114,10 +114,13 @@ logged both the wrapper result and `compute pipeline made (23884 DXIL bytes)`. T
 still renders with the normal graphics fragment stage; the compute module is only diagnostic.
 
 `RX_D3D12_WRAP_DISPATCH=<count>` now dispatches that pipeline after a matching draw over one
-32-lane workgroup of zero records. The dispatch builds the fragment stage's descriptor tables
+32-lane workgroup. Before the fragment it dispatches the diagnostic compute rasteriser pass
+(`gpu/d3d12/shaders/fragment_raster_test.comp`), which writes one 8x4 tile of records for a fixed
+triangle in 2x2 quad order. The host's `--raster` mode reads the tile back and checks the 2x2 lane
+mapping, `FragCoord`, attributes, helper attributes and active mask; it passes on AMD (wave
+32..64) and WARP (wave 4..4). The D3D12 dispatch builds the fragment stage's descriptor tables
 from the draw's own state, puts the wrapper's raw record/output/validity UAVs at the first free
-UAV registers, copies zero records once, and runs on the compute root signature. A p46 run with
-the blocking fragment logged the buffer creation and the dispatch and kept rendering at 60 fps
-without a device loss. This proves the generated compute module executes with the game's
-resources and with workgroup shared memory and barriers on hardware; the rasteriser does not
-write real records, the output is not read, and no pixel is resolved from it yet.
+UAV registers, and runs on the compute root signature. A p46 run with the blocking fragment
+logged the rasteriser, the fragment dispatch and 60 fps rendering without a device loss. The
+triangle is hard-coded, there is one tile, the output is not read, and nothing is resolved to a
+render target yet.

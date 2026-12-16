@@ -1,0 +1,47 @@
+#version 450
+// (longshot) Diagnostic rasteriser pass for the compute rasteriser.
+//
+// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one eight-vec4 record
+// per lane in the layout the wrapped fragment reads (attributes 0..5, FragCoord 6, active/helper 7),
+// for a fixed synthetic triangle. The triangle is in tile pixel coordinates; outside pixels still get
+// extrapolated attributes so the wrapped fragment's image gradients see quad helpers.
+layout(local_size_x = 32) in;
+
+layout(std430, set = 3, binding = 0) buffer Records {
+    vec4 row[];   // 8 vec4 a lane; the fragment wrapper's record layout
+} records;
+
+float edge(vec2 p, vec2 q, vec2 r) {
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    // 2x2 quads: lane ^ 1 is the x neighbour, lane ^ 2 the y neighbour.
+    const uint q = lane >> 2;
+    const uint px = (q & 3u) * 2u + (lane & 1u);
+    const uint py = (q >> 2) * 2u + ((lane >> 1) & 1u);
+    const vec2 p = vec2(float(px), float(py)) + vec2(0.5);
+
+    // A synthetic triangle in tile pixel coordinates: it cuts across the tile so some lanes are
+    // helpers/inactive and some quads are only partly covered.
+    const vec2 v0 = vec2(0.0, 0.0);
+    const vec2 v1 = vec2(8.0, 0.0);
+    const vec2 v2 = vec2(0.0, 4.0);
+    const float area = edge(v0, v1, v2);
+    const float w0 = edge(v1, v2, p);
+    const float w1 = edge(v2, v0, p);
+    const float w2 = edge(v0, v1, p);
+    const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
+    const bool inside = w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0;
+
+    const uint at = lane * 8u;
+    records.row[at + 0u] = vec4(b0, b1, b2, 1.0);
+    records.row[at + 1u] = vec4(0.0);
+    records.row[at + 2u] = vec4(p.x / 8.0, p.y / 4.0, 0.0, 1.0);
+    records.row[at + 3u] = vec4(0.5, 0.25, 0.0, 1.0);
+    records.row[at + 4u] = vec4(0.25, 0.5, 0.0, 1.0);
+    records.row[at + 5u] = vec4(0.75, 0.75, 0.0, 1.0);
+    records.row[at + 6u] = vec4(p.x, p.y, 0.5, 1.0);   // FragCoord
+    records.row[at + 7u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);   // active/helper
+}

@@ -29,11 +29,13 @@ int main(int argc, char** argv){
     bool subgroup = false;
     bool multi = false;
     bool active_test = false;
+    bool raster = false;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--warp")) warp = true;
         if (!std::strcmp(argv[i], "--subgroup")) subgroup = true;
         if (!std::strcmp(argv[i], "--multi")) multi = true;
         if (!std::strcmp(argv[i], "--active")) active_test = true;
+        if (!std::strcmp(argv[i], "--raster")) raster = true;
     }
     mesa=LoadLibraryA("spirv_to_dxil.dll"); if(!mesa) fail("LoadLibrary",E_FAIL);
     convert_fn=(Convert)(void*)GetProcAddress(mesa,"spirv_to_dxil"); free_fn=(FreeObject)(void*)GetProcAddress(mesa,"spirv_to_dxil_free");
@@ -75,20 +77,37 @@ int main(int argc, char** argv){
         }
     }
     upload->Unmap(0,nullptr);
-    hp.Type=D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC rd{}; rd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width=output_bytes; rd.Height=1; rd.DepthOrArraySize=1; rd.MipLevels=1; rd.SampleDesc.Count=1; rd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; ComPtr<ID3D12Resource> readback; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&rd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&readback)))) fail("readback",E_FAIL);
+    const UINT64 readback_bytes = raster ? record_bytes : output_bytes;
+    hp.Type=D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC rd{}; rd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width=readback_bytes; rd.Height=1; rd.DepthOrArraySize=1; rd.MipLevels=1; rd.SampleDesc.Count=1; rd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; ComPtr<ID3D12Resource> readback; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&rd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&readback)))) fail("readback",E_FAIL);
     D3D12_DESCRIPTOR_HEAP_DESC hd{}; hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors=2; hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE; ComPtr<ID3D12DescriptorHeap> heap; if(FAILED(device->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)))) fail("heap",E_FAIL);
     UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV); D3D12_CPU_DESCRIPTOR_HANDLE cpu=heap->GetCPUDescriptorHandleForHeapStart();
     for(UINT i=0;i<2;i++){ D3D12_UNORDERED_ACCESS_VIEW_DESC u{}; u.Format=DXGI_FORMAT_R32_TYPELESS; u.ViewDimension=D3D12_UAV_DIMENSION_BUFFER; u.Buffer.Flags=D3D12_BUFFER_UAV_FLAG_RAW; u.Buffer.NumElements=(UINT)((i==0?record_bytes:output_bytes)/4); device->CreateUnorderedAccessView(i==0?records.Get():outputs.Get(),nullptr,&u,cpu); cpu.ptr+=step; }
     list->CopyBufferRegion(records.Get(),0,upload.Get(),0,record_bytes);
     D3D12_RESOURCE_BARRIER b{}; b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource=records.Get(); b.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter=D3D12_RESOURCE_STATE_UNORDERED_ACCESS; b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; list->ResourceBarrier(1,&b);
     list->SetComputeRootSignature(root.Get()); list->SetDescriptorHeaps(1,heap.GetAddressOf()); dxil_spirv_compute_runtime_data rt{}; rt.group_count_x=1; rt.group_count_y=1; rt.group_count_z=1; uint32_t rw[12]{}; std::memcpy(rw,&rt,sizeof rt); list->SetComputeRoot32BitConstants(0,12,rw,0); list->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart()); list->SetPipelineState(pso.Get()); list->Dispatch(1,1,1);
-    D3D12_RESOURCE_BARRIER uav{}; uav.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV; uav.UAV.pResource=outputs.Get(); list->ResourceBarrier(1,&uav);
-    D3D12_RESOURCE_BARRIER t{}; t.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; t.Transition.pResource=outputs.Get(); t.Transition.StateBefore=D3D12_RESOURCE_STATE_UNORDERED_ACCESS; t.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE; t.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; list->ResourceBarrier(1,&t);
-    list->CopyBufferRegion(readback.Get(),0,outputs.Get(),0,output_bytes); list->Close();
+    D3D12_RESOURCE_BARRIER uav{}; uav.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV; uav.UAV.pResource=raster ? records.Get() : outputs.Get(); list->ResourceBarrier(1,&uav);
+    D3D12_RESOURCE_BARRIER t{}; t.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; t.Transition.pResource=raster ? records.Get() : outputs.Get(); t.Transition.StateBefore=D3D12_RESOURCE_STATE_UNORDERED_ACCESS; t.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE; t.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; list->ResourceBarrier(1,&t);
+    list->CopyBufferRegion(readback.Get(),0,raster ? records.Get() : outputs.Get(),0,readback_bytes); list->Close();
     ComPtr<ID3D12Fence> fence; if(FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)))) fail("fence",E_FAIL); HANDLE ev=CreateEventA(nullptr,FALSE,FALSE,nullptr); ID3D12CommandList* ls[]={list.Get()}; queue->ExecuteCommandLists(1,ls); queue->Signal(fence.Get(),1); fence->SetEventOnCompletion(1,ev); WaitForSingleObject(ev,5000); CloseHandle(ev);
     HRESULT rem=device->GetDeviceRemovedReason(); if(FAILED(rem)){ std::printf("device removed %08lx\n",(unsigned long)rem); return 1; }
     float* got=nullptr; if(FAILED(readback->Map(0,nullptr,(void**)&got))) fail("map",E_FAIL); int bad=0;
-    for(UINT i=0;i<32;i++) for(int c=0;c<4;c++){
+    if (raster) {
+        auto edge=[](float px,float py,float qx,float qy,float rx,float ry){ return (qx-px)*(ry-py)-(qy-py)*(rx-px); };
+        for (UINT i=0;i<32;i++) {
+            const UINT q=i>>2, qx=q&3u, qy=q>>2, px=qx*2u+(i&1u), py=qy*2u+((i>>1)&1u);
+            const float x=float(px)+0.5f, y=float(py)+0.5f;
+            const float w0=edge(8,0,0,4,x,y), w1=edge(0,4,0,0,x,y), w2=edge(0,0,8,0,x,y);
+            const float area=edge(0,0,8,0,0,4);
+            const bool inside=w0>=0.0f && w1>=0.0f && w2>=0.0f;
+            const float want[8][4] = {
+                {w0/area,w1/area,w2/area,1}, {0,0,0,0}, {x/8.0f,y/4.0f,0,1}, {0.5f,0.25f,0,1},
+                {0.25f,0.5f,0,1}, {0.75f,0.75f,0,1}, {x,y,0.5f,1}, {inside?1.0f:0.0f,0,0,0}};
+            for (UINT s=0;s<8;s++) for (int c=0;c<4;c++) {
+                const float g=got[i*32+s*4+c], w=want[s][c];
+                if (std::fabs(g-w)>1e-5f) { if(bad++<8) std::printf("lane %u slot %u c%d got %f want %f\n",i,s,c,g,w); }
+            }
+        }
+    } else for(UINT i=0;i<32;i++) for(int c=0;c<4;c++){
         float w;
         if (subgroup || active_test) {
             if (c == 0) w = (float)0xAAAAAAAAu;
