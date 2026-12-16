@@ -123,7 +123,18 @@ from the draw's own state, puts the wrapper's raw record/output/validity UAVs at
 UAV registers, and runs on the compute root signature. A p46 run with the blocking fragment
 logged the rasteriser, the fragment dispatch and 60 fps rendering without a device loss. The
 triangle is hard-coded, there is one tile, the output is not read, and nothing is resolved to a
-render target yet.
+render target yet. In mode 0 the triangle is hard-coded; mode 1 reads the captured stream-output
+vertices as described below.
+
+The rasteriser's mode 0 is the fixed triangle the host's `--raster` mode checks. Mode 1 reads the
+stream-output capture of the same draw: the game copies the captured vertices into the records
+buffer and passes the vertex offset, stride, attribute count, viewport and vertex count in the
+rasteriser's push block. It currently picks the largest-area triangle, uses the 8x4 tile around
+that triangle's centroid, and writes the wrapper's eight-vec4 records. A normal wave-64 Market run
+with `RX_D3D12_SO_CAPTURE=dc5db6b9f2ab0da3`, `RX_D3D12_WRAP_FRAGMENT=1`,
+`RX_D3D12_WRAP_KEY=dc5db6b9f2ab0da3` and `RX_D3D12_WRAP_DISPATCH` copied 30 vertices, ran the
+rasteriser and the wrapped fragment, and logged all 32 lanes active in the chosen tile. The normal
+draw still renders; this is a diagnostic path, not the replacement renderer yet.
 
 The record, output and validity indices are `gl_WorkGroupID.x * 32 + gl_LocalInvocationIndex`, so
 one dispatch can cover a grid of 32-lane record groups. The subgroup operations still run in the

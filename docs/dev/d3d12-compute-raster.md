@@ -235,3 +235,15 @@ wave-64 Market this captured `dc5db6b9f2ab0da3`'s 30 vertices as position + TEXC
 each. The capture is separate from rendering; the narrow-wave gate still leaves the affected draw
 out, so that path needs the capture/draw bypass before the captured vertices can drive the compute
 rasteriser.
+
+The diagnostic rasteriser now has a second mode: with `RX_D3D12_SO_CAPTURE` and
+`RX_D3D12_WRAP_FRAGMENT` (the wrapper key and dispatch switch) on the same draw, its one workgroup
+reads the captured vertex records from the records buffer and writes the wrapper's tile. It picks
+the triangle with the largest screen area, chooses the 8x4 tile around that triangle's centroid,
+and writes `FragCoord` and the active bit. The first captured triangle of
+`dc5db6b9f2ab0da3` was degenerate (vertex 2 repeated vertex 0), so the largest-area choice was
+needed for the test. A normal wave-64 Market run wrote all 32 lanes of the tile as active (FragCoord
+about 1856, 456) from the real captured vertices; the wrapper dispatch followed and the frame
+logged no device loss. The readback prints the tile's lane records. This is still one triangle
+and one tile, and the normal graphics draw still renders; all triangles, the full screen grid,
+and the resolve are still to come.

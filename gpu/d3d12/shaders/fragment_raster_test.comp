@@ -1,15 +1,27 @@
 #version 450
 // (longshot) Diagnostic rasteriser pass for the compute rasteriser.
 //
-// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one eight-vec4 record
-// per lane in the layout the wrapped fragment reads (attributes 0..5, FragCoord 6, active/helper 7),
-// for a fixed synthetic triangle. The triangle is in tile pixel coordinates; outside pixels still get
-// extrapolated attributes so the wrapped fragment's image gradients see quad helpers.
+// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one eight-vec4
+// record per lane in the layout the wrapped fragment reads (attributes 0..5, FragCoord 6,
+// active/helper 7). Mode 0 is the fixed synthetic triangle used by the host test. Mode 1 reads
+// stream-output vertex records at a byte offset in the same records buffer, picks the largest-area
+// triangle and writes the tile around its centroid; this is the first connection between the
+// captured vertex stage and the wrapper's record format, not a full-screen path yet.
 layout(local_size_x = 32) in;
 
 layout(std430, set = 3, binding = 0) buffer Records {
     vec4 row[];   // 8 vec4 a lane; the fragment wrapper's record layout
 } records;
+
+layout(push_constant) uniform RasterParams {
+    uint mode;          // 0: fixed tile, 1: triangle 0 in the records buffer
+    uint vertex_offset; // in vec4 units
+    uint vertex_stride; // in vec4 units (clip position + attributes)
+    uint attr_count;
+    uint vertex_count;
+    uint triangle;
+    float vp_x, vp_y, vp_w, vp_h;
+} rp;
 
 float edge(vec2 p, vec2 q, vec2 r) {
     return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
@@ -17,14 +29,103 @@ float edge(vec2 p, vec2 q, vec2 r) {
 
 void main() {
     const uint lane = gl_LocalInvocationIndex;
-    // 2x2 quads: lane ^ 1 is the x neighbour, lane ^ 2 the y neighbour.
+    const uint record = gl_WorkGroupID.x * 32u + lane;
+    const uint at = record * 8u;
+    if (rp.mode == 1u) {
+        const uint stride = rp.vertex_stride;
+        const uint tri_count = min(rp.vertex_count / 3u, 32u);
+        if (tri_count == 0u) {
+            for (uint a = 0u; a < 6u; a++) records.row[at + a] = vec4(0.0);
+            records.row[at + 6u] = vec4(0.0);
+            records.row[at + 7u] = vec4(0.0);
+            return;
+        }
+        // Pick the triangle with the largest screen area. The captured triangle list can contain
+        // degenerate setup triangles; this tile test needs a covered triangle.
+        uint best = 0u;
+        float best_area = -1.0;
+        for (uint t = 0u; t < tri_count; t++) {
+            vec2 ss[3];
+            for (uint i = 0u; i < 3u; i++) {
+                const vec4 c = records.row[rp.vertex_offset + (t * 3u + i) * stride];
+                const float iw = abs(c.w) > 1e-20 ? 1.0 / c.w : 0.0;
+                const vec3 ndc = c.xyz * iw;
+                ss[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
+                             rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+            }
+            const float a = abs(edge(ss[0], ss[1], ss[2]));
+            if (a > best_area) {
+                best_area = a;
+                best = t;
+            }
+        }
+        const uint base = rp.vertex_offset + best * 3u * stride;
+        vec4 clip[3];
+        vec4 attr[3][6];
+        for (uint i = 0u; i < 3u; i++) {
+            const uint off = base + i * stride;
+            clip[i] = records.row[off];
+            for (uint a = 0u; a < 6u; a++)
+                attr[i][a] = a < rp.attr_count ? records.row[off + 1u + a] : vec4(0.0);
+        }
+
+        vec2 s[3];
+        float iw[3];
+        for (uint i = 0u; i < 3u; i++) {
+            iw[i] = abs(clip[i].w) > 1e-20 ? 1.0 / clip[i].w : 0.0;
+            const vec3 ndc = clip[i].xyz * iw[i];
+            s[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
+                        rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+        }
+        const float area = edge(s[0], s[1], s[2]);
+
+        // The tile around the triangle's centroid; clamped to the viewport. A full-screen
+        // workgrid will replace this tile choice.
+        int minx = int(floor(rp.vp_x));
+        int miny = int(floor(rp.vp_y));
+        int maxx = int(ceil(rp.vp_x + rp.vp_w)) - 8;
+        int maxy = int(ceil(rp.vp_y + rp.vp_h)) - 4;
+        if (maxx < minx) maxx = minx;
+        if (maxy < miny) maxy = miny;
+        const vec2 center = (s[0] + s[1] + s[2]) / 3.0;
+        const int tx = clamp(int(floor(center.x / 8.0)) * 8, minx, maxx);
+        const int ty = clamp(int(floor(center.y / 4.0)) * 4, miny, maxy);
+
+        const uint q = lane >> 2;
+        const uint px = uint(tx) + (q & 3u) * 2u + (lane & 1u);
+        const uint py = uint(ty) + (q >> 2) * 2u + ((lane >> 1) & 1u);
+        const vec2 p = vec2(float(px), float(py)) + vec2(0.5);
+        const float w0 = edge(s[1], s[2], p);
+        const float w1 = edge(s[2], s[0], p);
+        const float w2 = edge(s[0], s[1], p);
+        bool inside = false;
+        if (abs(area) > 1e-20) {
+            inside = area > 0.0 ? (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) : (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+        }
+        const vec3 b = area != 0.0 ? vec3(w0, w1, w2) / area : vec3(0.0);
+        const float wsum = b.x * iw[0] + b.y * iw[1] + b.z * iw[2];
+        const vec3 pw = abs(wsum) > 1e-20 ? b * vec3(iw[0], iw[1], iw[2]) / wsum : b;
+
+        vec4 frag = vec4(p.x, p.y, 1.0, 1.0);
+        if (abs(wsum) > 1e-20) {
+            frag.z = pw.x * (clip[0].z * iw[0]) + pw.y * (clip[1].z * iw[1]) + pw.z * (clip[2].z * iw[2]);
+            frag.w = wsum;
+        }
+        for (uint a = 0u; a < 6u; a++) {
+            vec4 v = vec4(0.0);
+            if (a < rp.attr_count) v = pw.x * attr[0][a] + pw.y * attr[1][a] + pw.z * attr[2][a];
+            records.row[at + a] = v;
+        }
+        records.row[at + 6u] = frag;
+        records.row[at + 7u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    // Mode 0: the fixed diagnostic tile (host test and the old smoke path).
     const uint q = lane >> 2;
     const uint px = (q & 3u) * 2u + (lane & 1u);
     const uint py = (q >> 2) * 2u + ((lane >> 1) & 1u);
     const vec2 p = vec2(float(px), float(py)) + vec2(0.5);
-
-    // A synthetic triangle in tile pixel coordinates: it cuts across the tile so some lanes are
-    // helpers/inactive and some quads are only partly covered.
     const vec2 v0 = vec2(0.0, 0.0);
     const vec2 v1 = vec2(8.0, 0.0);
     const vec2 v2 = vec2(0.0, 4.0);
@@ -35,13 +136,12 @@ void main() {
     const float b0 = w0 / area, b1 = w1 / area, b2 = w2 / area;
     const bool inside = w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0;
 
-    const uint at = lane * 8u;
     records.row[at + 0u] = vec4(b0, b1, b2, 1.0);
     records.row[at + 1u] = vec4(0.0);
     records.row[at + 2u] = vec4(p.x / 8.0, p.y / 4.0, 0.0, 1.0);
     records.row[at + 3u] = vec4(0.5, 0.25, 0.0, 1.0);
     records.row[at + 4u] = vec4(0.25, 0.5, 0.0, 1.0);
     records.row[at + 5u] = vec4(0.75, 0.75, 0.0, 1.0);
-    records.row[at + 6u] = vec4(p.x, p.y, 0.5, 1.0);   // FragCoord
-    records.row[at + 7u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);   // active/helper
+    records.row[at + 6u] = vec4(p.x, p.y, 0.5, 1.0);
+    records.row[at + 7u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
 }
