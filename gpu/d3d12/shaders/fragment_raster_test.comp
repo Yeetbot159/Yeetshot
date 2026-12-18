@@ -75,6 +75,13 @@ const vec4 CLIP_PLANES[6] = vec4[6](
     vec4( 0.0,  0.0, -1.0, 1.0)
 );
 
+uint decode_vert_count(uint raw, uint stride) {
+    if ((raw & 0x80000000u) == 0u) return raw;
+    const uint meta_vec4 = raw & 0x7fffffffu;
+    const uint filled_bytes = floatBitsToUint(geometry.row[meta_vec4].x);
+    return filled_bytes / (stride * 16u);
+}
+
 shared uint s_tile_any;
 
 void main() {
@@ -109,7 +116,7 @@ void main() {
         if (is_peel && rp.triangle > 0u && records.row[at + 19u].z <= 0.0) return;
         const uint min_tri = (is_peel && rp.triangle > 0u) ? uint(records.row[at + 19u].w) : 0u;
         const uint stride = rp.vertex_stride;
-        const uint tri_count = min(rp.vertex_count / 3u, 8192u);
+        const uint tri_count = min(decode_vert_count(rp.vertex_count, rp.vertex_stride) / 3u, 8192u);
         if (tri_count == 0u || rp.tile_from_group == 0u) {
             if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
             return;
@@ -343,7 +350,7 @@ void main() {
     }
     if (rp.mode == 1u || rp.mode == 2u) {
         const uint stride = rp.vertex_stride;
-        const uint tri_count = min(rp.vertex_count / 3u, 8192u);
+        const uint tri_count = min(decode_vert_count(rp.vertex_count, rp.vertex_stride) / 3u, 8192u);
         if (tri_count == 0u || (rp.mode == 2u && rp.triangle >= tri_count)) {
             if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
             return;

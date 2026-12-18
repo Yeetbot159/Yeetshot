@@ -74,6 +74,7 @@ inline D3D12_RESOURCE_DESC desc_of(ID3D12Resource* res) {
 void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void log_long(const std::string& text);   // logf of a line longer than the host keeps: in pieces
 bool env_on(const char* name);           // set, and not "0"
+bool lean_memory_on();                  // RX_D3D12_LEAN_MEMORY=1
 int env_int(const char* name, int otherwise);
 /// env_int with RX_D3D12_LEAN_MEMORY's small-machine budget for `name` when the switch itself is unset (`otherwise` is what
 /// the caller would use; -1 asks for "not set", which the lean mode answers, so pass -1 where the switch's own default lives
@@ -143,6 +144,8 @@ struct Device {
         bool mesh_shaders = false;         // MeshShaderTier 1 and shader model 6.5 (Auto (this PC)'s hardware, d3d_menu.cpp)
         int vrs_tier = 0;                  // VariableShadingRateTier (OPTIONS6), for the start-up log
         bool vrs_4x = false;               // AdditionalShadingRatesSupported: 2x4, 4x2 and 4x4 as well
+        bool uma = false;                  // D3D12_FEATURE_ARCHITECTURE::UMA (integrated / shared-memory GPU)
+        uint64_t dedicated_vram_bytes = 0; // DXGI_ADAPTER_DESC1::DedicatedVideoMemory
     } caps;
 };
 extern Device dev;

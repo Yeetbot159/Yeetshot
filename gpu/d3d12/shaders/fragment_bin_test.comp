@@ -45,7 +45,14 @@ void main() {
         if (idx < bp.words) bits.word[idx] = 0u;
         return;
     }
-    if (tid >= bp.tri_count) return;
+    uint tri_count = bp.tri_count;
+    if ((tri_count & 0x80000000u) != 0u) {
+        const uint meta_vec4 = tri_count & 0x7fffffffu;
+        const uint filled_bytes = floatBitsToUint(geometry.row[meta_vec4].x);
+        const uint vert_count = filled_bytes / (bp.vertex_stride * 16u);
+        tri_count = min(vert_count / 3u, 8192u);
+    }
+    if (tid >= tri_count) return;
     const uint base = bp.vertex_offset + tid * 3u * bp.vertex_stride;
     const vec4 c0 = geometry.row[base];
     const vec4 c1 = geometry.row[base + bp.vertex_stride];

@@ -379,6 +379,7 @@ size_t n_targets;
 uint64_t use_count;
 uint64_t target_bytes = 0;   // (replay_mu) the targets' VRAM
 uint64_t targets_now = 0;    // (replay_mu) the presents counted (textures_frame): a target's age
+uint64_t targets_signaled_at[64]{};   // (replay_mu) timeline fence value recorded at each of the last 64 presents
 uint64_t found_gen = 1;      // (replay_mu) a render target made or let go, or a texture let go: what texture_srv found goes (TexFound)
 
 // doc: docs/d3d12.md#88-a-render-targets-levels
@@ -2529,14 +2530,13 @@ void textures_frame(int64_t present) {
     } timed;
     tex_now = targets_now = (uint64_t)std::max<int64_t>(present, 0);
     // (the timeline's value at each of the last 64 presents: what a texture last taken in the frame before one needs the GPU past)
-    static uint64_t signaled_at[64];
     static uint64_t recorded = 0;
     for (uint64_t p = std::max<uint64_t>(recorded + 1, tex_now > 63 ? tex_now - 63 : 0); p <= tex_now; p++)
-        signaled_at[p % 64] = dev.signaled;
+        targets_signaled_at[p % 64] = dev.signaled;
     recorded = tex_now;
     pool_trim(pool_most());   // (the pooled resources kept kPoolPresents let go)
     tex_heaps_trim();         // (the placed textures' ranges the GPU is past back, the empty heaps but one let go)
-    if (dev.fence) targets_dead(tex_now, dev.fence->GetCompletedValue(), signaled_at);
+    if (dev.fence) targets_dead(tex_now, dev.fence->GetCompletedValue(), targets_signaled_at);
     static Ref<IDXGIAdapter3> a3;
     static uint64_t budget = 0;
     static bool looked = false;
@@ -2582,7 +2582,7 @@ void textures_frame(int64_t present) {
     static std::vector<std::pair<uint64_t, const Key*>> old;
     old.clear();
     for (const auto& [k, x] : sampled)
-        if (x && x->res && !x->gpu_wrote && x->used_frame + min_age <= tex_now && done >= signaled_at[(x->used_frame + 1) % 64] &&
+        if (x && x->res && !x->gpu_wrote && x->used_frame + min_age <= tex_now && done >= targets_signaled_at[(x->used_frame + 1) % 64] &&
             done >= x->moved_at)
             old.push_back({x->used_frame, &k});
     std::sort(old.begin(), old.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -2673,10 +2673,10 @@ void target_released_note(const nvn_tex* t) {
     released_new.push_back(t->gpu);
 }
 
-/// Whether a target finalized at `released` (-1: not), last used at `used`, may go at `now`: nothing took it since the game let
-/// it go, for kReleasedIdle presents
-bool released_idle(int64_t released, uint64_t used, uint64_t now) {
-    return released >= 0 && used <= (uint64_t)released && now >= (uint64_t)released + kReleasedIdle;
+/// (any thread) Whether a finalized target has been unused long enough to free under pressure.
+/// Normal pressure (>90% budget): wait kReleasedIdle presents; over 100% budget: drop unused targets much sooner.
+bool released_idle(int64_t released, uint64_t used, uint64_t now, uint64_t idle_need = kReleasedIdle) {
+    return released >= 0 && used <= (uint64_t)released && now >= (uint64_t)released + idle_need;
 }
 
 void targets_pressure(int64_t present) {
@@ -2701,11 +2701,21 @@ void targets_pressure(int64_t present) {
     const bool known = SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) && local.Budget;
     static std::vector<Target*> idle;
     idle.clear();
+    const bool over_budget = known && local.CurrentUsage > local.Budget;
+    const uint64_t idle_need = over_budget ? 60ull : kReleasedIdle;
+    const uint64_t done = dev.fence ? dev.fence->GetCompletedValue() : 0;
+    const auto gpu_past = [&](const Target* x) {
+        if (!dev.fence || x->used_present >= now) return false;
+        const uint64_t age = now - x->used_present;
+        if (age < 63) return done >= targets_signaled_at[(x->used_present + 1) % 64];
+        if (now < 62) return false;
+        return done >= targets_signaled_at[(now - 62) % 64];
+    };
     uint64_t idle_bytes = 0, finalized = 0, finalized_bytes = 0;
     for (const auto& [addr, at] : targets)
         for (const auto& x : at) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
-            if (released_idle(x->released_present, x->used_present, now) && !target_bound(x.get()))
+            if (released_idle(x->released_present, x->used_present, now, idle_need) && !target_bound(x.get()) && gpu_past(x.get()))
                 idle.push_back(x.get()), idle_bytes += x->bytes;
         }
     uint64_t over = 0;
@@ -2719,6 +2729,26 @@ void targets_pressure(int64_t present) {
             target_free(y);
         }
         st_released_gone += (int64_t)n, st_released_gone_bytes += (int64_t)freed;
+    }
+    // Still over 100% of DXGI budget (e.g. Intel UHD / tight shared RAM): evict large unused targets
+    // even if the game has not finalized them yet, provided they are unbound and idle for 120+ presents.
+    if (over_budget && freed < over) {
+        pool_trim(0);   // (actually return pooled RT memory to DXGI when over 100% budget)
+        static std::vector<Target*> unused_big;
+        unused_big.clear();
+        for (const auto& [addr, at] : targets)
+            for (const auto& x : at)
+                if (x->used_present + 120 <= now && !target_bound(x.get()) && x->bytes >= (4ull << 20) && gpu_past(x.get()))
+                    unused_big.push_back(x.get());
+        std::sort(unused_big.begin(), unused_big.end(), [](const Target* a, const Target* b) { return a->bytes > b->bytes; });
+        uint64_t n2 = 0, freed2 = 0;
+        for (Target* y : unused_big) {
+            if (freed >= over) break;
+            freed += y->bytes, freed2 += y->bytes, n2++;
+            target_free(y);
+        }
+        pool_trim(0);
+        st_released_gone += (int64_t)n2, st_released_gone_bytes += (int64_t)freed2;
     }
     if (now % 600 == 0 && (finalized || st_released_gone))
         logf("d3d12: render targets of textures the game finalized: %llu held unused since (%llu MB), %zu of them %llu presents "

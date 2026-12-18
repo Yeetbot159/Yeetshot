@@ -642,11 +642,14 @@ bool setup() {
         logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps are lowered as partitioned guest warps "
              "(RX_D3D12_STRICT_WAVES=1 refuses these adapters)",
              dev.caps.wave_min, dev.caps.wave_max);
+    const bool tight_mem = lean_memory_on() || dev.caps.uma;
+    const uint64_t upload_bytes = tight_mem ? (64ull << 20) : kUploadBytes;
+    const uint64_t storage_bytes = tight_mem ? (32ull << 20) : kStorageBytes;
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_UPLOAD;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = kUploadBytes;
+    rd.Width = upload_bytes;
     rd.Height = 1;
     rd.DepthOrArraySize = 1;
     rd.MipLevels = 1;
@@ -660,7 +663,7 @@ bool setup() {
     const D3D12_RANGE none{0, 0};
     if (!device_ok(upload_buf->Map(0, &none, reinterpret_cast<void**>(&upload_cpu)), "Map (the upload ring)")) return false;
     upload_va = upload_buf->GetGPUVirtualAddress();
-    upload.size = kUploadBytes;
+    upload.size = upload_bytes;
     {   // (storage buffers: snapshots of the guest memory they name, which the shaders read through raw UAVs. A UAV needs a heap
         // the GPU may write, and the GPU upload heap (resizable BAR) is one the CPU writes too. Without it they read 0)
         D3D12_FEATURE_DATA_D3D12_OPTIONS16 o16{};
@@ -668,12 +671,12 @@ bool setup() {
             D3D12_HEAP_PROPERTIES gp{};
             gp.Type = D3D12_HEAP_TYPE_GPU_UPLOAD;
             D3D12_RESOURCE_DESC sd = rd;
-            sd.Width = kStorageBytes;
+            sd.Width = storage_bytes;
             sd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             if (SUCCEEDED(dev.dev->CreateCommittedResource(&gp, D3D12_HEAP_FLAG_NONE, &sd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                            IID_PPV_ARGS(storage_buf.put()))) &&
                 SUCCEEDED(storage_buf->Map(0, &none, reinterpret_cast<void**>(&storage_cpu))))
-                storage.size = kStorageBytes, name_object(storage_buf.get(), "the storage ring");
+                storage.size = storage_bytes, name_object(storage_buf.get(), "the storage ring");
             else
                 storage_buf.reset(), storage_cpu = nullptr;
         }
@@ -688,10 +691,10 @@ bool setup() {
                                                            IID_PPV_ARGS(upload_vram_buf.put()))) &&
                 SUCCEEDED(upload_vram_buf->Map(0, &none, reinterpret_cast<void**>(&upload_vram_cpu)))) {
                 upload_vram_va = upload_vram_buf->GetGPUVirtualAddress();
-                upload_vram.size = kUploadBytes;
+                upload_vram.size = upload_bytes;
                 name_object(upload_vram_buf.get(), "the upload ring in VRAM");
                 logf("d3d12: draws: RX_D3D12_UPLOAD_VRAM: an upload ring of %llu MB in VRAM (a GPU upload heap) for the lists "
-                     "that take it", (unsigned long long)(kUploadBytes >> 20));
+                     "that take it", (unsigned long long)(upload_bytes >> 20));
             } else {
                 upload_vram_buf.reset(), upload_vram_cpu = nullptr;
                 logf("d3d12: draws: RX_D3D12_UPLOAD_VRAM: no GPU upload heap here: every list takes system memory");
@@ -702,11 +705,18 @@ bool setup() {
         D3D12_HEAP_PROPERTIES dp{};
         dp.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC bd = rd;
-        bd.Width = kBounceBytes;
         bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (SUCCEEDED(dev.dev->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                       IID_PPV_ARGS(bounce_buf.put()))))
-            bounce.size = kBounceBytes, name_object(bounce_buf.get(), "the bounce ring (storage buffers that atomics write)");
+        const uint64_t bounce_want = tight_mem ? (32ull << 20) : kBounceBytes;
+        for (uint64_t try_bytes = bounce_want; try_bytes >= (8ull << 20); try_bytes >>= 1) {
+            bd.Width = try_bytes;
+            if (SUCCEEDED(dev.dev->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                           IID_PPV_ARGS(bounce_buf.put())))) {
+                bounce.size = try_bytes;
+                name_object(bounce_buf.get(), "the bounce ring (storage buffers that atomics write)");
+                break;
+            }
+            bounce_buf.reset();
+        }
         bd.Width = homes_bytes();
         if (bd.Width && bounce.size &&
             SUCCEEDED(dev.dev->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
@@ -878,9 +888,14 @@ bool setup() {
     view_rtv(nullptr, &nd, null_rtv);
     given_up = false;
     ready = true;
-    logf("d3d12: draws: a %llu MB upload ring, %u views, %u heaps of %u samplers; storage buffers: %s",
-         (unsigned long long)(kUploadBytes >> 20), kViews, kSamplerHeaps, kSamplers,
-         storage.size ? "a 64 MB ring in the GPU upload heap" : "none");
+    logf("d3d12: draws: a %llu MB upload ring, %u views, %u heaps of %u samplers; storage buffers: %s%s",
+         (unsigned long long)(upload.size >> 20), kViews, kSamplerHeaps, kSamplers,
+         storage.size ? "a ring in the GPU upload heap" : "none",
+         tight_mem ? " (lean/UMA sizing)" : "");
+    if (storage.size)
+        logf("d3d12: draws: storage ring %llu MB, bounce ring %llu MB, bounce homes %llu MB",
+             (unsigned long long)(storage.size >> 20), (unsigned long long)(bounce.size >> 20),
+             (unsigned long long)(home_buf ? homes_bytes() >> 20 : 0ull));
     logf("d3d12: draws: the views' heap at GPU handle %#llx (%u bytes a view), the samplers' at %#llx (%u), the upload ring at GPU "
          "address %#llx", (unsigned long long)view_gpu.ptr, view_step, (unsigned long long)samp_gpu.ptr, samp_step,
          (unsigned long long)upload_va);
@@ -1677,9 +1692,10 @@ struct HomeSet {
 
 HomeSet homes;      // (replay_mu)
 
-/// RX_D3D12_BOUNCE_HOMES=<MB>: the homes' VRAM (256; 0: none)
+/// RX_D3D12_BOUNCE_HOMES=<MB>: the homes' VRAM (256; 64 on lean/UMA; 0: none)
 uint64_t homes_bytes() {
-    static const uint64_t n = (uint64_t)std::clamp(env_int("RX_D3D12_BOUNCE_HOMES", 256), 0, 4096) << 20;
+    static const uint64_t n =
+        (uint64_t)std::clamp(env_int("RX_D3D12_BOUNCE_HOMES", (lean_memory_on() || dev.caps.uma) ? 64 : 256), 0, 4096) << 20;
     return n;
 }
 
@@ -3229,6 +3245,8 @@ bool push_block(const Program& p, uint32_t width, uint32_t height, uint32_t out[
 struct Pipe {
     JobRef job;                          // its making: pso is read once it is done (pipe_made)
     Ref<ID3D12PipelineState> pso;        // (null: the device refused it)
+    std::atomic<HRESULT> hr{S_OK};       // (last creation HRESULT; E_OUTOFMEMORY may be retried)
+    std::atomic<int64_t> retry_at{0};    // (work_clock ns before retrying a transient E_OUTOFMEMORY)
     D3D12_INPUT_ELEMENT_DESC e[16]{};    // (a graphics pipeline's input elements, for the worker)
 };
 std::unordered_map<uint64_t, std::unique_ptr<Pipe>> pipelines;   // (replay_mu) by state key
@@ -3440,7 +3458,15 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     key = hash_of(nrt, key);
     key = hash_of(dsv, key);
     key = hash_of(samples, key);
-    if (const auto it = pipelines.find(key); it != pipelines.end()) return it->second.get();
+    if (const auto it = pipelines.find(key); it != pipelines.end()) {
+        Pipe* cur = it->second.get();
+        if (!cur || !job_done(cur->job) || cur->pso || cur->hr.load(std::memory_order_acquire) != E_OUTOFMEMORY ||
+            work_clock() < cur->retry_at.load(std::memory_order_acquire))
+            return cur;
+        for (PipeAsked& a : pipes_asked)
+            if (a.pipe == cur) a.pipe = nullptr;
+        pipelines.erase(it);
+    }
     auto made = std::make_unique<Pipe>();
     Pipe* pe = made.get();
     std::copy(il.e, il.e + il.n, pe->e);   // (their SemanticName: input_layout's literal)
@@ -3464,7 +3490,10 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         bool stored = false;
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
-        if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx", (unsigned long long)pkey);
+        if (SUCCEEDED(hr)) {
+            pe->hr.store(S_OK, std::memory_order_release);
+            name_object(pe->pso.get(), "program %016llx", (unsigned long long)pkey);
+        }
         work_add(stored ? kWorkStored : kWorkPipeline, ns);
         if (ns >= 250'000'000) {
             static std::atomic<int> told{0};
@@ -3473,6 +3502,9 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
             pe->pso.reset();
+            pe->hr.store(hr, std::memory_order_release);
+            if (hr == E_OUTOFMEMORY)
+                pe->retry_at.store(work_clock() + 3'000'000'000ll, std::memory_order_release);
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: draws: program %016llx: no pipeline (%#lx): %u inputs, %u targets (first format %d), depth format %d, "
@@ -3497,7 +3529,11 @@ Pipe* graphics_pipeline(const Program& p, const Fixed& fx, const InputLayout& il
     const bool memo = memos_now.load(std::memory_order_relaxed) & 8;
     if (memo) {
         st_pipes_asked++;
-        if (Pipe* pe = pipe_asked(&sv, fx, il, rtv, nrt, dsv, samples)) return st_pipes_memo++, pe;
+        if (Pipe* pe = pipe_asked(&sv, fx, il, rtv, nrt, dsv, samples)) {
+            if (!job_done(pe->job) || pe->pso || pe->hr.load(std::memory_order_acquire) != E_OUTOFMEMORY ||
+                work_clock() < pe->retry_at.load(std::memory_order_acquire))
+                return st_pipes_memo++, pe;
+        }
     }
     Pipe* const pe = graphics_pipeline_keyed(sv, p.key, fx, il, rtv, nrt, dsv, samples);
     if (memo) pipe_keep(&sv, fx, il, rtv, nrt, dsv, samples, pe);
@@ -3535,7 +3571,10 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                 logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.0f ms to make, %zu bytes of DXIL",
                      (unsigned long long)key, nvn_stage, (double)ns / 1e6, (size_t)d.CS.BytecodeLength);
         }
-        if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx, NVN stage %d", (unsigned long long)key, nvn_stage);
+        if (SUCCEEDED(hr)) {
+            pe->hr.store(S_OK, std::memory_order_release);
+            name_object(pe->pso.get(), "program %016llx, NVN stage %d", (unsigned long long)key, nvn_stage);
+        }
         if (SUCCEEDED(hr) && nvn_stage == 1) {   // (longshot: the wrapped fragment's compute pipeline)
             static std::atomic<int> told{0};
             if (told++ < 8)
@@ -3544,6 +3583,9 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         }
         if (FAILED(hr)) {
             pe->pso.reset();
+            pe->hr.store(hr, std::memory_order_release);
+            if (hr == E_OUTOFMEMORY)
+                pe->retry_at.store(work_clock() + 3'000'000'000ll, std::memory_order_release);
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: dispatches: program %016llx (NVN stage %d): no pipeline (%#lx)", (unsigned long long)key, nvn_stage,
@@ -3561,7 +3603,18 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
 /// not made yet, whose job then goes ahead of the jobs queued when urgent, as the caller's own would have
 Pipe* stage_pipeline(const Stage& st, uint64_t key, bool urgent = false, bool* fresh = nullptr) {
     if (fresh) *fresh = false;
-    if (const auto it = compute_pipelines.find(&st); it != compute_pipelines.end()) return it->second.get();
+    if (const auto it = compute_pipelines.find(&st); it != compute_pipelines.end()) {
+        Pipe* cur = it->second.get();
+        if (cur && job_done(cur->job) && !cur->pso && cur->hr.load(std::memory_order_acquire) == E_OUTOFMEMORY &&
+            work_clock() >= cur->retry_at.load(std::memory_order_acquire)) {
+            if (fresh) *fresh = true;
+            std::unique_ptr<Pipe> retry = compute_pipe_make(st, root_compute.get(), key, urgent);
+            Pipe* pe = retry.get();
+            it->second = std::move(retry);
+            return pe;
+        }
+        return cur;
+    }
     std::unique_ptr<Pipe> made;
     {
         std::lock_guard<std::mutex> g(early_mu);
@@ -4739,7 +4792,8 @@ struct SoGeometry {
     uint64_t offset = 0, alloc_bytes = 0; // (bytes from wrap_buffers.vertex_offset)
     uint32_t count = 0, stride = 0;
     std::vector<uint32_t> attrs;
-    bool has_offset = false, ready = false;
+    uint32_t meta_vec4 = 0;
+    bool has_offset = false, ready = false, gpu_count = false;
 };
 std::map<uint64_t, SoGeometry> so_geoms;
 std::map<Target*, uint64_t> depth_write_seq;
@@ -4775,6 +4829,8 @@ struct SoCaptureDraw {
     bool indexed;
     UINT count, instances, start, base_vertex, base_instance;
     bool restore_pso = true;
+    ID3D12Resource* indirect_buf = nullptr;
+    uint64_t indirect_off = 0;
 };
 bool so_capture_draw(const SoCaptureDraw& d);
 
@@ -5516,32 +5572,44 @@ struct Stub {
     Ref<ID3D12PipelineState> pso;
     bool tried = false;
     bool told = false;
+    int64_t retry_at = 0;
 };
 Stub stub_movie{"the movie upscale stand-in", MOVIE_UPSCALE_COMP_SPV, sizeof MOVIE_UPSCALE_COMP_SPV / 4, 1};
 Stub stub_gameplay{"the gameplay upscale stand-in", TAAU_UPSCALE_COMP_SPV, sizeof TAAU_UPSCALE_COMP_SPV / 4, 2};
 
 const Program* stub_program(Stub& stub) {
-    if (stub.tried) return stub.pso ? &stub.p : nullptr;
-    stub.tried = true;
-    std::string why;
-    if (!builtin_program(stub.spv, stub.words, stub.p, why)) {
-        logf("d3d12: %s does not translate: %s", stub.name, why.c_str());
-        return nullptr;
+    if (stub.pso) return &stub.p;
+    if (stub.tried && work_clock() < stub.retry_at) return nullptr;
+    if (stub.p.stages.empty()) {
+        std::string why;
+        if (!builtin_program(stub.spv, stub.words, stub.p, why)) {
+            stub.tried = true;
+            stub.retry_at = INT64_MAX;
+            logf("d3d12: %s does not translate: %s", stub.name, why.c_str());
+            return nullptr;
+        }
+        const Stage& st = stub.p.stages[0];
+        if (st.count[kCbv] || st.count[kSrv] != 1 || st.count[kUav] != stub.uavs || st.count[kSampler] != 1) {
+            stub.tried = true;
+            stub.retry_at = INT64_MAX;
+            logf("d3d12: %s's registers are not one texture, %u images and one sampler (%u, %u, %u, %u)", stub.name, stub.uavs,
+                 st.count[kCbv], st.count[kSrv], st.count[kUav], st.count[kSampler]);
+            return nullptr;
+        }
     }
     const Stage& st = stub.p.stages[0];
-    if (st.count[kCbv] || st.count[kSrv] != 1 || st.count[kUav] != stub.uavs || st.count[kSampler] != 1) {
-        logf("d3d12: %s's registers are not one texture, %u images and one sampler (%u, %u, %u, %u)", stub.name, stub.uavs,
-             st.count[kCbv], st.count[kSrv], st.count[kUav], st.count[kSampler]);
-        return nullptr;
-    }
     D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_compute.get();
     d.CS = {st.dxil.data(), st.dxil.size()};
-    if (!device_ok(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(stub.pso.put())), "CreateComputePipelineState (an upscale "
-                                                                                          "stand-in)")) {
+    const HRESULT hr = dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(stub.pso.put()));
+    if (!device_ok(hr, "CreateComputePipelineState (an upscale stand-in)")) {
+        stub.pso.reset();
+        stub.tried = true;
+        stub.retry_at = (hr == E_OUTOFMEMORY) ? work_clock() + 3'000'000'000ll : INT64_MAX;
         debug_messages();
         return nullptr;
     }
+    stub.tried = true;
     return &stub.p;
 }
 
@@ -5946,8 +6014,13 @@ struct BackDiff {
 bool back_diff_ready() {
     if (homes_diff.tried) return homes_diff.pso.get() != nullptr;
     homes_diff.tried = true;
+    const char* whole_env = getenv("RX_D3D12_WHOLE_BACK");
     if (env_on("RX_D3D12_WHOLE_BACK")) {
         logf("d3d12: RX_D3D12_WHOLE_BACK: the bounce's homes go back to their pools whole");
+        return false;
+    }
+    if (dev.caps.uma && !(whole_env && *whole_env && strcmp(whole_env, "0") == 0)) {
+        logf("d3d12: UMA adapter: the bounce's homes go back to their pools whole without a shadow copy");
         return false;
     }
     if (!home_buf) return false;
@@ -6075,46 +6148,61 @@ uint32_t indirect_next = 0;
 uint64_t indirect_slot() { return (uint64_t)(indirect_next++ % kIndirectSlots) * kIndirectStride; }
 
 bool indirect_ready() {
-    static bool tried;
-    if (tried) return dispatch_signature.get() != nullptr && draw_signature.get() != nullptr;
+    static bool tried = false;
+    static int64_t retry_at = 0;
+    if (indirect_args && dispatch_signature && draw_signature) return true;
+    if (tried && work_clock() < retry_at) return false;
     tried = true;
-    D3D12_HEAP_PROPERTIES hp{};
-    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
-    D3D12_RESOURCE_DESC rd{};
-    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = (UINT64)kIndirectSlots * kIndirectStride;
-    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
-    rd.SampleDesc.Count = 1;
-    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                    IID_PPV_ARGS(indirect_args.put())),
-                   "CreateCommittedResource (the indirect arguments)"))
-        return false;
-    D3D12_INDIRECT_ARGUMENT_DESC a[2]{};
-    a[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
-    a[0].Constant.RootParameterIndex = 1;   // (the runtime data: group_count_x, _y, _z first)
-    a[0].Constant.DestOffsetIn32BitValues = 0;
-    a[0].Constant.Num32BitValuesToSet = 3;
-    a[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
-    D3D12_COMMAND_SIGNATURE_DESC d{};
-    d.ByteStride = kIndirectStride;
-    d.NumArgumentDescs = 2;
-    d.pArgumentDescs = a;
-    if (!device_ok(dev.dev->CreateCommandSignature(&d, root_compute.get(), IID_PPV_ARGS(dispatch_signature.put())),
-                   "CreateCommandSignature (indirect dispatches)")) {
-        debug_messages();
-        return false;
+    if (!indirect_args) {
+        D3D12_HEAP_PROPERTIES hp{};
+        hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = (UINT64)kIndirectSlots * kIndirectStride;
+        rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        const HRESULT hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                            IID_PPV_ARGS(indirect_args.put()));
+        if (!device_ok(hr, "CreateCommittedResource (the indirect arguments)")) {
+            indirect_args.reset();
+            retry_at = (hr == E_OUTOFMEMORY) ? work_clock() + 3'000'000'000ll : INT64_MAX;
+            return false;
+        }
     }
-    D3D12_INDIRECT_ARGUMENT_DESC da{};
-    da.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
-    D3D12_COMMAND_SIGNATURE_DESC dd{};
-    dd.ByteStride = 16;
-    dd.NumArgumentDescs = 1;
-    dd.pArgumentDescs = &da;
-    if (!device_ok(dev.dev->CreateCommandSignature(&dd, nullptr, IID_PPV_ARGS(draw_signature.put())),
-                   "CreateCommandSignature (the mesh draws' draws)")) {
-        debug_messages();
-        return false;
+    if (!dispatch_signature) {
+        D3D12_INDIRECT_ARGUMENT_DESC a[2]{};
+        a[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+        a[0].Constant.RootParameterIndex = 1;   // (the runtime data: group_count_x, _y, _z first)
+        a[0].Constant.DestOffsetIn32BitValues = 0;
+        a[0].Constant.Num32BitValuesToSet = 3;
+        a[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+        D3D12_COMMAND_SIGNATURE_DESC d{};
+        d.ByteStride = kIndirectStride;
+        d.NumArgumentDescs = 2;
+        d.pArgumentDescs = a;
+        const HRESULT hr = dev.dev->CreateCommandSignature(&d, root_compute.get(), IID_PPV_ARGS(dispatch_signature.put()));
+        if (!device_ok(hr, "CreateCommandSignature (indirect dispatches)")) {
+            dispatch_signature.reset();
+            retry_at = (hr == E_OUTOFMEMORY) ? work_clock() + 3'000'000'000ll : INT64_MAX;
+            debug_messages();
+            return false;
+        }
+    }
+    if (!draw_signature) {
+        D3D12_INDIRECT_ARGUMENT_DESC da{};
+        da.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+        D3D12_COMMAND_SIGNATURE_DESC dd{};
+        dd.ByteStride = 16;
+        dd.NumArgumentDescs = 1;
+        dd.pArgumentDescs = &da;
+        const HRESULT hr = dev.dev->CreateCommandSignature(&dd, nullptr, IID_PPV_ARGS(draw_signature.put()));
+        if (!device_ok(hr, "CreateCommandSignature (the mesh draws' draws)")) {
+            draw_signature.reset();
+            retry_at = (hr == E_OUTOFMEMORY) ? work_clock() + 3'000'000'000ll : INT64_MAX;
+            debug_messages();
+            return false;
+        }
     }
     return true;
 }
@@ -6429,16 +6517,20 @@ struct WrapBuffers {
     uint64_t geometry_bytes = 0;
     uint64_t output_bytes = kWrapOutputBytes, valid_bytes = kWrapValidBytes;
     uint64_t bitset_bytes = 0;
+    uint64_t chunk_groups = kWrapChunkGroups;
     bool seen_pending = false;
     bool ready = false, failed = false, copied = false, bitset_dirty = false;
 } wrap_buffers;
 
 bool so_capture_draw(const SoCaptureDraw& d) {
     if (!d.p || d.p->stages.size() < 2 || d.p->stages[0].dxil.empty() || d.p->stages[1].dxil.empty()) return false;
+    const bool indirect = d.indirect_buf != nullptr;
     const bool direct = wrap_buffers.ready;
+    if (indirect && (!direct || wrap_buffers.geometry_bytes < 32)) return false;
     if (!direct && !so_capture_buffers()) return false;
     ID3D12Resource* const so_dst = direct ? wrap_buffers.geometry.get() : so_cap.buf.get();
-    const uint64_t so_size = direct ? wrap_buffers.geometry_bytes : so_cap.bytes;
+    const uint64_t so_size = direct ? (indirect ? wrap_buffers.geometry_bytes - 16 : wrap_buffers.geometry_bytes) : so_cap.bytes;
+    const uint32_t meta_vec4 = indirect ? (uint32_t)(wrap_buffers.geometry_bytes / 16ull) - 1u : 0u;
     ID3D12Resource* const so_zero = direct ? wrap_buffers.upload.get() : so_cap.zero.get();
     struct SoSigCache {
         std::vector<uint32_t> attrs;
@@ -6475,8 +6567,13 @@ bool so_capture_draw(const SoCaptureDraw& d) {
         sig_entry.valid = true;
     }
     const uint32_t stride = sig_entry.stride;
-    const uint64_t records = (uint64_t)d.count * d.instances;
-    if (!records || records * stride > so_size) {
+    if (indirect) {
+        if (sig_entry.attrs.size() > 18) return false;
+        for (size_t i = 0; i < sig_entry.attrs.size(); i++)
+            if (sig_entry.attrs[i] != i) return false;
+    }
+    const uint64_t records = indirect ? 0ull : (uint64_t)d.count * d.instances;
+    if (!indirect && (!records || records * stride > so_size)) {
         logf("d3d12: SO capture: program %016llx: %llu records of %u bytes do not fit in %llu bytes",
              (unsigned long long)d.p->key, (unsigned long long)records, stride, (unsigned long long)so_size);
         return false;
@@ -6503,7 +6600,7 @@ bool so_capture_draw(const SoCaptureDraw& d) {
         pd.SampleMask = d.fx->sample_mask;
         pd.RasterizerState = d.fx->raster;
         pd.DepthStencilState = d.fx->depth;
-        pd.InputLayout = {d.il->e, d.il->n};
+        pd.InputLayout = d.il ? D3D12_INPUT_LAYOUT_DESC{d.il->e, d.il->n} : D3D12_INPUT_LAYOUT_DESC{nullptr, 0};
         pd.IBStripCutValue = d.fx->strip_cut;
         pd.PrimitiveTopologyType = d.fx->topology_type;
         pd.NumRenderTargets = d.tg->nrt;
@@ -6548,13 +6645,20 @@ bool so_capture_draw(const SoCaptureDraw& d) {
     view.BufferFilledSizeLocation =
         direct ? wrap_buffers.so_counter->GetGPUVirtualAddress() : (so_dst->GetGPUVirtualAddress() + so_size);
     d.l->SOSetTargets(0, 1, &view);
-    if (d.indexed)
+    if (indirect)
+        d.l->ExecuteIndirect(draw_signature.get(), 1, d.indirect_buf, d.indirect_off, nullptr, 0);
+    else if (d.indexed)
         d.l->DrawIndexedInstanced(d.count, d.instances, 0, (INT)d.base_vertex, d.base_instance);
     else
         d.l->DrawInstanced(d.count, d.instances, d.start, d.base_instance);
     d.l->SOSetTargets(0, 0, nullptr);
+    if (indirect) {
+        buffer_use(d.l, wrap_buffers.so_counter.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_COPY_DEST);
+        d.l->CopyBufferRegion(so_dst, (uint64_t)meta_vec4 * 16ull, wrap_buffers.so_counter.get(), 0, 8);
+    }
     if (d.restore_pso) set_pso(d.l, d.normal_pso);
-    const bool log_so = so_capture_want(*d.p);
+    const bool log_so = !indirect && so_capture_want(*d.p);
     if (log_so && (so_cap.seen || so_capture_buffers())) {
         buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_COPY_SOURCE);
         d.l->CopyBufferRegion(so_cap.seen.get(), 0, so_dst, 0, records * stride);
@@ -6567,15 +6671,17 @@ bool so_capture_draw(const SoCaptureDraw& d) {
              so_capture_count, stride, so_capture_attrs.size());
     }
     SoGeometry& geom = so_geoms[d.p->key];
-    geom.count = (uint32_t)records;
+    geom.count = indirect ? (kWrapMaxTriangles * 3u) : (uint32_t)records;
     geom.stride = stride;
+    geom.gpu_count = indirect;
+    geom.meta_vec4 = meta_vec4;
     if (geom.attrs != sig_entry.attrs) geom.attrs = sig_entry.attrs;
     if (direct) {
         for (auto& kv : so_geoms) {
             if (kv.first != d.p->key) kv.second.ready = false;
         }
         geom.offset = 0;
-        geom.alloc_bytes = (records * stride + 15ull) & ~15ull;
+        geom.alloc_bytes = indirect ? ((so_size) & ~15ull) : ((records * stride + 15ull) & ~15ull);
         geom.has_offset = true;
         geom.ready = true;
         so_pending_key = 0;
@@ -6663,25 +6769,52 @@ bool wrap_buffers_ready() {
     if (wrap_buffers.failed) return false;
     static const bool so_full = env_on("RX_D3D12_SO_FULL");
     const bool full = so_full || (dev.caps.wave_min < 32 && wave16_renderer_selected());
-    const uint64_t groups = full ? kWrapChunkGroups : 1;
-    wrap_buffers.vertex_offset = 0;
-    wrap_buffers.record_alloc = full ? groups * kWrapRecordBytes : kWrapBufferBytes;
-    wrap_buffers.geometry_bytes = full ? (32ull << 20) : (4ull << 20);
-    wrap_buffers.output_bytes = full ? groups * kWrapOutputBytes : kWrapOutputBytes;
-    wrap_buffers.valid_bytes = full ? groups * kWrapValidBytes : kWrapValidBytes;
-    wrap_buffers.bitset_bytes = full ? groups * kWrapTriWords * 4ull : 4ull;
-    if (!make_buffer(wrap_buffers.records, wrap_buffers.record_alloc, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's records") ||
-        !make_buffer(wrap_buffers.geometry, wrap_buffers.geometry_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's vertex records") ||
-        !make_buffer(wrap_buffers.so_counter, 256, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's SO counter") ||
-        !make_buffer(wrap_buffers.outputs, wrap_buffers.output_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's outputs") ||
-        !make_buffer(wrap_buffers.valid, wrap_buffers.valid_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's validity") ||
-        !make_buffer(wrap_buffers.bitset, wrap_buffers.bitset_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's tile bits") ||
-        !make_buffer(wrap_buffers.upload, kWrapRecordBytes, D3D12_HEAP_TYPE_UPLOAD, "the wrapped fragment's zero records")) {
+    uint64_t want_groups = 1;
+    if (full) {
+        const bool tight = lean_memory_on() || dev.caps.uma;
+        const int env_groups = env_int("RX_D3D12_WRAP_CHUNK_GROUPS", tight ? 2048 : (int)kWrapChunkGroups);
+        want_groups = (uint64_t)std::clamp(env_groups, 64, (int)kWrapChunkGroups);
+    }
+    const uint64_t min_groups = full ? std::min<uint64_t>(want_groups, 256ull) : 1ull;
+    const uint64_t min_geom = full ? (8ull << 20) : (4ull << 20);
+    const uint64_t want_geom = full ? (32ull << 20) : (4ull << 20);
+    bool made = false;
+    for (uint64_t geom = want_geom; !made && geom >= min_geom; geom >>= 1) {
+        for (uint64_t groups = want_groups; !made && groups >= min_groups; groups >>= 1) {
+            wrap_buffers.records.reset();
+            wrap_buffers.geometry.reset();
+            wrap_buffers.so_counter.reset();
+            wrap_buffers.outputs.reset();
+            wrap_buffers.valid.reset();
+            wrap_buffers.bitset.reset();
+            wrap_buffers.upload.reset();
+            wrap_buffers.vertex_offset = 0;
+            wrap_buffers.chunk_groups = groups;
+            wrap_buffers.record_alloc = full ? groups * kWrapRecordBytes : kWrapBufferBytes;
+            wrap_buffers.geometry_bytes = geom;
+            wrap_buffers.output_bytes = full ? groups * kWrapOutputBytes : kWrapOutputBytes;
+            wrap_buffers.valid_bytes = full ? groups * kWrapValidBytes : kWrapValidBytes;
+            wrap_buffers.bitset_bytes = full ? groups * kWrapTriWords * 4ull : 4ull;
+            if (make_buffer(wrap_buffers.records, wrap_buffers.record_alloc, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's records") &&
+                make_buffer(wrap_buffers.geometry, wrap_buffers.geometry_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's vertex records") &&
+                make_buffer(wrap_buffers.so_counter, 256, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's SO counter") &&
+                make_buffer(wrap_buffers.outputs, wrap_buffers.output_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's outputs") &&
+                make_buffer(wrap_buffers.valid, wrap_buffers.valid_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's validity") &&
+                make_buffer(wrap_buffers.bitset, wrap_buffers.bitset_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's tile bits") &&
+                make_buffer(wrap_buffers.upload, kWrapRecordBytes, D3D12_HEAP_TYPE_UPLOAD, "the wrapped fragment's zero records")) {
+                made = true;
+            }
+            if (!full) break;
+        }
+        if (!full) break;
+    }
+    if (!made) {
         wrap_buffers.failed = true;
         logf("d3d12: wrapped fragment: buffers could not be made");
         return false;
     }
-    logf("d3d12: wrapped fragment: records %#llx (%llu MB), geometry %#llx (%llu MB), bits %#llx (%llu MB)",
+    logf("d3d12: wrapped fragment: chunk %llu groups, records %#llx (%llu MB), geometry %#llx (%llu MB), bits %#llx (%llu MB)",
+         (unsigned long long)wrap_buffers.chunk_groups,
          (unsigned long long)wrap_buffers.records->GetGPUVirtualAddress(), (unsigned long long)(wrap_buffers.record_alloc >> 20),
          (unsigned long long)wrap_buffers.geometry->GetGPUVirtualAddress(), (unsigned long long)(wrap_buffers.geometry_bytes >> 20),
          (unsigned long long)wrap_buffers.bitset->GetGPUVirtualAddress(), (unsigned long long)(wrap_buffers.bitset_bytes >> 20));
@@ -6934,7 +7067,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     if (base >= t.n[kUav]) return false;
     SoGeometry* geom = nullptr;
     if (const auto it = so_geoms.find(p.key); it != so_geoms.end()) geom = &it->second;
-    bool use_so = geom && (geom->ready || so_pending_key == p.key) && geom->count >= 3 && geom->stride >= 16;
+    bool use_so = geom && (geom->ready || so_pending_key == p.key) && (geom->gpu_count || geom->count >= 3) && geom->stride >= 16;
     if (use_so && geom->attrs.size() > 18) use_so = false;
     for (size_t i = 0; use_so && i < geom->attrs.size(); i++)
         if (geom->attrs[i] != i) use_so = false;
@@ -6988,7 +7121,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         batch_vert_off_vec4 = (uint32_t)(geom->offset / 16) + tri_offset * 3u * (geom->stride / 16);
         batch_vert_count = tri_count * 3u;
         words = (tri_count + 31u) / 32u;
-        const uint32_t max_chunk = std::min<uint32_t>(total_groups, (uint32_t)kWrapChunkGroups);
+        const uint32_t max_chunk = std::min<uint32_t>(total_groups, (uint32_t)wrap_buffers.chunk_groups);
         if ((uint64_t)max_chunk * words * 4 > wrap_buffers.bitset_bytes) {
             static std::atomic<int> told{0};
             if (told++ < 8)
@@ -7079,8 +7212,8 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
                 l->SetComputeRootDescriptorTable(
                     5, {samp_gpu.ptr + (UINT64)(t.n[kSampler] ? t.samplers : 0u) * samp_step});
                 l->SetComputeRootDescriptorTable(4, {view_gpu.ptr + (SIZE_T)pd->table * view_step});
-                for (uint32_t off = 0; off < sg; off += (uint32_t)kWrapChunkGroups) {
-                    const uint32_t chunk = std::min<uint32_t>(sg - off, (uint32_t)kWrapChunkGroups);
+                for (uint32_t off = 0; off < sg; off += (uint32_t)wrap_buffers.chunk_groups) {
+                    const uint32_t chunk = std::min<uint32_t>(sg - off, (uint32_t)wrap_buffers.chunk_groups);
                     sp[21] = off;
                     l->SetComputeRoot32BitConstants(0, kPushWords, sp, 0);
                     compute_runtime(l, chunk, 1, 1);
@@ -7099,8 +7232,8 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         return (e && *e) ? strtof(e, nullptr) : 1e-4f;
     }();
     static const uint32_t peel_cap = (uint32_t)std::max(1, env_int("RX_D3D12_PEEL_LAYERS", 8));
-    for (uint32_t group_offset = 0; group_offset < total_groups; group_offset += (uint32_t)kWrapChunkGroups) {
-        const uint32_t groups = std::min<uint32_t>(total_groups - group_offset, (uint32_t)kWrapChunkGroups);
+    for (uint32_t group_offset = 0; group_offset < total_groups; group_offset += (uint32_t)wrap_buffers.chunk_groups) {
+        const uint32_t groups = std::min<uint32_t>(total_groups - group_offset, (uint32_t)wrap_buffers.chunk_groups);
         if (run_bin) {
             const uint64_t total_words = (uint64_t)groups * words;
             set_pso(l, bp->pso.get());
@@ -7122,7 +7255,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
             bin_push[0] = 1u;
             bin_push[1] = batch_vert_off_vec4;
             bin_push[2] = geom->stride / 16;
-            bin_push[3] = tri_count;
+            bin_push[3] = geom->gpu_count ? (0x80000000u | geom->meta_vec4) : tri_count;
             bin_push[4] = words;
             bin_push[5] = tiles_x;
             bin_push[6] = tiles_y;
@@ -7145,7 +7278,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
                 raster_push[1] = batch_vert_off_vec4;
                 raster_push[2] = geom->stride / 16;
                 raster_push[3] = (uint32_t)geom->attrs.size();
-                raster_push[4] = batch_vert_count;
+                raster_push[4] = geom->gpu_count ? (0x80000000u | geom->meta_vec4) : batch_vert_count;
                 raster_push[5] = full ? 1u : 0u;
                 const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
                 std::memcpy(&raster_push[6], v, sizeof v);
@@ -7375,7 +7508,7 @@ void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, co
     const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
     const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
     const uint32_t groups = groups_override ? groups_override
-                                            : std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapChunkGroups);
+                                            : std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)wrap_buffers.chunk_groups);
     const uint64_t slot = views.alloc(3, 1);
     D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
     u.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -7836,22 +7969,6 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (!p->mesh || p->mesh_cs.size() != (p->mesh_task ? 2u : 1u)) return left(st_other, "a mesh draw of a program with no mesh stage");
-    if (narrow_wave()) {
-        bool need_raster = false;
-        for (const Stage& st : p->stages)
-            if (!st.wave16_safe && subgroup_use(st.info)) need_raster = true;
-        for (const Stage& st : p->search)
-            if (!st.wave16_safe && subgroup_use(st.info)) need_raster = true;
-        if (!Shader::Backend::SPIRV::mesh_fallback_shared_warp && program_uses_guest_warps(*p))
-            need_raster = true;
-        if (need_raster) {
-            static std::atomic<int> told{0};
-            if (told++ < 8)
-                logf("d3d12: mesh draws: program %016llx left out: its fragment stage needs 32-lane warps",
-                     (unsigned long long)p->key);
-            return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
-        }
-    }
     if (dlog) {
         char b[64];
         snprintf(b, sizeof b, " key %016llx;", (unsigned long long)p->key);
@@ -7891,6 +8008,36 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
         if (role == MeshRole::Colour) mesh_list_hold(m.indirect, false);
         return left(st_no_program, "its program does not translate");
     }
+    // Re-evaluate after translation completes so st.wave16_safe is settled (just like draw_one).
+    bool mesh_wrap = false;
+    int resolve_kind = 0;
+    Pipe* resolve_pe = nullptr;
+    if (narrow_wave()) {
+        bool need_raster = false;
+        for (const Stage& st : p->stages)
+            if (!st.wave16_safe && subgroup_use(st.info)) need_raster = true;
+        for (const Stage& st : p->search)
+            if (!st.wave16_safe && subgroup_use(st.info)) need_raster = true;
+        if (!Shader::Backend::SPIRV::mesh_fallback_shared_warp && program_uses_guest_warps(*p))
+            need_raster = true;
+        if (need_raster) {
+            const bool tri_ok = topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+            const bool wrap_ok = tri_ok && p->stages.size() >= 2 && !p->stages[0].dxil.empty() && wrap_dispatch_want(*p) &&
+                                 wrap_buffers_ready();
+            resolve_kind = wrap_ok ? compute_resolve_target_kind(tg, s) : 0;
+            resolve_pe = resolve_kind ? resolve_pipeline_for(resolve_kind, is_compute_resolve_array(tg.ct[0])) : nullptr;
+            if (wrap_ok && resolve_kind != 0 && resolve_pe) {
+                mesh_wrap = true;
+            } else {
+                if (role == MeshRole::Colour) mesh_list_hold(m.indirect, false);
+                static std::atomic<int> told{0};
+                if (told++ < 8)
+                    logf("d3d12: mesh draws: program %016llx left out: its fragment stage needs 32-lane warps (wrap %d tri %d kind %d pe %d)",
+                         (unsigned long long)p->key, wrap_ok ? 1 : 0, tri_ok ? 1 : 0, resolve_kind, resolve_pe ? 1 : 0);
+                return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
+            }
+        }
+    }
     Pipe* pipe = graphics_pipeline(*p, fx, no_inputs, tg.rtv, tg.nrt, tg.dsv, tg.samples);
     Pipe* cpipe[2]{};
     bool fresh[2]{};
@@ -7914,25 +8061,27 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const uint32_t batch_most = mesh_batch_most();
     const bool writes = batch_most && !mesh_batchable(*p);
     if (writes) st_alone_writes++;
-    const bool batchable = batch_most && !writes && !(gp_two(*p) && p->search_failed);
+    const bool batchable = !mesh_wrap && batch_most && !writes && !(gp_two(*p) && p->search_failed);
     const uint32_t task_groups =
         indirect ? 0u : std::min<uint32_t>(groups, std::max<uint32_t>(1, (uint32_t)(capacity / std::max<uint64_t>(threads, 1))));
     const uint64_t batch_payload_need = batchable ? member_payload(*p, indirect, task_groups) : 0;
     if (batch_payload_need && !batch_payload_ready(batch_payload_need)) return left(st_other, "no payload buffer for a mesh batch");
     // what it takes from the rings: each stage's tables, and the task stage's view of an indirect draw's arguments (it reads the
     // first workgroup there)
-    Tables ct[2], gt[2];
+    Tables ct[2], gt[2], wrap_ct;
+    bool wrap_ct_ok = false;
     uint64_t input = kNone;
     live_prepare(s, *p, indirect ? m.indirect : 0, indirect ? 8 : 0);
     bool depth_read = false;   // (the draw's fragment stage samples the level of its depth target it tests against: draw_one's)
     const bool taken = take_all([&] {
         for (size_t k = 0; k < p->mesh_cs.size(); k++)
             if (!stage_tables(s, p->mesh_cs[k], &ct[k])) return false;
-        draw_depth = depth_read_only_on() ? tg.ds : nullptr, draw_depth_level = tg.ds_level, draw_depth_sampled = false;
+        draw_depth = (depth_read_only_on() && !mesh_wrap) ? tg.ds : nullptr, draw_depth_level = tg.ds_level, draw_depth_sampled = false;
         colour_note(tg, fx.blend);   // (its draw's stages: the task and mesh stages are dispatches before it)
         const bool drawn = program_tables(s, *p, gt);
         depth_read = draw_depth && draw_depth_sampled, draw_depth = nullptr;
         if (!drawn) return false;
+        if (mesh_wrap) wrap_ct_ok = stage_tables(s, p->compute_fragment, &wrap_ct) && wrap_view_fill(*p, wrap_ct);
         input = kNone;
         if (indirect && p->mesh_task) {
             input = views.alloc(1, 1);
@@ -7949,6 +8098,10 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     });
     const uint8_t unbound = colour_taken(p->key, tg);
     if (!taken) return left(st_other, "the rings (views)");
+    if (mesh_wrap && !wrap_ct_ok) {
+        if (role == MeshRole::Colour) mesh_list_hold(m.indirect, false);
+        return left(st_other, "a guest 32-lane warp mesh stage could not fill wrap tables");
+    }
     if (depth_read) {   // (bound read-only: draw_one's; its pipeline as mesh_pipes_ready says, the others made)
         Pipe* ro = read_only_depth_pipe(*p, fx, no_inputs, tg, pipe);
         if (!mesh_pipes_ready(tg, *p, *ro, cpipe, fresh)) {   // (its list held again: let go above, its pipelines made)
@@ -8108,11 +8261,29 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
         l->SetGraphicsRootSignature(root_graphics.get());
         graphics_root_at = flushes;
     }
-    set_pso(l, pso);
     set_topology(l, topology);
     D3D12_VIEWPORT vp[16];
     DrawTargets own;
-    bind_targets(l, s, bound_as(tg, unbound, &own), depth, vp, depth_read);
+    if (mesh_wrap) {
+        if (bound_targets.list == flushes && (bound_targets.nrt || bound_targets.has_ds)) {
+            l->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+            bound_targets.nrt = 0;
+            bound_targets.has_ds = false;
+            bound_targets.dsv = {0};
+        }
+        const uint32_t width = tg.width, height = tg.height;
+        const float zn = std::clamp(s.depth_near, 0.0f, 1.0f), zf = std::clamp(s.depth_far, 0.0f, 1.0f);
+        for (int i = 0; i < 16; i++) {
+            float x = s.viewport[i][0], y = s.viewport[i][1], w = s.viewport[i][2], h = s.viewport[i][3];
+            if (w == 0.0f && h == 0.0f) x = 0, y = 0, w = (float)width, h = (float)height;
+            if (h < 0) y += h, h = -h;
+            if (w < 0) x += w, w = -w;
+            vp[i] = {x, y, std::max(w, 1.0f), std::max(h, 1.0f), zn, zf};
+        }
+    } else {
+        set_pso(l, pso);
+        bind_targets(l, s, bound_as(tg, unbound, &own), depth, vp, depth_read);
+    }
     l->SetGraphicsRoot32BitConstants(0, kPushWords, push, 0);
     {
         dxil_spirv_vertex_runtime_data rt{};   // (the records from vertex 0, one instance)
@@ -8123,8 +8294,29 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
         l->SetGraphicsRoot32BitConstants(1, kRuntimeWords, words, 0);
     }
     set_tables(l, false, *p, gt);
-    l->ExecuteIndirect(draw_signature.get(), 1, indirect_args.get(), draw_slot, nullptr, 0);
-    if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
+    if (mesh_wrap) {
+        SoCaptureDraw sc{l, p, pso, nullptr, &fx, &tg, false, 0, 1, 0, 0, 0, false, indirect_args.get(), draw_slot};
+        if (!so_capture_draw(sc)) {
+            diag_aside_end();
+            return left(st_other, "mesh SO capture failed");
+        }
+        Target* wrap_depth = resolve_kind >= 3 ? tg.ds : nullptr;
+        static const bool no_compute_depth_test = env_on("RX_D3D12_NO_COMPUTE_DEPTH_TEST");
+        const bool wrap_depth_test = wrap_depth && s.ds.dt && !no_compute_depth_test;
+        const bool wrap_depth_write =
+            wrap_depth && (resolve_kind == 6 || resolve_kind == 7 || resolve_kind == 8) && s.ds.dw && s.ds.dt;
+        const float wrap_depth_near = std::clamp(s.depth_near, 0.0f, 1.0f);
+        const float wrap_depth_far = std::clamp(s.depth_far, 0.0f, 1.0f);
+        const bool blended =
+            (resolve_kind == 2 || resolve_kind == 4 || resolve_kind == 5 || resolve_kind == 7 || resolve_kind == 8);
+        const int tri_arg = blended ? -3 : ((resolve_kind == 3 || resolve_kind == 6) ? -2 : -1);
+        dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], tri_arg, fx.raster.FrontCounterClockwise != FALSE,
+                                  (uint32_t)fx.raster.CullMode, wrap_depth, wrap_depth_test, wrap_depth_write,
+                                  fx.depth.DepthFunc, wrap_depth_near, wrap_depth_far, 0u, &tg, resolve_kind);
+    } else {
+        l->ExecuteIndirect(draw_signature.get(), 1, indirect_args.get(), draw_slot, nullptr, 0);
+        if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
+    }
     serial_barrier(l);
     diag_aside_end();
     st_drawn++;

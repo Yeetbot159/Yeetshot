@@ -70,23 +70,30 @@ constexpr LeanBudget kLeanBudgets[] = {
     {"RX_D3D12_TARGET_POOL_MB", 64},        // (render targets kept: 256 by default)
     {"RX_D3D12_PIPELINE_STORE_MB", 512},    // (the pipeline store: 4,096 by default)
     {"RX_D3D12_WS_TRIM_MB", 4000},          // (the working set kept under a ceiling: off by default; d3d_texture.cpp ws_trim_present)
+    {"RX_D3D12_BOUNCE_HOMES", 64},          // (the bounce's homes: 256 by default; shadow buffer doubles it on discrete GPUs)
 };
-/// The lean mode's value for `name`, or -1 when the mode is off or the name has no lean budget.
-int lean_int(const char* name) {
+/// Whether RX_D3D12_LEAN_MEMORY is on.
+bool lean_flag() {
     static const bool on = [] {
         const char* e = getenv("RX_D3D12_LEAN_MEMORY");
         const bool v = e && *e && strcmp(e, "0") != 0;
         if (v)
-            logf("d3d12: lean memory (RX_D3D12_LEAN_MEMORY): the texture, mirror, target-pool and pipeline-store budgets at the "
-                 "small-machine values, and the working set kept under 4,000 MB, unless a switch of its own is set");
+            logf("d3d12: lean memory (RX_D3D12_LEAN_MEMORY): the texture, mirror, target-pool, pipeline-store and "
+                 "bounce-home budgets at the small-machine values, and the working set kept under 4,000 MB, unless a "
+                 "switch of its own is set");
         return v;
     }();
-    if (!on) return -1;
+    return on;
+}
+/// The lean mode's value for `name`, or -1 when the mode is off or the name has no lean budget.
+int lean_int(const char* name) {
+    if (!lean_flag()) return -1;
     for (const LeanBudget& b : kLeanBudgets)
         if (!strcmp(b.name, name)) return b.mb;
     return -1;
 }
 }  // namespace
+bool lean_memory_on() { return lean_flag(); }
 int env_int(const char* name, int otherwise) {
     const char* e = getenv(name);
     if (e && *e) return atoi(e);
@@ -180,6 +187,7 @@ struct Slot {
     UINT index = 0;        // (its place in slots: its two timestamps', the GPU time's)
     bool timed = false;    // (a timestamp at its start and end: the Breakdown showed when it opened)
     bool unread = false;   // (they are resolved, not read yet)
+    std::atomic<bool> reset_failed{false};   // (the recorder's Reset failed: skip Close/Execute for this list)
 };
 constexpr size_t kSlots = 64;   // (the most: all in flight, the oldest is waited for)
 
@@ -283,9 +291,12 @@ ID3D12GraphicsCommandList* cmd() {
     if (rec) {
         ID3D12CommandAllocator* a = s->alloc.get();
         ID3D12GraphicsCommandList* l = s->list.get();
-        rec::Pack(0).call([a, l] {
-            if (device_ok(a->Reset(), "ID3D12CommandAllocator::Reset"))
-                device_ok(l->Reset(a, nullptr), "ID3D12GraphicsCommandList::Reset");
+        Slot* slot = s;
+        slot->reset_failed.store(false, std::memory_order_release);
+        rec::Pack(0).call([a, l, slot] {
+            if (!device_ok(a->Reset(), "ID3D12CommandAllocator::Reset") ||
+                !device_ok(l->Reset(a, nullptr), "ID3D12GraphicsCommandList::Reset"))
+                slot->reset_failed.store(true, std::memory_order_release);
         });
         recorder_memo_forget(s->proxy);   // (the list reset past the proxy: it holds nothing of what its memo knew)
         s->now = s->proxy;
@@ -332,9 +343,11 @@ uint64_t cmd_flush() {
             // rest, so that no wait on the value is left forever)
             if (!dev.lost) {
                 ID3D12GraphicsCommandList* l = s->list.get();
+                Slot* slot = s;
                 const uint64_t v = ++dev.signaled;
-                rec::Pack(0).call([l, v] {
-                    if (device_ok(l->Close(), "ID3D12GraphicsCommandList::Close") && !dev.lost) {
+                rec::Pack(0).call([l, slot, v] {
+                    if (!slot->reset_failed.exchange(false, std::memory_order_acq_rel) &&
+                        device_ok(l->Close(), "ID3D12GraphicsCommandList::Close") && !dev.lost) {
                         ID3D12CommandList* lists[] = {l};
                         diag_list_executing(v);   // (RX_D3D12_GPU_TIMES: its submit, here)
                         const int64_t t0 = mkwvk::fps_clock();   // (the FPS counter's Dev line Submits)
@@ -395,6 +408,7 @@ bool device_create() {
         dev.name = name;
         dev.vendor = desc.VendorId;
         dev.device_id = desc.DeviceId;
+        dev.caps.dedicated_vram_bytes = desc.DedicatedVideoMemory;
         LARGE_INTEGER umd{};
         if (SUCCEEDED(dev.adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd))) {
             char v[64];
@@ -466,8 +480,12 @@ bool device_create() {
     // (mesh shaders, whose shader model is 6.5: told to Auto (this PC), d3d_menu.cpp; mesh programs are drawn by the
     // fallback either way, docs/d3d12.md section 7)
     dev.caps.mesh_shaders = o7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1 && dev.caps.shader_model_minor >= 5;
-    logf("d3d12: shaders: fp64 %d, fp16 %d, int64 %d, int64 atomics %d, viewport and layer index from any stage %d, mesh shaders %d",
-         dev.caps.fp64, dev.caps.fp16, dev.caps.int64, dev.caps.int64_atomics, dev.caps.vp_rt_index_any, dev.caps.mesh_shaders);
+    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
+    if (SUCCEEDED(dev.dev->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof arch)))
+        dev.caps.uma = arch.UMA != FALSE;
+    logf("d3d12: shaders: fp64 %d, fp16 %d, int64 %d, int64 atomics %d, viewport and layer index from any stage %d, mesh shaders %d, uma %d (%llu MB dedicated)",
+         dev.caps.fp64, dev.caps.fp16, dev.caps.int64, dev.caps.int64_atomics, dev.caps.vp_rt_index_any, dev.caps.mesh_shaders,
+         dev.caps.uma ? 1 : 0, (unsigned long long)(dev.caps.dedicated_vram_bytes >> 20));
     logf("d3d12: %s (vendor %#x, device %#x), driver %s: shader model %d.%d, binding tier %d, waves of %u to %u lanes, mesh "
          "shader tier %d, variable shading rate tier %d%s, enhanced barriers %s, relaxed format casting %s, tearing %s",
          dev.name.c_str(), dev.vendor, dev.device_id, dev.driver.empty() ? "?" : dev.driver.c_str(), sm.HighestShaderModel >> 4,

@@ -31,10 +31,14 @@
 pub const HEAP_LIMIT: usize = 64 << 20;
 /// CPU time of one callback.
 pub const CALLBACK_NS: i64 = 5_000_000;
+/// CPU time of one callback of a built-in system mod (kept above the player-mod sandbox cap so slow laptop CPUs do not stop the menu or inspector).
+pub const SYSTEM_CALLBACK_NS: i64 = 20_000_000;
 /// CPU time of one mod's script in a frame that is warned about.
 pub const MOD_FRAME_WARN_NS: i64 = 2_000_000;
 /// CPU time of one mod's script in a frame that is a fault.
 pub const MOD_FRAME_FAULT_NS: i64 = 8_000_000;
+/// CPU time of one built-in system mod's script in a frame that is a fault.
+pub const SYSTEM_FRAME_FAULT_NS: i64 = 32_000_000;
 /// CPU time of every mod's script together in a frame that is warned about.
 pub const ALL_FRAME_WARN_NS: i64 = 4_000_000;
 /// The shortest time between two warnings of one kind.

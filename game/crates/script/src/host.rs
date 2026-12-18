@@ -22,7 +22,8 @@ use host_sys::time::now_ns;
 use crate::bind;
 use crate::engine::{Limits, RuntimeHost};
 use crate::limits::{
-    ALL_FRAME_WARN_NS, CALLBACK_NS, ENTRY_NS, MOD_FRAME_FAULT_NS, SETTLE_A_FRAME, SETTLE_NS, WARN_EVERY_NS,
+    ALL_FRAME_WARN_NS, CALLBACK_NS, ENTRY_NS, MOD_FRAME_FAULT_NS, SETTLE_A_FRAME, SETTLE_NS, SYSTEM_CALLBACK_NS,
+    SYSTEM_FRAME_FAULT_NS, WARN_EVERY_NS,
 };
 use crate::natives::NativeSpec;
 use crate::runtime::{HostHooks, InspectLog, InspectNumbers, ModState, ModStats, Shared};
@@ -792,8 +793,10 @@ impl ScriptHost for QuickJsHost {
 
     fn caller_left_ns(&self, id: &ModId) -> i64 {
         self.find_live(id).map_or(0, |m| {
-            let left = MOD_FRAME_FAULT_NS - m.frame_ns.get();
-            if left <= 0 { 0 } else { left.min(CALLBACK_NS) }
+            let (frame_limit, cb_limit) =
+                if m.system { (SYSTEM_FRAME_FAULT_NS, SYSTEM_CALLBACK_NS) } else { (MOD_FRAME_FAULT_NS, CALLBACK_NS) };
+            let left = frame_limit - m.frame_ns.get();
+            if left <= 0 { 0 } else { left.min(cb_limit) }
         })
     }
 

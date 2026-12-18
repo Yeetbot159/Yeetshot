@@ -32,8 +32,9 @@ use crate::budget::{
 use crate::engine::{HeapCounter, HeapStats, RuntimeHost};
 use crate::error::{EngineError, Fault, FaultKind};
 use crate::limits::{
-    DESCRIBE_NS, ENTRY_NS, HEAP_LIMIT, MOD_FRAME_FAULT_NS, MOD_FRAME_WARN_NS, OVERRUN_STOP_NS, REJECTIONS_KEPT,
-    STRAY_POLLS, WALL_FACTOR, WALL_MIN_NS, WARN_EVERY_NS, wall_cap,
+    CALLBACK_NS, DESCRIBE_NS, ENTRY_NS, HEAP_LIMIT, MOD_FRAME_FAULT_NS, MOD_FRAME_WARN_NS, OVERRUN_STOP_NS,
+    REJECTIONS_KEPT, STRAY_POLLS, SYSTEM_CALLBACK_NS, SYSTEM_FRAME_FAULT_NS, WALL_FACTOR, WALL_MIN_NS, WARN_EVERY_NS,
+    wall_cap,
 };
 use crate::qjs::lend::LentRef;
 use crate::qjs::{Context, Hooks, Job, JsResult, ModuleDef, PromiseState, Thrown, Val};
@@ -625,17 +626,22 @@ impl ModState {
             return Called::Faulted;
         }
         // (the frame's budget, kept during the frame: a mod's outermost call gets no more than what is left of its
-        // 8 ms, so the interrupt cuts the call that crosses it; once it is spent, the mod's callbacks are not run until
-        // the next frame, with one fault for the frame. Not a worker's: its pool thread has budgets of its own)
+        // 8 ms (32 ms for a built-in system mod), so the interrupt cuts the call that crosses it; once it is spent, the
+        // mod's callbacks are not run until the next frame, with one fault for the frame. Not a worker's: its pool
+        // thread has budgets of its own)
+        if self.system && budget_ns == CALLBACK_NS {
+            budget_ns = SYSTEM_CALLBACK_NS;
+        }
+        let frame_limit = if self.system { SYSTEM_FRAME_FAULT_NS } else { MOD_FRAME_FAULT_NS };
         let mut frame_cut = false;
         if self.depth.get() == 0 && !self.is_worker() && !self.uncounted.get() {
-            let left = MOD_FRAME_FAULT_NS - self.frame_ns.get();
+            let left = frame_limit - self.frame_ns.get();
             if left <= 0 {
                 if !self.frame_faulted.get() {
                     let what = format!(
                         "its script ran {:.1} ms in one frame, over {} ms of CPU: its callbacks wait for the next frame",
                         say_ms(self.frame_ns.get()),
-                        MOD_FRAME_FAULT_NS / 1_000_000
+                        frame_limit / 1_000_000
                     );
                     self.fault(FaultKind::Frame, at, &what);
                 }
@@ -782,7 +788,7 @@ impl ModState {
             what = format!(
                 "its script ran {:.1} ms in one frame, over {} ms of CPU",
                 say_ms(self.frame_ns.get() + if outer { 0 } else { took }),
-                MOD_FRAME_FAULT_NS / 1_000_000
+                frame_limit / 1_000_000
             );
         }
         if (over || timed_out) && outer {
@@ -1039,10 +1045,11 @@ impl ModState {
             s.last_error.clone_from(&self.last_error.borrow());
         }
         self.history.borrow_mut().push(spent, now);
+        let frame_limit = if self.system { SYSTEM_FRAME_FAULT_NS } else { MOD_FRAME_FAULT_NS };
         if spent > MOD_FRAME_WARN_NS {
             // (a slow frame: where its time went, kept as numbers for inspect())
             self.warnings_total.set(self.warnings_total.get() + 1);
-            let faulted = self.frame_faulted.get() || self.frame_ns.get() > MOD_FRAME_FAULT_NS;
+            let faulted = self.frame_faulted.get() || self.frame_ns.get() > frame_limit;
             *self.slow.borrow_mut() = Slow::keep(&self.cost.borrow(), frame, faulted);
         }
         self.gc_last_ns.set(self.cost.borrow().gc_ns);
@@ -1050,13 +1057,13 @@ impl ModState {
             return spent;
         }
         // (one slow moment is one fault: a callback that faulted for it already is not counted again for the frame)
-        if self.frame_ns.get() > MOD_FRAME_FAULT_NS && !self.frame_faulted.get() {
+        if self.frame_ns.get() > frame_limit && !self.frame_faulted.get() {
             let cost = cut(&cost_line(&self.cost.borrow(), None), 399);
             self.last_cost.borrow_mut().clone_from(&cost);
             let what = format!(
                 "its script ran {:.1} ms in one frame, over {} ms of CPU ({cost})",
                 say_ms(self.frame_ns.get()),
-                MOD_FRAME_FAULT_NS / 1_000_000
+                frame_limit / 1_000_000
             );
             self.fault(FaultKind::Frame, "the frame", &what);
         } else if spent > MOD_FRAME_WARN_NS && now - self.warned_at.get() > WARN_EVERY_NS {
@@ -1068,7 +1075,7 @@ impl ModState {
                 self.label,
                 say_ms(spent),
                 MOD_FRAME_WARN_NS / 1_000_000,
-                MOD_FRAME_FAULT_NS / 1_000_000
+                frame_limit / 1_000_000
             ));
         }
         spent
