@@ -35,8 +35,12 @@
 #include "../vk/host_shaders/astc_decoder_comp_spv.h"   // (astc_decode's, the Vulkan back end's decoder)
 #include "shaders/back_diff_comp_spv.h"                 // (back_diffs')
 #include "shaders/fragment_raster_test_comp_spv.h"      // (the diagnostic fragment rasteriser pass)
+#include "shaders/fragment_bin_test_comp_spv.h"         // (its triangle-to-tile binning pass)
 #include "shaders/fragment_resolve_test_comp_spv.h"     // (the diagnostic e40 resolve)
 #include "shaders/fragment_resolve_2d_test_comp_spv.h"  // (the diagnostic 2D blended resolve)
+#include "shaders/fragment_resolve_2d_overwrite_test_comp_spv.h"  // (the 2D blend-off resolve)
+#include "shaders/fragment_resolve_2d_add_test_comp_spv.h"        // (the 2D additive resolve)
+#include "shaders/fragment_resolve_2d_array_overwrite_test_comp_spv.h"  // (the 2D-array / cubemap blend-off resolve)
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
 
 #include <algorithm>
@@ -48,6 +52,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <set>
 #include <type_traits>
 #include <unordered_map>
@@ -87,7 +92,10 @@ constexpr uint64_t kBlocksView = kPoolViews + kPoolViewsMax, kProbeView = kBlock
 constexpr uint64_t kDiffViews = kProbeView + 1, kDiffSets = 2048;
 constexpr uint64_t kBatchViews = kDiffViews + 3 * kDiffSets, kBatchSlots = 16;
 constexpr uint64_t kMirrorPagesView = kBatchViews + kBatchSlots + 1, kMirrorViews = kMirrorPagesView + 1, kMirrorViewsMax = 4096;
-constexpr uint64_t kReservedViews = kMirrorViews + kMirrorViewsMax;
+constexpr uint64_t kWrapViews = kMirrorViews + kMirrorViewsMax;
+constexpr uint64_t kPrivateDepthViews = kWrapViews + 4;
+constexpr uint64_t kMaxPrivateDepths = 16;
+constexpr uint64_t kReservedViews = kPrivateDepthViews + kMaxPrivateDepths * 4;
 constexpr uint64_t kBlocksMax = 65536;   // (RX_D3D12_BLOCKS: the blocks counted, a word each, and the wave widths: kBlocksCounted)
 
 // (8 bytes at a time, each mixed in with MurmurHash3's two multiplies: the keys of the pipelines and the sampler tables, which
@@ -113,6 +121,19 @@ uint64_t hash_bytes(const void* p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
         mix(k ^ (uint64_t)n << 56);
     }
     return h;
+}
+
+bool hex_key_list_has(const char* s, uint64_t key) {
+    while (*s) {
+        while (*s == ',' || *s == ' ' || *s == '\t') s++;
+        if (!*s) break;
+        char* end = nullptr;
+        const uint64_t v = strtoull(s, &end, 16);
+        if (end == s) break;
+        if (v == key) return true;
+        s = end;
+    }
+    return false;
 }
 template <class T>
 uint64_t hash_of(const T& v, uint64_t h) {
@@ -450,7 +471,11 @@ void blocks_copy(ID3D12GraphicsCommandList* l, int half) {
 // (RX_D3D12_LOG_DRAWS=<n>) the draws and dispatches recorded after the n-th present, RX_D3D12_LOG_DRAWS_MAX (400) at most: what
 // each binds, and why one is left out; the frame's targets, clears and texture copies between them (d3d_replay.cpp)
 std::atomic<int64_t> log_at{-2};   // (-2: not read yet)
+std::atomic<int64_t> order_at{-1}; // (RX_D3D12_DRAW_ORDER_KEY: the frame after the key's draw)
+std::atomic<int64_t> draw_log_trigger{-1}; // (RX_D3D12_LOG_DRAWS_KEY: the frame after the key's draw)
+std::atomic<int> order_count{0};
 int64_t log_frame() {
+    if (int64_t t = draw_log_trigger.load(); t >= 0) return t;
     int64_t n = log_at.load();
     if (n == -2) {
         const char* e = getenv("RX_D3D12_LOG_DRAWS");
@@ -4685,8 +4710,12 @@ namespace {
 // wrapped fragment reads defined zeros until the rasteriser writes real records.
 bool wrap_buffers_ready();
 bool wrap_view_fill(const Program& p, Tables& t);
-void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
-                               const D3D12_VIEWPORT& vp, int triangle);
+constexpr uint32_t kWrapMaxTriangles = 8192;           // (per draw in the tiled rasteriser)
+constexpr uint32_t kWrapTriWords = (kWrapMaxTriangles + 31) / 32;
+bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
+                               const D3D12_VIEWPORT& vp, int triangle, bool front_ccw, uint32_t cull_mode, Target* depth_target,
+                               bool depth_test, bool depth_write, uint32_t depth_func, float depth_near, float depth_far,
+                               uint32_t tri_offset = 0, const DrawTargets* resolve_tg = nullptr, int resolve_kind = 0);
 
 std::atomic<int>& wrap_budget() {
     static std::atomic<int> budget{env_int("RX_D3D12_WRAP_DISPATCH", 0)};
@@ -4698,7 +4727,8 @@ bool wrap_dispatch_want(const Program& p) {
     const bool auto_mode = dev.caps.wave_min < 32 && wave16_renderer_selected();
     if (!auto_mode) {
         if (wrap_budget().load() <= 0) return false;
-        if (const char* only = getenv("RX_D3D12_WRAP_KEY")) return strtoull(only, nullptr, 16) == p.key;
+        static const char* const only = getenv("RX_D3D12_WRAP_KEY");
+        if (only) return strtoull(only, nullptr, 16) == p.key;
     }
     return true;
 }
@@ -4706,14 +4736,14 @@ bool wrap_dispatch_want(const Program& p) {
 std::atomic<bool> so_capture_pending{false};
 bool so_capture_spent = false;
 struct SoGeometry {
-    uint64_t offset = 0;          // (bytes from wrap_buffers.vertex_offset)
+    uint64_t offset = 0, alloc_bytes = 0; // (bytes from wrap_buffers.vertex_offset)
     uint32_t count = 0, stride = 0;
     std::vector<uint32_t> attrs;
     bool has_offset = false, ready = false;
 };
 std::map<uint64_t, SoGeometry> so_geoms;
+std::map<Target*, uint64_t> depth_write_seq;
 uint64_t so_pending_key = 0;      // (the capture in so_cap.buf not yet copied to its program's slot)
-uint64_t so_vertex_used = 0;
 bool so_geometry_ready_for(uint64_t key) {
     const auto it = so_geoms.find(key);
     return it != so_geoms.end() && it->second.ready;
@@ -4724,7 +4754,7 @@ uint32_t so_geometry_count_for(uint64_t key) {
 }
 bool so_capture_want(const Program& p) {
     if (so_capture_pending.load() || so_capture_spent) return false;
-    const char* e = getenv("RX_D3D12_SO_CAPTURE");
+    static const char* const e = getenv("RX_D3D12_SO_CAPTURE");
     if (!e) return false;
     if (!(!strcmp(e, "any") || strtoull(e, nullptr, 16) == p.key)) return false;
     if (!logging_now()) {
@@ -4744,32 +4774,70 @@ struct SoCaptureDraw {
     const DrawTargets* tg;
     bool indexed;
     UINT count, instances, start, base_vertex, base_instance;
+    bool restore_pso = true;
 };
 bool so_capture_draw(const SoCaptureDraw& d);
 
 /// What the compute resolve can write for this draw: 0 no, 1 one R10G10B10A2 3D slice
-/// (overwrite, e40), 2 one R11G11B10F 2D target (source-alpha blend, dc5).
+/// (overwrite, e40), 2 one R11G11B10F 2D target (source-alpha blend, no depth target,
+/// dc5), 3/4/5 the same 2D target with a depth target (its depth test read through an
+/// SRV, depth writes off): overwrite, source-alpha blend or source-alpha/one additive.
+bool is_compute_resolve_array(const Target* t) {
+    return t && (t->d.target == NVN_TEXTURE_TARGET_2D_ARRAY || t->d.target == NVN_TEXTURE_TARGET_CUBEMAP ||
+                 t->d.target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY);
+}
+
 int compute_resolve_target_kind(const DrawTargets& tg, const State& s) {
-    if (tg.nrt != 1 || tg.ds || tg.samples != 1 || !tg.ct[0] || tg.ct_level[0] != 0) return 0;
+    if (tg.nrt != 1 || tg.samples != 1 || !tg.ct[0]) return 0;
     const Target* t = tg.ct[0];
-    if (!t->res || !t->uav || t->levels != 1 || tg.ct_layers[0] != 1) return 0;
-    if (s.chmask.mask != 0xffffffffu || s.color.logic_op != NVN_LOGIC_OP_COPY) return 0;
-    if (!t->depth && t->d.target == NVN_TEXTURE_TARGET_3D && t->d.samples <= 1 &&
+    if (!t->res || !t->uav || tg.ct_level[0] >= t->levels || tg.ct_layers[0] != 1) return 0;
+    if ((s.chmask.mask & 0xfu) != 0xfu || s.color.logic_op != NVN_LOGIC_OP_COPY) return 0;
+    if (!tg.ds && !t->depth && t->d.target == NVN_TEXTURE_TARGET_3D && t->d.samples <= 1 &&
+        t->levels == 1 && tg.ct_level[0] == 0 &&
         t->format == DXGI_FORMAT_R10G10B10A2_UNORM && tg.ct_layer[0] < t->d.depth && !(s.color.blend_en & 1u))
         return 1;
-    if (!t->depth && t->d.target == NVN_TEXTURE_TARGET_2D && t->d.samples <= 1 &&
-        t->format == DXGI_FORMAT_R11G11B10_FLOAT && (s.color.blend_en & 1u) &&
-        s.blend[0].src_rgb == NVN_BLEND_FUNC_SRC_ALPHA && s.blend[0].dst_rgb == NVN_BLEND_FUNC_ONE_MINUS_SRC_ALPHA &&
-        s.blend[0].src_a == NVN_BLEND_FUNC_ONE && s.blend[0].dst_a == NVN_BLEND_FUNC_ONE_MINUS_SRC_ALPHA &&
-        s.blend[0].eq_rgb == NVN_BLEND_EQUATION_ADD && s.blend[0].eq_a == NVN_BLEND_EQUATION_ADD)
-        return 2;
-    return 0;
+    const bool is_array = is_compute_resolve_array(t);
+    if (t->depth || (t->d.target != NVN_TEXTURE_TARGET_2D && !is_array) || t->d.samples > 1 ||
+        t->format != DXGI_FORMAT_R11G11B10_FLOAT)
+        return 0;
+    if (is_array && tg.ct_layer[0] >= std::max(1u, t->d.depth)) return 0;
+    const bool blend = (s.color.blend_en & 1u) != 0;
+    const bool alpha_blend = blend && s.blend[0].src_rgb == NVN_BLEND_FUNC_SRC_ALPHA &&
+                             s.blend[0].dst_rgb == NVN_BLEND_FUNC_ONE_MINUS_SRC_ALPHA &&
+                             s.blend[0].eq_rgb == NVN_BLEND_EQUATION_ADD;
+    const bool add_blend = blend && s.blend[0].src_rgb == NVN_BLEND_FUNC_SRC_ALPHA &&
+                           s.blend[0].dst_rgb == NVN_BLEND_FUNC_ONE &&
+                           s.blend[0].eq_rgb == NVN_BLEND_EQUATION_ADD;
+    if (!tg.ds) {
+        if (is_array) return 0;
+        if (alpha_blend) return 2;
+        return 0;
+    }
+    // The compute rasteriser tests a private float copy of the depth target. Blend-off draws may
+    // write that depth too (kind 6); every other depth-tested draw writes colour only.
+    if (!tg.ds->depth || tg.ds_level != 0 || tg.ds->d.samples > 1 || tg.ds->d.target != NVN_TEXTURE_TARGET_2D ||
+        tg.ds->d.depth != 1 || tg.ds->levels != 1 || s.ds.st)
+        return 0;
+    if (blend) {
+        if (is_array) return 0;
+        if (s.ds.dw) {
+            if (!s.ds.dt) return 0;
+            if (alpha_blend) return 7;
+            if (add_blend) return 8;
+            return 0;
+        }
+        if (alpha_blend) return 4;
+        if (add_blend) return 5;
+        return 0;
+    }
+    if (s.ds.dw) return s.ds.dt ? 6 : 0;
+    return 3;
 }
 Pipe* resolve_test_pipeline();
 Pipe* resolve_2d_test_pipeline();
-Pipe* resolve_pipeline_for(int kind);
+Pipe* resolve_pipeline_for(int kind, bool is_array = false);
 void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, const DrawTargets& tg,
-                              const D3D12_VIEWPORT& vp, int kind);
+                              const D3D12_VIEWPORT& vp, int kind, uint32_t groups_override = 0);
 
 bool subgroup_use(const Shader::Info& info) {
     return info.uses_subgroup_vote || info.uses_subgroup_invocation_id || info.uses_subgroup_shuffles ||
@@ -4779,14 +4847,14 @@ bool subgroup_use(const Shader::Info& info) {
 /// Whether any stage a draw or dispatch of p can run uses the guest's 32-lane warp operations.
 bool program_uses_guest_warps(const Program& p) {
     for (const Stage& st : p.stages)
-        if (subgroup_use(st.info)) return true;
+        if (!st.wave16_safe && subgroup_use(st.info)) return true;
     for (const Stage& st : p.search)
-        if (subgroup_use(st.info)) return true;
+        if (!st.wave16_safe && subgroup_use(st.info)) return true;
     if (p.mesh) {
         for (const Stage& st : p.mesh_cs)
-            if (subgroup_use(st.info)) return true;
+            if (!st.wave16_safe && subgroup_use(st.info)) return true;
         for (const Stage& st : p.mesh_cs_search)
-            if (subgroup_use(st.info)) return true;
+            if (!st.wave16_safe && subgroup_use(st.info)) return true;
     }
     return false;
 }
@@ -4804,10 +4872,55 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (p->mesh) return left(st_other, "a mesh program's draw that is no mesh draw");
+    static const char* const only_draw_key = getenv("RX_D3D12_ONLY_DRAW_KEY");
+    if (only_draw_key && *only_draw_key && p->key != strtoull(only_draw_key, nullptr, 16))
+        return left(st_other, "diagnostic draw key filter");
+    static const char* const only_guest_key = getenv("RX_D3D12_ONLY_GUEST_KEY");
+    if (only_guest_key && *only_guest_key && program_uses_guest_warps(*p) && !hex_key_list_has(only_guest_key, p->key))
+        return left(st_other, "diagnostic guest draw key filter");
+    static const uint64_t log_draws_want = [] {
+        const char* k = getenv("RX_D3D12_LOG_DRAWS_KEY");
+        return k ? strtoull(k, nullptr, 16) : 0ull;
+    }();
+    static const bool log_draws_same = env_on("RX_D3D12_LOG_DRAWS_KEY_SAME");
+    if (log_draws_want && p->key == log_draws_want && draw_log_trigger.load() < 0) {
+        int64_t present = 0;
+        frame_info(&present, nullptr, nullptr, nullptr);
+        draw_log_trigger.store(log_draws_same ? present : present + 1);
+    }
+    static const uint64_t draw_order_want = [] {
+        const char* k = getenv("RX_D3D12_DRAW_ORDER_KEY");
+        return k ? strtoull(k, nullptr, 16) : 0ull;
+    }();
+    if (draw_order_want && p->key == draw_order_want && order_at.load() < 0) {
+        int64_t present = 0;
+        frame_info(&present, nullptr, nullptr, nullptr);
+        order_at.store(present + 1);
+    }
+    if (order_at.load() >= 0) {
+        int64_t present = 0;
+        frame_info(&present, nullptr, nullptr, nullptr);
+        if (present == order_at.load()) {
+            static const int order_max = [] {
+                const char* e = getenv("RX_D3D12_DRAW_ORDER_MAX");
+                return e && *e ? atoi(e) : 3000;
+            }();
+            const int n = order_count.fetch_add(1);
+            if (n < order_max)
+                logf("d3d12: order %d: program %016llx prim %d %d %s x%d narrow %d; %u targets (%ux%u), color %#llx depth %#llx; "
+                     "blend %d mask %#x depth-state %d",
+                     n, (unsigned long long)p->key, a.prim, a.count, a.indexed ? "indices" : "vertices", a.instances,
+                     program_uses_guest_warps(*p) ? 1 : 0, tg.nrt, tg.width, tg.height,
+                     (unsigned long long)(tg.ct[0] ? tg.ct[0]->gpu : 0),
+                     (unsigned long long)(tg.ds ? tg.ds->gpu : 0), (int)s.color.blend_en, (unsigned)s.chmask.mask,
+                     tg.ds ? 1 : 0);
+        }
+    }
     // (RX_D3D12_LOG_PROGRAM_KEY=<program key, hex>: the first 20 draws of that program, with their geometry. Tells
     // whether a shader that needs 32-lane warps is drawn as a full-screen pass or as scene geometry.)
-    if (const char* e = getenv("RX_D3D12_LOG_PROGRAM_KEY")) {
-        static const uint64_t want = strtoull(e, nullptr, 16);
+    static const char* const log_prog_key_env = getenv("RX_D3D12_LOG_PROGRAM_KEY");
+    if (log_prog_key_env) {
+        static const uint64_t want = strtoull(log_prog_key_env, nullptr, 16);
         static std::atomic<int> logged{0};
         if (want && p->key == want && logged.fetch_add(1) < 20) {
             uint64_t dsw = 0;
@@ -4815,9 +4928,11 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             logf("d3d12: program draw: key %016llx prim %d, %d %s x%d, first %d; viewport %g,%g %gx%g", (unsigned long long)p->key,
                  a.prim, a.count, a.indexed ? "indices" : "vertices", a.instances, a.first, s.viewport[0][0],
                  s.viewport[0][1], s.viewport[0][2], s.viewport[0][3]);
-            logf("d3d12: program draw:   targets %u, %ux%u, depth %d, blend %u, mask %#x, cull %u, depth-state %llx",
+            logf("d3d12: program draw:   targets %u, %ux%u, depth %d, blend %u, mask %#x, cull %u, depth-state %llx "
+                 "zrange %g..%g poly-offset %u bias %g slope %g dfunc %u",
                  tg.nrt, tg.width, tg.height, tg.ds ? 1 : 0, (unsigned)s.color.blend_en, s.chmask.mask,
-                 (unsigned)s.poly.cull, (unsigned long long)dsw);
+                 (unsigned)s.poly.cull, (unsigned long long)dsw, s.depth_near, s.depth_far,
+                 (unsigned)s.poly.offset_en, s.poly_offset[1], s.poly_offset[0], (unsigned)s.ds.df);
             const Target* t0 = tg.ct[0];
             logf("d3d12: program draw:   rt0 fmt %d type %d depth %u uav %d layers %u; blend0 en %#x src %u dst %u "
                  "srcA %u dstA %u eq %u/%u logic %u; mask %#x",
@@ -4834,10 +4949,12 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                      p->stages[k].info.uses_subgroup_shuffles ? 1 : 0, p->stages[k].info.uses_subgroup_mask ? 1 : 0);
         }
     }
-    const bool narrow_group = narrow_wave() && program_uses_guest_warps(*p);
+    static const char* const normal_guest_key = getenv("RX_D3D12_NORMAL_GUEST_KEY");
+    const bool normal_guest = normal_guest_key && *normal_guest_key && hex_key_list_has(normal_guest_key, p->key);
+    bool narrow_group = narrow_wave() && program_uses_guest_warps(*p) && !normal_guest;
     const bool auto_wave16 = narrow_wave() && wave16_renderer_selected();
     if (narrow_group) {
-        const char* only = getenv("RX_D3D12_COMPUTE_ONLY");
+        static const char* const only = getenv("RX_D3D12_COMPUTE_ONLY");
         if (!auto_wave16 && (!only || strtoull(only, nullptr, 16) != p->key)) {
             static std::atomic<int> told{0};
             if (told++ < 8)
@@ -4858,6 +4975,8 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         program_wait_ahead(*p);
     }
     if (p->failed) return left(st_no_program, "its program does not translate");
+    // Re-evaluate after translation completes so st.wave16_safe is settled.
+    narrow_group = narrow_wave() && program_uses_guest_warps(*p) && !normal_guest;
     // (RX_D3D12_MARKERS=3:<key>: the draw log's text of this program's draws alone, for its marks)
     std::string keyed;
     struct Keyed {
@@ -5016,6 +5135,53 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         }
     }
 
+    int resolve_kind = compute_resolve_target_kind(tg, s);
+    if (normal_guest) resolve_kind = 0;   // (diagnostic: draw this guest-warp program with the graphics path)
+    // Diagnostic: read the game's depth for a kind-6 draw (as kinds 3..5 do) instead of
+    // testing and writing the private depth copy. Tells whether a missing private scene depth
+    // is what leaves extra geometry visible.
+    static const bool kind6_read_game_depth = env_on("RX_D3D12_KIND6_READ_GAME_DEPTH");
+    if (kind6_read_game_depth) {
+        if (resolve_kind == 6) resolve_kind = 3;
+        else if (resolve_kind == 7) resolve_kind = 4;
+        else if (resolve_kind == 8) resolve_kind = 5;
+    }
+    // The depth-tested kinds read the depth target through the rasteriser's SRV and use a sampler
+    // from the wrapped fragment's table; without one, the draw cannot take the compute path.
+    if (resolve_kind >= 3) {
+        static const char* const only = getenv("RX_D3D12_DEPTH_KEY");
+        if (only && *only && strtoull(only, nullptr, 16) != p->key) resolve_kind = 0;
+        static const char* const keys = getenv("RX_D3D12_DEPTH_KEYS");
+        if (resolve_kind && keys && *keys && !hex_key_list_has(keys, p->key)) resolve_kind = 0;
+        static const char* const skip = getenv("RX_D3D12_DEPTH_EXCLUDE");
+        if (resolve_kind && skip && *skip && hex_key_list_has(skip, p->key)) resolve_kind = 0;
+        static const char* const only_depth_gpu = getenv("RX_D3D12_ONLY_DEPTH_GPU");
+        if (resolve_kind && only_depth_gpu && *only_depth_gpu &&
+            (!tg.ds || strtoull(only_depth_gpu, nullptr, 16) != tg.ds->gpu))
+            resolve_kind = 0;
+        static const char* const only_color_gpu = getenv("RX_D3D12_ONLY_COLOR_GPU");
+        if (resolve_kind && only_color_gpu && *only_color_gpu &&
+            (!tg.ct[0] || strtoull(only_color_gpu, nullptr, 16) != tg.ct[0]->gpu))
+            resolve_kind = 0;
+        static const bool no_compute_blend = env_on("RX_D3D12_NO_COMPUTE_BLEND");
+        if (no_compute_blend &&
+            (resolve_kind == 4 || resolve_kind == 5 || resolve_kind == 7 || resolve_kind == 8))
+            resolve_kind = 0;
+    }
+    static const bool log_depth_keys = env_on("RX_D3D12_LOG_DEPTH_KEYS");
+    if (resolve_kind >= 3 && log_depth_keys) {
+        static std::set<std::pair<uint64_t, int>> seen;
+        if (seen.emplace(p->key, resolve_kind).second)
+            logf("d3d12: compute depth draw: program %016llx kind %d prim %d as %d indexed %d count %u instances %u "
+                 "target %ux%u depth %ux%u color %#llx depthgpu %#llx",
+                 (unsigned long long)p->key, resolve_kind, a.prim, drawn_as, indexed ? 1 : 0, (unsigned)index_count, a.instances,
+                 tg.width, tg.height, tg.ds ? tg.ds->d.width : 0,
+                 tg.ds ? tg.ds->d.height : 0, (unsigned long long)(tg.ct[0] ? tg.ct[0]->gpu : 0),
+                 (unsigned long long)(tg.ds ? tg.ds->gpu : 0));
+    }
+    Pipe* resolve_pe = resolve_pipeline_for(resolve_kind, is_compute_resolve_array(tg.ct[0]));
+    const bool want_compute_only = auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe;
+
     // the commands
     ID3D12GraphicsCommandList* l = cmd();
     if (!l) return left(st_other, "no command list");
@@ -5024,11 +5190,29 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         l->SetGraphicsRootSignature(root_graphics.get());
         graphics_root_at = flushes;
     }
-    set_pso(l, pso);
     set_topology(l, topology);
     D3D12_VIEWPORT vp[16];
     DrawTargets own;
-    bind_targets(l, s, bound_as(tg, unbound, &own), depth, vp, depth_read);
+    if (want_compute_only) {
+        if (bound_targets.list == flushes && (bound_targets.nrt || bound_targets.has_ds)) {
+            l->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+            bound_targets.nrt = 0;
+            bound_targets.has_ds = false;
+            bound_targets.dsv = {0};
+        }
+        const uint32_t width = tg.width, height = tg.height;
+        const float zn = std::clamp(s.depth_near, 0.0f, 1.0f), zf = std::clamp(s.depth_far, 0.0f, 1.0f);
+        for (int i = 0; i < 16; i++) {
+            float x = s.viewport[i][0], y = s.viewport[i][1], w = s.viewport[i][2], h = s.viewport[i][3];
+            if (w == 0.0f && h == 0.0f) x = 0, y = 0, w = (float)width, h = (float)height;
+            if (h < 0) y += h, h = -h;
+            if (w < 0) x += w, w = -w;
+            vp[i] = {x, y, std::max(w, 1.0f), std::max(h, 1.0f), zn, zf};
+        }
+    } else {
+        set_pso(l, pso);
+        bind_targets(l, s, bound_as(tg, unbound, &own), depth, vp, depth_read);
+    }
     l->SetGraphicsRoot32BitConstants(0, kPushWords, push, 0);
     {
         dxil_spirv_vertex_runtime_data rt{};
@@ -5113,48 +5297,93 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                          indexed,
                          indexed ? (UINT)index_count : (UINT)a.count,
                          (UINT)a.instances,
-                         indexed ? 0u : (UINT)(a.first - first_vertex),
+                         indexed ? (UINT)0u : (UINT)(a.first - first_vertex),
                          indexed ? (UINT)(base - first_vertex) : 0u,
-                         (UINT)a.base_instance};
+                         (UINT)a.base_instance,
+                         !want_compute_only};
         return so_capture_draw(sc);
     };
-    const int resolve_kind = compute_resolve_target_kind(tg, s);
-    Pipe* resolve_pe = resolve_pipeline_for(resolve_kind);
     const bool geom_ready = so_geometry_ready_for(p->key);
+    static const char* const compute_only_env = getenv("RX_D3D12_COMPUTE_ONLY");
+    static const bool so_full_env = env_on("RX_D3D12_SO_FULL");
     bool compute_only = false;
-    if (const char* e = getenv("RX_D3D12_COMPUTE_ONLY")) {
-        compute_only = strtoull(e, nullptr, 16) == p->key && (so_want_now || geom_ready || so_pending_key == p->key) &&
+    if (compute_only_env) {
+        compute_only = strtoull(compute_only_env, nullptr, 16) == p->key && (so_want_now || geom_ready || so_pending_key == p->key) &&
                        wrap_want && wrap_ct_ok &&
-                       env_on("RX_D3D12_SO_FULL") && resolve_kind != 0 && resolve_pe;
+                       so_full_env && resolve_kind != 0 && resolve_pe;
         static std::atomic<int> told{0};
-        if (!compute_only && strtoull(e, nullptr, 16) == p->key && told++ < 4) {
+        if (!compute_only && strtoull(compute_only_env, nullptr, 16) == p->key && told++ < 4) {
             const Target* t = tg.ct[0];
             logf("d3d12: compute-only not taken: key %016llx, geometry %d/%d, wrap %d/%d, full %d, target-ok %d, pipeline %d; "
                  "target %p uav %d fmt %d type %d depth %u levels %u, samples %u depthflag %d blend %#x mask %#x logic %u, "
                  "view %u..%u level %u; rtv count %u depth %d samples %d",
                  (unsigned long long)p->key, so_want_now ? 1 : 0, geom_ready ? 1 : 0, wrap_want ? 1 : 0,
-                 wrap_ct_ok ? 1 : 0, env_on("RX_D3D12_SO_FULL") ? 1 : 0, resolve_kind != 0 ? 1 : 0,
+                 wrap_ct_ok ? 1 : 0, so_full_env ? 1 : 0, resolve_kind != 0 ? 1 : 0,
                  resolve_pe ? 1 : 0, (const void*)t, t ? (int)t->uav : -1, t ? (int)t->format : -1,
                  t ? t->d.target : -1, t ? t->d.depth : 0, t ? t->levels : 0, t ? t->d.samples : 0, t ? (int)t->depth : -1,
                  (unsigned)s.color.blend_en, (unsigned)s.chmask.mask, (unsigned)s.color.logic_op, tg.ct_layer[0], tg.ct_layers[0],
                  tg.ct_level[0], tg.nrt, tg.ds ? 1 : 0, tg.samples);
         }
     }
-    if (auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe) {
-        if (geom_ready || so_pending_key == p->key) {
-            compute_only = true;
-        } else if (!so_pending_key) {
-            if (capture_so()) compute_only = true, so_want_now = false;
+    if (want_compute_only) {
+        // The geometry of a draw is the draw's, not the program's: the same program can draw
+        // different vertex buffers and counts. Capture it for this draw, after the graphics state
+        // is bound, and read it directly from the shared geometry slot before the compute passes run.
+        if (capture_so()) compute_only = true, so_want_now = false;
+        else {
+            set_pso(l, pso);
+            bind_targets(l, s, bound_as(tg, unbound, &own), depth, vp, depth_read);
         }
     }
+    static const bool log_compute_path = env_on("RX_D3D12_LOG_COMPUTE_PATH");
+    if (compute_only && log_compute_path) {
+        static std::set<uint64_t> compute_seen;
+        if (compute_seen.insert(p->key).second)
+            logf("d3d12: compute path: program %016llx kind %d, color %#llx depth %#llx, target %ux%u",
+                 (unsigned long long)p->key, resolve_kind,
+                 (unsigned long long)(tg.ct[0] ? tg.ct[0]->gpu : 0),
+                 (unsigned long long)(tg.ds ? tg.ds->gpu : 0), tg.width, tg.height);
+    }
     if (narrow_group && !compute_only) {
+        static const bool log_leftout = env_on("RX_D3D12_LOG_LEFTOUT");
+        if (log_leftout) {
+            static std::mutex mu;
+            static std::set<uint64_t> seen;
+            bool first = false;
+            {
+                std::lock_guard<std::mutex> g(mu);
+                first = seen.insert(p->key).second;
+            }
+            if (first) {
+                const Target* t = tg.ct[0];
+                logf("d3d12: left out: program %016llx target fmt %d type %d depth %u uav %d levels %u, rtv %u depth %d "
+                     "samples %d, blend %#x (%u %u %u %u) mask %#x logic %u, depth test %u write %u func %u stencil %u; "
+                     "ct_lvl=%u ct_lyr=%u/%u ds_type=%d ds_lvl=%u/%u ds_d=%u; wrap %d/%d, kind %d",
+                     (unsigned long long)p->key, t ? (int)t->format : -1, t ? t->d.target : -1, t ? t->d.depth : 0,
+                     t ? (int)t->uav : -1, t ? t->levels : 0, tg.nrt, tg.ds ? 1 : 0, tg.samples,
+                     (unsigned)s.color.blend_en, (unsigned)s.blend[0].src_rgb, (unsigned)s.blend[0].dst_rgb,
+                     (unsigned)s.blend[0].src_a, (unsigned)s.blend[0].dst_a, (unsigned)s.chmask.mask,
+                     (unsigned)s.color.logic_op, (unsigned)s.ds.dt, (unsigned)s.ds.dw, (unsigned)s.ds.df,
+                     (unsigned)s.ds.st,
+                     tg.ct_level[0], tg.ct_layer[0], tg.ct_layers[0],
+                     tg.ds ? tg.ds->d.target : -1, tg.ds_level, tg.ds ? tg.ds->levels : 0, tg.ds ? tg.ds->d.depth : 0,
+                     wrap_want ? 1 : 0, wrap_ct_ok ? 1 : 0, resolve_kind);
+            }
+        }
         static std::atomic<int> told{0};
         if (told++ < 8)
             logf("d3d12: draws: program %016llx left out: its compute path is not ready on a %u-lane host wave",
                  (unsigned long long)p->key, dev.caps.wave_min);
         return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
     }
+    if (compute_only && !want_compute_only) {
+        // The compute passes use the colour target as a UAV and (for the depth-tested kinds) the depth
+        // target as an SRV. Leave the render/depth views unbound and make the next draw bind them again.
+        l->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        bound_targets.list = ~0ull;
+    }
     if (!compute_only) {
+        if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
         if (indexed)
             l->DrawIndexedInstanced((UINT)index_count, (UINT)a.instances, 0, (INT)(base - first_vertex), (UINT)a.base_instance);
         else
@@ -5163,16 +5392,58 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (so_want_now) {
         capture_so();
     }
-    if (wrap_want && wrap_ct_ok) {
-        if (compute_only && resolve_kind == 2) {
-            const uint32_t tri_count = std::min<uint32_t>(so_geometry_count_for(p->key) / 3u, 32u);
+    // (the wrapped fragment's dispatch belongs to the compute path; a draw taken by the
+    // graphics path (normal_guest, unsupported target) must not run it as well)
+    if (compute_only && wrap_want && wrap_ct_ok) {
+        Target* wrap_depth = resolve_kind >= 3 ? tg.ds : nullptr;
+        static const bool no_compute_depth_test = env_on("RX_D3D12_NO_COMPUTE_DEPTH_TEST");
+        static const bool one_tri = env_on("RX_D3D12_DEPTH_ONE_TRI");
+        static const bool per_triangle_env = env_on("RX_D3D12_DEPTH_PER_TRIANGLE");
+        static const bool use_peel = env_on("RX_D3D12_COMPUTE_PEEL");
+        const bool wrap_depth_test = wrap_depth && s.ds.dt && !no_compute_depth_test;
+        const bool wrap_depth_write =
+            wrap_depth && (resolve_kind == 6 || resolve_kind == 7 || resolve_kind == 8) && s.ds.dw && s.ds.dt;
+        const float wrap_depth_near = std::clamp(s.depth_near, 0.0f, 1.0f);
+        const float wrap_depth_far = std::clamp(s.depth_far, 0.0f, 1.0f);
+        const bool blended =
+            (resolve_kind == 2 || resolve_kind == 4 || resolve_kind == 5 || resolve_kind == 7 || resolve_kind == 8);
+        const bool per_triangle =
+            compute_only &&
+            ((blended && !use_peel) || ((one_tri || per_triangle_env) && (blended || resolve_kind == 3 || resolve_kind == 6)));
+        const DrawTargets* resolve_tg_ptr = compute_only ? &tg : nullptr;
+        const int resolve_kind_out = compute_only ? resolve_kind : 0;
+        if (per_triangle) {
+            const uint32_t tri_cap = resolve_kind >= 3 && one_tri ? 1u : kWrapMaxTriangles;
+            const uint32_t avail_tris = so_geometry_count_for(p->key) / 3u;
+            if (avail_tris > tri_cap) {
+                static std::atomic<int> told{0};
+                if (told++ < 16)
+                    logf("d3d12: wrapped fragment %016llx: per-triangle kind %d truncated (%u > %u tris)",
+                         (unsigned long long)p->key, resolve_kind, avail_tris, tri_cap);
+            }
+            const uint32_t tri_count = std::min<uint32_t>(avail_tris, tri_cap);
             for (uint32_t t = 0; t < tri_count; t++) {
-                dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], (int)t);
-                dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
+                dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], (int)t,
+                                          fx.raster.FrontCounterClockwise != FALSE, (uint32_t)fx.raster.CullMode,
+                                          wrap_depth, wrap_depth_test, wrap_depth_write, fx.depth.DepthFunc,
+                                          wrap_depth_near, wrap_depth_far, 0u, resolve_tg_ptr, resolve_kind_out);
             }
         } else {
-            dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], -1);
-            if (compute_only) dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
+            const int tri_arg = compute_only ? (blended ? -3 : ((resolve_kind == 3 || resolve_kind == 6) ? -2 : -1)) : -1;
+            if (tri_arg == -2 || tri_arg == -3) {
+                const uint32_t total_tris = so_geometry_count_for(p->key) / 3u;
+                for (uint32_t tri_start = 0; tri_start < total_tris; tri_start += kWrapMaxTriangles) {
+                    dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], tri_arg,
+                                              fx.raster.FrontCounterClockwise != FALSE, (uint32_t)fx.raster.CullMode,
+                                              wrap_depth, wrap_depth_test, wrap_depth_write, fx.depth.DepthFunc,
+                                              wrap_depth_near, wrap_depth_far, tri_start, resolve_tg_ptr, resolve_kind_out);
+                }
+            } else {
+                dispatch_wrapped_fragment(l, *p, wrap_ct, push, vp[0], tri_arg, fx.raster.FrontCounterClockwise != FALSE,
+                                          (uint32_t)fx.raster.CullMode, wrap_depth, wrap_depth_test, wrap_depth_write,
+                                          fx.depth.DepthFunc, wrap_depth_near, wrap_depth_far, 0u, resolve_tg_ptr,
+                                          resolve_kind_out);
+            }
         }
     } else if (compute_only) {
         dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
@@ -5278,6 +5549,19 @@ bool upscale_stub(const State& s) {
     static const bool off = env_on("RX_D3D12_NO_UPSCALE_STUB");
     temporal_follow();   // (the Upscaler row, as it is now: XeSS on or off from this pass on)
     if (off && !temporal_on) return false;   // (XeSS draws without the stand-in: below)
+    if (order_at.load() >= 0) {
+        int64_t present = 0;
+        frame_info(&present, nullptr, nullptr, nullptr);
+        if (present == order_at.load()) {
+            static const int order_max = [] {
+                const char* e = getenv("RX_D3D12_DRAW_ORDER_MAX");
+                return e && *e ? atoi(e) : 3000;
+            }();
+            const int n = order_count.fetch_add(1);
+            if (n < order_max)
+                logf("d3d12: order %d: upscale stand-in program %llu", n, (unsigned long long)s.prog.serial);
+        }
+    }
     uint32_t ntex_slots = 0, nimg_slots = 0;   // (the program's own slots: later ones hold other passes' bindings)
     cs_slot_counts(s, &ntex_slots, &nimg_slots);
     ntex_slots = std::min(ntex_slots, 128u), nimg_slots = std::min(nimg_slots, 32u);
@@ -5336,6 +5620,12 @@ bool upscale_stub(const State& s) {
     const bool full_size = gameplay && in.t.d.format == NVN_FORMAT_RGB9E5F;
     if (!in.area || out.area < in.area || (out.area == in.area && !full_size))
         return decline("no smaller colour texture it samples");
+    static std::map<uint64_t, bool> target_told;
+    if (target_told.emplace((uint64_t)s.prog.serial, true).second) {
+        logf("d3d12: upscale stub targets: in %#llx %ux%u fmt %d; out %#llx %ux%u fmt %d",
+             (unsigned long long)in.t.gpu, in.t.d.width, in.t.d.height, (int)in.t.d.format,
+             (unsigned long long)out.t.gpu, out.t.d.width, out.t.d.height, (int)out.t.d.format);
+    }
     // (the gameplay upscale drawn by Intel XeSS when it is asked for and has this frame's scene: d3d_temporal.cpp. Else, or when
     // it cannot this frame, the stand-in)
     if (gameplay && temporal_on &&
@@ -5901,8 +6191,9 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
-    const bool gate_compute = narrow_wave() || env_on("RX_D3D12_GATE_COMPUTE");
-    if (translated && gate_compute && program_uses_guest_warps(*p)) {
+    static const bool gate_compute_env = env_on("RX_D3D12_GATE_COMPUTE");
+    const bool gate_compute = narrow_wave() || gate_compute_env;
+    if (translated && gate_compute && program_uses_guest_warps(*p) && !p->compute_emulated) {
         static std::atomic<int> told{0};
         if (told++ < 8)
             logf("d3d12: dispatches: program %016llx left out: a guest 32-lane warp stage needs the compute rasteriser; "
@@ -6064,9 +6355,9 @@ bool make_buffer(Ref<ID3D12Resource>& out, uint64_t bytes, D3D12_HEAP_TYPE type,
 // the logged frame's matching draw is issued a second time with a stream-output PSO, and the records are read
 // back when draw_log_after runs. This is a diagnostic step; the normal draw still runs.
 struct SoCaptureBuffers {
-    Ref<ID3D12Resource> buf, seen;
+    Ref<ID3D12Resource> buf, seen, zero;
     const float* seen_map = nullptr;
-    uint64_t bytes = 4ull << 20;
+    uint64_t bytes = 32ull << 20;
     bool ready = false, failed = false;
 } so_cap;
 uint32_t so_capture_count = 0, so_capture_stride = 0;
@@ -6078,6 +6369,22 @@ bool so_capture_buffers() {
     if (!make_buffer(so_cap.buf, so_cap.bytes + 8, D3D12_HEAP_TYPE_DEFAULT, "the stream-output capture buffer")) {
         so_cap.failed = true;
         return false;
+    }
+    if (!make_buffer(so_cap.zero, 256, D3D12_HEAP_TYPE_UPLOAD, "the stream-output zero counter")) {
+        so_cap.buf.reset();
+        so_cap.failed = true;
+        return false;
+    }
+    {
+        void* zp = nullptr;
+        const D3D12_RANGE none{0, 0};
+        if (FAILED(so_cap.zero->Map(0, &none, &zp)) || !zp) {
+            so_cap.buf.reset(), so_cap.zero.reset();
+            so_cap.failed = true;
+            return false;
+        }
+        std::memset(zp, 0, 256);
+        so_cap.zero->Unmap(0, nullptr);
     }
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_READBACK;
@@ -6092,7 +6399,7 @@ bool so_capture_buffers() {
     if (FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                 IID_PPV_ARGS(so_cap.seen.put()))) ||
         FAILED(so_cap.seen->Map(0, &all, &m))) {
-        so_cap.buf.reset(), so_cap.seen.reset();
+        so_cap.buf.reset(), so_cap.zero.reset(), so_cap.seen.reset();
         so_cap.failed = true;
         return false;
     }
@@ -6104,94 +6411,178 @@ bool so_capture_buffers() {
     return true;
 }
 
-bool so_capture_draw(const SoCaptureDraw& d) {
-    if (!so_capture_buffers()) return false;
-    if (!d.p || d.p->stages.size() < 2 || d.p->stages[0].dxil.empty() || d.p->stages[1].dxil.empty()) return false;
-    std::vector<InputSignature> sig;
-    if (!dxil_input_signature(d.p->stages[1].dxil, sig)) {
-        logf("d3d12: SO capture: program %016llx: its fragment DXIL has no input signature",
-             (unsigned long long)d.p->key);
-        return false;
-    }
-    std::vector<uint32_t> attrs;
-    for (const InputSignature& in : sig)
-        if (in.name == "TEXCOORD" && in.index < 32) attrs.push_back(in.index);
-    std::sort(attrs.begin(), attrs.end());
-    attrs.erase(std::unique(attrs.begin(), attrs.end()), attrs.end());
-    const uint32_t stride = (uint32_t)(1 + attrs.size()) * 16;
-    const uint64_t records = (uint64_t)d.count * d.instances;
-    if (!records || records * stride > so_cap.bytes) {
-        logf("d3d12: SO capture: program %016llx: %llu records of %u bytes do not fit in %llu bytes",
-             (unsigned long long)d.p->key, (unsigned long long)records, stride, (unsigned long long)so_cap.bytes);
-        return false;
-    }
-    std::vector<D3D12_SO_DECLARATION_ENTRY> decl;
-    decl.push_back({0, "SV_Position", 0, 0, 4, 0});
-    for (uint32_t at : attrs) decl.push_back({0, "TEXCOORD", at, 0, 4, 0});
-    uint32_t stride_word = stride;
-    D3D12_STREAM_OUTPUT_DESC so{};
-    so.pSODeclaration = decl.data();
-    so.NumEntries = (UINT)decl.size();
-    so.pBufferStrides = &stride_word;
-    so.NumStrides = 1;
-    so.RasterizedStream = D3D12_SO_NO_RASTERIZED_STREAM;
+// (longshot, compute rasteriser) A wrapped fragment's records/output/validity buffers and its first dispatch. These are
+// diagnostic until the rasteriser writes records into them: zero records exercise the generated compute module with
+// the draw's own resources, and the two output buffers are left for the rasteriser's resolve pass.
+constexpr uint64_t kWrapRecordBytes = 32ull * 20 * 16;
+constexpr uint64_t kWrapOutputBytes = 32ull * 16;
+constexpr uint64_t kWrapValidBytes = 32ull * 4;
+// (the rasteriser reads captured vertex records from the same buffer, past the 32 wrapper records)
+constexpr uint64_t kWrapBufferBytes = 4ull << 20;
+constexpr uint64_t kWrapVertexOffset = 1ull << 20;
+constexpr uint64_t kWrapMaxGroups = 320ull * 360ull;   // (2560x1440 in 8x4 tiles)
+constexpr uint64_t kWrapChunkGroups = 16384ull;       // (chunked compute buffers; ~218 MB total)
+struct WrapBuffers {
+    Ref<ID3D12Resource> records, geometry, outputs, valid, bitset, upload, seen, so_counter;
+    const float* seen_map = nullptr;
+    uint64_t record_alloc = kWrapRecordBytes, vertex_offset = kWrapVertexOffset;
+    uint64_t geometry_bytes = 0;
+    uint64_t output_bytes = kWrapOutputBytes, valid_bytes = kWrapValidBytes;
+    uint64_t bitset_bytes = 0;
+    bool seen_pending = false;
+    bool ready = false, failed = false, copied = false, bitset_dirty = false;
+} wrap_buffers;
 
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
-    pd.pRootSignature = root_graphics.get();
-    pd.VS = {d.p->stages[0].dxil.data(), (UINT)d.p->stages[0].dxil.size()};
-    pd.StreamOutput = so;
-    pd.BlendState = d.fx->blend;
-    pd.SampleMask = d.fx->sample_mask;
-    pd.RasterizerState = d.fx->raster;
-    pd.DepthStencilState = d.fx->depth;
-    pd.InputLayout = {d.il->e, d.il->n};
-    pd.IBStripCutValue = d.fx->strip_cut;
-    pd.PrimitiveTopologyType = d.fx->topology_type;
-    pd.NumRenderTargets = d.tg->nrt;
-    for (UINT i = 0; i < d.tg->nrt && i < 8; i++) pd.RTVFormats[i] = d.tg->rtv[i];
-    pd.DSVFormat = d.tg->dsv;
-    pd.SampleDesc.Count = (UINT)d.tg->samples;
-    pd.SampleDesc.Quality = 0;
-    static Ref<ID3D12PipelineState> so_pso;
-    Ref<ID3D12PipelineState> made;
-    bool stored = false;
-    const HRESULT hr = make_pipeline(pd, made, &stored);
-    if (FAILED(hr)) {
-        logf("d3d12: SO capture: program %016llx: the stream-output pipeline failed (%#lx)",
-             (unsigned long long)d.p->key, (unsigned long)hr);
+bool so_capture_draw(const SoCaptureDraw& d) {
+    if (!d.p || d.p->stages.size() < 2 || d.p->stages[0].dxil.empty() || d.p->stages[1].dxil.empty()) return false;
+    const bool direct = wrap_buffers.ready;
+    if (!direct && !so_capture_buffers()) return false;
+    ID3D12Resource* const so_dst = direct ? wrap_buffers.geometry.get() : so_cap.buf.get();
+    const uint64_t so_size = direct ? wrap_buffers.geometry_bytes : so_cap.bytes;
+    ID3D12Resource* const so_zero = direct ? wrap_buffers.upload.get() : so_cap.zero.get();
+    struct SoSigCache {
+        std::vector<uint32_t> attrs;
+        std::vector<D3D12_SO_DECLARATION_ENTRY> decl;
+        uint32_t stride = 0;
+        bool valid = false;
+    };
+    static std::unordered_map<uint64_t, SoSigCache> so_sigs;
+    auto& sig_entry = so_sigs[d.p->key];
+    if (!sig_entry.valid) {
+        std::vector<InputSignature> sig;
+        if (!dxil_input_signature(d.p->stages[1].dxil, sig)) {
+            logf("d3d12: SO capture: program %016llx: its fragment DXIL has no input signature",
+                 (unsigned long long)d.p->key);
+            return false;
+        }
+        for (const InputSignature& in : sig)
+            if (in.name == "TEXCOORD" && in.index < 32) sig_entry.attrs.push_back(in.index);
+        static const bool log_so_attrs = env_on("RX_D3D12_LOG_SO_ATTRS");
+        if (log_so_attrs) {
+            std::string s;
+            for (const InputSignature& in : sig) {
+                char b[96];
+                snprintf(b, sizeof b, " %s[%u] sys%u reg%u", in.name.c_str(), in.index, in.system, in.reg);
+                s += b;
+            }
+            logf("d3d12: SO capture: program %016llx inputs:%s", (unsigned long long)d.p->key, s.c_str());
+        }
+        std::sort(sig_entry.attrs.begin(), sig_entry.attrs.end());
+        sig_entry.attrs.erase(std::unique(sig_entry.attrs.begin(), sig_entry.attrs.end()), sig_entry.attrs.end());
+        sig_entry.stride = (uint32_t)(1 + sig_entry.attrs.size()) * 16;
+        sig_entry.decl.push_back({0, "SV_Position", 0, 0, 4, 0});
+        for (uint32_t at : sig_entry.attrs) sig_entry.decl.push_back({0, "TEXCOORD", at, 0, 4, 0});
+        sig_entry.valid = true;
+    }
+    const uint32_t stride = sig_entry.stride;
+    const uint64_t records = (uint64_t)d.count * d.instances;
+    if (!records || records * stride > so_size) {
+        logf("d3d12: SO capture: program %016llx: %llu records of %u bytes do not fit in %llu bytes",
+             (unsigned long long)d.p->key, (unsigned long long)records, stride, (unsigned long long)so_size);
         return false;
     }
-    so_pso.reset();
-    so_pso.p = made.p;
-    made.p = nullptr;
-    buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_STREAM_OUT);
-    set_pso(d.l, so_pso.get());
+    static std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> so_pipes_fast;
+    ID3D12PipelineState* so_pso = nullptr;
+    if (d.normal_pso) {
+        if (const auto fit = so_pipes_fast.find(d.normal_pso); fit != so_pipes_fast.end()) so_pso = fit->second;
+    }
+    if (!so_pso) {
+        uint32_t stride_word = stride;
+        D3D12_STREAM_OUTPUT_DESC so{};
+        so.pSODeclaration = sig_entry.decl.data();
+        so.NumEntries = (UINT)sig_entry.decl.size();
+        so.pBufferStrides = &stride_word;
+        so.NumStrides = 1;
+        so.RasterizedStream = D3D12_SO_NO_RASTERIZED_STREAM;
+
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+        pd.pRootSignature = root_graphics.get();
+        pd.VS = {d.p->stages[0].dxil.data(), (UINT)d.p->stages[0].dxil.size()};
+        pd.StreamOutput = so;
+        pd.BlendState = d.fx->blend;
+        pd.SampleMask = d.fx->sample_mask;
+        pd.RasterizerState = d.fx->raster;
+        pd.DepthStencilState = d.fx->depth;
+        pd.InputLayout = {d.il->e, d.il->n};
+        pd.IBStripCutValue = d.fx->strip_cut;
+        pd.PrimitiveTopologyType = d.fx->topology_type;
+        pd.NumRenderTargets = d.tg->nrt;
+        for (UINT i = 0; i < d.tg->nrt && i < 8; i++) pd.RTVFormats[i] = d.tg->rtv[i];
+        pd.DSVFormat = d.tg->dsv;
+        pd.SampleDesc.Count = (UINT)d.tg->samples;
+        pd.SampleDesc.Quality = 0;
+        static std::map<std::pair<uint64_t, uint64_t>, ID3D12PipelineState*> so_pipes;
+        const PipeKey pk = pipe_key(pd);
+        const auto cached = so_pipes.find({pk.a, pk.b});
+        if (cached != so_pipes.end()) {
+            so_pso = cached->second;
+        } else {
+            Ref<ID3D12PipelineState> made;
+            bool stored = false;
+            const HRESULT hr = make_pipeline(pd, made, &stored);
+            if (FAILED(hr)) {
+                logf("d3d12: SO capture: program %016llx: the stream-output pipeline failed (%#lx)",
+                     (unsigned long long)d.p->key, (unsigned long)hr);
+                return false;
+            }
+            so_pso = made.p;
+            so_pso->AddRef();
+            so_pipes.emplace(std::make_pair(pk.a, pk.b), so_pso);
+        }
+        if (d.normal_pso) so_pipes_fast[d.normal_pso] = so_pso;
+    }
+    if (direct) {
+        buffer_use(d.l, wrap_buffers.so_counter.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        d.l->CopyBufferRegion(wrap_buffers.so_counter.get(), 0, so_zero, 0, 8);
+        buffer_use(d.l, wrap_buffers.so_counter.get(), D3D12_RESOURCE_STATE_STREAM_OUT);
+        buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_STREAM_OUT);
+    } else {
+        buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_COPY_DEST);
+        d.l->CopyBufferRegion(so_dst, so_size, so_zero, 0, 8);
+        buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_STREAM_OUT);
+    }
+    set_pso(d.l, so_pso);
     D3D12_STREAM_OUTPUT_BUFFER_VIEW view{};
-    view.BufferLocation = so_cap.buf->GetGPUVirtualAddress();
-    view.SizeInBytes = (so_cap.bytes / stride) * stride;
-    view.BufferFilledSizeLocation = so_cap.buf->GetGPUVirtualAddress() + so_cap.bytes;
+    view.BufferLocation = so_dst->GetGPUVirtualAddress();
+    view.SizeInBytes = (so_size / stride) * stride;
+    view.BufferFilledSizeLocation =
+        direct ? wrap_buffers.so_counter->GetGPUVirtualAddress() : (so_dst->GetGPUVirtualAddress() + so_size);
     d.l->SOSetTargets(0, 1, &view);
     if (d.indexed)
         d.l->DrawIndexedInstanced(d.count, d.instances, 0, (INT)d.base_vertex, d.base_instance);
     else
         d.l->DrawInstanced(d.count, d.instances, d.start, d.base_instance);
     d.l->SOSetTargets(0, 0, nullptr);
-    set_pso(d.l, d.normal_pso);
-    buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-    d.l->CopyBufferRegion(so_cap.seen.get(), 0, so_cap.buf.get(), 0, records * stride);
-    buffer_use(d.l, so_cap.buf.get(), D3D12_RESOURCE_STATE_STREAM_OUT);
+    if (d.restore_pso) set_pso(d.l, d.normal_pso);
+    const bool log_so = so_capture_want(*d.p);
+    if (log_so && (so_cap.seen || so_capture_buffers())) {
+        buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        d.l->CopyBufferRegion(so_cap.seen.get(), 0, so_dst, 0, records * stride);
+        buffer_use(d.l, so_dst, D3D12_RESOURCE_STATE_STREAM_OUT);
+        so_capture_attrs = sig_entry.attrs;
+        so_capture_count = (uint32_t)records;
+        so_capture_stride = stride;
+        so_capture_pending.store(true);
+        logf("d3d12: SO capture: program %016llx, %u records, stride %u, %zu attributes", (unsigned long long)d.p->key,
+             so_capture_count, stride, so_capture_attrs.size());
+    }
     SoGeometry& geom = so_geoms[d.p->key];
     geom.count = (uint32_t)records;
     geom.stride = stride;
-    geom.attrs = attrs;
-    geom.ready = false;
-    so_pending_key = d.p->key;
-    so_capture_attrs = std::move(attrs);
-    so_capture_count = (uint32_t)records;
-    so_capture_stride = stride;
-    so_capture_pending.store(true);
-    logf("d3d12: SO capture: program %016llx, %u records, stride %u, %zu attributes", (unsigned long long)d.p->key,
-         so_capture_count, stride, so_capture_attrs.size());
+    if (geom.attrs != sig_entry.attrs) geom.attrs = sig_entry.attrs;
+    if (direct) {
+        for (auto& kv : so_geoms) {
+            if (kv.first != d.p->key) kv.second.ready = false;
+        }
+        geom.offset = 0;
+        geom.alloc_bytes = (records * stride + 15ull) & ~15ull;
+        geom.has_offset = true;
+        geom.ready = true;
+        so_pending_key = 0;
+    } else {
+        geom.ready = false;
+        so_pending_key = d.p->key;
+    }
     return true;
 }
 
@@ -6207,14 +6598,20 @@ void whole_view(ID3D12Resource* r, uint64_t bytes, uint64_t slot) {
 
 /// The records buffer, and a payload buffer of `payload` bytes at least: made again larger when it is not, once the GPU is idle
 /// (the draws in flight read the old one through the same view)
+uint64_t fallback_records_bytes() {
+    using namespace Shader::Backend::SPIRV;
+    return MeshFallbackRecordsBytes() + (MeshFallbackCounters() ? WARP_COUNTER_BYTES : 0);
+}
+
 bool fallback_ready(uint64_t payload) {
     using namespace Shader::Backend::SPIRV;
     static_assert(MESH_FALLBACK_DRAW_WORD == 0 && MESH_FALLBACK_ALLOC_WORD == 4 && MESH_FALLBACK_DISPATCH_WORD == 5 &&
                       MESH_FALLBACK_HEADER_WORDS == 8 && kOnesAt == MESH_FALLBACK_HEADER_WORDS * 4,
                   "the records' header as the template has it");
+    translator_init();
     if (!fb.tried) {
         fb.tried = true;
-        const uint64_t bytes = (uint64_t)(MESH_FALLBACK_HEADER_WORDS + MESH_FALLBACK_RECORD_WORDS) * 4;
+        const uint64_t bytes = fallback_records_bytes();
         if (!make_buffer(fb.records, bytes, D3D12_HEAP_TYPE_DEFAULT, "CreateCommittedResource (the mesh draws' records)") ||
             !make_buffer(fb.consts, 256, D3D12_HEAP_TYPE_UPLOAD, "CreateCommittedResource (the mesh draws' header)"))
             return fb.records.reset(), fb.consts.reset(), false;
@@ -6261,41 +6658,49 @@ void compute_runtime(ID3D12GraphicsCommandList* l, uint32_t x, uint32_t y, uint3
     l->SetComputeRoot32BitConstants(1, kRuntimeWords, words, 0);
 }
 
-// (longshot, compute rasteriser) A wrapped fragment's records/output/validity buffers and its first dispatch. These are
-// diagnostic until the rasteriser writes records into them: zero records exercise the generated compute module with
-// the draw's own resources, and the two output buffers are left for the rasteriser's resolve pass.
-constexpr uint64_t kWrapRecordBytes = 32ull * 10 * 16;
-constexpr uint64_t kWrapOutputBytes = 32ull * 16;
-constexpr uint64_t kWrapValidBytes = 32ull * 4;
-// (the rasteriser reads captured vertex records from the same buffer, past the 32 wrapper records)
-constexpr uint64_t kWrapBufferBytes = 4ull << 20;
-constexpr uint64_t kWrapVertexOffset = 1ull << 20;
-constexpr uint64_t kWrapMaxGroups = 320ull * 360ull;   // (2560x1440 in 8x4 tiles)
-struct WrapBuffers {
-    Ref<ID3D12Resource> records, outputs, valid, upload, seen;
-    const float* seen_map = nullptr;
-    uint64_t record_alloc = kWrapRecordBytes, vertex_offset = kWrapVertexOffset;
-    uint64_t output_bytes = kWrapOutputBytes, valid_bytes = kWrapValidBytes;
-    bool seen_pending = false;
-    bool ready = false, failed = false, copied = false;
-} wrap_buffers;
-
 bool wrap_buffers_ready() {
     if (wrap_buffers.ready) return true;
     if (wrap_buffers.failed) return false;
-    const bool full = env_on("RX_D3D12_SO_FULL") || (dev.caps.wave_min < 32 && wave16_renderer_selected());
-    const uint64_t groups = full ? kWrapMaxGroups : 1;
-    wrap_buffers.vertex_offset = full ? groups * kWrapRecordBytes : kWrapVertexOffset;
-    wrap_buffers.record_alloc = full ? groups * kWrapRecordBytes + (4ull << 20) : kWrapBufferBytes;
+    static const bool so_full = env_on("RX_D3D12_SO_FULL");
+    const bool full = so_full || (dev.caps.wave_min < 32 && wave16_renderer_selected());
+    const uint64_t groups = full ? kWrapChunkGroups : 1;
+    wrap_buffers.vertex_offset = 0;
+    wrap_buffers.record_alloc = full ? groups * kWrapRecordBytes : kWrapBufferBytes;
+    wrap_buffers.geometry_bytes = full ? (32ull << 20) : (4ull << 20);
     wrap_buffers.output_bytes = full ? groups * kWrapOutputBytes : kWrapOutputBytes;
     wrap_buffers.valid_bytes = full ? groups * kWrapValidBytes : kWrapValidBytes;
+    wrap_buffers.bitset_bytes = full ? groups * kWrapTriWords * 4ull : 4ull;
     if (!make_buffer(wrap_buffers.records, wrap_buffers.record_alloc, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's records") ||
+        !make_buffer(wrap_buffers.geometry, wrap_buffers.geometry_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's vertex records") ||
+        !make_buffer(wrap_buffers.so_counter, 256, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's SO counter") ||
         !make_buffer(wrap_buffers.outputs, wrap_buffers.output_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's outputs") ||
         !make_buffer(wrap_buffers.valid, wrap_buffers.valid_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's validity") ||
+        !make_buffer(wrap_buffers.bitset, wrap_buffers.bitset_bytes, D3D12_HEAP_TYPE_DEFAULT, "the wrapped fragment's tile bits") ||
         !make_buffer(wrap_buffers.upload, kWrapRecordBytes, D3D12_HEAP_TYPE_UPLOAD, "the wrapped fragment's zero records")) {
         wrap_buffers.failed = true;
         logf("d3d12: wrapped fragment: buffers could not be made");
         return false;
+    }
+    logf("d3d12: wrapped fragment: records %#llx (%llu MB), geometry %#llx (%llu MB), bits %#llx (%llu MB)",
+         (unsigned long long)wrap_buffers.records->GetGPUVirtualAddress(), (unsigned long long)(wrap_buffers.record_alloc >> 20),
+         (unsigned long long)wrap_buffers.geometry->GetGPUVirtualAddress(), (unsigned long long)(wrap_buffers.geometry_bytes >> 20),
+         (unsigned long long)wrap_buffers.bitset->GetGPUVirtualAddress(), (unsigned long long)(wrap_buffers.bitset_bytes >> 20));
+    {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = DXGI_FORMAT_R32_TYPELESS;
+        u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        const auto at = [&](uint64_t k) {
+            return D3D12_CPU_DESCRIPTOR_HANDLE{view_cpu.ptr + (SIZE_T)(kWrapViews + k) * view_step};
+        };
+        u.Buffer.NumElements = (UINT)(wrap_buffers.geometry_bytes / 4);
+        view_uav(wrap_buffers.geometry.get(), nullptr, &u, at(0));
+        u.Buffer.NumElements = (UINT)(wrap_buffers.bitset_bytes / 4);
+        view_uav(wrap_buffers.bitset.get(), nullptr, &u, at(1));
+        u.Buffer.NumElements = (UINT)(wrap_buffers.record_alloc / 4);
+        view_uav(wrap_buffers.records.get(), nullptr, &u, at(2));
+        u.Buffer.NumElements = (UINT)(wrap_buffers.geometry_bytes / 4);
+        view_uav(wrap_buffers.geometry.get(), nullptr, &u, at(3));
     }
     void* p = nullptr;
     const D3D12_RANGE none{0, 0};
@@ -6328,6 +6733,116 @@ bool wrap_buffers_ready() {
     logf("d3d12: wrapped fragment: records, output and validity buffers made%s",
          full ? " for the full tile grid" : "");
     return true;
+}
+
+// The compute rasteriser's own depth buffer, one R32_FLOAT array per 2D depth target. The game's
+// depth target is a depth-stencil resource (no typed UAV), so a depth-writing 2D draw cannot write
+// it from a compute pass. Tests and writes use this array; the game's depth target stays untouched
+// for the draws that still run on the graphics path. Clears of the game's depth target clear it too.
+struct PrivateDepth {
+    Ref<ID3D12Resource> buf;
+    uint32_t width = 0, height = 0;
+    uint64_t table = 0;   // (four reserved views: geometry, bits, records, depth)
+    uint64_t synced_seq = ~0ull;
+};
+std::map<Target*, PrivateDepth> private_depths;
+std::map<Target*, float> depth_clear_values;
+std::set<Target*> depth_write_targets;
+std::vector<uint64_t> private_depth_free_tables;
+uint64_t private_depths_made = 0;
+
+void compute_depth_target_freed_impl(Target* t) {
+    if (!t) return;
+    if (const auto it = private_depths.find(t); it != private_depths.end()) {
+        private_depth_free_tables.push_back(it->second.table);
+        private_depths.erase(it);
+    }
+    depth_clear_values.erase(t);
+    depth_write_targets.erase(t);
+    depth_write_seq.erase(t);
+}
+
+void private_depth_clear_now(ID3D12GraphicsCommandList* l, PrivateDepth& d, float depth) {
+    const SIZE_T cpu = (SIZE_T)(d.table + 3) * view_step, gpu = (SIZE_T)(d.table + 3) * view_step;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &depth, sizeof bits);
+    const UINT value[4] = {bits, bits, bits, bits};
+    l->ClearUnorderedAccessViewUint({view_gpu.ptr + gpu}, {view_cpu.ptr + cpu}, d.buf.get(), value, 0, nullptr);
+    uav_barrier(l);
+}
+
+PrivateDepth* private_depth_for(Target* t, ID3D12GraphicsCommandList* l) {
+    if (!t || !t->depth || !t->d.width || !t->d.height || t->d.target != NVN_TEXTURE_TARGET_2D ||
+        t->d.samples > 1 || t->levels != 1 || t->d.depth != 1 || !wrap_buffers.ready)
+        return nullptr;
+    const auto it = private_depths.find(t);
+    if (it != private_depths.end() && it->second.width == t->d.width && it->second.height == t->d.height)
+        return &it->second;
+    const bool have_existing = it != private_depths.end();
+    if (!have_existing && private_depth_free_tables.empty() && private_depths_made >= kMaxPrivateDepths) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: compute depth: too many depth targets (%llu)", (unsigned long long)private_depths_made);
+        return nullptr;
+    }
+    auto [slot, inserted] = private_depths.try_emplace(t);
+    PrivateDepth& d = slot->second;
+    if (inserted || d.width != t->d.width || d.height != t->d.height) {
+        if (!make_buffer(d.buf, (uint64_t)t->d.width * t->d.height * 4ull, D3D12_HEAP_TYPE_DEFAULT,
+                         "the compute rasteriser's depth"))
+            return nullptr;
+        d.width = t->d.width, d.height = t->d.height;
+        d.synced_seq = ~0ull;
+        if (inserted) {
+            if (!private_depth_free_tables.empty()) {
+                d.table = private_depth_free_tables.back();
+                private_depth_free_tables.pop_back();
+            } else {
+                d.table = kPrivateDepthViews + 4ull * private_depths_made++;
+            }
+        }
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = DXGI_FORMAT_R32_TYPELESS;
+        u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        const auto at = [&](uint64_t k) {
+            return D3D12_CPU_DESCRIPTOR_HANDLE{view_cpu.ptr + (SIZE_T)(d.table + k) * view_step};
+        };
+        u.Buffer.NumElements = (UINT)(wrap_buffers.geometry_bytes / 4);
+        view_uav(wrap_buffers.geometry.get(), nullptr, &u, at(0));
+        u.Buffer.NumElements = (UINT)(wrap_buffers.bitset_bytes / 4);
+        view_uav(wrap_buffers.bitset.get(), nullptr, &u, at(1));
+        u.Buffer.NumElements = (UINT)(wrap_buffers.record_alloc / 4);
+        view_uav(wrap_buffers.records.get(), nullptr, &u, at(2));
+        u.Buffer.NumElements = (UINT)((uint64_t)t->d.width * t->d.height);
+        view_uav(d.buf.get(), nullptr, &u, at(3));
+        if (l) {
+            buffer_use(l, d.buf.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            float clear = 0.0f;
+            if (const auto c = depth_clear_values.find(t); c != depth_clear_values.end()) clear = c->second;
+            private_depth_clear_now(l, d, clear);
+        }
+        logf("d3d12: compute depth: %ux%u buffer %#llx, table %llu", t->d.width, t->d.height,
+             (unsigned long long)d.buf->GetGPUVirtualAddress(), (unsigned long long)d.table);
+    }
+    return &d;
+}
+
+void compute_depth_clear_impl(Target* t, uint32_t level, float depth) {
+    if (!t || !t->depth || t->d.target != NVN_TEXTURE_TARGET_2D || t->d.samples > 1 || level != 0 || t->levels != 1)
+        return;
+    depth_clear_values[t] = depth;
+    static std::atomic<int> told{0};
+    if (told++ < 8)
+        logf("d3d12: compute depth clear: target %#llx fmt %d levels %u depth %f", (unsigned long long)t->gpu,
+             (int)t->format, t->levels, depth);
+    const auto it = private_depths.find(t);
+    if (it == private_depths.end()) return;
+    if (ID3D12GraphicsCommandList* l = cmd()) {
+        set_heaps(l);
+        buffer_use(l, it->second.buf.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        private_depth_clear_now(l, it->second, depth);
+        it->second.synced_seq = depth_write_seq[t];
+    }
 }
 
 bool wrap_view_fill(const Program& p, Tables& t) {
@@ -6364,7 +6879,8 @@ Pipe* raster_test_pipeline() {
         std::string why;
         ok = builtin_program(RASTER_TEST_COMP_SPV, sizeof RASTER_TEST_COMP_SPV / 4, prog, why);
         if (!ok) logf("d3d12: fragment rasteriser test pass does not translate: %s", why.c_str());
-        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 1) {
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 4 || prog.stages[0].count[kSrv] != 1 ||
+                 prog.stages[0].count[kSampler] != 1) {
             logf("d3d12: fragment rasteriser test pass has an unexpected resource layout");
             ok = false;
         }
@@ -6380,46 +6896,150 @@ Pipe* raster_test_pipeline() {
     return pe;
 }
 
-void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
-                               const D3D12_VIEWPORT& vp, int triangle) {
-    if (!wrap_buffers.ready || !root_compute) return;
-    if (p.stages.size() < 2) return;
+Pipe* bin_test_pipeline() {
+    static std::mutex mu;
+    static Program prog;
+    static bool tried = false, ok = false;
+    std::lock_guard<std::mutex> g(mu);
+    if (!tried) {
+        tried = true;
+        std::string why;
+        ok = builtin_program(FRAGMENT_BIN_TEST_COMP_SPV, sizeof FRAGMENT_BIN_TEST_COMP_SPV / 4, prog, why);
+        if (!ok) logf("d3d12: fragment binning test pass does not translate: %s", why.c_str());
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 2) {
+            logf("d3d12: fragment binning test pass has an unexpected resource layout (%u UAVs)",
+                 prog.stages.empty() ? 0u : prog.stages[0].count[kUav]);
+            ok = false;
+        }
+    }
+    if (!ok) return nullptr;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(prog.stages[0], 0, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: fragment binning test pass: no compute pipeline");
+        return nullptr;
+    }
+    return pe;
+}
+
+bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
+                               const D3D12_VIEWPORT& vp, int triangle, bool front_ccw, uint32_t cull_mode,
+                               Target* depth_target, bool depth_test, bool depth_write, uint32_t depth_func,
+                               float depth_near, float depth_far, uint32_t tri_offset,
+                               const DrawTargets* resolve_tg, int resolve_kind) {
+    if (!wrap_buffers.ready || !root_compute) return false;
+    if (p.stages.size() < 2) return false;
     const uint32_t base = p.stages[1].count[kUav];
-    const uint64_t uav0 = t.first + t.n[kCbv] + t.n[kSrv];
-    if (base >= t.n[kUav]) return;
-    const uint64_t record_slot = uav0 + base;
+    if (base >= t.n[kUav]) return false;
     SoGeometry* geom = nullptr;
     if (const auto it = so_geoms.find(p.key); it != so_geoms.end()) geom = &it->second;
     bool use_so = geom && (geom->ready || so_pending_key == p.key) && geom->count >= 3 && geom->stride >= 16;
-    if (use_so && geom->attrs.size() > 8) use_so = false;
+    if (use_so && geom->attrs.size() > 18) use_so = false;
     for (size_t i = 0; use_so && i < geom->attrs.size(); i++)
         if (geom->attrs[i] != i) use_so = false;
-    if (use_so && !geom->ready && !geom->has_offset) {
+    if (use_so && !geom->ready) {
         const uint64_t bytes = (uint64_t)geom->count * geom->stride;
-        const uint64_t area = wrap_buffers.record_alloc - wrap_buffers.vertex_offset;
-        if (bytes > area || so_vertex_used + bytes > area) {
-            use_so = false;
-        } else {
-            geom->offset = so_vertex_used;
-            so_vertex_used += (bytes + 15ull) & ~15ull;
-            geom->has_offset = true;
+        if (bytes > wrap_buffers.geometry_bytes) {
+            static std::atomic<int> told{0};
+            if (told++ < 8)
+                logf("d3d12: wrapped fragment %016llx: geometry too large (%llu > %llu bytes)",
+                     (unsigned long long)p.key, (unsigned long long)bytes, (unsigned long long)wrap_buffers.geometry_bytes);
+            return false;
         }
+        for (auto& kv : so_geoms) {
+            if (kv.first != p.key) kv.second.ready = false;
+        }
+        geom->offset = 0;
+        geom->alloc_bytes = (bytes + 15ull) & ~15ull;
+        geom->has_offset = true;
+    }
+    const bool is_peel = (triangle == -3);
+    const bool is_tiled = (triangle == -2 || is_peel);
+    if (!use_so && (is_tiled || triangle >= 0 || (dev.caps.wave_min < 32 && wave16_renderer_selected()))) {
+        static std::atomic<int> told{0};
+        if (told++ < 8)
+            logf("d3d12: wrapped fragment %016llx: skipped (no valid SO geometry; attrs=%zu)",
+                 (unsigned long long)p.key, geom ? geom->attrs.size() : 0);
+        return false;
     }
     const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
     const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
-    const bool full = use_so && (env_on("RX_D3D12_SO_FULL") || (dev.caps.wave_min < 32 && wave16_renderer_selected()));
-    const uint32_t groups = full ? std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapMaxGroups) : 1u;
+    static const bool so_full_env = env_on("RX_D3D12_SO_FULL");
+    const bool full = use_so && (so_full_env || (dev.caps.wave_min < 32 && wave16_renderer_selected()));
+    const uint32_t total_groups = full ? std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapMaxGroups) : 1u;
     bool fresh = false;
     Pipe* pe = stage_pipeline(p.compute_fragment, p.key, true, &fresh);
     if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
         static std::atomic<int> told{0};
         if (told++ < 8) logf("d3d12: wrapped fragment %016llx: no compute pipeline for dispatch", (unsigned long long)p.key);
-        return;
+        return false;
     }
+    uint32_t batch_vert_off_vec4 = use_so ? (uint32_t)(geom->offset / 16) : 0u;
+    uint32_t batch_vert_count = use_so ? geom->count : 0u;
+    uint32_t tri_count = 0;
+    uint32_t words = 0;
+    const bool run_bin = is_tiled && full && wrap_buffers.bitset;
+    if (run_bin) {
+        const uint32_t total_tris = (uint32_t)(geom->count / 3u);
+        if (tri_offset >= total_tris) return false;
+        tri_count = std::min<uint32_t>(total_tris - tri_offset, kWrapMaxTriangles);
+        if (!tri_count) return false;
+        batch_vert_off_vec4 = (uint32_t)(geom->offset / 16) + tri_offset * 3u * (geom->stride / 16);
+        batch_vert_count = tri_count * 3u;
+        words = (tri_count + 31u) / 32u;
+        const uint32_t max_chunk = std::min<uint32_t>(total_groups, (uint32_t)kWrapChunkGroups);
+        if ((uint64_t)max_chunk * words * 4 > wrap_buffers.bitset_bytes) {
+            static std::atomic<int> told{0};
+            if (told++ < 8)
+                logf("d3d12: wrapped fragment %016llx: its %u triangles do not fit the tile bitset (%llu words)",
+                     (unsigned long long)p.key, tri_count, (unsigned long long)max_chunk * words);
+            return false;
+        }
+    }
+    Pipe* bp = run_bin ? bin_test_pipeline() : nullptr;
+    if (run_bin && !bp) return false;
+    Pipe* rp = raster_test_pipeline();
+    if (!rp) return false;
     set_heaps(l);
     if (compute_root_at != flushes) {
         l->SetComputeRootSignature(root_compute.get());
         compute_root_at = flushes;
+    }
+    PrivateDepth* pd = nullptr;
+    bool use_game_depth = false;
+    uint64_t depth_slot = ~0ull;
+    if (depth_target) {
+        static const bool force_private_depth = env_on("RX_D3D12_FORCE_PRIVATE_DEPTH");
+        const bool need_private = depth_write || force_private_depth;
+        if (need_private) {
+            pd = private_depth_for(depth_target, l);
+            if (!pd) {
+                static std::atomic<int> told{0};
+                if (told++ < 8)
+                    logf("d3d12: wrapped fragment %016llx: no private depth buffer for its depth target",
+                         (unsigned long long)p.key);
+                return false;
+            }
+            if (depth_write) depth_write_targets.insert(depth_target);
+        } else {
+            use_game_depth = true;
+            if (!t.n[kSampler]) {
+                static std::atomic<int> told{0};
+                if (told++ < 8)
+                    logf("d3d12: wrapped fragment %016llx: a depth-tested draw has no sampler for the rasteriser's depth read",
+                         (unsigned long long)p.key);
+                return false;
+            }
+            depth_slot = views.alloc(1, 1);
+            if (!depth_srv(depth_target, view_at(depth_slot))) {
+                static std::atomic<int> told{0};
+                if (told++ < 8)
+                    logf("d3d12: wrapped fragment %016llx: its depth target cannot be an SRV for the rasteriser's depth test",
+                         (unsigned long long)p.key);
+                return false;
+            }
+        }
     }
     if (!wrap_buffers.copied) {
         buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
@@ -6427,58 +7047,169 @@ void dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         wrap_buffers.copied = true;
     }
     if (use_so && !geom->ready) {
-        buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        buffer_use(l, wrap_buffers.geometry.get(), D3D12_RESOURCE_STATE_COPY_DEST);
         buffer_use(l, so_cap.buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        l->CopyBufferRegion(wrap_buffers.records.get(), wrap_buffers.vertex_offset + geom->offset, so_cap.buf.get(), 0,
+        l->CopyBufferRegion(wrap_buffers.geometry.get(), geom->offset, so_cap.buf.get(), 0,
                             (uint64_t)geom->count * geom->stride);
         geom->ready = true;
         so_pending_key = 0;
     }
+    const D3D12_GPU_DESCRIPTOR_HANDLE wrap_table{view_gpu.ptr + (SIZE_T)kWrapViews * view_step};
+    const D3D12_GPU_DESCRIPTOR_HANDLE raster_table =
+        pd ? D3D12_GPU_DESCRIPTOR_HANDLE{view_gpu.ptr + (SIZE_T)pd->table * view_step} : wrap_table;
     buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    buffer_use(l, wrap_buffers.geometry.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, wrap_buffers.outputs.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, wrap_buffers.valid.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    if (Pipe* rp = raster_test_pipeline()) {
-        set_pso(l, rp->pso.get());
-        uint32_t raster_push[kPushWords]{};
-        if (use_so) {
-            raster_push[0] = triangle >= 0 ? 2u : 1u;
-            raster_push[1] = (uint32_t)((wrap_buffers.vertex_offset + geom->offset) / 16);
-            raster_push[2] = geom->stride / 16;
-            raster_push[3] = (uint32_t)geom->attrs.size();
-            raster_push[4] = geom->count;
-            raster_push[5] = full ? 1u : 0u;
-            const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
-            std::memcpy(&raster_push[6], v, sizeof v);
-            raster_push[10] = triangle >= 0 ? (uint32_t)triangle : 0u;
+    if (wrap_buffers.bitset) buffer_use(l, wrap_buffers.bitset.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (pd) {
+        const uint64_t cur_seq = depth_write_seq[depth_target];
+        if (pd->synced_seq != cur_seq) {
+            const uint64_t sync_slot = views.alloc(1, 1);
+            if (depth_srv(depth_target, view_at(sync_slot))) {
+                set_pso(l, rp->pso.get());
+                uint32_t sp[kPushWords]{};
+                sp[0] = 4u;
+                sp[4] = pd->height;
+                const float sv[4] = {0.0f, 0.0f, (float)pd->width, (float)pd->height};
+                std::memcpy(&sp[6], sv, sizeof sv);
+                sp[18] = pd->width;
+                const uint32_t sg = ((pd->width + 7u) / 8u) * ((pd->height + 3u) / 4u);
+                l->SetComputeRootDescriptorTable(3, view_gpu_at(sync_slot));
+                l->SetComputeRootDescriptorTable(
+                    5, {samp_gpu.ptr + (UINT64)(t.n[kSampler] ? t.samplers : 0u) * samp_step});
+                l->SetComputeRootDescriptorTable(4, {view_gpu.ptr + (SIZE_T)pd->table * view_step});
+                for (uint32_t off = 0; off < sg; off += (uint32_t)kWrapChunkGroups) {
+                    const uint32_t chunk = std::min<uint32_t>(sg - off, (uint32_t)kWrapChunkGroups);
+                    sp[21] = off;
+                    l->SetComputeRoot32BitConstants(0, kPushWords, sp, 0);
+                    compute_runtime(l, chunk, 1, 1);
+                    l->Dispatch(chunk, 1, 1);
+                }
+                uav_barrier(l);
+                pd->synced_seq = cur_seq;
+            }
         }
-        l->SetComputeRoot32BitConstants(0, kPushWords, raster_push, 0);
-        compute_runtime(l, groups, 1, 1);
-        // (the wrapped fragment's record descriptor is the rasteriser's UAV 0)
-        l->SetComputeRootDescriptorTable(4, view_gpu_at(record_slot));
-        l->Dispatch(groups, 1, 1);
-        uav_barrier(l);
-        if (use_so && !wrap_buffers.seen_pending) {
-            buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-            l->CopyBufferRegion(wrap_buffers.seen.get(), 0, wrap_buffers.records.get(), 0, kWrapRecordBytes);
-            buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            wrap_buffers.seen_pending = true;
-        }
-        static std::atomic<int> told{0};
-        if (told++ < 8)
-            logf("d3d12: fragment rasteriser test pass: wrote %u 8x4 tile(s) of records for program %016llx%s",
-                 groups, (unsigned long long)p.key, use_so ? " from the captured vertex records" : "");
     }
-    set_pso(l, pe->pso.get());
-    l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
-    compute_runtime(l, groups, 1, 1);
-    set_stage_tables(l, true, 0, t);
-    l->Dispatch(groups, 1, 1);
-    int left = wrap_budget().load();
-    while (left > 0 && !wrap_budget().compare_exchange_weak(left, left - 1)) {}
+    const bool has_demote =
+        p.stages.size() >= 2 && p.compute_fragment.count[kUav] > p.stages[1].count[kUav] + 2u;
+    const bool defer_depth_write = depth_write && has_demote && pd != nullptr;
+    static const float equal_eps = [] {
+        const char* e = getenv("RX_D3D12_DEPTH_EPS");
+        return (e && *e) ? strtof(e, nullptr) : 1e-4f;
+    }();
+    static const uint32_t peel_cap = (uint32_t)std::max(1, env_int("RX_D3D12_PEEL_LAYERS", 8));
+    for (uint32_t group_offset = 0; group_offset < total_groups; group_offset += (uint32_t)kWrapChunkGroups) {
+        const uint32_t groups = std::min<uint32_t>(total_groups - group_offset, (uint32_t)kWrapChunkGroups);
+        if (run_bin) {
+            const uint64_t total_words = (uint64_t)groups * words;
+            set_pso(l, bp->pso.get());
+            l->SetComputeRootDescriptorTable(4, wrap_table);
+            uint32_t bin_push[kPushWords]{};
+            if (wrap_buffers.bitset_dirty || is_peel) {
+                bin_push[0] = 0u;
+                bin_push[4] = (uint32_t)total_words;
+                constexpr uint64_t kClearChunkWords = 32768ull * 32ull;
+                for (uint64_t woff = 0; woff < total_words; woff += kClearChunkWords) {
+                    const uint64_t wchunk = std::min<uint64_t>(total_words - woff, kClearChunkWords);
+                    bin_push[12] = (uint32_t)woff;
+                    l->SetComputeRoot32BitConstants(0, kPushWords, bin_push, 0);
+                    l->Dispatch((uint32_t)((wchunk + 31u) / 32u), 1, 1);
+                }
+                uav_barrier(l);
+            }
+            wrap_buffers.bitset_dirty = is_peel;
+            bin_push[0] = 1u;
+            bin_push[1] = batch_vert_off_vec4;
+            bin_push[2] = geom->stride / 16;
+            bin_push[3] = tri_count;
+            bin_push[4] = words;
+            bin_push[5] = tiles_x;
+            bin_push[6] = tiles_y;
+            bin_push[7] = groups;
+            const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
+            std::memcpy(&bin_push[8], v, sizeof v);
+            bin_push[12] = group_offset;
+            l->SetComputeRoot32BitConstants(0, kPushWords, bin_push, 0);
+            l->Dispatch((tri_count + 31u) / 32u, 1, 1);
+            uav_barrier(l);
+        }
+        const uint32_t layers = (is_peel && full) ? std::min<uint32_t>(tri_count, peel_cap) : 1u;
+        for (uint32_t layer = 0; layer < layers; ++layer) {
+            set_pso(l, rp->pso.get());
+            uint32_t raster_push[kPushWords]{};
+            if (use_so) {
+                if (is_peel) raster_push[0] = full ? 6u : 1u;
+                else if (triangle == -2) raster_push[0] = full ? 3u : 1u;
+                else raster_push[0] = triangle >= 0 ? 2u : 1u;
+                raster_push[1] = batch_vert_off_vec4;
+                raster_push[2] = geom->stride / 16;
+                raster_push[3] = (uint32_t)geom->attrs.size();
+                raster_push[4] = batch_vert_count;
+                raster_push[5] = full ? 1u : 0u;
+                const float v[4] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height};
+                std::memcpy(&raster_push[6], v, sizeof v);
+                raster_push[10] = is_peel ? layer : (triangle >= 0 ? (uint32_t)triangle : 0u);
+                raster_push[11] = front_ccw ? 1u : 0u;
+                raster_push[12] = cull_mode;
+            }
+            raster_push[13] = depth_test ? 1u : 0u;
+            raster_push[14] = depth_func;
+            raster_push[17] = depth_write ? (defer_depth_write ? 2u : 1u) : 0u;
+            raster_push[18] = pd ? pd->width : 0u;
+            raster_push[19] = use_game_depth ? 1u : 0u;
+            std::memcpy(&raster_push[15], &depth_near, sizeof depth_near);
+            std::memcpy(&raster_push[16], &depth_far, sizeof depth_far);
+            std::memcpy(&raster_push[20], &equal_eps, sizeof equal_eps);
+            raster_push[21] = group_offset;
+            l->SetComputeRoot32BitConstants(0, kPushWords, raster_push, 0);
+            compute_runtime(l, groups, 1, 1);
+            if (use_game_depth) {
+                l->SetComputeRootDescriptorTable(3, view_gpu_at(depth_slot));
+                l->SetComputeRootDescriptorTable(5, {samp_gpu.ptr + (UINT64)t.samplers * samp_step});
+            }
+            // (the rasteriser's geometry, record and tile-bit UAVs, then its private depth buffer)
+            l->SetComputeRootDescriptorTable(4, raster_table);
+            l->Dispatch(groups, 1, 1);
+            uav_barrier(l);
+            if (use_so && !wrap_buffers.seen_pending && group_offset == 0 && layer == 0) {
+                buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+                l->CopyBufferRegion(wrap_buffers.seen.get(), 0, wrap_buffers.records.get(), 0, kWrapRecordBytes);
+                buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                wrap_buffers.seen_pending = true;
+            }
+            set_pso(l, pe->pso.get());
+            l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
+            compute_runtime(l, groups, 1, 1);
+            set_stage_tables(l, true, 0, t);
+            l->Dispatch(groups, 1, 1);
+            uav_barrier(l);
+            if (defer_depth_write) {
+                set_pso(l, rp->pso.get());
+                uint32_t dp[kPushWords]{};
+                dp[0] = 5u;
+                dp[4] = pd->height;
+                dp[18] = pd->width;
+                l->SetComputeRoot32BitConstants(0, kPushWords, dp, 0);
+                compute_runtime(l, groups, 1, 1);
+                l->SetComputeRootDescriptorTable(4, raster_table);
+                l->Dispatch(groups, 1, 1);
+                uav_barrier(l);
+            }
+            if (resolve_tg && resolve_kind) dispatch_compute_resolve(l, p, *resolve_tg, vp, resolve_kind, groups);
+        }
+    }
     static std::atomic<int> told{0};
     if (told++ < 8)
+        logf("d3d12: fragment rasteriser test pass: wrote %u 8x4 tile(s) of records for program %016llx%s",
+             total_groups, (unsigned long long)p.key, use_so ? " from the captured vertex records" : "");
+    int left = wrap_budget().load();
+    while (left > 0 && !wrap_budget().compare_exchange_weak(left, left - 1)) {}
+    static std::atomic<int> told_wrap{0};
+    if (told_wrap++ < 8)
         logf("d3d12: wrapped fragment %016llx: dispatched %u 32-lane workgroup(s) over the rasteriser's records",
-             (unsigned long long)p.key, groups);
+             (unsigned long long)p.key, total_groups);
+    return true;
 }
 
 Pipe* resolve_test_pipeline() {
@@ -6535,24 +7266,116 @@ Pipe* resolve_2d_test_pipeline() {
     return pe;
 }
 
-Pipe* resolve_pipeline_for(int kind) {
+Pipe* resolve_2d_overwrite_pipeline() {
+    static std::mutex mu;
+    static Program prog;
+    static bool tried = false, ok = false;
+    std::lock_guard<std::mutex> g(mu);
+    if (!tried) {
+        tried = true;
+        std::string why;
+        ok = builtin_program(RESOLVE_2D_OVERWRITE_TEST_COMP_SPV, sizeof RESOLVE_2D_OVERWRITE_TEST_COMP_SPV / 4, prog, why);
+        if (!ok) logf("d3d12: fragment 2D overwrite resolve test pass does not translate: %s", why.c_str());
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 3) {
+            logf("d3d12: fragment 2D overwrite resolve test pass has an unexpected resource layout (%u UAVs)",
+                 prog.stages.empty() ? 0u : prog.stages[0].count[kUav]);
+            ok = false;
+        }
+    }
+    if (!ok) return nullptr;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(prog.stages[0], 0, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: fragment 2D overwrite resolve test pass: no compute pipeline");
+        return nullptr;
+    }
+    return pe;
+}
+
+Pipe* resolve_2d_add_pipeline() {
+    static std::mutex mu;
+    static Program prog;
+    static bool tried = false, ok = false;
+    std::lock_guard<std::mutex> g(mu);
+    if (!tried) {
+        tried = true;
+        std::string why;
+        ok = builtin_program(RESOLVE_2D_ADD_TEST_COMP_SPV, sizeof RESOLVE_2D_ADD_TEST_COMP_SPV / 4, prog, why);
+        if (!ok) logf("d3d12: fragment 2D additive resolve test pass does not translate: %s", why.c_str());
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 3) {
+            logf("d3d12: fragment 2D additive resolve test pass has an unexpected resource layout (%u UAVs)",
+                 prog.stages.empty() ? 0u : prog.stages[0].count[kUav]);
+            ok = false;
+        }
+    }
+    if (!ok) return nullptr;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(prog.stages[0], 0, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: fragment 2D additive resolve test pass: no compute pipeline");
+        return nullptr;
+    }
+    return pe;
+}
+
+Pipe* resolve_2d_array_overwrite_pipeline() {
+    static std::mutex mu;
+    static Program prog;
+    static bool tried = false, ok = false;
+    std::lock_guard<std::mutex> g(mu);
+    if (!tried) {
+        tried = true;
+        std::string why;
+        ok = builtin_program(RESOLVE_2D_ARRAY_OVERWRITE_TEST_COMP_SPV,
+                             sizeof RESOLVE_2D_ARRAY_OVERWRITE_TEST_COMP_SPV / 4, prog, why);
+        if (!ok) logf("d3d12: fragment 2D-array overwrite resolve test pass does not translate: %s", why.c_str());
+        else if (prog.stages.empty() || prog.stages[0].count[kUav] != 3) {
+            logf("d3d12: fragment 2D-array overwrite resolve test pass has an unexpected resource layout (%u UAVs)",
+                 prog.stages.empty() ? 0u : prog.stages[0].count[kUav]);
+            ok = false;
+        }
+    }
+    if (!ok) return nullptr;
+    bool fresh = false;
+    Pipe* pe = stage_pipeline(prog.stages[0], 0, true, &fresh);
+    if (!pe || !compute_pipe_ready(*pe, fresh, true) || !pe->pso) {
+        static std::atomic<int> told{0};
+        if (told++ < 4) logf("d3d12: fragment 2D-array overwrite resolve test pass: no compute pipeline");
+        return nullptr;
+    }
+    return pe;
+}
+
+Pipe* resolve_pipeline_for(int kind, bool is_array) {
+    if (is_array) {
+        if (kind == 3 || kind == 6) return resolve_2d_array_overwrite_pipeline();
+        return nullptr;
+    }
     if (kind == 1) return resolve_test_pipeline();
-    if (kind == 2) return resolve_2d_test_pipeline();
+    if (kind == 2 || kind == 4 || kind == 7) return resolve_2d_test_pipeline();
+    if (kind == 3 || kind == 6) return resolve_2d_overwrite_pipeline();
+    if (kind == 5 || kind == 8) return resolve_2d_add_pipeline();
     return nullptr;
 }
 
 void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, const DrawTargets& tg,
-                              const D3D12_VIEWPORT& vp, int kind) {
+                              const D3D12_VIEWPORT& vp, int kind, uint32_t groups_override) {
     if (!wrap_buffers.ready || !root_compute || tg.nrt != 1 || !tg.ct[0]) return;
     Target* target = tg.ct[0];
     if (!target || !target->res || !target->uav) return;
+    if (tg.ct_level[0] >= target->levels) return;
+    const bool is_array = is_compute_resolve_array(target);
+    if (is_array && tg.ct_layer[0] >= std::max(1u, target->d.depth)) return;
     if (kind == 1 && target->format != DXGI_FORMAT_R10G10B10A2_UNORM) return;
-    if (kind == 2 && target->format != DXGI_FORMAT_R11G11B10_FLOAT) return;
-    Pipe* pe = resolve_pipeline_for(kind);
+    if (kind >= 2 && target->format != DXGI_FORMAT_R11G11B10_FLOAT) return;
+    Pipe* pe = resolve_pipeline_for(kind, is_array);
     if (!pe || !pe->pso) return;
     const uint32_t tiles_x = std::max(1u, (uint32_t)std::ceil(vp.Width / 8.0));
     const uint32_t tiles_y = std::max(1u, (uint32_t)std::ceil(vp.Height / 4.0));
-    const uint32_t groups = std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapMaxGroups);
+    const uint32_t groups = groups_override ? groups_override
+                                            : std::min<uint32_t>(tiles_x * tiles_y, (uint32_t)kWrapChunkGroups);
     const uint64_t slot = views.alloc(3, 1);
     D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
     u.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -6569,13 +7392,19 @@ void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, co
         tu.Texture3D.MipSlice = 0;
         tu.Texture3D.FirstWSlice = tg.ct_layer[0];
         tu.Texture3D.WSize = 1;
+    } else if (is_array) {
+        tu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        tu.Texture2DArray.MipSlice = tg.ct_level[0];
+        tu.Texture2DArray.FirstArraySlice = tg.ct_layer[0];
+        tu.Texture2DArray.ArraySize = 1;
+        tu.Texture2DArray.PlaneSlice = 0;
     } else {
         tu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-        tu.Texture2D.MipSlice = 0;
+        tu.Texture2D.MipSlice = tg.ct_level[0];
         tu.Texture2D.PlaneSlice = 0;
     }
     view_uav(target->res.get(), nullptr, &tu, view_at(slot + 2));
-    target_state(target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    target_level_state(target, tg.ct_level[0], 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     set_heaps(l);
     if (compute_root_at != flushes) {
         l->SetComputeRootSignature(root_compute.get());
@@ -6586,11 +7415,15 @@ void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, co
     l->SetComputeRootDescriptorTable(4, view_gpu_at(slot));
     l->Dispatch(groups, 1, 1);
     uav_barrier(l);
-    target_state(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    // (as a graphics draw's target: the GPU wrote it, so a later sampler must not upload the guest's
+    // old texels over it; target_refresh checks drawn)
+    target->drawn = true;
+    target->e5 = false;
+    target_rendered(target);
     static std::atomic<int> told{0};
     if (told++ < 8)
-        logf("d3d12: compute resolve: program %016llx, %u groups to target %#llx", (unsigned long long)p.key, groups,
-             (unsigned long long)target->gpu);
+        logf("d3d12: compute resolve: program %016llx, %u groups to target %p (%#llx, res %p)", (unsigned long long)p.key,
+             groups, (void*)target, (unsigned long long)target->gpu, (void*)target->res.get());
 }
 
 // doc: docs/d3d12.md#72-mesh-batches
@@ -6675,8 +7508,9 @@ uint64_t member_payload(const Program& p, bool indirect, uint32_t task_groups) {
 ID3D12Resource* batch_slot(uint32_t k) {
     using namespace Shader::Backend::SPIRV;
     if (k >= kBatchSlots) return nullptr;
+    translator_init();
     while (batch_slots_made <= k) {
-        const uint64_t bytes = (uint64_t)(MESH_FALLBACK_HEADER_WORDS + MESH_FALLBACK_RECORD_WORDS) * 4;
+        const uint64_t bytes = fallback_records_bytes();
         Ref<ID3D12Resource>& r = batch_records[batch_slots_made];
         if (!make_buffer(r, bytes, D3D12_HEAP_TYPE_DEFAULT, "CreateCommittedResource (a mesh batch's records)")) return nullptr;
         whole_view(r.get(), bytes, kBatchViews + batch_slots_made);
@@ -6804,6 +7638,9 @@ struct Immediates {
 };
 
 }  // namespace
+
+void compute_depth_clear(Target* t, uint32_t level, float depth) { compute_depth_clear_impl(t, level, depth); }
+void compute_depth_target_freed(Target* t) { compute_depth_target_freed_impl(t); }
 
 bool mesh_batch_pending = false;
 
@@ -6999,8 +7836,22 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (!p->mesh || p->mesh_cs.size() != (p->mesh_task ? 2u : 1u)) return left(st_other, "a mesh draw of a program with no mesh stage");
-    if (narrow_wave() && program_uses_guest_warps(*p))
-        return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
+    if (narrow_wave()) {
+        bool need_raster = false;
+        for (const Stage& st : p->stages)
+            if (!st.wave16_safe && subgroup_use(st.info)) need_raster = true;
+        for (const Stage& st : p->search)
+            if (!st.wave16_safe && subgroup_use(st.info)) need_raster = true;
+        if (!Shader::Backend::SPIRV::mesh_fallback_shared_warp && program_uses_guest_warps(*p))
+            need_raster = true;
+        if (need_raster) {
+            static std::atomic<int> told{0};
+            if (told++ < 8)
+                logf("d3d12: mesh draws: program %016llx left out: its fragment stage needs 32-lane warps",
+                     (unsigned long long)p->key);
+            return left(st_other, "a guest 32-lane warp stage needs the compute rasteriser");
+        }
+    }
     if (dlog) {
         char b[64];
         snprintf(b, sizeof b, " key %016llx;", (unsigned long long)p->key);
@@ -7166,6 +8017,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
             D3D12_VIEWPORT unused[16];
             bind_targets(nullptr, s, x.g, depth, unused, depth_read, &x.bind);   // (marked drawn now; bound as it is recorded)
             if (mesh_batch_join(x, batch_most, batch_payload_need)) {
+                if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
                 st_drawn++;
                 st_mesh_fallback++;
                 return true;
@@ -7272,6 +8124,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     }
     set_tables(l, false, *p, gt);
     l->ExecuteIndirect(draw_signature.get(), 1, indirect_args.get(), draw_slot, nullptr, 0);
+    if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
     serial_barrier(l);
     diag_aside_end();
     st_drawn++;
@@ -7420,12 +8273,12 @@ std::function<void()> draw_log_after() {
             std::string w = "d3d12: the logged frame ran: rasteriser records, 32 lanes:";
             uint32_t active = 0;
             for (uint32_t lane = 0; lane < 32; lane++) {
-                const float* r = so_records_map + (size_t)lane * 32;
-                const bool a = r[28] != 0.0f;
+                const float* r = so_records_map + (size_t)lane * 80;
+                const bool a = r[76] != 0.0f;
                 active += a ? 1u : 0u;
                 if (lane < 4) {
                     char b[200];
-                    snprintf(b, sizeof b, " lane %u active %d frag %g %g %g %g;", lane, a ? 1 : 0, r[24], r[25], r[26], r[27]);
+                    snprintf(b, sizeof b, " lane %u active %d frag %g %g %g %g;", lane, a ? 1 : 0, r[72], r[73], r[74], r[75]);
                     w += b;
                 }
             }

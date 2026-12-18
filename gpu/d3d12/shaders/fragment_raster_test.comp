@@ -1,17 +1,31 @@
 #version 450
 // (longshot) Diagnostic rasteriser pass for the compute rasteriser.
 //
-// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one ten-vec4
-// record per lane in the layout the wrapped fragment reads (attributes 0..7, FragCoord 8,
-// active/helper 9). Mode 0 is the fixed synthetic triangle used by the host test. Mode 1 reads
+// One 32-lane workgroup owns one guest warp: an 8x4 tile in 2x2 quads. It writes one
+// eighteen-vec4 record per lane in the layout the wrapped fragment reads (attributes 0..15,
+// FragCoord 16, active/helper 17). Mode 0 is the fixed synthetic triangle used by the host test. Mode 1 reads
 // stream-output vertex records at a byte offset in the same records buffer, picks the largest-area
 // triangle and writes the tile around its centroid; this is the first connection between the
 // captured vertex stage and the wrapper's record format, not a full-screen path yet.
 layout(local_size_x = 32) in;
 
-layout(std430, set = 3, binding = 0) buffer Records {
-    vec4 row[];   // 10 vec4 a lane; the fragment wrapper's record layout
+// Binding 1: the depth sampler below takes binding 0, and the register pass keys its classes by
+// the old binding, so the two must not share one.
+layout(std430, set = 3, binding = 3) buffer Records {
+    vec4 row[];   // 18 vec4 a lane; the fragment wrapper's record layout
 } records;
+layout(std430, set = 3, binding = 2) buffer Bits {
+    uint word[];
+} bits;
+layout(std430, set = 3, binding = 1) buffer Geometry {
+    vec4 row[];
+} geometry;
+// The compute rasteriser's private depth copy. Kind 6 writes it; every depth-tested draw reads it.
+layout(std430, set = 3, binding = 4) buffer Depth {
+    float d[];
+} depthBuf;
+// The game's depth target, for a depth-tested draw whose depth was written by the graphics path.
+layout(set = 1, binding = 0) uniform sampler2D depthTex;
 
 layout(push_constant) uniform RasterParams {
     uint mode;          // 0: fixed tile, 1: triangle 0 in the records buffer
@@ -22,34 +36,327 @@ layout(push_constant) uniform RasterParams {
     uint tile_from_group; // 0: tile around the triangle's centroid, 1: the dispatch's 8x4 tile
     float vp_x, vp_y, vp_w, vp_h;
     uint triangle;      // mode 2: the triangle to rasterise
+    uint front_ccw;     // D3D12's FrontCounterClockwise (0: clockwise is front)
+    uint cull_mode;     // D3D12_CULL_MODE (2 front, 3 back)
+    uint depth_test;    // the draw's depth test is on
+    uint depth_func;    // D3D12_COMPARISON_FUNC
+    float depth_near, depth_far;
+    uint depth_write;   // kind 6: write the winning fragment's depth
+    uint depth_width;   // the private depth buffer's row width
+    uint depth_srv;     // read the game depth target as an SRV, not the private buffer
+    float equal_eps;    // EQUAL tolerance (< 0 falls back to LESS_EQUAL)
+    uint group_offset;  // first 8x4 tile group in this chunk
 } rp;
 
 float edge(vec2 p, vec2 q, vec2 r) {
     return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
 }
 
+bool depth_pass(float z, float d, uint func) {
+    if (func == 1u) return false;          // NEVER
+    if (func == 2u) return z < d;          // LESS
+    // The guest's depth-equal colour passes (after its depth prepass) compare an interpolated
+    // depth whose float rounding is not D3D's fixed-point rasteriser's: keep the equality within
+    // a few depth quanta of the stored value.
+    if (func == 3u) return rp.equal_eps < 0.0 ? (z <= d) : (abs(z - d) <= rp.equal_eps); // EQUAL
+    if (func == 4u) return z <= d;         // LESS_EQUAL
+    if (func == 5u) return z > d;          // GREATER
+    if (func == 6u) return abs(z - d) > 0.000001; // NOT_EQUAL
+    if (func == 7u) return z >= d;         // GREATER_EQUAL
+    return true;                           // ALWAYS
+}
+
+const vec4 CLIP_PLANES[6] = vec4[6](
+    vec4( 1.0,  0.0,  0.0, 1.0),
+    vec4(-1.0,  0.0,  0.0, 1.0),
+    vec4( 0.0,  1.0,  0.0, 1.0),
+    vec4( 0.0, -1.0,  0.0, 1.0),
+    vec4( 0.0,  0.0,  1.0, 0.0),
+    vec4( 0.0,  0.0, -1.0, 1.0)
+);
+
+shared uint s_tile_any;
+
 void main() {
     const uint lane = gl_LocalInvocationIndex;
     const uint group = gl_WorkGroupID.x;
     const uint record = group * 32u + lane;
-    const uint at = record * 10u;
+    const uint at = record * 20u;
+    if (rp.mode == 4u) {
+        const int tiles_x = max(1, int(ceil(rp.vp_w / 8.0)));
+        const uint global_group = rp.group_offset + group;
+        const uint q = lane >> 2;
+        const uint px = uint(int(global_group % uint(tiles_x)) * 8) + (q & 3u) * 2u + (lane & 1u);
+        const uint py = uint(int(global_group / uint(tiles_x)) * 4) + (q >> 2) * 2u + ((lane >> 1) & 1u);
+        if (px < rp.depth_width && py < rp.vertex_count) {
+            depthBuf.d[py * rp.depth_width + px] = texelFetch(depthTex, ivec2(px, py), 0).r;
+        }
+        return;
+    }
+    if (rp.mode == 5u) {
+        if (records.row[at + 19u].x > 0.0) {
+            const ivec2 p = ivec2(floor(records.row[at + 18u].xy));
+            if (p.x >= 0 && p.y >= 0 && uint(p.x) < rp.depth_width && uint(p.y) < rp.vertex_count) {
+                depthBuf.d[uint(p.y) * rp.depth_width + uint(p.x)] = records.row[at + 18u].z;
+            }
+        }
+        return;
+    }
+    if (rp.mode == 3u || rp.mode == 6u) {
+        // Mode 3: last covering depth-passing triangle (blend-off).
+        // Mode 6: painter's-order layer peeling for blended draws (`rp.triangle` = layer index).
+        const bool is_peel = rp.mode == 6u;
+        if (is_peel && rp.triangle > 0u && records.row[at + 19u].z <= 0.0) return;
+        const uint min_tri = (is_peel && rp.triangle > 0u) ? uint(records.row[at + 19u].w) : 0u;
+        const uint stride = rp.vertex_stride;
+        const uint tri_count = min(rp.vertex_count / 3u, 8192u);
+        if (tri_count == 0u || rp.tile_from_group == 0u) {
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+            return;
+        }
+        const uint words = (tri_count + 31u) / 32u;
+        const bool use_bits = rp.tile_from_group == 1u;
+        bool tile_has_tris = !use_bits;
+        for (uint w = 0u; use_bits && w < words; w++) {
+            if (bits.word[group * words + w] != 0u) {
+                tile_has_tris = true;
+                break;
+            }
+        }
+        if (!tile_has_tris) {
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+            return;
+        }
+        const int minx = int(floor(rp.vp_x));
+        const int miny = int(floor(rp.vp_y));
+        const int maxx = max(minx, int(ceil(rp.vp_x + rp.vp_w)) - 8);
+        const int maxy = max(miny, int(ceil(rp.vp_y + rp.vp_h)) - 4);
+        const int tiles_x = max(1, int(ceil(rp.vp_w / 8.0)));
+        const uint global_group = rp.group_offset + group;
+        const int tx = minx + int(global_group % uint(tiles_x)) * 8;
+        const int ty = miny + int(global_group / uint(tiles_x)) * 4;
+        const uint q = lane >> 2;
+        const uint px = uint(tx) + (q & 3u) * 2u + (lane & 1u);
+        const uint py = uint(ty) + (q >> 2) * 2u + ((lane >> 1) & 1u);
+        const vec2 p = vec2(float(px), float(py)) + vec2(0.5);
+        const bool in_vp = p.x >= rp.vp_x && p.x < rp.vp_x + rp.vp_w && p.y >= rp.vp_y && p.y < rp.vp_y + rp.vp_h;
+        const bool lane_want = in_vp && (!is_peel || min_tri < tri_count);
+        const uint depth_at = uint(py) * rp.depth_width + uint(px);
+        const float scene_depth =
+            (lane_want && rp.depth_test != 0u)
+                ? (rp.depth_srv != 0u ? texelFetch(depthTex, ivec2(px, py), 0).r : depthBuf.d[depth_at])
+                : 1.0;
+        int win_tri = -1;
+        vec3 win_pw = vec3(0.0);
+        vec4 cand_frag = vec4(p.x, p.y, 0.0, 0.0);
+        bool cand_front = false, any = false, found_peel = false;
+        const uint w_start = is_peel ? (min_tri >> 5u) : 0u;
+        for (uint w = w_start; lane_want && !found_peel && w < words; w++) {
+            uint mask = use_bits ? bits.word[group * words + w]
+                                 : ((tri_count == 32u) ? 0xffffffffu : ((1u << tri_count) - 1u));
+            while (mask != 0u) {
+                const uint t = w * 32u + uint(findLSB(mask));
+                mask &= mask - 1u;
+                if (t >= tri_count || (is_peel && t < min_tri)) continue;
+                const uint base = rp.vertex_offset + t * 3u * stride;
+                vec4 clip[3];
+                for (uint i = 0u; i < 3u; i++) clip[i] = geometry.row[base + i * stride];
+                const float W_EPS = 1e-6;
+                if (clip[0].w <= W_EPS && clip[1].w <= W_EPS && clip[2].w <= W_EPS) continue;
+                if (clip[0].x < -clip[0].w && clip[1].x < -clip[1].w && clip[2].x < -clip[2].w) continue;
+                if (clip[0].x >  clip[0].w && clip[1].x >  clip[1].w && clip[2].x >  clip[2].w) continue;
+                if (clip[0].y < -clip[0].w && clip[1].y < -clip[1].w && clip[2].y < -clip[2].w) continue;
+                if (clip[0].y >  clip[0].w && clip[1].y >  clip[1].w && clip[2].y >  clip[2].w) continue;
+                if (clip[0].z <  0.0       && clip[1].z <  0.0       && clip[2].z <  0.0      ) continue;
+                if (clip[0].z >  clip[0].w && clip[1].z >  clip[1].w && clip[2].z >  clip[2].w) continue;
+                const bool all_in =
+                    clip[0].w > W_EPS && abs(clip[0].x) <= clip[0].w && abs(clip[0].y) <= clip[0].w && clip[0].z >= 0.0 && clip[0].z <= clip[0].w &&
+                    clip[1].w > W_EPS && abs(clip[1].x) <= clip[1].w && abs(clip[1].y) <= clip[1].w && clip[1].z >= 0.0 && clip[1].z <= clip[1].w &&
+                    clip[2].w > W_EPS && abs(clip[2].x) <= clip[2].w && abs(clip[2].y) <= clip[2].w && clip[2].z >= 0.0 && clip[2].z <= clip[2].w;
+                if (all_in) {
+                    vec2 s[3];
+                    float iw[3];
+                    for (uint i = 0u; i < 3u; i++) {
+                        iw[i] = 1.0 / clip[i].w;
+                        const vec3 ndc = clip[i].xyz * iw[i];
+                        s[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
+                                    rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+                    }
+                    const vec2 lo = min(s[0], min(s[1], s[2]));
+                    const vec2 hi = max(s[0], max(s[1], s[2]));
+                    if (float(tx + 8) <= lo.x || float(tx) >= hi.x || float(ty + 4) <= lo.y || float(ty) >= hi.y) continue;
+                    const float area = edge(s[0], s[1], s[2]);
+                    const bool front = rp.front_ccw != 0u ? area < 0.0 : area > 0.0;
+                    if ((rp.cull_mode == 2u && front) || (rp.cull_mode == 3u && !front)) continue;
+                    const float w0 = edge(s[1], s[2], p);
+                    const float w1 = edge(s[2], s[0], p);
+                    const float w2 = edge(s[0], s[1], p);
+                    bool inside = false;
+                    if (abs(area) > 1e-20)
+                        inside = area > 0.0 ? (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) : (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+                    if (!inside) continue;
+                    const vec3 b = vec3(w0, w1, w2) / area;
+                    const float wsum = b.x * iw[0] + b.y * iw[1] + b.z * iw[2];
+                    const vec3 pw = abs(wsum) > 1e-20 ? b * vec3(iw[0], iw[1], iw[2]) / wsum : b;
+                    const float ndcz = b.x * (clip[0].z * iw[0]) + b.y * (clip[1].z * iw[1]) + b.z * (clip[2].z * iw[2]);
+                    const float wz = rp.depth_near + ndcz * (rp.depth_far - rp.depth_near);
+                    if (rp.depth_test != 0u && !depth_pass(wz, scene_depth, rp.depth_func)) continue;
+                    bool take = !any;
+                    if (any) {
+                        if (rp.depth_write == 0u) take = true;
+                        else if (rp.depth_func == 2u || rp.depth_func == 4u) take = wz < cand_frag.z;
+                        else if (rp.depth_func == 5u || rp.depth_func == 7u) take = wz > cand_frag.z;
+                        else take = true;
+                    }
+                    if (take) {
+                        win_tri = int(t);
+                        win_pw = pw;
+                        cand_frag = vec4(p.x, p.y, wz, wsum);
+                        cand_front = front;
+                        any = true;
+                        if (is_peel) {
+                            found_peel = true;
+                            break;
+                        }
+                    }
+                } else {
+                    vec4 vc[9];
+                    vec3 vb[9];
+                    vc[0] = clip[0]; vc[1] = clip[1]; vc[2] = clip[2];
+                    vb[0] = vec3(1.0, 0.0, 0.0); vb[1] = vec3(0.0, 1.0, 0.0); vb[2] = vec3(0.0, 0.0, 1.0);
+                    int n = 3;
+                    for (int pl = 0; pl < 6; ++pl) {
+                        vec4 nc[9];
+                        vec3 nb[9];
+                        int m = 0;
+                        for (int i = 0; i < n; ++i) {
+                            const int j = (i + 1 < n) ? (i + 1) : 0;
+                            const float di = dot(CLIP_PLANES[pl].xyz, vc[i].xyz) + CLIP_PLANES[pl].w * vc[i].w;
+                            const float dj = dot(CLIP_PLANES[pl].xyz, vc[j].xyz) + CLIP_PLANES[pl].w * vc[j].w;
+                            const bool ini = di >= 0.0;
+                            const bool inj = dj >= 0.0;
+                            if (ini && m < 9) { nc[m] = vc[i]; nb[m] = vb[i]; ++m; }
+                            if (ini != inj && m < 9) {
+                                const float u = di / (di - dj);
+                                nc[m] = mix(vc[i], vc[j], u);
+                                nb[m] = mix(vb[i], vb[j], u);
+                                ++m;
+                            }
+                        }
+                        n = m;
+                        for (int i = 0; i < n; ++i) { vc[i] = nc[i]; vb[i] = nb[i]; }
+                        if (n < 3) break;
+                    }
+                    if (n < 3) continue;
+                    vec2 sp[9];
+                    float iw[9];
+                    bool proj_ok = true;
+                    vec2 lo = vec2(1e30), hi = vec2(-1e30);
+                    for (int i = 0; i < n; ++i) {
+                        if (vc[i].w <= W_EPS) { proj_ok = false; break; }
+                        iw[i] = 1.0 / vc[i].w;
+                        const vec3 ndc = clamp(vc[i].xyz * iw[i], vec3(-1.0, -1.0, 0.0), vec3(1.0, 1.0, 1.0));
+                        sp[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
+                                     rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+                        lo = min(lo, sp[i]);
+                        hi = max(hi, sp[i]);
+                    }
+                    if (!proj_ok) continue;
+                    if (float(tx + 8) <= lo.x || float(tx) >= hi.x || float(ty + 4) <= lo.y || float(ty) >= hi.y) continue;
+                    for (int k = 1; k + 1 < n; ++k) {
+                        const vec2 s0 = sp[0], s1 = sp[k], s2 = sp[k + 1];
+                        const float area = edge(s0, s1, s2);
+                        if (abs(area) <= 1e-20) continue;
+                        const bool front = rp.front_ccw != 0u ? area < 0.0 : area > 0.0;
+                        if ((rp.cull_mode == 2u && front) || (rp.cull_mode == 3u && !front)) continue;
+                        const float w0 = edge(s1, s2, p);
+                        const float w1 = edge(s2, s0, p);
+                        const float w2 = edge(s0, s1, p);
+                        const bool inside = area > 0.0 ? (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0)
+                                                       : (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+                        if (!inside) continue;
+                        const vec3 lam = vec3(w0, w1, w2) / area;
+                        const float iwa = iw[0], iwb = iw[k], iwc = iw[k + 1];
+                        const float den = lam.x * iwa + lam.y * iwb + lam.z * iwc;
+                        if (abs(den) <= 1e-20) continue;
+                        const float ndcz = lam.x * (vc[0].z * iwa) + lam.y * (vc[k].z * iwb) + lam.z * (vc[k + 1].z * iwc);
+                        if (ndcz < 0.0 || ndcz > 1.0) continue;
+                        const float wz = rp.depth_near + ndcz * (rp.depth_far - rp.depth_near);
+                        if (rp.depth_test != 0u && !depth_pass(wz, scene_depth, rp.depth_func)) continue;
+                        bool take = !any;
+                        if (any) {
+                            if (rp.depth_write == 0u) take = true;
+                            else if (rp.depth_func == 2u || rp.depth_func == 4u) take = wz < cand_frag.z;
+                            else if (rp.depth_func == 5u || rp.depth_func == 7u) take = wz > cand_frag.z;
+                            else take = true;
+                        }
+                        if (take) {
+                            win_tri = int(t);
+                            win_pw = (lam.x * vb[0] * iwa + lam.y * vb[k] * iwb + lam.z * vb[k + 1] * iwc) / den;
+                            cand_frag = vec4(p.x, p.y, wz, den);
+                            cand_front = front;
+                            any = true;
+                            if (is_peel) {
+                                found_peel = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (found_peel) break;
+                }
+            }
+        }
+        barrier();
+        if (!is_peel && use_bits) {
+            for (uint w = lane; w < words; w += 32u) {
+                if (bits.word[group * words + w] != 0u) bits.word[group * words + w] = 0u;
+            }
+        }
+        if (lane == 0u) s_tile_any = 0u;
+        barrier();
+        if (any) s_tile_any = 1u;
+        barrier();
+        if (s_tile_any == 0u) {
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+            return;
+        }
+        if (rp.depth_write == 1u && any) depthBuf.d[depth_at] = cand_frag.z;
+        if (any && win_tri >= 0) {
+            const uint base = rp.vertex_offset + uint(win_tri) * 3u * stride;
+            for (uint a = 0u; a < 18u; a++) {
+                if (a < rp.attr_count) {
+                    const vec4 a0 = geometry.row[base + 1u + a];
+                    const vec4 a1 = geometry.row[base + stride + 1u + a];
+                    const vec4 a2 = geometry.row[base + 2u * stride + 1u + a];
+                    records.row[at + a] = win_pw.x * a0 + win_pw.y * a1 + win_pw.z * a2;
+                } else {
+                    records.row[at + a] = vec4(0.0);
+                }
+            }
+        } else {
+            for (uint a = 0u; a < 18u; a++) records.row[at + a] = vec4(0.0);
+        }
+        records.row[at + 18u] = cand_frag;
+        const float next_w = is_peel ? float(any ? (uint(win_tri) + 1u) : 8192u) : 0.0;
+        records.row[at + 19u] = vec4(any ? 1.0 : 0.0, cand_front ? 1.0 : 0.0, 1.0, next_w);
+        return;
+    }
     if (rp.mode == 1u || rp.mode == 2u) {
         const uint stride = rp.vertex_stride;
-        const uint tri_count = min(rp.vertex_count / 3u, 32u);
+        const uint tri_count = min(rp.vertex_count / 3u, 8192u);
         if (tri_count == 0u || (rp.mode == 2u && rp.triangle >= tri_count)) {
-            for (uint a = 0u; a < 8u; a++) records.row[at + a] = vec4(0.0);
-            records.row[at + 8u] = vec4(0.0);
-            records.row[at + 9u] = vec4(0.0);
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
             return;
         }
         // Pick the triangle with the largest screen area. The captured triangle list can contain
         // degenerate setup triangles; this tile test needs a covered triangle.
         uint best = rp.mode == 2u ? rp.triangle : 0u;
         float best_area = -1.0;
-        for (uint t = 0u; rp.mode == 1u && t < tri_count; t++) {
+        const uint mode1_cap = min(tri_count, 32u);
+        for (uint t = 0u; rp.mode == 1u && t < mode1_cap; t++) {
             vec2 ss[3];
             for (uint i = 0u; i < 3u; i++) {
-                const vec4 c = records.row[rp.vertex_offset + (t * 3u + i) * stride];
+                const vec4 c = geometry.row[rp.vertex_offset + (t * 3u + i) * stride];
                 const float iw = abs(c.w) > 1e-20 ? 1.0 / c.w : 0.0;
                 const vec3 ndc = c.xyz * iw;
                 ss[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
@@ -63,70 +370,231 @@ void main() {
         }
         const uint base = rp.vertex_offset + best * 3u * stride;
         vec4 clip[3];
-        vec4 attr[3][8];
         for (uint i = 0u; i < 3u; i++) {
-            const uint off = base + i * stride;
-            clip[i] = records.row[off];
-            for (uint a = 0u; a < 8u; a++)
-                attr[i][a] = a < rp.attr_count ? records.row[off + 1u + a] : vec4(0.0);
+            clip[i] = geometry.row[base + i * stride];
         }
 
-        vec2 s[3];
-        float iw[3];
-        for (uint i = 0u; i < 3u; i++) {
-            iw[i] = abs(clip[i].w) > 1e-20 ? 1.0 / clip[i].w : 0.0;
-            const vec3 ndc = clip[i].xyz * iw[i];
-            s[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
-                        rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+        const float W_EPS = 1e-6;
+        const bool mode2_trivial_out = rp.mode == 2u && (
+            (clip[0].w <= W_EPS && clip[1].w <= W_EPS && clip[2].w <= W_EPS) ||
+            (clip[0].x < -clip[0].w && clip[1].x < -clip[1].w && clip[2].x < -clip[2].w) ||
+            (clip[0].x >  clip[0].w && clip[1].x >  clip[1].w && clip[2].x >  clip[2].w) ||
+            (clip[0].y < -clip[0].w && clip[1].y < -clip[1].w && clip[2].y < -clip[2].w) ||
+            (clip[0].y >  clip[0].w && clip[1].y >  clip[1].w && clip[2].y >  clip[2].w) ||
+            (clip[0].z <  0.0       && clip[1].z <  0.0       && clip[2].z <  0.0      ) ||
+            (clip[0].z >  clip[0].w && clip[1].z >  clip[1].w && clip[2].z >  clip[2].w));
+        if (mode2_trivial_out) {
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+            return;
         }
-        const float area = edge(s[0], s[1], s[2]);
+        const bool mode2_all_in = rp.mode == 1u || (
+            clip[0].w > W_EPS && abs(clip[0].x) <= clip[0].w && abs(clip[0].y) <= clip[0].w && clip[0].z >= 0.0 && clip[0].z <= clip[0].w &&
+            clip[1].w > W_EPS && abs(clip[1].x) <= clip[1].w && abs(clip[1].y) <= clip[1].w && clip[1].z >= 0.0 && clip[1].z <= clip[1].w &&
+            clip[2].w > W_EPS && abs(clip[2].x) <= clip[2].w && abs(clip[2].y) <= clip[2].w && clip[2].z >= 0.0 && clip[2].z <= clip[2].w);
 
-        // The tile around the triangle's centroid; clamped to the viewport. A full-screen
-        // workgrid will replace this tile choice.
         int minx = int(floor(rp.vp_x));
         int miny = int(floor(rp.vp_y));
         int maxx = int(ceil(rp.vp_x + rp.vp_w)) - 8;
         int maxy = int(ceil(rp.vp_y + rp.vp_h)) - 4;
         if (maxx < minx) maxx = minx;
         if (maxy < miny) maxy = miny;
+
+        if (mode2_all_in) {
+            vec2 s[3];
+            float iw[3];
+            for (uint i = 0u; i < 3u; i++) {
+                iw[i] = abs(clip[i].w) > 1e-20 ? 1.0 / clip[i].w : 0.0;
+                const vec3 ndc = clip[i].xyz * iw[i];
+                s[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
+                            rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+            }
+            const float area = edge(s[0], s[1], s[2]);
+            const bool front = rp.front_ccw != 0u ? area < 0.0 : area > 0.0;
+            const bool culled = (rp.cull_mode == 2u && front) || (rp.cull_mode == 3u && !front);
+
+            int tx, ty;
+            if (rp.tile_from_group != 0u) {
+                const int tiles_x = max(1, int(ceil(rp.vp_w / 8.0)));
+                const uint global_group = rp.group_offset + group;
+                tx = minx + int(global_group % uint(tiles_x)) * 8;
+                ty = miny + int(global_group / uint(tiles_x)) * 4;
+            } else {
+                const vec2 center = (s[0] + s[1] + s[2]) / 3.0;
+                tx = clamp(int(floor(center.x / 8.0)) * 8, minx, maxx);
+                ty = clamp(int(floor(center.y / 4.0)) * 4, miny, maxy);
+            }
+            const vec2 lo = min(s[0], min(s[1], s[2]));
+            const vec2 hi = max(s[0], max(s[1], s[2]));
+            if (culled || float(tx + 8) <= lo.x || float(tx) >= hi.x || float(ty + 4) <= lo.y || float(ty) >= hi.y) {
+                if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+                return;
+            }
+
+            const uint q = lane >> 2;
+            const uint px = uint(tx) + (q & 3u) * 2u + (lane & 1u);
+            const uint py = uint(ty) + (q >> 2) * 2u + ((lane >> 1) & 1u);
+            const vec2 p = vec2(float(px), float(py)) + vec2(0.5);
+            const float w0 = edge(s[1], s[2], p);
+            const float w1 = edge(s[2], s[0], p);
+            const float w2 = edge(s[0], s[1], p);
+            bool inside = false;
+            if (abs(area) > 1e-20) {
+                inside = area > 0.0 ? (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) : (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+            }
+            inside = inside && !culled && p.x >= rp.vp_x && p.x < rp.vp_x + rp.vp_w &&
+                     p.y >= rp.vp_y && p.y < rp.vp_y + rp.vp_h;
+            const vec3 b = area != 0.0 ? vec3(w0, w1, w2) / area : vec3(0.0);
+            const float wsum = b.x * iw[0] + b.y * iw[1] + b.z * iw[2];
+            const vec3 pw = abs(wsum) > 1e-20 ? b * vec3(iw[0], iw[1], iw[2]) / wsum : b;
+
+            vec4 frag = vec4(p.x, p.y, 1.0, 1.0);
+            if (abs(wsum) > 1e-20) {
+                frag.z = b.x * (clip[0].z * iw[0]) + b.y * (clip[1].z * iw[1]) + b.z * (clip[2].z * iw[2]);
+                frag.w = wsum;
+            }
+            frag.z = rp.depth_near + frag.z * (rp.depth_far - rp.depth_near);
+            if (inside && rp.depth_test != 0u) {
+                const float d = rp.depth_srv != 0u ? texelFetch(depthTex, ivec2(px, py), 0).r
+                                                   : depthBuf.d[uint(py) * rp.depth_width + uint(px)];
+                inside = depth_pass(frag.z, d, rp.depth_func);
+            }
+            if (lane == 0u) s_tile_any = 0u;
+            barrier();
+            if (inside) s_tile_any = 1u;
+            barrier();
+            if (s_tile_any == 0u) {
+                if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+                return;
+            }
+            if (inside && rp.depth_write == 1u)
+                depthBuf.d[uint(py) * rp.depth_width + uint(px)] = frag.z;
+            for (uint a = 0u; a < 18u; a++) {
+                vec4 v = vec4(0.0);
+                if (inside && a < rp.attr_count) {
+                    const vec4 a0 = geometry.row[base + 1u + a];
+                    const vec4 a1 = geometry.row[base + stride + 1u + a];
+                    const vec4 a2 = geometry.row[base + 2u * stride + 1u + a];
+                    v = pw.x * a0 + pw.y * a1 + pw.z * a2;
+                }
+                records.row[at + a] = v;
+            }
+            records.row[at + 18u] = frag;
+            records.row[at + 19u] = vec4(inside ? 1.0 : 0.0, front ? 1.0 : 0.0, 1.0, 0.0);
+            return;
+        }
+
+        vec4 vc[9];
+        vec3 vb[9];
+        vc[0] = clip[0]; vc[1] = clip[1]; vc[2] = clip[2];
+        vb[0] = vec3(1.0, 0.0, 0.0); vb[1] = vec3(0.0, 1.0, 0.0); vb[2] = vec3(0.0, 0.0, 1.0);
+        int n = 3;
+        for (int pl = 0; pl < 6; ++pl) {
+            vec4 nc[9];
+            vec3 nb[9];
+            int m = 0;
+            for (int i = 0; i < n; ++i) {
+                const int j = (i + 1 < n) ? (i + 1) : 0;
+                const float di = dot(CLIP_PLANES[pl].xyz, vc[i].xyz) + CLIP_PLANES[pl].w * vc[i].w;
+                const float dj = dot(CLIP_PLANES[pl].xyz, vc[j].xyz) + CLIP_PLANES[pl].w * vc[j].w;
+                const bool ini = di >= 0.0;
+                const bool inj = dj >= 0.0;
+                if (ini && m < 9) { nc[m] = vc[i]; nb[m] = vb[i]; ++m; }
+                if (ini != inj && m < 9) {
+                    const float u = di / (di - dj);
+                    nc[m] = mix(vc[i], vc[j], u);
+                    nb[m] = mix(vb[i], vb[j], u);
+                    ++m;
+                }
+            }
+            n = m;
+            for (int i = 0; i < n; ++i) { vc[i] = nc[i]; vb[i] = nb[i]; }
+            if (n < 3) break;
+        }
+        vec2 sp[9];
+        float iw[9];
+        bool proj_ok = n >= 3;
+        for (int i = 0; proj_ok && i < n; ++i) {
+            if (vc[i].w <= W_EPS) { proj_ok = false; break; }
+            iw[i] = 1.0 / vc[i].w;
+            const vec3 ndc = clamp(vc[i].xyz * iw[i], vec3(-1.0, -1.0, 0.0), vec3(1.0, 1.0, 1.0));
+            sp[i] = vec2(rp.vp_x + (ndc.x * 0.5 + 0.5) * rp.vp_w,
+                         rp.vp_y + (0.5 - ndc.y * 0.5) * rp.vp_h);
+        }
+        if (!proj_ok) {
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+            return;
+        }
         int tx, ty;
         if (rp.tile_from_group != 0u) {
             const int tiles_x = max(1, int(ceil(rp.vp_w / 8.0)));
-            tx = minx + int(group % uint(tiles_x)) * 8;
-            ty = miny + int(group / uint(tiles_x)) * 4;
+            const uint global_group = rp.group_offset + group;
+            tx = minx + int(global_group % uint(tiles_x)) * 8;
+            ty = miny + int(global_group / uint(tiles_x)) * 4;
         } else {
-            const vec2 center = (s[0] + s[1] + s[2]) / 3.0;
+            const vec2 center = (sp[0] + sp[1] + sp[2]) / 3.0;
             tx = clamp(int(floor(center.x / 8.0)) * 8, minx, maxx);
             ty = clamp(int(floor(center.y / 4.0)) * 4, miny, maxy);
         }
-
         const uint q = lane >> 2;
         const uint px = uint(tx) + (q & 3u) * 2u + (lane & 1u);
         const uint py = uint(ty) + (q >> 2) * 2u + ((lane >> 1) & 1u);
         const vec2 p = vec2(float(px), float(py)) + vec2(0.5);
-        const float w0 = edge(s[1], s[2], p);
-        const float w1 = edge(s[2], s[0], p);
-        const float w2 = edge(s[0], s[1], p);
+        const bool in_vp = p.x >= rp.vp_x && p.x < rp.vp_x + rp.vp_w && p.y >= rp.vp_y && p.y < rp.vp_y + rp.vp_h;
         bool inside = false;
-        if (abs(area) > 1e-20) {
-            inside = area > 0.0 ? (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) : (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
-        }
-        const vec3 b = area != 0.0 ? vec3(w0, w1, w2) / area : vec3(0.0);
-        const float wsum = b.x * iw[0] + b.y * iw[1] + b.z * iw[2];
-        const vec3 pw = abs(wsum) > 1e-20 ? b * vec3(iw[0], iw[1], iw[2]) / wsum : b;
-
+        bool front = false;
+        vec3 pw = vec3(0.0);
         vec4 frag = vec4(p.x, p.y, 1.0, 1.0);
-        if (abs(wsum) > 1e-20) {
-            frag.z = pw.x * (clip[0].z * iw[0]) + pw.y * (clip[1].z * iw[1]) + pw.z * (clip[2].z * iw[2]);
-            frag.w = wsum;
+        for (int k = 1; in_vp && k + 1 < n; ++k) {
+            const vec2 s0 = sp[0], s1 = sp[k], s2 = sp[k + 1];
+            const float area = edge(s0, s1, s2);
+            if (abs(area) <= 1e-20) continue;
+            const bool f = rp.front_ccw != 0u ? area < 0.0 : area > 0.0;
+            if ((rp.cull_mode == 2u && f) || (rp.cull_mode == 3u && !f)) continue;
+            const float w0 = edge(s1, s2, p);
+            const float w1 = edge(s2, s0, p);
+            const float w2 = edge(s0, s1, p);
+            const bool hit = area > 0.0 ? (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) : (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+            if (!hit) continue;
+            const vec3 lam = vec3(w0, w1, w2) / area;
+            const float iwa = iw[0], iwb = iw[k], iwc = iw[k + 1];
+            const float den = lam.x * iwa + lam.y * iwb + lam.z * iwc;
+            if (abs(den) <= 1e-20) continue;
+            const float ndcz = lam.x * (vc[0].z * iwa) + lam.y * (vc[k].z * iwb) + lam.z * (vc[k + 1].z * iwc);
+            if (ndcz < 0.0 || ndcz > 1.0) continue;
+            const float wz = rp.depth_near + ndcz * (rp.depth_far - rp.depth_near);
+            if (rp.depth_test != 0u) {
+                const float d = rp.depth_srv != 0u ? texelFetch(depthTex, ivec2(px, py), 0).r
+                                                   : depthBuf.d[uint(py) * rp.depth_width + uint(px)];
+                if (!depth_pass(wz, d, rp.depth_func)) continue;
+            }
+            inside = true;
+            front = f;
+            pw = (lam.x * vb[0] * iwa + lam.y * vb[k] * iwb + lam.z * vb[k + 1] * iwc) / den;
+            frag = vec4(p.x, p.y, wz, den);
+            break;
         }
-        for (uint a = 0u; a < 8u; a++) {
+        if (lane == 0u) s_tile_any = 0u;
+        barrier();
+        if (inside) s_tile_any = 1u;
+        barrier();
+        if (s_tile_any == 0u) {
+            if (records.row[at + 19u].z != 0.0 || records.row[at + 19u].x != 0.0) records.row[at + 19u] = vec4(0.0);
+            return;
+        }
+        if (inside && rp.depth_write == 1u)
+            depthBuf.d[uint(py) * rp.depth_width + uint(px)] = frag.z;
+        for (uint a = 0u; a < 18u; a++) {
             vec4 v = vec4(0.0);
-            if (a < rp.attr_count) v = pw.x * attr[0][a] + pw.y * attr[1][a] + pw.z * attr[2][a];
+            if (inside && a < rp.attr_count) {
+                const vec4 a0 = geometry.row[base + 1u + a];
+                const vec4 a1 = geometry.row[base + stride + 1u + a];
+                const vec4 a2 = geometry.row[base + 2u * stride + 1u + a];
+                v = pw.x * a0 + pw.y * a1 + pw.z * a2;
+            }
             records.row[at + a] = v;
         }
-        records.row[at + 8u] = frag;
-        records.row[at + 9u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+        records.row[at + 18u] = frag;
+        records.row[at + 19u] = vec4(inside ? 1.0 : 0.0, front ? 1.0 : 0.0, 1.0, 0.0);
         return;
     }
 
@@ -153,6 +621,7 @@ void main() {
     records.row[at + 5u] = vec4(0.75, 0.75, 0.0, 1.0);
     records.row[at + 6u] = vec4(0.0);
     records.row[at + 7u] = vec4(0.0);
-    records.row[at + 8u] = vec4(p.x, p.y, 0.5, 1.0);
-    records.row[at + 9u] = vec4(inside ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+    for (uint a = 8u; a < 18u; a++) records.row[at + a] = vec4(0.0);
+    records.row[at + 18u] = vec4(p.x, p.y, 0.5, 1.0);
+    records.row[at + 19u] = vec4(inside ? 1.0 : 0.0, 0.0, 1.0, 0.0);
 }

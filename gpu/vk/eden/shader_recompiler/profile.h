@@ -58,6 +58,10 @@ struct Profile {
     /// most 8 of them in its code and to buffers nothing else in it reads or writes, and which returns inside no loop, adds
     /// each workgroup's sum to a word once (GroupF32Adds)
     bool group_f32_adds{};
+    /// (longshot) Do not combine a compute stage's float adds through the subgroup's cas loop: use one
+    /// compare-exchange loop per invocation. The wave16 renderer needs the stage's subgroup operations
+    /// to be its own (32 guest lanes), not this backend's wider-lane election loop.
+    bool no_subgroup_f32_cas{};
     bool support_shared_int64_atomics{};
     bool support_derivative_control{};
     bool support_geometry_shader_passthrough{};

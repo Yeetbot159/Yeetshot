@@ -456,9 +456,10 @@ public:
         k.call([l, NumViews, StartSlot, v] { l->IASetVertexBuffers(StartSlot, NumViews, v); });
     }
     void STDMETHODCALLTYPE SOSetTargets(UINT StartSlot, UINT NumViews, const D3D12_STREAM_OUTPUT_BUFFER_VIEW *pViews) override {
-        memo.forget();
-        at_once("SOSetTargets");
-        return real->SOSetTargets(StartSlot, NumViews, pViews);
+        ID3D12GraphicsCommandList6* l = real;
+        Pack k(NumViews && pViews ? NumViews * sizeof(D3D12_STREAM_OUTPUT_BUFFER_VIEW) : 0);
+        const auto* v = NumViews && pViews ? k.put(pViews, NumViews) : nullptr;
+        k.call([l, NumViews, StartSlot, v] { l->SOSetTargets(StartSlot, NumViews, v); });
     }
     void STDMETHODCALLTYPE OMSetRenderTargets(UINT NumRenderTargetDescriptors, const D3D12_CPU_DESCRIPTOR_HANDLE *pRenderTargetDescriptors, BOOL RTsSingleHandleToDescriptorRange, const D3D12_CPU_DESCRIPTOR_HANDLE *pDepthStencilDescriptor) override {
         ID3D12GraphicsCommandList6* l = real;

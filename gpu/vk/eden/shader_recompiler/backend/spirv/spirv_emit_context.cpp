@@ -2158,7 +2158,7 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
     if (info.uses_atomic_f32_add && !native_f32_add) {
         f32_add_cas = CasLoop(*this, Operation::FPAdd, storage_types.U32.array,
                               storage_types.U32.element, F32[1], spv::Scope::Device);
-        if (stage == Stage::Compute && !mesh_fallback && profile.supported_spirv >= 0x00010300 &&
+        if (stage == Stage::Compute && !mesh_fallback && !profile.no_subgroup_f32_cas && profile.supported_spirv >= 0x00010300 &&
             profile.SupportsSubgroupStage(stage)) {
             AddCapability(spv::Capability::GroupNonUniform);
             f32_add_cas = SubgroupCasLoop(*this, f32_add_cas, storage_types.U32.array);

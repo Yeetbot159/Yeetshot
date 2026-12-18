@@ -33,10 +33,13 @@ namespace d3d {
 /// HOS_RENDERER=d3d12-wave16) turns it on; the stock D3D12 back end still refuses such an
 /// adapter and the host falls back to Vulkan. Ignored on wider adapters.
 inline bool wave16_renderer_selected() {
-    const char* e = getenv("RX_D3D12_WAVE16");
-    if (e && e[0] && e[0] != '0') return true;
-    const char* r = getenv("HOS_RENDERER");
-    return r && (!strcmp(r, "d3d12-wave16") || !strcmp(r, "wave16"));
+    static const bool selected = [] {
+        const char* e = getenv("RX_D3D12_WAVE16");
+        if (e && e[0] && e[0] != '0') return true;
+        const char* r = getenv("HOS_RENDERER");
+        return r && (!strcmp(r, "d3d12-wave16") || !strcmp(r, "wave16"));
+    }();
+    return selected;
 }
 
 extern const MkwVkHost* host;
@@ -366,6 +369,8 @@ struct DrawColour {
 };
 extern DrawColour draw_colour;
 void target_state(Target* t, D3D12_RESOURCE_STATES to);   // transition barriers on the open list: all its levels
+void compute_depth_clear(Target* t, uint32_t level, float depth);   // (d3d_draw.cpp) the compute rasteriser's depth copy
+void compute_depth_target_freed(Target* t);
 /// The same for `count` of its levels from `first` (all their layers): the others keep theirs. Asks for the open list only when
 /// a level's state changes (a mesh batch waiting stays so)
 void target_level_state(Target* t, uint32_t first, uint32_t count, D3D12_RESOURCE_STATES to);

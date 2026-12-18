@@ -40,6 +40,7 @@ struct Stage {
     bool push = false;            // it reads the push block
     bool runtime_data = false;    // it reads Mesa's runtime data
     bool storage_atomics = false; // it has atomics on storage buffers (Eden's float adds among them: compare-and-swap loops)
+    bool wave16_safe = false;     // fragment subgroup ops proven invariant between 16- and 32-lane hardware waves
 };
 
 /// One entry of a DXIL input signature (ISG1). system is the DXIL signature's system-value kind.
@@ -47,6 +48,7 @@ struct InputSignature {
     std::string name;
     uint32_t index = 0;
     uint32_t system = 0;
+    uint32_t reg = 0;
 };
 /// The input signature of a stage's DXIL: semantic names, indices and system-value kinds.
 bool dxil_input_signature(const std::vector<uint8_t>& dxil, std::vector<InputSignature>& out);
@@ -59,6 +61,9 @@ struct Program {
     // Its info/registers are the graphics fragment's plus the wrapper's buffers; dxil is the compute module.
     Stage compute_fragment;
     uint32_t workgroup[3]{1, 1, 1};
+    // (longshot) A compute stage whose guest 32-lane subgroup operations were lowered to
+    // workgroup shared memory for the wave16 renderer (d3d_compute_warp.cpp).
+    bool compute_emulated = false;
     // What the translator was told about the bound textures when it asked (most texture instructions carry their type): the
     // variant stands while the textures still answer the same
     struct Answer {
@@ -127,6 +132,9 @@ uint32_t stage_handle(const State& s, const Stage& st, uint32_t program, uint32_
 Shader::TextureType texture_type_of(int nvn_target);
 Shader::AttributeType attribute_type_of(uint32_t vattr);   // a vertex attribute's type as the vertex stage reads it
 void shader_stats(int64_t* translated, int64_t* failed);
+/// (d3d_shader.cpp) The translator's per-run settings (the profile's switches, the mesh fallback's shared-warp mode):
+/// call before deciding a mesh fallback records buffer's size or reading the mesh shared-warp counters.
+void translator_init();
 /// What the program cache is good for: the translator's sources (LONGSHOT_D3D12_SHADER_STAMP, gpu/d3d12/build.py), what it is
 /// told of the GPU and the environment, Mesa's DLL, the layouts the records keep as they lie. 0: no cache (no Mesa, or a switch
 /// that patches the translation or dumps it as it is made)

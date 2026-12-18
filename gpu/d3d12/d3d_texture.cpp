@@ -2388,6 +2388,7 @@ void target_free(Target* y) {
     for (const auto& [k, v] : y->views) h.release(v);
     for (const auto& [k, v] : y->read_only) dsv_heap.release(v);
     dump_set.erase(y);
+    compute_depth_target_freed(y);
     pool_put(*y);
     target_bytes -= std::min(target_bytes, y->bytes);
     n_targets--;

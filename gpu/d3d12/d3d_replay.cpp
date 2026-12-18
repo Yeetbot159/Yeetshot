@@ -239,6 +239,7 @@ void clear_ds(Queue& q, const nvn_p_clear_ds& c) {
     if (ID3D12GraphicsCommandList* l = cmd())
         l->ClearDepthStencilView(q.depth.view, (D3D12_CLEAR_FLAGS)flags, std::clamp(c.depth, 0.0f, 1.0f), (UINT8)c.stencil, 0,
                                  nullptr);
+    if (flags & D3D12_CLEAR_FLAG_DEPTH) compute_depth_clear(t, q.depth.level, std::clamp(c.depth, 0.0f, 1.0f));
 }
 void clear_tex(const nvn_p_clear_tex& c) {   // (not gated by the render condition: the Vulkan back end's either)
     Target* t = target_for(c.tex);

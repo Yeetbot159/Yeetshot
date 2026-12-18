@@ -1,0 +1,23 @@
+#version 450
+// (longshot) Diagnostic resolve for the compute rasteriser's 2D colour target with the blend
+// state off: the wrapped fragment's output replaces the target's texel.
+layout(local_size_x = 32) in;
+
+layout(std430, set = 3, binding = 0) buffer Records {
+    vec4 row[];
+} records;
+layout(std430, set = 3, binding = 1) buffer Outputs {
+    vec4 row[];
+} outputs;
+layout(r11f_g11f_b10f, set = 3, binding = 2) uniform image2D targetImage;
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    const uint record = gl_WorkGroupID.x * 32u + lane;
+    const uint at = record * 20u;
+    if (records.row[at + 19u].x <= 0.0) return;
+    const ivec2 p = ivec2(floor(records.row[at + 18u].xy));
+    const ivec2 size = imageSize(targetImage);
+    if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) return;
+    imageStore(targetImage, p, vec4(outputs.row[record].rgb, 1.0));
+}

@@ -8,7 +8,7 @@ lanes.
 It currently supports:
 
 - one `vec4` output;
-- `vec4` attributes at locations 0..7, `FragCoord`, and `SubgroupLocalInvocationId`;
+- `vec4` attributes at locations 0..15, `FragCoord`, and `SubgroupLocalInvocationId`;
 - straight-line `OpGroupNonUniformAny`, `OpGroupNonUniformAll`, `OpGroupNonUniformBallot` and
   uint/float `OpGroupNonUniformShuffle` lowered to Workgroup shared arrays with
   `OpControlBarrier`, using the active-lane mask; an unsupported subgroup operation is refused;
@@ -17,8 +17,8 @@ It currently supports:
 - `OpDemoteToHelperInvocation`, which keeps the lane running (so shared-memory barriers stay
   legal) and writes a zero validity word in a third buffer.
 
-The input record is a row of ten `vec4`s per invocation (attributes at locations 0..7,
-`FragCoord` at slot 8, active at slot 9.x); the output and validity buffers have one entry per invocation. These
+The input record is a row of eighteen `vec4`s per invocation (attributes at locations 0..15,
+`FragCoord` at slot 16, active at slot 17.x); the output and validity buffers have one entry per invocation. These
 three buffers are in descriptor set 3, leaving the game's sets 0/1/2 free.
 
 Still unsupported: group operations or image samples inside divergent control flow or loops,
@@ -96,7 +96,7 @@ tested modules have the same word counts and produce the same host results.
 The C++ port also lowers `OpGroupNonUniformAny` and `OpGroupNonUniformAll` to the same Workgroup
 shared memory ballots. The blocking fragment on the game's D3D12 path has 8 ballots, 8 shuffles
 and 7 any operations; after wrapping, its in-game module had no `OpGroupNonUniform` instructions.
-The active/helper mask is slot 9.x of the record. The synthetic host's new `--active` mode marks
+The active/helper mask is slot 17.x of the record. The synthetic host's new `--active` mode marks
 only odd lanes active and checks that a ballot of an all-true predicate becomes `0xAAAAAAAA`;
 it passes on AMD (wave 32..64) and WARP (wave 4..4).
 
@@ -130,7 +130,7 @@ The rasteriser's mode 0 is the fixed triangle the host's `--raster` mode checks.
 stream-output capture of the same draw: the game copies the captured vertices into the records
 buffer and passes the vertex offset, stride, attribute count, viewport and vertex count in the
 rasteriser's push block. It currently picks the largest-area triangle, uses the 8x4 tile around
-that triangle's centroid, and writes the wrapper's ten-vec4 records. A normal wave-64 Market run
+that triangle's centroid, and writes the wrapper's eighteen-vec4 records. A normal wave-64 Market run
 with `RX_D3D12_SO_CAPTURE=dc5db6b9f2ab0da3`, `RX_D3D12_WRAP_FRAGMENT=1`,
 `RX_D3D12_WRAP_KEY=dc5db6b9f2ab0da3` and `RX_D3D12_WRAP_DISPATCH` copied 30 vertices, ran the
 rasteriser and the wrapped fragment, and logged all 32 lanes active in the chosen tile. The normal

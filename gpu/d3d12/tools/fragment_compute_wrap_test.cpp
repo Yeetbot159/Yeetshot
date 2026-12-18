@@ -63,22 +63,22 @@ int main(int argc, char** argv){
     ComPtr<ID3D12GraphicsCommandList> list; if(FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,alloc.Get(),pso.Get(),IID_PPV_ARGS(&list)))) fail("list",E_FAIL);
     D3D12_HEAP_PROPERTIES hp{}; hp.Type=D3D12_HEAP_TYPE_DEFAULT;
     auto make_buf=[&](UINT64 bytes,D3D12_RESOURCE_STATES state,D3D12_RESOURCE_FLAGS flags){ D3D12_RESOURCE_DESC d{}; d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; d.Width=bytes; d.Height=1; d.DepthOrArraySize=1; d.MipLevels=1; d.SampleDesc.Count=1; d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; d.Flags=flags; ComPtr<ID3D12Resource> r; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&r)))) fail("buffer",E_FAIL); return r; };
-    UINT64 record_bytes=(UINT64)groups*32*10*16, output_bytes=(UINT64)groups*32*16; ComPtr<ID3D12Resource> records=make_buf(record_bytes,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), outputs=make_buf(output_bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    UINT64 record_bytes=(UINT64)groups*32*18*16, output_bytes=(UINT64)groups*32*16; ComPtr<ID3D12Resource> records=make_buf(record_bytes,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), outputs=make_buf(output_bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     hp.Type=D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC ud{}; ud.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; ud.Width=record_bytes; ud.Height=1; ud.DepthOrArraySize=1; ud.MipLevels=1; ud.SampleDesc.Count=1; ud.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR; ComPtr<ID3D12Resource> upload; if(FAILED(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&ud,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&upload)))) fail("upload",E_FAIL);
     float* up=nullptr; if(FAILED(upload->Map(0,nullptr,(void**)&up))) fail("map up",E_FAIL);
     std::memset(up,0,(size_t)record_bytes);
     for(UINT i=0;i<32*groups;i++){
         const UINT lane = i & 31u;
-        up[i*40+36]=1.0f;   // (slot 9: the lane is active)
+        up[i*72+68]=1.0f;   // (slot 17: the lane is active)
         if (subgroup || active_test) {
-            up[i*40+0]=active_test ? 1.0f : ((lane&1u)?1.0f:-1.0f); up[i*40+1]=(float)lane; up[i*40+2]=(float)lane; up[i*40+3]=1.0f;
-            if (active_test) up[i*40+36]=(lane&1u)?1.0f:0.0f;
+            up[i*72+0]=active_test ? 1.0f : ((lane&1u)?1.0f:-1.0f); up[i*72+1]=(float)lane; up[i*72+2]=(float)lane; up[i*72+3]=1.0f;
+            if (active_test) up[i*72+68]=(lane&1u)?1.0f:0.0f;
         } else if (multi) {
-            up[i*40+0]=(float)i; up[i*40+1]=10.0f+(float)i; up[i*40+2]=20.0f+(float)i; up[i*40+3]=1.0f;
-            up[i*40+8]=30.0f+(float)i; up[i*40+9]=40.0f+(float)i; up[i*40+10]=50.0f+(float)i; up[i*40+11]=1.0f;
-            up[i*40+32]=100.0f+(float)i; up[i*40+33]=200.0f+(float)i; up[i*40+34]=0.0f; up[i*40+35]=1.0f;
+            up[i*72+0]=(float)i; up[i*72+1]=10.0f+(float)i; up[i*72+2]=20.0f+(float)i; up[i*72+3]=1.0f;
+            up[i*72+8]=30.0f+(float)i; up[i*72+9]=40.0f+(float)i; up[i*72+10]=50.0f+(float)i; up[i*72+11]=1.0f;
+            up[i*72+64]=100.0f+(float)i; up[i*72+65]=200.0f+(float)i; up[i*72+66]=0.0f; up[i*72+67]=1.0f;
         } else {
-            up[i*40+0]=(float)i; up[i*40+1]=(float)i+0.5f; up[i*40+2]=-(float)i; up[i*40+3]=1.0f;
+            up[i*72+0]=(float)i; up[i*72+1]=(float)i+0.5f; up[i*72+2]=-(float)i; up[i*72+3]=1.0f;
         }
     }
     upload->Unmap(0,nullptr);
@@ -104,11 +104,13 @@ int main(int argc, char** argv){
             const float w0=edge(8,0,0,4,x,y), w1=edge(0,4,0,0,x,y), w2=edge(0,0,8,0,x,y);
             const float area=edge(0,0,8,0,0,4);
             const bool inside=w0>=0.0f && w1>=0.0f && w2>=0.0f;
-            const float want[10][4] = {
+            const float want[18][4] = {
                 {w0/area,w1/area,w2/area,1}, {0,0,0,0}, {x/8.0f,y/4.0f,0,1}, {0.5f,0.25f,0,1},
-                {0.25f,0.5f,0,1}, {0.75f,0.75f,0,1}, {0,0,0,0}, {0,0,0,0}, {x,y,0.5f,1}, {inside?1.0f:0.0f,0,0,0}};
-            for (UINT s=0;s<10;s++) for (int c=0;c<4;c++) {
-                const float g=got[i*40+s*4+c], w=want[s][c];
+                {0.25f,0.5f,0,1}, {0.75f,0.75f,0,1},
+                {0,0,0,0}, {0,0,0,0}, {0,0,0,0}, {0,0,0,0}, {0,0,0,0}, {0,0,0,0},
+                {0,0,0,0}, {0,0,0,0}, {0,0,0,0}, {0,0,0,0}, {x,y,0.5f,1}, {inside?1.0f:0.0f,0,0,0}};
+            for (UINT s=0;s<18;s++) for (int c=0;c<4;c++) {
+                const float g=got[i*72+s*4+c], w=want[s][c];
                 if (std::fabs(g-w)>1e-5f) { if(bad++<8) std::printf("lane %u slot %u c%d got %f want %f\n",i,s,c,g,w); }
             }
         }

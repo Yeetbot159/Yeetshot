@@ -38,8 +38,10 @@ namespace {
 constexpr uint32_t kMagic = 0x5033444C;   // ("LD3P")
 /// The layout of the file and its records (the stamp holds this file too: a file another layout made is started again either
 /// way). 2: RX_D3D12_GP_TABLE=4's search stages after the others; 3: a mesh program's too; 4: each record's check; 5: the
-/// search's stages right after a mesh program's task and mesh stages
-constexpr uint32_t kFormat = 8;
+/// search's stages right after a mesh program's task and mesh stages; 6: the wrapped fragment's 20-vec4 records;
+/// 18: demote record-clear and compute-warp partial-warp/mask fixes; 19: workgroup-uniform empty-tile early-out;
+/// 20: Stage::wave16_safe
+constexpr uint32_t kFormat = 20;
 constexpr int64_t kFileHead = 16;     // (magic, format, the translator's stamp)
 constexpr int64_t kRecordHead = 24;   // (the program's key, its payload's bytes, their check)
 constexpr uint64_t kPayloadMost = 64ull << 20;   // (a larger size is no record's: the file is read no further)
@@ -177,7 +179,8 @@ void get_info(Reader& r, Shader::Info& i) {   // (i as constructed)
 
 void put_stage(std::vector<uint8_t>& o, const Stage& st) {
     put(o, st.nvn_stage);
-    put(o, (uint32_t)((st.push ? 1u : 0u) | (st.runtime_data ? 2u : 0u) | (st.storage_atomics ? 4u : 0u)));
+    put(o, (uint32_t)((st.push ? 1u : 0u) | (st.runtime_data ? 2u : 0u) | (st.storage_atomics ? 4u : 0u) |
+                      (st.wave16_safe ? 8u : 0u)));
     put(o, st.count);
     put_list(o, st.c1);
     put_list(o, st.dxil);
@@ -189,7 +192,8 @@ void put_stage(std::vector<uint8_t>& o, const Stage& st) {
 void get_stage(Reader& r, Stage& st) {   // (st as constructed)
     st.nvn_stage = r.get<int>();
     const uint32_t flags = r.get<uint32_t>();
-    st.push = (flags & 1) != 0, st.runtime_data = (flags & 2) != 0, st.storage_atomics = (flags & 4) != 0;
+    st.push = (flags & 1) != 0, st.runtime_data = (flags & 2) != 0, st.storage_atomics = (flags & 4) != 0,
+    st.wave16_safe = (flags & 8) != 0;
     const auto count = r.get<std::array<uint16_t, kClasses>>();
     std::memcpy(st.count, count.data(), sizeof st.count);
     r.list(st.c1);
@@ -204,7 +208,7 @@ std::vector<uint8_t> record_of(const Program& p) {
     std::vector<uint8_t> o;
     o.reserve(64 << 10);
     put(o, (uint32_t)((p.compute ? 1u : 0u) | (p.failed ? 2u : 0u) | (p.mesh ? 4u : 0u) | (p.mesh_task ? 8u : 0u) |
-                      (p.search_failed ? 16u : 0u)));
+                      (p.search_failed ? 16u : 0u) | (p.compute_emulated ? 32u : 0u)));
     put(o, p.workgroup);
     put(o, p.vertex_inputs);
     put(o, p.mesh_task_threads);
@@ -240,6 +244,7 @@ std::unique_ptr<Program> program_of(uint64_t key, const uint8_t* d, size_t n) {
     const uint32_t flags = r.get<uint32_t>();
     p->compute = (flags & 1) != 0, p->failed = (flags & 2) != 0, p->mesh = (flags & 4) != 0, p->mesh_task = (flags & 8) != 0;
     p->search_failed = (flags & 16) != 0;
+    p->compute_emulated = (flags & 32) != 0;
     const auto workgroup = r.get<std::array<uint32_t, 3>>();
     std::memcpy(p->workgroup, workgroup.data(), sizeof p->workgroup);
     p->vertex_inputs = r.get<uint32_t>();

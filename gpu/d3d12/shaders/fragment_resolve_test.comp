@@ -16,9 +16,9 @@ layout(rgb10_a2, set = 3, binding = 2) uniform image3D targetImage;
 void main() {
     const uint lane = gl_LocalInvocationIndex;
     const uint record = gl_WorkGroupID.x * 32u + lane;
-    const uint at = record * 10u;
-    if (records.row[at + 9u].x <= 0.0) return;
-    const ivec2 p = ivec2(floor(records.row[at + 8u].xy));
+    const uint at = record * 20u;
+    if (records.row[at + 19u].x <= 0.0) return;
+    const ivec2 p = ivec2(floor(records.row[at + 18u].xy));
     const ivec3 size = imageSize(targetImage);
     if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) return;
     const vec4 src = outputs.row[record];

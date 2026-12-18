@@ -1,38 +1,62 @@
 # Compute rasteriser for the Direct3D 12 back end
 
-Status: design and branch scaffold; the standalone milestone-1 prototype and its later
-prototypes (compute vertex stage with UVs, separate rasterise, shade and depth/blend resolve
-passes, six-plane clip, texture sampling at interpolated UVs with analytic record derivatives)
-pass on AMD (32-64 lane waves) and WARP (4-lane waves). A separate SPIR-V prototype now turns a
-small fragment shader into a 32-thread compute shader, reads/writes its input/output through
-storage buffers, lowers straight-line subgroup any/all, ballot and uint/float shuffle to Workgroup shared
-memory with barriers, lowers implicit image samples to explicit quad gradients, and carries a
-demote-to-helper lane's output validity separately. The synthetic tests pass on AMD and WARP, and
-the locally dumped p46 blocking fragment module wraps, validates and converts to compute DXIL.
-The game's D3D12 compiler now uses the C++ port and can dispatch the wrapped fragment with its own
-resources. The e40 fragment pass can be rendered through it with `RX_D3D12_COMPUTE_ONLY` (normal
-wave 64), and the separate wave16 renderer does so automatically (see
-[D3D12 on 16-lane GPUs](d3d12-wave16.md)); other guest-warp stages are still left out. The stock
-D3D12 back end still refuses an adapter narrower than 32 and the host falls back to Vulkan; the
-separate mode starts only when selected.
+Status: production wave-16 renderer (v25, 2026-12-18). The separate
+`RX_D3D12_WAVE16=1` renderer now renders the Market correctly on a forced 16-lane wave
+profile at 640x360 and 2560x1440; normal 32-64-lane adapters use the D3D12 graphics path.
+The compute rasteriser is no longer a scaffold: the fragment wrapper, SO capture, tiled
+rasteriser, compute fragment dispatch and 2D/3D/array resolve are in the game's draw path.
 
-The separate wave16 renderer still leaves guest-warp compute dispatches out. Gating only those
-dispatches on normal wave 64 (`RX_D3D12_GATE_COMPUTE=1`) reproduces the Market's overexposed look,
-while skipping the subgroup graphics draw `dc5db6b9f2ab0da3` alone leaves the 3D scene normal; see
-[D3D12 on 16-lane GPUs](d3d12-wave16.md) for the eight compute programs and the active-mask problem
-that the next compute wrapper has to solve. The remaining subgroup graphics draws also expose
-limits of the record layout: `21ace03b63c75a40` and `87a85431f8283435` read attribute locations
-8 and above, while the ten-vec4 record holds locations 0..7, FragCoord at slot 8 and the active
-mask at slot 9. (The record grew from eight to ten vec4s; older caches are invalidated by the new
-program-cache format.)
+## Production status (v25, 2026-12-18)
 
-The 2D `dc5db6b9f2ab0da3` draw has a compute resolve (`fragment_resolve_2d_test.comp`): an
-R11G11B10F target in the draw's source-alpha / one-minus-source-alpha additive blend, all ten
-triangles rasterised in order by the rasteriser's triangle mode. The normal-wave-64 diagnostic
-(`RX_D3D12_COMPUTE_ONLY=dc5db6b9f2ab0da3`, with the stream-output capture, wrapper and full-grid
-switches) replaced all ten triangles at 115,200 groups each, stayed in the Market at about 22 fps
-with no device loss, and its screenshot looked like the normal draw. The auto wave16 path keeps
-captured geometry per program now, so it schedules both e40 and dc5 without env switches.
+- **Static 16-lane-safe bypass (`fragment_wave16_safe`)**: `fragment_wave16_safe` in
+  `gpu/d3d12/d3d_fragment_wrap.cpp` walks the SPIR-V functions reachable from the
+  fragment `OpEntryPoint` and proves invariance between 16- and 32-lane hardware pixel
+  waves for quad-local shuffles (mask <= 3), uniform `Ballot(true)` -> `FindLSB`
+  broadcasts, uniform `All`/`Any`, and safe `SubgroupLocalInvocationId` masks. The shader
+  compiler stamps `Stage::wave16_safe` (`d3d_shader.cpp`); on a narrow-wave adapter those
+  programs stay on hardware pixel shaders. **108 of 120** Market shaders take this
+  hardware path; only **12** genuinely wave-width-dependent shaders use the compute
+  rasteriser. Disable with `RX_D3D12_NO_WAVE16_SAFE=1` for diagnostics.
+- **Do not relax `fragment_wave16_safe` for the remaining 12 shaders.** Eleven
+  (`3e39ded48d3f5fff`, `50a8100d5b9cccc1`, `53a4a80eb54c3182`, `6934aa13fdde820a`,
+  `813ef5d4ccf308ab`, `cc69e8cb3cc3c62f`, `d26b72f2e8823de5`, `d83a4b91d83902b5`,
+  `e211daea6ace202a`, `fbf4ea1b3c2574da`, `febdbf2e5cc473ec`) run two non-uniform
+  `OpGroupNonUniformAny` votes on per-pixel comparisons feeding `OpBranchConditional`;
+  `e40dc98fca54ad01` (3D texture, kind 1) shuffles a non-uniform value.
+- **Program cache**: `kFormat = 20` in `d3d_progcache.cpp`, with `Stage::wave16_safe`
+  serialized (bit 8).
+- **VRAM and CPU**: `kWrapChunkGroups = 16384` chunks the compute buffers (wrap VRAM
+  cut from ~1,365 MB to ~218 MB, also avoiding D3D12's 65,535 `ThreadGroupCountX` limit
+  at 2560x1440). `SOSetTargets` is packed asynchronously in `d3d_recorder.cpp`, removing
+  ~44,900 synchronous settles per 5 s. Hot-path `getenv`/`env_on`/`env_int` lookups and
+  `wave16_renderer_selected()` are cached, dropping CPU replay from ~56 ms/frame to
+  ~11.4-11.8 ms/frame.
+- **Verification**: On a forced 16-lane profile (`RX_D3D12_FAKE_WAVES=16` +
+  `RX_D3D12_WAVE16=1`), the Market renders correctly at 640x360 and 2560x1440 with the
+  optimised BFRES models enabled, `RX_D3D12_WS_CAP_MB=1024` and no
+  `RX_D3D12_ALLOW_DIVERGENT_GROUP`: 0 `not wrapped:` messages, 0 `left out: program`
+  messages, 0 D3D12 validation/device errors and 0 raster/bin translation errors.
+  Screenshots: `ci-local/ctl-market-wave16-subset-v25-w16-640/v25-w16-640.png` and
+  `ci-local/ctl-market-wave16-subset-v25-w16-1440/v25-w16-1440.png`; native reference
+  `ci-local/ctl-market-v25-native-640/v25-native-640.png`.
+
+### Benchmark (RX 9070 XT, `--profile test`, Market, optimised BFRES, 1 GB WS cap)
+
+| Run | Mode | Resolution | FPS | Compute shaders | Wrap VRAM | Notes |
+|---|---|---|---:|---:|---:|---|
+| `v18-native-640` | Native | 640x360 | 17.6 | 0 | 0 MB | pre-`getenv` caching |
+| `v25-native-640` | Native | 640x360 | **60.0** | 0 | 0 MB | CPU replay 11.4 ms/f |
+| `v24-w16-640` | Wave 16 | 640x360 | 7.5 | 120 | ~218 MB | all subgroup shaders on compute |
+| `v25-w16-640` | Wave 16 | 640x360 | **36.7** | **12** | ~218 MB | ~4.9x faster; CPU replay 11.8 ms/f; clean |
+| `v24-w16-1440` | Wave 16 | 2560x1440 | 1.4 | 120 | ~218 MB | clean |
+| `v25-w16-1440` | Wave 16 | 2560x1440 | **7.0-7.3** | **12** | ~218 MB | ~5x faster; clean |
+
+The wave-16 FPS is still below a 60 FPS target at 1440p on this GPU; Intel iGPU
+performance is unmeasured (no Intel adapter on this host; 16 lanes were forced). Per-frame
+GPU time is dominated by two compute-rasterised shaders: `e211daea6ace202a` (7.318 ms/f,
+x3.0) and `d83a4b91d83902b5` (3.996 ms/f, x5.8). Further speedup targets the compute
+rasteriser kernel for those two programs. The earlier prototype/milestone notes below are
+kept for provenance.
 
 ## Why
 
@@ -213,21 +237,21 @@ entry point that reads a row of `vec4` records, writes the `vec4` output plus a 
 and validates/converts/runs the result. It lowers straight-line subgroup any/all, ballots and
 uint/float shuffles to Workgroup shared memory, implicit image samples to explicit gradients from the 2x2
 quad neighbours, and `OpDemoteToHelperInvocation` to a per-lane discard flag so barriers stay
-legal. It handles one output, attrs at locations 0..7, `FragCoord` at slot 8, the active mask at slot 9 and
+legal. It handles one output, attrs at locations 0..17, `FragCoord` at slot 18, the active/helper mask at slot 19 and
 `SubgroupLocalInvocationId`, and still no loops, other builtins, `OpKill`, or subgroup/image
 operations inside divergent control flow. Unsupported subgroup operations are refused.
 `gpu/d3d12/d3d_fragment_wrap.cpp` is the C++ port of the same transform; the D3D12 shader
 compiler calls it after descriptor rebinding behind `RX_D3D12_WRAP_FRAGMENT` for diagnostics.
 On a p46 D3D12 run the blocking fragment wrapped with three buffers at UAV 1..3 and converted to
 compute DXIL; the wrapped module validated. The resulting compute stage is stored in
-`Program::compute_fragment` (program cache format 8) and `pipelines_early` creates its compute
-pipeline, which a p46 run logged. The normal graphics fragment stage is still compiled and no
-draw is rendered from the compute module yet.
+`Program::compute_fragment` (program cache format 20) and `pipelines_early` creates its compute
+pipeline. The normal graphics fragment stage remains compiled; the compute module is used for the
+remaining wave-width-dependent draws (the 12 programs listed above).
 
 The lowering now covers the blocking fragment's seven `OpGroupNonUniformAny` sites as well. In a
 p46 run the wrapped module had no `OpGroupNonUniform` instructions at all; the blocking fragment's
-8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. Record slot 9.x is the
-per-lane active/helper mask used by any/all/ballot; the synthetic `--active` test (only odd lanes
+8 ballots, 8 shuffles and 7 any operations were all in Workgroup memory. Record slot 17.x is the
+per-lane active/helper mask (record slot 19.x) used by any/all/ballot; the synthetic `--active` test (only odd lanes
 active) passes on AMD and WARP.
 
 `RX_D3D12_WRAP_DISPATCH` adds a diagnostic dispatch after a matching draw. It builds the
@@ -299,3 +323,15 @@ narrow-wave gate; if the compute path's checks fail it is left out rather than d
 wrong wave width. In the separate wave16 renderer (`RX_D3D12_WAVE16=1`) the same gate, wrapper,
 stream-out capture, full-grid buffer and compute resolve are enabled automatically for a
 supported target; the PC launcher's `wave16` option sets that mode.
+
+The compute-rasteriser shaders are compiled as Vulkan 1.1 (`SPIR-V 1.3`) via
+`gpu/d3d12/tools/compile_compute_raster_shaders.ps1`. Multi-triangle blend-off draws bin
+and rasterise in `kWrapMaxTriangles` (`8192`) chunks with fast-path 6-plane clipping. Demoting
+fragment shaders (`OpDemoteToHelperInvocation`) clear `records[record][19].x` for discarded or
+inactive lanes and commit depth after fragment execution in mode 5. A coupled greatest-fixed-point
+convergence gate admits uniform-branch and uniform-trip loop control flow (`OpPhi` and
+constant-initialized `StoragePrivate` counters) without `RX_D3D12_ALLOW_DIVERGENT_GROUP`.
+`PrivateDepth` targets sync from graphics depth writes (mode 4), recycle on `target_free`, and
+overwrite resolves also target single mip/slice views of `2D_ARRAY`/`CUBEMAP` targets via
+`fragment_resolve_2d_array_overwrite_test.comp`. Empty 8x4 tiles write only the 16-byte active/tile
+header (`slot 19.z`), allowing even barrier-using wrapped fragments to take a workgroup-uniform early-out.

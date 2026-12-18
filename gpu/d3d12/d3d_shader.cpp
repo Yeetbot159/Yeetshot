@@ -379,6 +379,7 @@ const Shader::Profile& profile() {
         q.support_float32_atomic_add = false;   // (DXIL has no float atomic add: Eden's compare-exchange loop)
         q.combine_f32_adds = wave_fadd();        // (one loop for a subgroup's adds to a word)
         q.group_f32_adds = group_fadd();         // (and one for a workgroup's, where the program allows)
+        q.no_subgroup_f32_cas = dev.caps.wave_min < 32 && wave16_renderer_selected();
         q.support_derivative_control = true;
         q.support_native_ndc = false;   // (the vertex stage converts NVN's -1..1 depth: RuntimeInfo::convert_depth_mode)
         q.support_scaled_attributes = false;
@@ -434,7 +435,17 @@ uint32_t frag_z_nudge_for(uint32_t vendor) {
     return vendor == 0x8086 ? 1u : 0u;
 }
 
-void translator_init() {
+/// Whether mesh and task fallback stages move subgroup ballots, votes and shuffles into workgroup memory across
+/// all 32 guest lanes (Shader::Backend::SPIRV::mesh_fallback_shared_warp, emit_spirv_warp.cpp): on when the GPU
+/// may run waves other than 32 lanes (Intel's 8/16..32 and AMD's 32..64), because the driver can split a guest
+/// 32-lane fallback warp. RX_D3D12_MESH_SHARED_WARP=0 / off disables, =1 / on forces it on.
+bool mesh_shared_warp_wanted(uint32_t wave_min, uint32_t wave_max, const char* env) {
+    if (env && *env)
+        return strcmp(env, "0") != 0 && strcmp(env, "off") != 0 && strcmp(env, "false") != 0 && strcmp(env, "no") != 0;
+    return wave_min != 32 || wave_max != 32;
+}
+
+void translator_init_impl() {
     static std::once_flag once;
     std::call_once(once, [] {
         // (as gpu/vk/vk_coopmat.cpp coopmat_init: colour outputs NaN-guarded on every card, positions invariant off NVIDIA's.
@@ -477,6 +488,12 @@ void translator_init() {
         else
             logf("d3d12: global loads search the storage buffers first in every draw (RX_D3D12_GP_TABLE=%d)", gp_table);
         Shader::Backend::SPIRV::frag_z_nudge = frag_z_nudge_for(dev.vendor);
+        const char* sw_env = getenv("RX_D3D12_MESH_SHARED_WARP");
+        Shader::Backend::SPIRV::mesh_fallback_shared_warp =
+            mesh_shared_warp_wanted(dev.caps.wave_min, dev.caps.wave_max, sw_env);
+        logf("d3d12: mesh fallback %s (waves %u..%u, RX_D3D12_MESH_SHARED_WARP=%s)",
+             Shader::Backend::SPIRV::mesh_fallback_shared_warp ? "uses workgroup shared warps" : "uses native wave ops",
+             dev.caps.wave_min, dev.caps.wave_max, (sw_env && *sw_env) ? sw_env : "auto");
     });
 }
 
@@ -1530,6 +1547,20 @@ bool unpack_patch(std::vector<uint32_t>& w, uint32_t locations, std::string& why
 /// One stage's SPIR-V to a Stage: registers, DXIL
 thread_local uint64_t dump_key;   // (RX_D3D12_DUMP_SPV: the key of the program being translated, the draw log's "key")
 
+/// A comma/space-separated list of hex program keys; diagnostics only (RX_D3D12_DENY_WRAP_KEYS)
+bool key_list_has(const char* s, uint64_t key) {
+    while (s && *s) {
+        while (*s == ',' || *s == ' ' || *s == '\t') s++;
+        if (!*s) break;
+        char* end = nullptr;
+        const uint64_t v = strtoull(s, &end, 16);
+        if (end == s) break;
+        if (v == key) return true;
+        s = end;
+    }
+    return false;
+}
+
 // (RX_D3D12_LOG_WAVE_USE=1: which shader stages use which subgroup operations, once per stage and combination. It
 // tells whether a 16-lane host can run the graphics stages with wave16: a stage that uses no lane id, vote, shuffle
 // or mask does not care about the host wave's width. The answer for this PC logged the combinations by stage.)
@@ -1567,14 +1598,39 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
     // guest-warp fragment, and RX_D3D12_WRAP_FRAGMENT=1 does it for a diagnostic run)
     const char* wrap_key = getenv("RX_D3D12_WRAP_KEY");
     const bool wrap_this = !wrap_key || strtoull(wrap_key, nullptr, 16) == dump_key;
+    const char* only_wrap_keys = getenv("RX_D3D12_WRAP_ONLY_KEYS");
+    const bool only_this = !only_wrap_keys || !*only_wrap_keys || key_list_has(only_wrap_keys, dump_key);
     const bool auto_wave16 = dev.caps.wave_min < 32 && wave16_renderer_selected();
     const bool guest_warps = info.uses_subgroup_vote || info.uses_subgroup_invocation_id ||
                              info.uses_subgroup_shuffles || info.uses_subgroup_mask;
-    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && (env_on("RX_D3D12_WRAP_FRAGMENT") || (auto_wave16 && guest_warps)) &&
-        wrap_this) {
+    static const bool no_safe = env_on("RX_D3D12_NO_WAVE16_SAFE");
+    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && guest_warps && !no_safe) {
+        st.wave16_safe = fragment_wave16_safe(spirv);
+        if (auto_wave16) {
+            static std::atomic<uint64_t> safe_count{0}, unsafe_count{0};
+            if (st.wave16_safe) {
+                const uint64_t n = safe_count.fetch_add(1) + 1;
+                if (n <= 8 || env_on("RX_D3D12_LOG_WAVE_USE"))
+                    logf("d3d12: fragment %016llx: wave16-safe (hardware graphics, #%llu)",
+                         (unsigned long long)dump_key, (unsigned long long)n);
+            } else {
+                const uint64_t n = unsafe_count.fetch_add(1) + 1;
+                logf("d3d12: fragment %016llx: needs 32-lane compute rasteriser (#%llu)",
+                     (unsigned long long)dump_key, (unsigned long long)n);
+            }
+        }
+    }
+    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && (env_on("RX_D3D12_WRAP_FRAGMENT") || (auto_wave16 && guest_warps && !st.wave16_safe)) &&
+        wrap_this && only_this) {
         std::vector<uint32_t> wrapped = spirv;
         std::string wrap_why;
-        if (!wrap_fragment_compute(wrapped, wrap_why)) {
+        const char* deny = getenv("RX_D3D12_DENY_WRAP_KEYS");
+        const char* allow_group = getenv("RX_D3D12_ALLOW_GROUP_KEYS");
+        const bool allow_group_this = allow_group && *allow_group && key_list_has(allow_group, dump_key);
+        if (deny && *deny && key_list_has(deny, dump_key)) {
+            logf("d3d12: wrapped fragment %016llx: not wrapped: denied by RX_D3D12_DENY_WRAP_KEYS",
+                 (unsigned long long)dump_key);
+        } else if (!wrap_fragment_compute(wrapped, wrap_why, allow_group_this)) {
             logf("d3d12: wrapped fragment %016llx: not wrapped: %s", (unsigned long long)dump_key, wrap_why.c_str());
         } else {
             const uint32_t added = bind_fragment_buffers(wrapped, rb.count[kUav]);
@@ -1582,6 +1638,11 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
             tmp.dxil.clear();
             tmp.count[kUav] = (uint16_t)(rb.count[kUav] + added);
             std::string dxil_why;
+            if (const char* dir = getenv("RX_D3D12_DUMP_WRAP_PRE")) {
+                char path[600];
+                snprintf(path, sizeof path, "%s/%016llx_4_pre.spv", dir, (unsigned long long)dump_key);
+                if (FILE* f = fopen(path, "wb")) fwrite(wrapped.data(), 4, wrapped.size(), f), fclose(f);
+            }
             if (!to_dxil(wrapped, DXIL_SPIRV_SHADER_COMPUTE, tmp, dxil_why)) {
                 logf("d3d12: wrapped fragment %016llx: compute DXIL failed: %s", (unsigned long long)dump_key,
                      dxil_why.c_str());
@@ -1714,6 +1775,17 @@ void translate_back(Program& p, Back& b) {
                 if (!spirv_s.empty()) unpack_patch(spirv_s, o.packed, not_why);
             }
             const bool own_s = !spirv_s.empty() && spirv_s != spirv;
+            if (o.stage == DXIL_SPIRV_SHADER_COMPUTE && dev.caps.wave_min < 32 && wave16_renderer_selected()) {
+                std::string cw_why;
+                bool ok = wrap_compute_warps(spirv, p.workgroup, cw_why);
+                if (ok && own_s) ok = wrap_compute_warps(spirv_s, p.workgroup, cw_why);
+                p.compute_emulated = ok;
+                static std::atomic<int> told{0};
+                if (told++ < 16)
+                    logf("d3d12: compute warps: program %016llx %s (workgroup %ux%ux%u)", (unsigned long long)p.key,
+                         ok ? "lowered to workgroup shared memory" : cw_why.c_str(), p.workgroup[0], p.workgroup[1],
+                         p.workgroup[2]);
+            }
             Stage& st = p.stages[k];
             if (!finish_stage(std::move(spirv), o.stage, st.info, st, why,
                               o.stage == DXIL_SPIRV_SHADER_FRAGMENT ? &p.compute_fragment : nullptr))
@@ -2221,6 +2293,8 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
 
 }  // namespace
 
+void translator_init() { translator_init_impl(); }
+
 bool dxil_input_signature(const std::vector<uint8_t>& c, std::vector<InputSignature>& out) {
     out.clear();
     uint32_t n = 0;
@@ -2236,7 +2310,7 @@ bool dxil_input_signature(const std::vector<uint8_t>& c, std::vector<InputSignat
         const char* s = (const char*)p + e[1];
         size_t len = 0;
         while (e[1] + len < n && s[len]) len++;
-        out.push_back({std::string(s, len), e[2], e[3]});
+        out.push_back({std::string(s, len), e[2], e[3], e[5]});
     }
     return true;
 }
@@ -2367,7 +2441,7 @@ uint64_t translator_stamp() {
         (uint64_t)frag_nan_guard | (uint64_t)position_invariant << 1 | (uint64_t)fetch_bounds << 2 |
             (uint64_t)fetch_bounds_buffers << 3 | (uint64_t)nan_bits << 4 | (uint64_t)global_table_loop << 5 |
             (uint64_t)gp_table_mode() << 6 |   // (RX_D3D12_GP_TABLE, which sets graphics_table_loads: =4 for each emission)
-            (uint64_t)storage_search_loop << 9,
+            (uint64_t)storage_search_loop << 9 | (uint64_t)mesh_fallback_shared_warp << 10,
         (uint64_t)frag_z_nudge,
         // (and the profile's own switches: RX_D3D12_NO_WAVE_FADD, RX_D3D12_NO_GROUP_FADD)
         (uint64_t)wave_fadd() | (uint64_t)group_fadd() << 1,

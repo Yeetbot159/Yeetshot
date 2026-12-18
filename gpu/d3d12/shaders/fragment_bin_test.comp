@@ -1,0 +1,124 @@
+#version 450
+// (longshot) Triangle-to-tile binning for the compute rasteriser's tiled path. Mode 0 clears the
+// per-tile bit masks; mode 1 reads the captured vertex records and sets one bit per tile a triangle's
+// screen bounding box overlaps. The tiled rasteriser then visits only its tile's set bits instead of
+// every triangle of the draw.
+layout(local_size_x = 32) in;
+
+layout(std430, set = 3, binding = 1) buffer Geometry {
+    vec4 row[];
+} geometry;
+layout(std430, set = 3, binding = 2) buffer Bits {
+    uint word[];
+} bits;
+
+layout(push_constant) uniform Params {
+    uint mode;           // 0 clear, 1 bin
+    uint vertex_offset;  // vec4 units
+    uint vertex_stride;  // vec4 units
+    uint tri_count;
+    uint words;          // clear: total words; bin: words per tile
+    uint tiles_x;
+    uint tiles_y;
+    uint tile_count;
+    float vp_x, vp_y, vp_w, vp_h;
+    uint group_offset;
+} bp;
+
+float edge(vec2 p, vec2 q, vec2 r) {
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+}
+
+const vec4 CLIP_PLANES[6] = vec4[6](
+    vec4( 1.0,  0.0,  0.0, 1.0),
+    vec4(-1.0,  0.0,  0.0, 1.0),
+    vec4( 0.0,  1.0,  0.0, 1.0),
+    vec4( 0.0, -1.0,  0.0, 1.0),
+    vec4( 0.0,  0.0,  1.0, 0.0),
+    vec4( 0.0,  0.0, -1.0, 1.0)
+);
+
+void main() {
+    const uint tid = gl_GlobalInvocationID.x;
+    if (bp.mode == 0u) {
+        const uint idx = bp.group_offset + tid;
+        if (idx < bp.words) bits.word[idx] = 0u;
+        return;
+    }
+    if (tid >= bp.tri_count) return;
+    const uint base = bp.vertex_offset + tid * 3u * bp.vertex_stride;
+    const vec4 c0 = geometry.row[base];
+    const vec4 c1 = geometry.row[base + bp.vertex_stride];
+    const vec4 c2 = geometry.row[base + 2u * bp.vertex_stride];
+    const float W_EPS = 1e-6;
+    if (c0.w <= W_EPS && c1.w <= W_EPS && c2.w <= W_EPS) return;
+    if (c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) return;
+    if (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) return;
+    if (c0.y < -c0.w && c1.y < -c1.w && c2.y < -c2.w) return;
+    if (c0.y >  c0.w && c1.y >  c1.w && c2.y >  c2.w) return;
+    if (c0.z <  0.0  && c1.z <  0.0  && c2.z <  0.0 ) return;
+    if (c0.z >  c0.w && c1.z >  c1.w && c2.z >  c2.w) return;
+    const bool all_in =
+        c0.w > W_EPS && abs(c0.x) <= c0.w && abs(c0.y) <= c0.w && c0.z >= 0.0 && c0.z <= c0.w &&
+        c1.w > W_EPS && abs(c1.x) <= c1.w && abs(c1.y) <= c1.w && c1.z >= 0.0 && c1.z <= c1.w &&
+        c2.w > W_EPS && abs(c2.x) <= c2.w && abs(c2.y) <= c2.w && c2.z >= 0.0 && c2.z <= c2.w;
+    vec2 lo, hi;
+    if (all_in) {
+        vec2 s[3];
+        const vec4 cs[3] = vec4[3](c0, c1, c2);
+        for (uint i = 0u; i < 3u; i++) {
+            const vec3 ndc = cs[i].xyz / cs[i].w;
+            s[i] = vec2(bp.vp_x + (ndc.x * 0.5 + 0.5) * bp.vp_w,
+                        bp.vp_y + (0.5 - ndc.y * 0.5) * bp.vp_h);
+        }
+        lo = min(s[0], min(s[1], s[2]));
+        hi = max(s[0], max(s[1], s[2]));
+    } else {
+        vec4 vc[9];
+        vc[0] = c0; vc[1] = c1; vc[2] = c2;
+        int n = 3;
+        for (int pl = 0; pl < 6; ++pl) {
+            vec4 nc[9];
+            int m = 0;
+            for (int i = 0; i < n; ++i) {
+                const int j = (i + 1 < n) ? (i + 1) : 0;
+                const float di = dot(CLIP_PLANES[pl].xyz, vc[i].xyz) + CLIP_PLANES[pl].w * vc[i].w;
+                const float dj = dot(CLIP_PLANES[pl].xyz, vc[j].xyz) + CLIP_PLANES[pl].w * vc[j].w;
+                const bool ini = di >= 0.0;
+                const bool inj = dj >= 0.0;
+                if (ini && m < 9) { nc[m] = vc[i]; ++m; }
+                if (ini != inj && m < 9) { nc[m] = mix(vc[i], vc[j], di / (di - dj)); ++m; }
+            }
+            n = m;
+            for (int i = 0; i < n; ++i) vc[i] = nc[i];
+            if (n < 3) return;
+        }
+        lo = vec2(1e30);
+        hi = vec2(-1e30);
+        for (int i = 0; i < n; ++i) {
+            if (vc[i].w <= W_EPS) return;
+            const vec3 ndc = clamp(vc[i].xyz / vc[i].w, vec3(-1.0, -1.0, 0.0), vec3(1.0, 1.0, 1.0));
+            const vec2 sp = vec2(bp.vp_x + (ndc.x * 0.5 + 0.5) * bp.vp_w,
+                                 bp.vp_y + (0.5 - ndc.y * 0.5) * bp.vp_h);
+            lo = min(lo, sp);
+            hi = max(hi, sp);
+        }
+    }
+    if (bp.tile_count == 0u || bp.tiles_x == 0u) return;
+    if (hi.x <= bp.vp_x || lo.x >= bp.vp_x + bp.vp_w || hi.y <= bp.vp_y || lo.y >= bp.vp_y + bp.vp_h) return;
+    const int tx0 = clamp(int(floor((lo.x - bp.vp_x) / 8.0)), 0, int(bp.tiles_x) - 1);
+    const int tx1 = clamp(int(floor((hi.x - bp.vp_x) / 8.0)), 0, int(bp.tiles_x) - 1);
+    const int row0 = int(bp.group_offset / bp.tiles_x);
+    const int row1 = int((bp.group_offset + bp.tile_count - 1u) / bp.tiles_x);
+    const int ty0 = max(clamp(int(floor((lo.y - bp.vp_y) / 4.0)), 0, int(bp.tiles_y) - 1), row0);
+    const int ty1 = min(clamp(int(floor((hi.y - bp.vp_y) / 4.0)), 0, int(bp.tiles_y) - 1), row1);
+    for (int ty = ty0; ty <= ty1; ty++) {
+        for (int tx = tx0; tx <= tx1; tx++) {
+            const uint tile = uint(ty) * bp.tiles_x + uint(tx);
+            if (tile < bp.group_offset) continue;
+            const uint local_tile = tile - bp.group_offset;
+            if (local_tile >= bp.tile_count) continue;
+            atomicOr(bits.word[local_tile * bp.words + (tid >> 5u)], 1u << (tid & 31u));
+        }
+    }
+}
