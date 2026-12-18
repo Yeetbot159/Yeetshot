@@ -894,6 +894,10 @@ void copy_pools_mark(uint64_t lo, uint64_t hi) {
 
 void copy_pools_writeback() {
     if (!copy_pools() || !env_on("RX_D3D12_COPY_WRITEBACK")) return;
+    // (the frame's work must have finished before its copies are read: the back end's timeline is the queue's)
+    if (dev.fence && dev.signaled) {
+        for (int i = 0; i < 4000 && dev.fence->GetCompletedValue() < dev.signaled; i++) Sleep(0);
+    }
     std::map<uint64_t, uint64_t> dirty;
     {
         std::lock_guard lk(copy_dirty_mu);
