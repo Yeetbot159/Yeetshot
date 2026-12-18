@@ -868,4 +868,121 @@ void copy_pools_collected(uint32_t before) {
     }
 }
 
+namespace {
+std::mutex copy_dirty_mu;
+std::map<uint64_t, uint64_t> copy_dirty;
+}  // namespace
+
+void copy_pools_mark(uint64_t lo, uint64_t hi) {
+    if (!copy_pools() || !env_on("RX_D3D12_COPY_WRITEBACK") || lo >= hi) return;
+    lo &= ~0xFFFull;
+    hi = (hi + 0xFFF) & ~0xFFFull;
+    std::lock_guard lk(copy_dirty_mu);
+    auto it = copy_dirty.upper_bound(lo);
+    if (it != copy_dirty.begin()) {
+        const auto before = std::prev(it);
+        if (before->second >= hi) return;
+        if (before->second >= lo) it = before;
+    }
+    while (it != copy_dirty.end() && it->first <= hi) {
+        lo = std::min(lo, it->first);
+        hi = std::max(hi, it->second);
+        it = copy_dirty.erase(it);
+    }
+    copy_dirty.emplace(lo, hi);
+}
+
+void copy_pools_writeback() {
+    if (!copy_pools() || !env_on("RX_D3D12_COPY_WRITEBACK")) return;
+    std::map<uint64_t, uint64_t> dirty;
+    {
+        std::lock_guard lk(copy_dirty_mu);
+        if (copy_dirty.empty()) return;
+        dirty.swap(copy_dirty);
+    }
+    uint8_t* const g = host->guest_base();
+    if (!g) return;
+    std::shared_lock lk(opened_mu);
+    for (const auto& [lo, hi] : dirty) {
+        uint64_t at = lo;
+        while (at < hi) {
+            auto it = opened.upper_bound(at);
+            const Opened* o = nullptr;
+            if (it != opened.begin()) {
+                --it;
+                if (it->second && it->second->copy_cpu && at >= it->second->lo && at < it->second->hi) o = it->second;
+            }
+            if (!o) {
+                // (not a copy-backed pool: jump to the next 64 KB boundary to find one)
+                const uint64_t next = (at + 0x10000) & ~0xFFFFull;
+                if (next <= at) break;
+                at = std::min(hi, next);
+                continue;
+            }
+            const uint64_t end = std::min(hi, o->hi);
+            std::memcpy(g + at, o->copy_cpu + (at - o->lo), (size_t)(end - at));
+            at = end;
+        }
+    }
+}
+
+namespace {
+const MkwVkHost* copy_orig_host = nullptr;
+
+/// (opened_mu) The copy-backed pool that wholly holds [gpu, gpu + n), or null
+const Opened* copy_pool_at(uint64_t gpu, uint64_t n) {
+    auto it = opened.upper_bound(gpu);
+    if (it == opened.begin()) return nullptr;
+    --it;
+    const Opened* o = it->second;
+    if (!o || !o->copy_cpu || gpu < o->lo || gpu > o->hi || n > o->hi - gpu) return nullptr;
+    return o;
+}
+
+int copy_host_read(uint64_t gpu, void* dst, uint64_t n) {
+    if (gpu < (1ull << 40)) {
+        std::shared_lock lk(opened_mu);
+        if (const Opened* o = copy_pool_at(gpu, n)) {
+            std::memcpy(dst, o->copy_cpu + (gpu - o->lo), (size_t)n);
+            return 1;
+        }
+    }
+    return copy_orig_host ? copy_orig_host->gpu_read(gpu, dst, n) : 0;
+}
+
+int copy_host_write(uint64_t gpu, const void* src, uint64_t n) {
+    if (gpu < (1ull << 40)) {
+        std::shared_lock lk(opened_mu);
+        if (const Opened* o = copy_pool_at(gpu, n)) {
+            std::memcpy(o->copy_cpu + (gpu - o->lo), src, (size_t)n);
+            // The game's own code reads the guest window; keep it in step for writes the D3D back end makes.
+            return copy_orig_host ? copy_orig_host->gpu_write(gpu, src, n) : 0;
+        }
+    }
+    return copy_orig_host ? copy_orig_host->gpu_write(gpu, src, n) : 0;
+}
+
+uint8_t* copy_host_ptr(uint64_t gpu, uint64_t* avail) {
+    if (gpu < (1ull << 40)) {
+        std::shared_lock lk(opened_mu);
+        if (const Opened* o = copy_pool_at(gpu, 1)) {
+            if (avail) *avail = o->hi - gpu;
+            return o->copy_cpu + (gpu - o->lo);
+        }
+    }
+    return copy_orig_host ? copy_orig_host->gpu_ptr(gpu, avail) : nullptr;
+}
+}  // namespace
+
+const MkwVkHost* copy_host_wrap(const MkwVkHost* h) {
+    if (!copy_pools() || !h) return h;
+    copy_orig_host = h;
+    static MkwVkHost wrapped;
+    wrapped = *h;
+    wrapped.gpu_read = copy_host_read;
+    wrapped.gpu_write = copy_host_write;
+    wrapped.gpu_ptr = copy_host_ptr;
+    return &wrapped;
+}
+
 }  // namespace d3d

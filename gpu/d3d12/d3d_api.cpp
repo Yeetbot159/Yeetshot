@@ -312,6 +312,7 @@ extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp: the host vk_fps.cpp read
 
 const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
     if (!host || host->version != MKWVK_API_VERSION) return nullptr;
+    host = d3d::copy_host_wrap(host);   // (RX_D3D12_COPY_POOLS: D3D's host reads/writes see the copies)
     d3d::host = host;
     mkwvk::host = host;   // (vk_fps.cpp reads it: the FPS counter's host timing)
     if (!d3d::translator_found()) {   // (nothing would be drawn: nothing made here, the host starts Vulkan instead)

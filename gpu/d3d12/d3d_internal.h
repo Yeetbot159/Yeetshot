@@ -579,6 +579,12 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data);
 void memory_collect_written();
 /// (RX_D3D12_COPY_POOLS, replay_mu) Copy the CPU's collected guest writes into the copy-backed pools' buffers
 void copy_pools_collected(uint32_t before);
+/// (RX_D3D12_COPY_POOLS) Remember a guest range GPU work writes, to copy back to guest memory at the frame's end
+void copy_pools_mark(uint64_t lo, uint64_t hi);
+/// (RX_D3D12_COPY_POOLS, present) Copy the ranges marked since the last call from the copies back to guest memory
+void copy_pools_writeback();
+/// (RX_D3D12_COPY_POOLS) Wrap the host's gpu_read/gpu_write/gpu_ptr so the D3D back end sees the copy-backed pools
+const MkwVkHost* copy_host_wrap(const MkwVkHost* h);
 void homes_collected(uint32_t before);   // (d3d_draw.cpp) its writes copied into the VRAM mirrors
 uint32_t memory_generation();   // (replay_mu) the newest collection's generation
 /// (replay_mu) Whether the CPU wrote a page of [guest, guest + size) in a collection after generation gen

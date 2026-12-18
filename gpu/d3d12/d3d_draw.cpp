@@ -2199,6 +2199,7 @@ uint64_t mirror_mark(uint64_t lo, uint64_t hi) {
 /// place in the lists whose switch is on (gpu_wrote). The page table's twin leaves them out (mirror_pages_range). The bytes it
 /// added
 uint64_t pointer_mark(uint64_t lo, uint64_t hi) {
+    if (env_on("RX_D3D12_COPY_POOLS")) copy_pools_mark(lo, hi);
     if (!mirrors_wanted() || lo >= hi) return 0;
     const uint64_t added = mark_pages(pointer_pages, lo, hi);
     if (added) marks_gen++;
@@ -2209,6 +2210,7 @@ uint64_t pointer_mark(uint64_t lo, uint64_t hi) {
 /// memory, marked apart: a read over one of them stays in place in the lists whose switch is on (gpu_wrote). The page table's
 /// twin keeps them (mirror_pages_range). The bytes it added
 uint64_t store_mark(uint64_t lo, uint64_t hi) {
+    if (env_on("RX_D3D12_COPY_POOLS")) copy_pools_mark(lo, hi);
     if (!mirrors_wanted() || lo >= hi) return 0;
     const uint64_t added = mark_pages(store_pages, lo, hi);
     if (added) {
@@ -2752,6 +2754,7 @@ bool storage_view(const State& s, const Stage& st, const Shader::StorageBufferDe
     if (!storage_bound(s, st, d, k, &addr, &size, &bare)) return false;
     const uint64_t base = addr & ~15ull;
     uint64_t n = std::max<uint64_t>((size + (addr - base) + 3) & ~3ull, 16);   // (in place: inplace_words)
+    if (env_on("RX_D3D12_COPY_POOLS") && d.is_written && base < (1ull << 40)) copy_pools_mark(base, base + n);
     const bool gp_on = gp_decides() && st.info.uses_global_memory;   // (RX_D3D12_GP_TABLE=3's and 4's rule: gp_rule)
     {
         const bool timed = inplace_timed();
@@ -4617,6 +4620,7 @@ void draws_list_closing(ID3D12GraphicsCommandList* l) {
 }
 
 void draws_frame_end() {
+    copy_pools_writeback();   // (RX_D3D12_COPY_POOLS: the GPU writes collected back into guest memory)
     mirrors_make();   // (the VRAM mirrors wanted since; the audit)
     home_frame++;
     homes.stale(home_frame, 120);
