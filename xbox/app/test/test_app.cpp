@@ -101,10 +101,14 @@ int main() {
             return std::string();
         };
         CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
-                  memory("RX_D3D12_LEAN_MEMORY") == "1" && memory("RX_D3D12_TEXTURE_BUDGET_MB") == "128" &&
-                  memory("RX_D3D12_MIRROR_MB") == "32" && memory("RX_D3D12_WS_TRIM_MB") == "900" &&
+                  memory("HOS_MEMORY_MB") == "9472" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
+                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "128" && memory("RX_D3D12_MIRROR_MB") == "32" &&
+                  memory("RX_D3D12_PIPELINE_STORE_MB") == "64" && memory("RX_D3D12_TARGET_POOL_MB") == "16" &&
+                  memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
+                  memory("RX_D3D12_LIVE_BOUNCE") == "0" && memory("RX_D3D12_WS_TRIM_MB") == "900" &&
                   memory("RX_D3D12_WS_TRIM_PRESENTS") == "60",
-              "the Direct3D 12 low-memory profile is 1 GB/900 MB with 128 MB textures and 32 MB mirrors");
+              "the Direct3D 12 low-memory profile is 1 GB/900 MB with 128 MB textures, 32 MB mirrors, tight caches "
+              "and 9,472 MB of guest memory");
         CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");
     }
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,

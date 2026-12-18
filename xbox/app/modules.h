@@ -56,9 +56,11 @@ inline Renderer renderer_toggle(Renderer chosen, bool has_vulkan, bool has_d3d12
 }
 
 // The D3D12 back end's budgets are sized for a desktop card with RAM to spare; a console gives the app a shared pool
-// (about 5 GB on a Series S). play() gives it the same measured low-memory profile as the PC launcher: 128 MB of
-// textures, 32 MB mirrors, a 1 GB working-set cap and a 900 MB trim while it plays, with the small-machine target
-// and pipeline budgets. The Vulkan back end needs none of these; its profile's RX_VK_* budgets apply instead.
+// (about 5 GB on a Series S). play() gives it the measured low-memory profile: 128 MB of textures, 32 MB mirrors, a
+// 1 GB working-set cap and a 900 MB trim while it plays, with the small-machine target and pipeline budgets tightened
+// further (64 MB pipeline store, 16 MB target pool, no bounce homes, 2 MB bounce cap, no live bounces) and the
+// PC launcher's 9,472 MB guest memory setting. The Vulkan back end needs none of these; its profile's RX_VK_* budgets
+// apply instead.
 // Portable so the PC test covers what play() sets.
 inline bool renderer_lean_memory(Renderer r) { return r == Renderer::d3d12; }
 inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Renderer r) {
@@ -66,9 +68,15 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
     return {
         {"HOS_WS_CAP_MB", "1024"},
         {"HOS_WS_FLOOR_MB", "0"},
+        {"HOS_MEMORY_MB", "9472"},
         {"RX_D3D12_LEAN_MEMORY", "1"},
         {"RX_D3D12_TEXTURE_BUDGET_MB", "128"},
         {"RX_D3D12_MIRROR_MB", "32"},
+        {"RX_D3D12_PIPELINE_STORE_MB", "64"},
+        {"RX_D3D12_TARGET_POOL_MB", "16"},
+        {"RX_D3D12_BOUNCE_HOMES", "0"},
+        {"RX_D3D12_BOUNCE_CAP_MB", "2"},
+        {"RX_D3D12_LIVE_BOUNCE", "0"},
         {"RX_D3D12_WS_TRIM_MB", "900"},
         {"RX_D3D12_WS_TRIM_PRESENTS", "60"},
     };

@@ -166,8 +166,9 @@ builds from source with Vulkan (the Longshot developer docs below); the Direct3D
   its own working set instead of relying on Windows' quota, which only bites under memory pressure.
 - On **Xbox**, the console package starts Direct3D 12 with the low-memory profile: 128 MB of sampled textures, 32 MB of
   mirrors, a 1,024 MB working-set cap trimmed to 900 MB while playing, and the small-machine target and pipeline
-  budgets. The Vulkan back end keeps its profile's `RX_VK_*` budgets. The **Optimise ROMFS** row also runs the BFRES
-  model optimiser (keep 5 LODs, no vertex welding) after dropping texture mips.
+  budgets. The Vulkan back end keeps its profile's `RX_VK_*` budgets. The **Optimise ROMFS** row drops three texture
+  mips and also runs the BFRES model optimiser (keep 3 LODs, no vertex welding) to cut the memory and VRAM the game
+  needs while playing.
 - [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md) records every number, how it was
   measured, and the levers that exist. Read its honesty notes before expecting a particular memory figure.
 

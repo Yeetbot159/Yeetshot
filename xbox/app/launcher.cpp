@@ -421,7 +421,7 @@ void run_romfs_optimise() {
             return finish();
         }
     }
-    S.note("Dropping the top mip of every texture and the lower LODs of every BFRES model in the full copy...");
+    S.note("Dropping the top three mips of every texture and the lower LODs of every BFRES model in the full copy...");
 
     // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
     SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
@@ -433,15 +433,27 @@ void run_romfs_optimise() {
         S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
         return finish();
     }
+    // (two more mips: each pass removes about 70% of what is left, pressing texture memory and VRAM down; the
+    // passes run in place on the full copy, one file at a time)
+    for (int pass = 2; pass <= 3; ++pass) {
+        S.note("Dropping texture mip " + std::to_string(pass) + " of 3...");
+        const std::wstring again_args = L"\"" + out.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
+        exit_code = run_python_tool(py_exe, script, again_args, false);
+        if (exit_code == DWORD(-1)) return finish();
+        if (exit_code != 0) {
+            S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
+            return finish();
+        }
+    }
     if (model_script.empty()) {
         S.note("The BFRES model optimiser (scripts/model-optimise) is not in the app or USB drive; the texture-only "
                "result is in " + narrow(out.wstring()) + ".");
         return finish();
     }
 
-    S.note("Dropping the BFRES models' lower LODs (keep 5; no vertex welding)...");
+    S.note("Dropping the BFRES models' lower LODs (keep 3; no vertex welding)...");
     const std::wstring model_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() +
-                                    L"\" --keep-lods 5 --cell 0 --jobs 1";
+                                    L"\" --keep-lods 3 --cell 0 --jobs 1";
     exit_code = run_python_tool(py_exe, model_script, model_args, true);
     if (exit_code == 0) {
         S.note("Optimised romfs written to " + narrow(out.wstring()) +
@@ -932,8 +944,8 @@ private:
         case kExefs:
             return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
         case kOptimise:
-            return {"Optimise ROMFS", "Drops the largest mip of every texture and the lower LODs of every BFRES model "
-                                     "(keeps 5 LODs, no vertex welding), then writes a full playable copy to "
+            return {"Optimise ROMFS", "Drops the three largest mips of every texture and the lower LODs of every BFRES "
+                                     "model (keeps 3 LODs, no vertex welding), then writes a full playable copy to "
                                      "Longshot\\game\\romfs-optimised (or the next free -N). The ROMFS row lists it; "
                                      "select it before building."};
         case kBuild:
