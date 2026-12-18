@@ -85,11 +85,30 @@ bool lean_flag() {
     }();
     return on;
 }
-/// The lean mode's value for `name`, or -1 when the mode is off or the name has no lean budget.
+/// The lean or UMA mode's value for `name`, or -1 when neither applies or the name has no budget.
 int lean_int(const char* name) {
-    if (!lean_flag()) return -1;
-    for (const LeanBudget& b : kLeanBudgets)
-        if (!strcmp(b.name, name)) return b.mb;
+    const bool lean = lean_flag();
+    const bool uma = dev.caps.uma;
+    if (!lean && !uma) return -1;
+    // Never force RX_D3D12_TEXTURE_BUDGET_MB=3072 on UMA: let texture_rule::dedicated_bytes size from the real adapter budget.
+    if (uma && !strcmp(name, "RX_D3D12_TEXTURE_BUDGET_MB")) return -1;
+    // Never auto-enable working-set trimming on desktop UMA APUs unless RX_D3D12_LEAN_MEMORY=1 was requested.
+    if (!lean && !strcmp(name, "RX_D3D12_WS_TRIM_MB")) return -1;
+    if (uma && !strcmp(name, "RX_D3D12_TARGET_POOL_MB")) return 16;
+    if (uma && !strcmp(name, "RX_D3D12_BOUNCE_HOMES")) return 16;
+    for (const LeanBudget& b : kLeanBudgets) {
+        if (!strcmp(b.name, name)) {
+            if (!lean && uma) {
+                static bool logged_uma = false;
+                if (!logged_uma) {
+                    logged_uma = true;
+                    logf("d3d12: UMA adapter: using tight VRAM budgets (mirror 128 MB, target pool 16 MB, "
+                         "pipeline store 512 MB, bounce homes 16 MB) unless a switch of its own is set");
+                }
+            }
+            return b.mb;
+        }
+    }
     return -1;
 }
 }  // namespace
@@ -194,6 +213,9 @@ constexpr size_t kSlots = 64;   // (the most: all in flight, the oldest is waite
 std::vector<std::unique_ptr<Slot>> slots;
 Slot* open_slot;
 std::atomic<int64_t> submitted_ns{0};   // (ExecuteCommandLists' time)
+std::atomic<bool> reset_recover{false}; // (a recorder Reset failed: reset synchronously until one succeeds)
+std::atomic<bool> signal_failed{false}; // (Queue::Signal failed while !dev.lost: cap gpu_wait at last_signal_ok)
+std::atomic<uint64_t> last_signal_ok{0};
 
 // The FPS counter's GPU time (vk_fps.cpp gpu_time_ns): a timestamp at each list's start and end while the Breakdown shows,
 // resolved into a readback buffer as the list closes, two a slot, and read once the GPU is past the list (cmd, as it looks for
@@ -286,7 +308,8 @@ ID3D12GraphicsCommandList* cmd() {
         slots.push_back(std::move(n));
     }
     // (RX_D3D12_RECORDER: the recorder takes the list, its proxy packing the calls, the resets first; else they are made here)
-    bool rec = recorder_list_opens();
+    // After a recorder Reset() failure (e.g. transient E_OUTOFMEMORY), reset synchronously so we never record onto a closed list.
+    bool rec = recorder_list_opens() && !reset_recover.load(std::memory_order_acquire);
     if (rec && !s->proxy && !(s->proxy = recorder_proxy(s->list.get()))) rec = recorder_list_opens();   // (it cannot: off)
     if (rec) {
         ID3D12CommandAllocator* a = s->alloc.get();
@@ -295,15 +318,21 @@ ID3D12GraphicsCommandList* cmd() {
         slot->reset_failed.store(false, std::memory_order_release);
         rec::Pack(0).call([a, l, slot] {
             if (!device_ok(a->Reset(), "ID3D12CommandAllocator::Reset") ||
-                !device_ok(l->Reset(a, nullptr), "ID3D12GraphicsCommandList::Reset"))
+                !device_ok(l->Reset(a, nullptr), "ID3D12GraphicsCommandList::Reset")) {
                 slot->reset_failed.store(true, std::memory_order_release);
+                reset_recover.store(true, std::memory_order_release);
+            }
         });
         recorder_memo_forget(s->proxy);   // (the list reset past the proxy: it holds nothing of what its memo knew)
         s->now = s->proxy;
     } else {
+        if (reset_recover.load(std::memory_order_acquire)) rec::settle();
         if (!device_ok(s->alloc->Reset(), "ID3D12CommandAllocator::Reset") ||
-            !device_ok(s->list->Reset(s->alloc.get(), nullptr), "ID3D12GraphicsCommandList::Reset"))
+            !device_ok(s->list->Reset(s->alloc.get(), nullptr), "ID3D12GraphicsCommandList::Reset")) {
+            reset_recover.store(true, std::memory_order_release);
             return nullptr;
+        }
+        reset_recover.store(false, std::memory_order_release);
         s->now = s->list.get();
     }
     s->timed = mkwvk::fps_breakdown_on() && gpu_time_ready();   // (the FPS counter's GPU time: the list's start)
@@ -354,7 +383,10 @@ uint64_t cmd_flush() {
                         dev.queue->ExecuteCommandLists(1, lists);
                         submitted_ns.fetch_add(mkwvk::fps_clock() - t0, std::memory_order_relaxed);
                     }
-                    device_ok(dev.queue->Signal(dev.fence.get(), v), "ID3D12CommandQueue::Signal");
+                    if (device_ok(dev.queue->Signal(dev.fence.get(), v), "ID3D12CommandQueue::Signal"))
+                        last_signal_ok.store(v, std::memory_order_release);
+                    else
+                        signal_failed.store(true, std::memory_order_release);
                 });
                 rec::publish();
             }
@@ -363,7 +395,12 @@ uint64_t cmd_flush() {
             const int64_t t0 = mkwvk::fps_clock();   // (the FPS counter's Dev line Submits)
             dev.queue->ExecuteCommandLists(1, lists);
             submitted_ns.fetch_add(mkwvk::fps_clock() - t0, std::memory_order_relaxed);
-            if (device_ok(dev.queue->Signal(dev.fence.get(), dev.signaled + 1), "ID3D12CommandQueue::Signal")) dev.signaled++;
+            if (device_ok(dev.queue->Signal(dev.fence.get(), dev.signaled + 1), "ID3D12CommandQueue::Signal")) {
+                dev.signaled++;
+                last_signal_ok.store(dev.signaled, std::memory_order_release);
+            } else {
+                signal_failed.store(true, std::memory_order_release);
+            }
         }
         s->done_at = dev.signaled;
         rings_flushed(dev.signaled);
@@ -375,6 +412,13 @@ uint64_t cmd_flush() {
 
 void gpu_wait(uint64_t value, bool slot) {
     if (!dev.fence || dev.fence->GetCompletedValue() >= value) return;
+    if (signal_failed.load(std::memory_order_acquire)) {
+        const uint64_t safe = last_signal_ok.load(std::memory_order_acquire);
+        if (value > safe) {
+            if (dev.fence->GetCompletedValue() >= safe) return;
+            value = safe;
+        }
+    }
     const int64_t t0 = !slot && mkwvk::fps_breakdown_on() ? mkwvk::fps_clock() : 0;
     dev.fence->SetEventOnCompletion(value, nullptr);   // (no event: blocks until then; a removed device ends it)
     if (t0) mkwvk::fps_wait(mkwvk::fps_gpu_wait_kind(), mkwvk::fps_clock() - t0);   // (the FPS counter's Breakdown)

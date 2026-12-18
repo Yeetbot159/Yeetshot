@@ -320,7 +320,7 @@ struct ListSwitches {
 const ListSwitches& list_switches() {
     static const bool whole = env_on("RX_D3D12_WHOLE_CBUFS"), vram = env_on("RX_D3D12_UPLOAD_VRAM");
     static const int every = getenv("RX_D3D12_SEND_EVERY") ? std::max(0, atoi(getenv("RX_D3D12_SEND_EVERY"))) : 256;
-    static const bool mirror = env_int("RX_D3D12_MIRRORS", 1) != 0, pointers = env_int("RX_D3D12_POINTER_MARKS", 0) != 0;
+    static const bool mirror = env_int("RX_D3D12_MIRRORS", dev.caps.uma ? 0 : 1) != 0, pointers = env_int("RX_D3D12_POINTER_MARKS", 0) != 0;
     static const bool stores = env_int("RX_D3D12_STORE_MARKS", 1) != 0, backs = env_int("RX_D3D12_BACK_MARKS", 1) != 0;
     // (with the recorder on, RX_D3D12_RECORDER's default: the list sent once it holds 12 draws while the GPU is idle,
     // docs/d3d12.md section 6. The homes go back at every list's end unless RX_D3D12_KEEP_LIVE=1: kept live past a list
@@ -644,7 +644,7 @@ bool setup() {
              dev.caps.wave_min, dev.caps.wave_max);
     const bool tight_mem = lean_memory_on() || dev.caps.uma;
     const uint64_t upload_bytes = tight_mem ? (64ull << 20) : kUploadBytes;
-    const uint64_t storage_bytes = tight_mem ? (32ull << 20) : kStorageBytes;
+    const uint64_t storage_bytes = dev.caps.uma ? (8ull << 20) : (tight_mem ? (32ull << 20) : kStorageBytes);
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_UPLOAD;
     D3D12_RESOURCE_DESC rd{};
@@ -706,7 +706,7 @@ bool setup() {
         dp.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC bd = rd;
         bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        const uint64_t bounce_want = tight_mem ? (32ull << 20) : kBounceBytes;
+        const uint64_t bounce_want = dev.caps.uma ? (16ull << 20) : (tight_mem ? (32ull << 20) : kBounceBytes);
         for (uint64_t try_bytes = bounce_want; try_bytes >= (8ull << 20); try_bytes >>= 1) {
             bd.Width = try_bytes;
             if (SUCCEEDED(dev.dev->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
@@ -1692,10 +1692,10 @@ struct HomeSet {
 
 HomeSet homes;      // (replay_mu)
 
-/// RX_D3D12_BOUNCE_HOMES=<MB>: the homes' VRAM (256; 64 on lean/UMA; 0: none)
+/// RX_D3D12_BOUNCE_HOMES=<MB>: the homes' VRAM (256; 64 on lean; 16 on UMA; 0: none)
 uint64_t homes_bytes() {
     static const uint64_t n =
-        (uint64_t)std::clamp(env_int("RX_D3D12_BOUNCE_HOMES", (lean_memory_on() || dev.caps.uma) ? 64 : 256), 0, 4096) << 20;
+        (uint64_t)std::clamp(env_int("RX_D3D12_BOUNCE_HOMES", dev.caps.uma ? 16 : (lean_memory_on() ? 64 : 256)), 0, 4096) << 20;
     return n;
 }
 
@@ -2183,14 +2183,17 @@ bool gpu_marked(uint64_t lo, uint64_t hi) {
     return marked_in(gpu_pages, lo, hi) || marked_in(store_pages, lo, hi) || marked_in(back_pages, lo, hi);
 }
 
-/// Whether the mirrors are made and kept: unless RX_D3D12_MIRRORS=0, or HOS_AB flipping it (whichever side wants them)
+/// Whether the mirrors are made and kept: on discrete GPUs unless RX_D3D12_MIRRORS=0; off by default on UMA (same RAM)
+/// unless RX_D3D12_MIRRORS=1 or HOS_AB flips it
 bool mirrors_wanted() {
     static const bool v = [] {
         const char* ab = getenv("HOS_AB");
-        const bool w = env_int("RX_D3D12_MIRRORS", 1) != 0 || (ab && !strncmp(ab, "RX_D3D12_MIRRORS=", 17));
+        const bool w = env_int("RX_D3D12_MIRRORS", dev.caps.uma ? 0 : 1) != 0 || (ab && !strncmp(ab, "RX_D3D12_MIRRORS=", 17));
         if (w)
             logf("d3d12: RX_D3D12_MIRRORS: the pools a draw's geometry or a read-only storage buffer reads get a copy in VRAM, in "
                  "the GPU upload heap, kept in step by the CPU; the pages GPU work writes are read in place");
+        else if (dev.caps.uma)
+            logf("d3d12: UMA adapter: VRAM mirrors and mirror page table off by default (saves 68-184 MB; RX_D3D12_MIRRORS=1 to force)");
         return w;
     }();
     return v;
@@ -6412,6 +6415,7 @@ struct Fallback {
     Ref<ID3D12Resource> records, payload, consts;
     uint64_t payload_bytes = 0;
     bool tried = false;
+    int64_t retry_at = 0;
 } fb;
 constexpr uint64_t kOnesAt = 32;   // (in consts: two 1s after the header's template, for an indirect draw's {count, 1, 1})
 /// The header's template, then the two 1s: the draw's command (no vertices, one instance), the allocator at 0, the mesh dispatch
@@ -6520,6 +6524,7 @@ struct WrapBuffers {
     uint64_t chunk_groups = kWrapChunkGroups;
     bool seen_pending = false;
     bool ready = false, failed = false, copied = false, bitset_dirty = false;
+    int64_t retry_at = 0;
 } wrap_buffers;
 
 bool so_capture_draw(const SoCaptureDraw& d) {
@@ -6715,16 +6720,22 @@ bool fallback_ready(uint64_t payload) {
                       MESH_FALLBACK_HEADER_WORDS == 8 && kOnesAt == MESH_FALLBACK_HEADER_WORDS * 4,
                   "the records' header as the template has it");
     translator_init();
-    if (!fb.tried) {
+    if (!fb.records && (!fb.tried || work_clock() >= fb.retry_at)) {
         fb.tried = true;
         const uint64_t bytes = fallback_records_bytes();
         if (!make_buffer(fb.records, bytes, D3D12_HEAP_TYPE_DEFAULT, "CreateCommittedResource (the mesh draws' records)") ||
-            !make_buffer(fb.consts, 256, D3D12_HEAP_TYPE_UPLOAD, "CreateCommittedResource (the mesh draws' header)"))
-            return fb.records.reset(), fb.consts.reset(), false;
+            !make_buffer(fb.consts, 256, D3D12_HEAP_TYPE_UPLOAD, "CreateCommittedResource (the mesh draws' header)")) {
+            fb.records.reset(), fb.consts.reset();
+            fb.retry_at = work_clock() + 3'000'000'000ll;
+            return false;
+        }
         uint32_t* w = nullptr;
         const D3D12_RANGE none{0, 0};
-        if (!device_ok(fb.consts->Map(0, &none, reinterpret_cast<void**>(&w)), "Map (the mesh draws' header)"))
-            return fb.records.reset(), fb.consts.reset(), false;
+        if (!device_ok(fb.consts->Map(0, &none, reinterpret_cast<void**>(&w)), "Map (the mesh draws' header)")) {
+            fb.records.reset(), fb.consts.reset();
+            fb.retry_at = work_clock() + 3'000'000'000ll;
+            return false;
+        }
         std::memcpy(w, kHeaderTemplate, sizeof kHeaderTemplate);
         fb.consts->Unmap(0, nullptr);
         whole_view(fb.records.get(), bytes, kRecordsView);
@@ -6766,18 +6777,20 @@ void compute_runtime(ID3D12GraphicsCommandList* l, uint32_t x, uint32_t y, uint3
 
 bool wrap_buffers_ready() {
     if (wrap_buffers.ready) return true;
-    if (wrap_buffers.failed) return false;
+    if (wrap_buffers.failed && work_clock() < wrap_buffers.retry_at) return false;
+    wrap_buffers.failed = false;
     static const bool so_full = env_on("RX_D3D12_SO_FULL");
     const bool full = so_full || (dev.caps.wave_min < 32 && wave16_renderer_selected());
     uint64_t want_groups = 1;
     if (full) {
         const bool tight = lean_memory_on() || dev.caps.uma;
-        const int env_groups = env_int("RX_D3D12_WRAP_CHUNK_GROUPS", tight ? 2048 : (int)kWrapChunkGroups);
+        const int default_groups = dev.caps.uma ? 1024 : (tight ? 2048 : (int)kWrapChunkGroups);
+        const int env_groups = env_int("RX_D3D12_WRAP_CHUNK_GROUPS", default_groups);
         want_groups = (uint64_t)std::clamp(env_groups, 64, (int)kWrapChunkGroups);
     }
     const uint64_t min_groups = full ? std::min<uint64_t>(want_groups, 256ull) : 1ull;
     const uint64_t min_geom = full ? (8ull << 20) : (4ull << 20);
-    const uint64_t want_geom = full ? (32ull << 20) : (4ull << 20);
+    const uint64_t want_geom = full ? (dev.caps.uma ? (16ull << 20) : (32ull << 20)) : (4ull << 20);
     bool made = false;
     for (uint64_t geom = want_geom; !made && geom >= min_geom; geom >>= 1) {
         for (uint64_t groups = want_groups; !made && groups >= min_groups; groups >>= 1) {
@@ -6809,8 +6822,16 @@ bool wrap_buffers_ready() {
         if (!full) break;
     }
     if (!made) {
+        wrap_buffers.records.reset();
+        wrap_buffers.geometry.reset();
+        wrap_buffers.so_counter.reset();
+        wrap_buffers.outputs.reset();
+        wrap_buffers.valid.reset();
+        wrap_buffers.bitset.reset();
+        wrap_buffers.upload.reset();
         wrap_buffers.failed = true;
-        logf("d3d12: wrapped fragment: buffers could not be made");
+        wrap_buffers.retry_at = work_clock() + 3'000'000'000ll;
+        logf("d3d12: wrapped fragment: buffers could not be made (retrying later)");
         return false;
     }
     logf("d3d12: wrapped fragment: chunk %llu groups, records %#llx (%llu MB), geometry %#llx (%llu MB), bits %#llx (%llu MB)",
@@ -6839,6 +6860,7 @@ bool wrap_buffers_ready() {
     const D3D12_RANGE none{0, 0};
     if (FAILED(wrap_buffers.upload->Map(0, &none, &p)) || !p) {
         wrap_buffers.failed = true;
+        wrap_buffers.retry_at = INT64_MAX;
         logf("d3d12: wrapped fragment: zero records could not be mapped");
         return false;
     }
@@ -6858,6 +6880,7 @@ bool wrap_buffers_ready() {
                                                 IID_PPV_ARGS(wrap_buffers.seen.put()))) ||
         FAILED(wrap_buffers.seen->Map(0, &all, &seen))) {
         wrap_buffers.failed = true;
+        wrap_buffers.retry_at = work_clock() + 3'000'000'000ll;
         logf("d3d12: wrapped fragment: the records readback could not be made");
         return false;
     }
@@ -7605,7 +7628,15 @@ uint64_t batch_payload_bytes = 0;
 /// a list, so HOS_AB may flip it. None while a diagnosis wants each draw on its own: the draw log, RX_D3D12_MARKERS=2,
 /// RX_D3D12_SERIAL
 uint32_t mesh_batch_most() {
-    static const int env = env_int("RX_D3D12_MESH_BATCH", 4);   // (8 drew no faster, with twice the records: docs/d3d12.md)
+    static const int env = [] {
+        const char* e = getenv("RX_D3D12_MESH_BATCH");
+        if (e && *e) return atoi(e);
+        if (lean_memory_on() || dev.caps.uma) {
+            logf("d3d12: mesh batches: off by default on UMA / lean memory (saves 576 MB; RX_D3D12_MESH_BATCH=4 to force)");
+            return 0;
+        }
+        return 4;   // (8 drew no faster, with twice the records: docs/d3d12.md)
+    }();
     static const bool serial = env_on("RX_D3D12_SERIAL");
     static uint64_t at = ~0ull;
     static uint32_t n = 0;
@@ -7657,7 +7688,8 @@ ID3D12Resource* batch_slot(uint32_t k) {
 /// the GPU is idle (the batch waiting recorded first, cmd_flush). Before a draw's take: that sends the open list
 bool batch_payload_ready(uint64_t bytes) {
     if (batch_payload_bytes >= bytes) return true;
-    const uint64_t want = std::max<uint64_t>((bytes + (1ull << 20) - 1) & ~((1ull << 20) - 1), 64ull << 20);
+    const uint64_t floor_bytes = (lean_memory_on() || dev.caps.uma) ? (16ull << 20) : (64ull << 20);
+    const uint64_t want = std::max<uint64_t>((bytes + (1ull << 20) - 1) & ~((1ull << 20) - 1), floor_bytes);
     if (batch_payload) {
         const int64_t t0 = work_clock();
         gpu_wait(cmd_flush(), true);
@@ -8061,11 +8093,15 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const uint32_t batch_most = mesh_batch_most();
     const bool writes = batch_most && !mesh_batchable(*p);
     if (writes) st_alone_writes++;
-    const bool batchable = !mesh_wrap && batch_most && !writes && !(gp_two(*p) && p->search_failed);
+    bool batchable = !mesh_wrap && batch_most && !writes && !(gp_two(*p) && p->search_failed);
     const uint32_t task_groups =
         indirect ? 0u : std::min<uint32_t>(groups, std::max<uint32_t>(1, (uint32_t)(capacity / std::max<uint64_t>(threads, 1))));
-    const uint64_t batch_payload_need = batchable ? member_payload(*p, indirect, task_groups) : 0;
-    if (batch_payload_need && !batch_payload_ready(batch_payload_need)) return left(st_other, "no payload buffer for a mesh batch");
+    uint64_t batch_payload_need = batchable ? member_payload(*p, indirect, task_groups) : 0;
+    if (batch_payload_need && !batch_payload_ready(batch_payload_need)) {
+        // Fall back to the single-draw fallback buffers (already ready) instead of dropping the draw.
+        batchable = false;
+        batch_payload_need = 0;
+    }
     // what it takes from the rings: each stage's tables, and the task stage's view of an indirect draw's arguments (it reads the
     // first workgroup there)
     Tables ct[2], gt[2], wrap_ct;

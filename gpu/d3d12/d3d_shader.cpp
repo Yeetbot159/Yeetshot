@@ -1604,16 +1604,17 @@ bool finish_stage(std::vector<uint32_t> spirv, dxil_spirv_shader_stage stage, co
     const bool guest_warps = info.uses_subgroup_vote || info.uses_subgroup_invocation_id ||
                              info.uses_subgroup_shuffles || info.uses_subgroup_mask;
     static const bool no_safe = env_on("RX_D3D12_NO_WAVE16_SAFE");
-    if (stage == DXIL_SPIRV_SHADER_FRAGMENT && guest_warps && !no_safe) {
+    if ((stage == DXIL_SPIRV_SHADER_FRAGMENT || stage == DXIL_SPIRV_SHADER_VERTEX) && guest_warps && !no_safe) {
         st.wave16_safe = fragment_wave16_safe(spirv);
         if (auto_wave16) {
             static std::atomic<uint64_t> safe_count{0}, unsafe_count{0};
+            const char* sname = stage == DXIL_SPIRV_SHADER_FRAGMENT ? "fragment" : "vertex";
             if (st.wave16_safe) {
                 const uint64_t n = safe_count.fetch_add(1) + 1;
                 if (n <= 8 || env_on("RX_D3D12_LOG_WAVE_USE"))
-                    logf("d3d12: fragment %016llx: wave16-safe (hardware graphics, #%llu)",
-                         (unsigned long long)dump_key, (unsigned long long)n);
-            } else {
+                    logf("d3d12: %s %016llx: wave16-safe (hardware graphics, #%llu)",
+                         sname, (unsigned long long)dump_key, (unsigned long long)n);
+            } else if (stage == DXIL_SPIRV_SHADER_FRAGMENT) {
                 const uint64_t n = unsafe_count.fetch_add(1) + 1;
                 logf("d3d12: fragment %016llx: needs 32-lane compute rasteriser (#%llu)",
                      (unsigned long long)dump_key, (unsigned long long)n);

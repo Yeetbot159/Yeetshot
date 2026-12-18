@@ -1746,6 +1746,7 @@ bool fragment_wave16_safe(const std::vector<uint32_t>& spv) {
     all.reserve(spv.size() / 3);
     std::set<uint32_t> int32_types;
     uint32_t entry = 0;
+    uint32_t exec_model = ~0u;
     for (size_t i = 5; i < spv.size();) {
         const uint32_t wc = spv[i] >> 16;
         if (!wc || i + wc > spv.size()) return false;
@@ -1756,8 +1757,9 @@ bool fragment_wave16_safe(const std::vector<uint32_t>& spv) {
         if (op == 11 && nops >= 2) {   // OpExtInstImport
             const std::string name(reinterpret_cast<const char*>(ops + 1), (nops - 1) * 4);
             if (name.find("GLSL.std.450") != std::string::npos) a.ext_glsl.insert(ops[0]);
-        } else if (op == OpEntryPoint && nops >= 2 && ops[0] == 4u) {
+        } else if (op == OpEntryPoint && nops >= 2 && (ops[0] == 4u || ops[0] == 0u)) {
             entry = ops[1];
+            exec_model = ops[0];
         } else if (op == OpTypeInt && nops >= 3 && ops[1] == 32u) {
             int32_types.insert(ops[0]);
         } else if (op == OpConstantTrue && nops >= 2) {
@@ -1862,12 +1864,13 @@ bool fragment_wave16_safe(const std::vector<uint32_t>& spv) {
             if (ins.nops < 4 || !a.is_subgroup_const3(ins.ops[2])) return false;
             if (!a.bool_consts.count(ins.ops[3]) && !a.is_uniform(ins.ops[3])) return false;
         } else if (ins.op == OpGroupNonUniformShuffleXor) {
+            if (exec_model != 4u) return false;   // (2x2 pixel quads exist in Fragment only)
             if (ins.nops < 5 || !a.is_subgroup_const3(ins.ops[2])) return false;
             uint32_t cm = 0;
             if (!a.eval_const(ins.ops[4], cm) || cm > 3u) return false;
         } else if (ins.op == OpGroupNonUniformShuffle) {
             if (ins.nops < 5 || !a.is_subgroup_const3(ins.ops[2])) return false;
-            if (a.is_quad_lane_idx(ins.ops[4])) continue;
+            if (exec_model == 4u && a.is_quad_lane_idx(ins.ops[4])) continue;
             if (a.is_uniform(ins.ops[3]) && a.is_first_active_lane(ins.ops[4])) continue;
             return false;
         } else if (ins.op == OpGroupNonUniformBallotFindLSB) {
@@ -1883,8 +1886,8 @@ bool fragment_wave16_safe(const std::vector<uint32_t>& spv) {
                 const uint32_t other = (u.ops[2] == ins.ops[1]) ? u.ops[3] : u.ops[2];
                 uint32_t c = 0;
                 if (!a.eval_const(other, c)) return false;
-                if (c == 0u || (c & ~3u) == 0u) continue;
-                if ((c & 3u) == 0u && (c & 12u) == 12u) {
+                if (c == 0u || (exec_model == 4u && (c & ~3u) == 0u)) continue;
+                if (exec_model == 4u && (c & 3u) == 0u && (c & 12u) == 12u) {
                     if (!a.quad_base_uses_safe(u.ops[1])) return false;
                     continue;
                 }

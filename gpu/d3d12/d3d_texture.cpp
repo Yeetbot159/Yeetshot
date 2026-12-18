@@ -591,6 +591,8 @@ bool target_level_is(const Target* t, uint32_t level, D3D12_RESOURCE_STATES s) {
     return t->level_states[std::min<size_t>(level, t->level_states.size() - 1)] == s;
 }
 
+void target_free(Target* y);
+
 Target* target_for(const nvn_tex* t) {
     if (!t || !t->gpu || !t->d.width || !t->d.height) return nullptr;
     if (const auto it = targets.find(t->gpu); it != targets.end())
@@ -684,6 +686,41 @@ Target* target_for(const nvn_tex* t) {
                  t->d.width, t->d.height, (unsigned long)hr);
         rd.Flags &= ~D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, initial, &cv, IID_PPV_ARGS(x->res.put()));
+    }
+    if (hr == E_OUTOFMEMORY && !dev.lost) {
+        if (pool_bytes) {
+            pool_trim(0);
+            hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, initial, &cv, IID_PPV_ARGS(x->res.put()));
+        }
+        if (hr == E_OUTOFMEMORY && !dev.lost) {
+            // Reclaim unbound finalized, superseded, or stale large render targets whose GPU work has completed.
+            const uint64_t now = targets_now;
+            const uint64_t done = dev.fence ? dev.fence->GetCompletedValue() : 0;
+            const auto gpu_past = [&](const Target* y) {
+                if (!dev.fence || y->used_present >= now) return false;
+                const uint64_t age = now - y->used_present;
+                if (age < 63) return done >= targets_signaled_at[(y->used_present + 1) % 64];
+                if (now < 62) return false;
+                return done >= targets_signaled_at[(now - 62) % 64];
+            };
+            std::vector<Target*> evict;
+            for (const auto& [addr, at] : targets) {
+                uint64_t newest = 0;
+                for (const auto& y : at) newest = std::max(newest, y->used);
+                for (const auto& y : at) {
+                    if (y.get() == x.get() || target_bound(y.get()) || !gpu_past(y.get())) continue;
+                    const bool is_finalized = y->released_present >= 0 && y->used_present <= (uint64_t)y->released_present;
+                    const bool is_superseded = y->used != newest && y->used_present + 10 <= now;
+                    const bool is_stale_big = y->bytes >= (4ull << 20) && y->used_present + 60 <= now;
+                    if (is_finalized || is_superseded || is_stale_big) evict.push_back(y.get());
+                }
+            }
+            if (!evict.empty()) {
+                for (Target* y : evict) target_free(y);
+                pool_trim(0);
+                hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, initial, &cv, IID_PPV_ARGS(x->res.put()));
+            }
+        }
     }
     if (!device_ok(hr, "CreateCommittedResource (a render target)")) return nullptr;
     if (!pooled) {   // (a pooled one's are as its last target left them)
@@ -2578,7 +2615,8 @@ void textures_frame(int64_t present) {
         }
     }
     if (!over) return;
-    const uint64_t done = dev.fence->GetCompletedValue(), min_age = pressed ? 30 : 120;
+    const bool over_budget = known && local.CurrentUsage > local.Budget;
+    const uint64_t done = dev.fence->GetCompletedValue(), min_age = over_budget ? 8 : (pressed ? 30 : 120);
     static std::vector<std::pair<uint64_t, const Key*>> old;
     old.clear();
     for (const auto& [k, x] : sampled)
