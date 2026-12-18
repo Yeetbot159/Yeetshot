@@ -453,6 +453,15 @@ bool device_create() {
         const int lanes = atoi(fake_waves);
         if (lanes > 0) dev.caps.wave_min = dev.caps.wave_max = (uint32_t)lanes;
     }
+    // (diagnostic: exercise the Series S shader-model-6.4 limit on a wider PC. With RX_D3D12_ALLOW_SM64=1 this
+    // lets the draws run at 6.4; without it the setup gate still refuses.)
+    if (const char* fake_sm = getenv("RX_D3D12_FAKE_SHADER_MODEL")) {
+        const int minor = atoi(fake_sm);
+        if (minor >= 4 && minor <= 8) {
+            dev.caps.shader_model_minor = (uint32_t)minor;
+            dev.caps.int64_atomics = dev.caps.int64 && minor >= 6;
+        }
+    }
     // (relaxed format casting: a texture also viewed in other formats of its bits per texel, listed when it is made. target_for's
     // R11G11B10F and RGBA8 render targets that take storage: a shader stores 32-bit integers over them. RX_D3D12_NO_CASTING=1: none)
     dev.caps.relaxed_casting = o12.RelaxedFormatCastingSupported != FALSE && !env_on("RX_D3D12_NO_CASTING") &&

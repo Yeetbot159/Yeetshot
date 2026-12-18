@@ -616,8 +616,12 @@ bool setup() {
         logf("d3d12: draws: resource binding tier %d: the unbounded tables need tier 3; nothing is drawn", dev.caps.binding_tier);
         return false;
     }
-    if (dev.caps.shader_model_minor < 6) {   // (0x66: the 64-bit atomics the guest's storage buffers take are 6.6's)
-        logf("d3d12: draws: shader model 6.%d: the draws need 6.6; nothing is drawn", dev.caps.shader_model_minor);
+    // (Series S reports shader model 6.4: no 64-bit atomics on raw buffers. The Market shaders were measured to
+    // translate at 6.4; 64-bit atomics would need a fallback if a program uses them. RX_D3D12_REQUIRE_SM66=1 keeps
+    // the old stricter gate for comparison.)
+    const uint32_t needed_sm = env_on("RX_D3D12_REQUIRE_SM66") ? 6u : 4u;
+    if (dev.caps.shader_model_minor < needed_sm) {
+        logf("d3d12: draws: shader model 6.%d: the draws need 6.%u; nothing is drawn", dev.caps.shader_model_minor, needed_sm);
         return false;
     }
     // (the guest's warps are 32 lanes. A narrower host wave cannot hold one: the stages that use guest warp operations
@@ -4639,6 +4643,7 @@ void pool_closed(ID3D12Resource* buf) { buffer_uses.erase(buf); }
 
 void homes_collected(uint32_t before) {
     mirrors_collected(before);   // (the VRAM mirrors)
+    copy_pools_collected(before);   // (RX_D3D12_COPY_POOLS: the CPU's writes into the copies)
 }
 
 void cbuf_retired_write(uint64_t dst, uint64_t n) { cbuf_retired_note(dst, n); }

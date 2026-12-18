@@ -577,6 +577,8 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data);
 /// (replay_mu) The pages the CPU wrote since the last collection (the host's soft write watch) stamped with a new generation: each
 /// submit, before its replay
 void memory_collect_written();
+/// (RX_D3D12_COPY_POOLS, replay_mu) Copy the CPU's collected guest writes into the copy-backed pools' buffers
+void copy_pools_collected(uint32_t before);
 void homes_collected(uint32_t before);   // (d3d_draw.cpp) its writes copied into the VRAM mirrors
 uint32_t memory_generation();   // (replay_mu) the newest collection's generation
 /// (replay_mu) Whether the CPU wrote a page of [guest, guest + size) in a collection after generation gen

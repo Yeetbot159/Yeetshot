@@ -246,6 +246,7 @@ struct Opened {
     uint64_t pool_lo = 0;         // (the start of the game's pool it was opened or taken back for)
     Ref<ID3D12Heap> heap;
     Ref<ID3D12Resource> buf;
+    uint8_t* copy_cpu = nullptr;  // (RX_D3D12_COPY_POOLS: its mapped buffer, for CPU writes collected later)
     std::vector<int64_t> views;   // (its page views, one per 512 MB of it, made at its first map: pages_map; -1: none)
     int64_t retired_ms = -1;      // (when the game freed its pool, on work_clock; -1: in use)
     uint64_t retired_at = 0;      // (the open list's timeline value then)
@@ -265,6 +266,15 @@ Ref<ID3D12Device13> dev13;
 bool dev13_tried = false;
 constexpr uint64_t kOpenAlign = 64 * 1024;
 uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool opens now, from before its commit to its entry in opened
+
+/// Diagnostic: a copy-backed guest pool instead of OpenExistingHeapFromAddress1. A D3D12 GPU-upload buffer holds the
+/// game's bytes and takes its reads and writes; the page table maps guest pages into that buffer. This is the first
+/// step towards a Series S path where the host refuses to open guest memory in place. It is not yet coherent in both
+/// directions: CPU writes after the copy and GPU writes back to guest memory are not handled.
+bool copy_pools() {
+    static const bool on = env_on("RX_D3D12_COPY_POOLS");
+    return on;
+}
 
 /// (opened_mu) How many of opened_all cover each 64 KB of guest memory (theirs start and end on 64 KB: kOpenAlign), a GB's
 /// counts made as a pool first reaches it. inplace_covers, asked on the game's threads at each of the game's frees, reads those
@@ -411,12 +421,15 @@ void pages_unmap(const Opened& o) {
 
 /// The pool [lo, hi) opened (replay_mu held; null: it did not, and why is logged)
 Opened* open_pool(uint64_t lo, uint64_t hi) {
-    if (!dev13_tried) {
-        dev13_tried = true;
-        if (FAILED(dev.dev->QueryInterface(IID_PPV_ARGS(dev13.put()))))
-            logf("d3d12: no ID3D12Device13 in this runtime: guest memory is not opened in place, storage buffers are copies");
+    const bool copy = copy_pools();
+    if (!copy) {
+        if (!dev13_tried) {
+            dev13_tried = true;
+            if (FAILED(dev.dev->QueryInterface(IID_PPV_ARGS(dev13.put()))))
+                logf("d3d12: no ID3D12Device13 in this runtime: guest memory is not opened in place, storage buffers are copies");
+        }
+        if (!dev13) return nullptr;
     }
-    if (!dev13) return nullptr;
     // (made again at the start of a pool the game freed, no larger, before that one closed: that one is taken back, its entries
     // made again where they went)
     const uint64_t end = (hi + kOpenAlign - 1) & ~(kOpenAlign - 1);
@@ -455,40 +468,78 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     const char* why = nullptr;
     HRESULT hr = S_OK;
     if (!host->guest_base() || o->hi > host->guest_size()) why = "it is not in the guest window";
-    for (int attempt = 0; !why; attempt++) {
-        if (!commit_reserved(p, o->hi - o->lo)) {
-            why = "its pages did not commit";
-            break;
+    if (!why && !copy) {
+        for (int attempt = 0; !why; attempt++) {
+            if (!commit_reserved(p, o->hi - o->lo)) {
+                why = "its pages did not commit";
+                break;
+            }
+            if (FAILED(hr = dev13->OpenExistingHeapFromAddress1(p, (SIZE_T)(o->hi - o->lo), IID_PPV_ARGS(o->heap.put())))) {
+                why = "OpenExistingHeapFromAddress1 refused it";
+                break;
+            }
+            // (a free the host checked before the range was covered may decommit a page after commit_reserved: the heap is opened
+            // again over it, committed again)
+            uint8_t* first = nullptr;
+            DWORD state = 0;
+            const uint64_t bytes = not_committed(p, o->hi - o->lo, &first, &state);
+            if (!bytes) break;
+            static std::atomic<int> holes_told{0};
+            if (holes_told++ < 20)
+                logf("d3d12: pool %#llx-%#llx: %llu bytes from %#llx were decommitted as it opened (state %#lx): opened again",
+                     (unsigned long long)o->lo, (unsigned long long)o->hi, (unsigned long long)bytes,
+                     (unsigned long long)(o->lo + (uint64_t)(first - p)), (unsigned long)state);
+            o->heap.reset();
+            if (attempt >= 3) why = "its pages were decommitted each time it opened";
         }
-        if (FAILED(hr = dev13->OpenExistingHeapFromAddress1(p, (SIZE_T)(o->hi - o->lo), IID_PPV_ARGS(o->heap.put())))) {
-            why = "OpenExistingHeapFromAddress1 refused it";
-            break;
+        if (!why) {
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            rd.Width = o->hi - o->lo;
+            rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+            rd.SampleDesc.Count = 1;
+            rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            if (FAILED(hr = dev.dev->CreatePlacedResource(o->heap.get(), 0, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                          IID_PPV_ARGS(o->buf.put()))))
+                why = "no buffer could be placed in it";
         }
-        // (a free the host checked before the range was covered may decommit a page after commit_reserved: the heap is opened
-        // again over it, committed again)
-        uint8_t* first = nullptr;
-        DWORD state = 0;
-        const uint64_t bytes = not_committed(p, o->hi - o->lo, &first, &state);
-        if (!bytes) break;
-        static std::atomic<int> holes_told{0};
-        if (holes_told++ < 20)
-            logf("d3d12: pool %#llx-%#llx: %llu bytes from %#llx were decommitted as it opened (state %#lx): opened again",
-                 (unsigned long long)o->lo, (unsigned long long)o->hi, (unsigned long long)bytes,
-                 (unsigned long long)(o->lo + (uint64_t)(first - p)), (unsigned long)state);
-        o->heap.reset();
-        if (attempt >= 3) why = "its pages were decommitted each time it opened";
-    }
-    if (!why) {
+    } else if (!why && copy) {
+        if (!commit_reserved(p, o->hi - o->lo)) why = "its pages did not commit for the copy";
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
         rd.Width = o->hi - o->lo;
         rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (FAILED(hr = dev.dev->CreatePlacedResource(o->heap.get(), 0, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                      IID_PPV_ARGS(o->buf.put()))))
-            why = "no buffer could be placed in it";
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (!why) {
+            D3D12_HEAP_PROPERTIES hp{};
+            hp.Type = D3D12_HEAP_TYPE_GPU_UPLOAD;
+            hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                  IID_PPV_ARGS(o->buf.put()));
+            if (FAILED(hr)) {
+                hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+                hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                      IID_PPV_ARGS(o->buf.put()));
+            }
+            if (FAILED(hr)) {
+                why = "no copy buffer could be made";
+            } else {
+                void* mapped = nullptr;
+                const D3D12_RANGE none{0, 0};
+                if (FAILED(hr = o->buf->Map(0, &none, &mapped))) {
+                    why = "the copy buffer could not be mapped";
+                } else {
+                    std::memcpy(mapped, p, (size_t)(o->hi - o->lo));
+                    o->copy_cpu = static_cast<uint8_t*>(mapped);   // kept mapped: the CPU's later writes are copied in
+                    static int told = 0;
+                    if (told++ < 8)
+                        logf("d3d12: pool %#llx-%#llx (%llu MB): copy-backed for RX_D3D12_COPY_POOLS",
+                             (unsigned long long)o->lo, (unsigned long long)o->hi, (unsigned long long)((o->hi - o->lo) >> 20));
+                }
+            }
+        }
     }
     // (RenderDoc in the process: the buffer stays mapped. Its capture takes what the CPU writes into mapped memory at each submit,
     // and a heap opened in place is not mapped otherwise: a capture at the save took none of the game's writes into its pools,
@@ -514,7 +565,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     }
     if (told++ < 32)
         logf("d3d12: pool %#llx (%.1f MB) opened in place in %.1f ms", (unsigned long long)lo, (double)(hi - lo) / 1048576.0, ms);
-    name_object(o->heap.get(), "guest pool %#llx-%#llx, opened in place", (unsigned long long)o->lo, (unsigned long long)o->hi);
+    if (o->heap) name_object(o->heap.get(), "guest pool %#llx-%#llx, opened in place", (unsigned long long)o->lo, (unsigned long long)o->hi);
     name_object(o->buf.get(), "guest pool %#llx-%#llx", (unsigned long long)o->lo, (unsigned long long)o->hi);
     o->pool_lo = lo;
     pages_map(*o, lo, hi);
@@ -796,6 +847,25 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data) {
     prune();
     overlays.push_back({value, dst, std::vector<uint8_t>(b, b + n)});
     ub_lo = std::min(ub_lo, dst), ub_hi = std::max(ub_hi, dst + n);
+}
+
+/// (RX_D3D12_COPY_POOLS, replay_mu through homes_collected) The CPU's writes that a collection found, copied into the
+/// copy-backed pools' buffers: guest memory and the copies hold the same bytes for what the CPU changed. GPU writes to
+/// the copies are not brought back to guest memory yet.
+void copy_pools_collected(uint32_t before) {
+    if (!copy_pools()) return;
+    std::shared_lock lk(opened_mu);
+    for (const auto& [lo, o] : opened) {
+        (void)lo;
+        if (!o || !o->copy_cpu) continue;
+        std::vector<std::pair<uint64_t, uint64_t>> runs;
+        memory_written_runs(o->lo, o->hi - o->lo, before, &runs);
+        for (const auto& [a, b] : runs) {
+            const uint64_t from = std::max(a, o->lo), to = std::min(b, o->hi);
+            if (from < to)
+                std::memcpy(o->copy_cpu + (from - o->lo), host->guest_base() + from, (size_t)(to - from));
+        }
+    }
 }
 
 }  // namespace d3d
