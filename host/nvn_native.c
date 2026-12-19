@@ -339,6 +339,40 @@ NV(nvnMemoryPoolInitialize) {
     o->magic = NVN_MAGIC('P', 'O', 'O', 'L');
     o->flags = b->flags;
     o->size = b->size;
+    const uint64_t orig_size = b->size;
+    /* (diagnostic for the memory work: the game's 2.4 GB pool is an arena; clamp its reported size to test how
+       much of it is actually used. The guest storage stays where the game put it; only the NVN pool's range
+       shrinks, so GPU accesses past the clamp are no longer covered by the renderer's pool table.) */
+    if (o->size == 0x98000000ull) {
+        const char *e = getenv("HOS_NVN_CLAMP_2G_MB");
+        if (e && atoi(e) > 0) {
+            o->size = (uint64_t)atoi(e) << 20;
+            hos_log("nvn: 2.4 GB pool clamped to %llu MB (was 2432 MB)", (unsigned long long)(o->size >> 20));
+        }
+    }
+    {
+        const char *big = getenv("HOS_NVN_BIGCLAMP_MB");
+        const uint64_t cap = big ? (uint64_t)atoi(big) << 20 : 0;
+        if (cap && !(o->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL)) && o->size > cap) {
+            static int told;
+            if (told++ < 30)
+                hos_log("nvn: pool %#llx clamped %llu MB -> %llu MB (flags %#x, lr %#llx)", (unsigned long long)b->mem,
+                        (unsigned long long)(b->size >> 20), (unsigned long long)(cap >> 20), o->flags,
+                        (unsigned long long)c->x[30]);
+            o->size = cap;
+        }
+    }
+    if (o->size < orig_size && env_on("HOS_NVN_DECOMMIT") &&
+        !(o->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL))) {
+        // (diagnostic: release the clamped tail's committed pages; the game's heap still thinks the pool is whole)
+        uint8_t *base = (uint8_t *)GP(b->mem);
+        const uint64_t from = (o->size + 0xFFF) & ~0xFFFULL, to = orig_size & ~0xFFFULL;
+        if (base && to > from && VirtualFree(base + from, (SIZE_T)(to - from), MEM_DECOMMIT))
+            hos_log("nvn: decommitted clamped tail %#llx bytes at %#llx", (unsigned long long)(to - from),
+                    (unsigned long long)(b->mem + from));
+        else
+            hos_log("nvn: decommit failed (%lu) for pool %#llx", (unsigned long)GetLastError(), (unsigned long long)b->mem);
+    }
     if (o->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) {
         if (b->mem || !o->size || o->size % VPAGE) die("virtual pool storage %#llx size %#llx", (unsigned long long)b->mem,
                                                        (unsigned long long)o->size);
@@ -364,6 +398,9 @@ NV(nvnMemoryPoolInitialize) {
     }
     if (!b->mem) die("memory pool without storage (flags %#x size %#llx)", o->flags, (unsigned long long)o->size);
     gw(b->mem, o->size);   /* (longshot: the storage lies in guest memory) */
+    if (o->size >= (32ull << 20))
+        hos_log("nvn: BIGPOOL mem %#llx size %#llx flags %#x lr %#llx", (unsigned long long)b->mem,
+                (unsigned long long)o->size, o->flags, (unsigned long long)c->x[30]);
     o->mem = b->mem;
     o->gpu = b->mem;
     if (u_ == &detached_descriptor_only) { RET(1); return; }
