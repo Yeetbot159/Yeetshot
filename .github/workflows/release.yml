@@ -2,7 +2,7 @@ name: Xbox Release
 
 on:
   push:
-    tags: ["xbox-v*"]
+    tags: ["xbox-v*", "v*-xbox*"]
   workflow_dispatch:
 
 permissions:
@@ -132,7 +132,8 @@ jobs:
           # run has no tag and makes a test package.)
           $tag = "${{ github.ref_name }}"
           $version = "0.0.1.0"
-          if ($tag -match '^xbox-v(\d+)\.(\d+)\.(\d+)$') {
+          # (xbox-vX.Y.Z, or vX.Y.Z-xbox-<suffix> such as v4.0.0-xbox-5gb)
+          if ($tag -match '^(?:xbox-v|v)(\d+)\.(\d+)\.(\d+)(?:-xbox.*)?$') {
             $version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
           }
           Write-Host "package version $version (tag $tag)"
