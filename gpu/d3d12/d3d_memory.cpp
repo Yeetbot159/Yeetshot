@@ -893,11 +893,16 @@ void copy_pools_mark(uint64_t lo, uint64_t hi) {
 }
 
 void copy_pools_writeback() {
-    if (!copy_pools() || !env_on("RX_D3D12_COPY_WRITEBACK")) return;
+    if (!copy_pools()) return;
+    const char* wb_env = getenv("RX_D3D12_COPY_WRITEBACK");
+    const int wb_mode = wb_env ? atoi(wb_env) : 0;
+    if (wb_mode <= 0) return;
     // (the frame's work must have finished before its copies are read: the back end's timeline is the queue's)
-    if (dev.fence && dev.signaled) {
-        for (int i = 0; i < 4000 && dev.fence->GetCompletedValue() < dev.signaled; i++) Sleep(0);
-    }
+    if (env_on("RX_D3D12_COPY_WB_WAIT") && dev.fence && dev.signaled)
+        for (int i = 0; i < 2000 && dev.fence->GetCompletedValue() < dev.signaled; i++) Sleep(1);
+    // (what the CPU wrote before this point: guest memory is current for the compare below; a page the CPU wrote
+    // after the last submit is copied into the copies first, so a differing page is GPU work's)
+    if (env_on("RX_D3D12_COPY_WB_COLLECT")) memory_collect_written();
     std::map<uint64_t, uint64_t> dirty;
     {
         std::lock_guard lk(copy_dirty_mu);
@@ -924,7 +929,15 @@ void copy_pools_writeback() {
                 continue;
             }
             const uint64_t end = std::min(hi, o->hi);
-            std::memcpy(g + at, o->copy_cpu + (at - o->lo), (size_t)(end - at));
+            if (wb_mode == 2) {
+                for (uint64_t p = at; p < end; p += 4096) {
+                    const uint64_t n = std::min<uint64_t>(4096, end - p);
+                    if (std::memcmp(g + p, o->copy_cpu + (p - o->lo), (size_t)n) != 0)
+                        std::memcpy(g + p, o->copy_cpu + (p - o->lo), (size_t)n);
+                }
+            } else {
+                std::memcpy(g + at, o->copy_cpu + (at - o->lo), (size_t)(end - at));
+            }
             at = end;
         }
     }
@@ -987,6 +1000,26 @@ const MkwVkHost* copy_host_wrap(const MkwVkHost* h) {
     wrapped.gpu_write = copy_host_write;
     wrapped.gpu_ptr = copy_host_ptr;
     return &wrapped;
+}
+
+// Exported for the game host (host/nvn_native.c): when the copy-backed pools are on, the game's own nvn_gpu_read and
+// nvn_gpu_write see the copies too. Return 1 when the range is in a copy-backed pool; 0 lets the host read guest memory.
+extern "C" __declspec(dllexport) int longshot_d3d12_copy_read(uint64_t gpu, void* dst, uint64_t n) {
+    if (!copy_pools() || gpu >= (1ull << 40)) return 0;
+    std::shared_lock lk(opened_mu);
+    const Opened* o = copy_pool_at(gpu, n);
+    if (!o) return 0;
+    std::memcpy(dst, o->copy_cpu + (gpu - o->lo), (size_t)n);
+    return 1;
+}
+
+extern "C" __declspec(dllexport) int longshot_d3d12_copy_write(uint64_t gpu, const void* src, uint64_t n) {
+    if (!copy_pools() || gpu >= (1ull << 40)) return 0;
+    std::shared_lock lk(opened_mu);
+    const Opened* o = copy_pool_at(gpu, n);
+    if (!o) return 0;
+    std::memcpy(o->copy_cpu + (gpu - o->lo), src, (size_t)n);
+    return 1;
 }
 
 }  // namespace d3d

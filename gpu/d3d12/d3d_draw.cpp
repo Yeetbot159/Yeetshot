@@ -2199,7 +2199,7 @@ uint64_t mirror_mark(uint64_t lo, uint64_t hi) {
 /// place in the lists whose switch is on (gpu_wrote). The page table's twin leaves them out (mirror_pages_range). The bytes it
 /// added
 uint64_t pointer_mark(uint64_t lo, uint64_t hi) {
-    if (env_on("RX_D3D12_COPY_POOLS")) copy_pools_mark(lo, hi);
+    if (env_on("RX_D3D12_COPY_POOLS") && env_int("RX_D3D12_COPY_WRITEBACK", 0) != 2) copy_pools_mark(lo, hi);
     if (!mirrors_wanted() || lo >= hi) return 0;
     const uint64_t added = mark_pages(pointer_pages, lo, hi);
     if (added) marks_gen++;
@@ -2210,7 +2210,7 @@ uint64_t pointer_mark(uint64_t lo, uint64_t hi) {
 /// memory, marked apart: a read over one of them stays in place in the lists whose switch is on (gpu_wrote). The page table's
 /// twin keeps them (mirror_pages_range). The bytes it added
 uint64_t store_mark(uint64_t lo, uint64_t hi) {
-    if (env_on("RX_D3D12_COPY_POOLS")) copy_pools_mark(lo, hi);
+    if (env_on("RX_D3D12_COPY_POOLS") && env_int("RX_D3D12_COPY_WRITEBACK", 0) != 2) copy_pools_mark(lo, hi);
     if (!mirrors_wanted() || lo >= hi) return 0;
     const uint64_t added = mark_pages(store_pages, lo, hi);
     if (added) {
