@@ -1228,6 +1228,16 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
     char path[HOS_FS_PATH];
     int writable = 0;
     const char *g = gstr(ARG(1));
+    if (g && strstr(g, "HeapDef")) {
+        char chain[256];
+        int n = snprintf(chain, sizeof chain, "%llx", (unsigned long long)c->x[30]);
+        uint64_t fp = c->x[29];
+        for (int k = 0; k < 10 && fp && fp < 0x8000000000ull && !(fp & 7) && n < (int)sizeof chain - 20; ++k) {
+            n += snprintf(chain + n, sizeof chain - (size_t)n, " < %llx", (unsigned long long)G64(fp + 8));
+            fp = G64(fp);
+        }
+        hos_log("fs: HeapDef open %s chain %s", g, chain);
+    }
     /* (mkw-recomp 16bc3bc: the host's file calls block, so the virtual core goes to another thread meanwhile, as
        Horizon would run another while this one waits for the file system. The game's ARes loaders held it up to 250 ms.)
        (longshot) From before host_path: the first open of a button-prompt file builds it there (prompts.c,
