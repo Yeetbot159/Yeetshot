@@ -208,6 +208,13 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
         if (S.scanning) return;
         S.scanning = true;
     }
+    // (any early return or exception must clear the flag, or the UI would say "Scanning USB storage..." forever)
+    struct ScanDone {
+        ~ScanDone() {
+            std::lock_guard lk(S.m);
+            S.scanning = false;
+        }
+    } scan_done;
     std::vector<fs::path> drives;
     try {
         auto folders = winrt::Windows::Storage::KnownFolders::RemovableDevices().GetFoldersAsync().get();
@@ -269,13 +276,29 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
         S.exefs_folders = std::move(exefs_folders);
         S.romfs = romfs;
         S.exefs = exefs;
-        S.scanning = false;
     }
     S.note(romfs < 0 && exefs < 0
                ? "No game folders found. Expected Longshot\\game\\romfs and "
                  "Longshot\\game\\ExeFS\\main; press A to rescan."
                : "Found " + std::to_string(romfs_count) + " ROMFS and " + std::to_string(exefs_count) + " ExeFS folder(s).");
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
+}
+
+// (a worker thread: any exception escaping a detached std::thread terminates the app; report it instead)
+template <class F>
+void start_background(F&& fn) {
+    std::thread([f = std::forward<F>(fn)] {
+        try {
+            winrt::init_apartment();
+            f();
+        } catch (const std::exception& e) {
+            S.note(std::string("Background task failed: ") + e.what());
+        } catch (const winrt::hresult_error& e) {
+            S.note("Background task failed: " + narrow(std::wstring(e.message())));
+        } catch (...) {
+            S.note("Background task failed.");
+        }
+    }).detach();
 }
 
 // A JSON Lines value from the builder (`--output json`): the string after `"<key>":"`. Empty when it is not there.
@@ -344,15 +367,19 @@ static DWORD run_python_tool(const fs::path& py_exe, const fs::path& script, con
 
 void run_romfs_optimise() {
     fs::path romfs_folder;
+    bool no_romfs = false;
     {
         std::lock_guard lk(S.m);
         if (S.busy || g_playing) return;
-        if (S.romfs < 0 || S.romfs >= int(S.romfs_folders.size())) {
-            S.note("Select a ROMFS folder before optimising.");
-            return;
+        no_romfs = S.romfs < 0 || S.romfs >= int(S.romfs_folders.size());
+        if (!no_romfs) {
+            romfs_folder = S.romfs_folders[S.romfs].folder;
+            S.busy = true;
         }
-        romfs_folder = S.romfs_folders[S.romfs].folder;
-        S.busy = true;
+    }
+    if (no_romfs) {
+        S.note("Select a ROMFS folder before optimising.");
+        return;
     }
     auto finish = [] {
         std::lock_guard lk(S.m);
@@ -852,7 +879,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         try { S.memory_limit = winrt::Windows::System::MemoryManager::AppMemoryUsageLimit(); } catch (...) {}
         try { S.expected_memory_limit = winrt::Windows::System::MemoryManager::ExpectedAppMemoryUsageLimit(); } catch (...) {}
         apply_mode();
-        std::thread([wanted_romfs, wanted_exefs] { winrt::init_apartment(); scan_drives(wanted_romfs, wanted_exefs); }).detach();
+        start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
         init_graphics();
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -913,11 +940,11 @@ private:
                 if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size()))
                     wanted_exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
             }
-            std::thread([wanted_romfs, wanted_exefs] { winrt::init_apartment(); scan_drives(wanted_romfs, wanted_exefs); }).detach();
+            start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
         }
-        if (row_ == kOptimise) std::thread(run_romfs_optimise).detach();
-        if (row_ == kBuild) std::thread(run_or_measure_build).detach();
-        if (row_ == kPlay) std::thread(play).detach();
+        if (row_ == kOptimise) start_background(run_romfs_optimise);
+        if (row_ == kBuild) start_background(run_or_measure_build);
+        if (row_ == kPlay) start_background(play);
     }
 
     std::vector<std::pair<std::string, std::string>> rows() {
@@ -1209,16 +1236,22 @@ private:
         auto r = rows();
         std::vector<std::string> notes;
         bool has_romfs = false, has_exefs = false, has_module = false;
+        fs::path module_check;
         {
             std::lock_guard lk(S.m);
             notes = S.notes;
             has_romfs = S.romfs >= 0 && S.romfs < int(S.romfs_folders.size());
             has_exefs = S.exefs >= 0 && S.exefs < int(S.exefs_folders.size());
             if (has_romfs) {
-                std::error_code ec;
-                const fs::path mod = lx::module_path(drive_of(S.romfs_folders[S.romfs].folder));
-                has_module = fs::exists(mod, ec);
+                const fs::path drive = S.romfs_folders[S.romfs].drive_root.empty()
+                                           ? S.romfs_folders[S.romfs].folder.root_path()
+                                           : S.romfs_folders[S.romfs].drive_root;
+                module_check = lx::module_path(drive);
             }
+        }
+        if (has_romfs) {
+            std::error_code ec;
+            has_module = fs::exists(module_check, ec);
         }
         const bool building = busy();
         ctx_->BeginDraw();
