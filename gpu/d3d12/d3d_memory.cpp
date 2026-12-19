@@ -103,7 +103,11 @@ void stamp_page(uint64_t p, uint32_t g) {
     region_gen[p / kRegionPages] = g;
 }
 
+std::atomic<uint64_t> st_pool_eager_commit{0};
+
 }  // namespace
+
+uint64_t pool_eager_commit_bytes() { return st_pool_eager_commit.load(std::memory_order_relaxed); }
 
 void memory_collect_written() {
     const auto t0 = std::chrono::steady_clock::now();
@@ -331,15 +335,38 @@ void opened_set(uint64_t lo, Opened* o) {
     opened_gen.fetch_add(1, std::memory_order_release);
 }
 
+/// The bytes of [lo, hi) in guest memory that are currently MEM_COMMIT
+uint64_t committed_bytes_in(uint64_t lo, uint64_t hi) {
+    uint8_t* const base = host->guest_base();
+    if (!base || hi <= lo) return 0;
+    uint8_t* const p = base + lo;
+    uint8_t* const end = base + hi;
+    uint64_t total = 0;
+    for (uint8_t* q = p; q < end;) {
+        MEMORY_BASIC_INFORMATION mi{};
+        if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi) break;
+        uint8_t* r_end = std::min(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize, end);
+        if (mi.State == MEM_COMMIT) total += (uint64_t)(r_end - q);
+        q = r_end > q ? r_end : q + 0x1000;
+    }
+    return total;
+}
+
 /// The pages of [p, p + n) that are only reserved, committed (false: part of it is not in the guest window's reserve)
-bool commit_reserved(uint8_t* p, uint64_t n) {
+bool commit_reserved(uint8_t* p, uint64_t n, uint64_t* committed_out = nullptr) {
+    uint64_t added = 0;
     for (uint8_t* q = p; q < p + n;) {
         MEMORY_BASIC_INFORMATION mi{};
         if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi || mi.State == MEM_FREE) return false;
         uint8_t* end = std::min(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize, p + n);
-        if (mi.State == MEM_RESERVE && !VirtualAlloc(q, (SIZE_T)(end - q), MEM_COMMIT, PAGE_READWRITE)) return false;
+        if (mi.State == MEM_RESERVE) {
+            if (!VirtualAlloc(q, (SIZE_T)(end - q), MEM_COMMIT, PAGE_READWRITE)) return false;
+            added += (uint64_t)(end - q);
+        }
         q = end;
     }
+    st_pool_eager_commit.fetch_add(added, std::memory_order_relaxed);
+    if (committed_out) *committed_out = added;
     return true;
 }
 
@@ -469,11 +496,14 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     HRESULT hr = S_OK;
     if (!host->guest_base() || o->hi > host->guest_size()) why = "it is not in the guest window";
     if (!why && !copy) {
+        uint64_t pool_added = 0;
         for (int attempt = 0; !why; attempt++) {
-            if (!commit_reserved(p, o->hi - o->lo)) {
+            uint64_t this_added = 0;
+            if (!commit_reserved(p, o->hi - o->lo, &this_added)) {
                 why = "its pages did not commit";
                 break;
             }
+            pool_added += this_added;
             if (FAILED(hr = dev13->OpenExistingHeapFromAddress1(p, (SIZE_T)(o->hi - o->lo), IID_PPV_ARGS(o->heap.put())))) {
                 why = "OpenExistingHeapFromAddress1 refused it";
                 break;
@@ -504,6 +534,9 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                                                           IID_PPV_ARGS(o->buf.put()))))
                 why = "no buffer could be placed in it";
         }
+        if (pool_added >= (16ull << 20))
+            logf("d3d12: open_pool %#llx (%llu MB) eagerly committed %llu MB of untouched MEM_RESERVE pages",
+                 (unsigned long long)o->lo, (unsigned long long)((o->hi - o->lo) >> 20), (unsigned long long)(pool_added >> 20));
     } else if (!why && copy) {
         if (!commit_reserved(p, o->hi - o->lo)) why = "its pages did not commit for the copy";
         D3D12_RESOURCE_DESC rd{};
@@ -698,6 +731,19 @@ void pools_open_all() {
             pages_map(*at, p.lo, p.hi);
         } else {
             if (const auto it = open_refused.find(p.lo); it != open_refused.end() && it->second == p.hi) continue;
+            static const int lazy = env_int("RX_D3D12_LAZY_POOLS", 0);
+            if (lazy >= 3) {
+                next.push_back(p);
+                continue;
+            }
+            if (lazy > 0 && p.hi - p.lo >= (16ull << 20)) {
+                if (lazy >= 2) {
+                    next.push_back(p);
+                    continue;
+                }
+                const uint64_t comm = committed_bytes_in(p.lo, p.hi);
+                if (comm < (p.hi - p.lo) / 4) continue;
+            }
             if (!open_pool(p.lo, p.hi)) {
                 refused++;
                 continue;

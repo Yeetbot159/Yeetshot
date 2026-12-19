@@ -101,14 +101,19 @@ int main() {
             return std::string();
         };
         CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
-                  memory("HOS_MEMORY_MB") == "9472" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
-                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "128" && memory("RX_D3D12_MIRROR_MB") == "32" &&
-                  memory("RX_D3D12_PIPELINE_STORE_MB") == "64" && memory("RX_D3D12_TARGET_POOL_MB") == "16" &&
+                  memory("HOS_MEMORY_MB") == "8704" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
+                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "32" && memory("RX_D3D12_MIRROR_MB") == "0" &&
+                  memory("RX_D3D12_MIRRORS") == "0" && memory("RX_D3D12_MIRROR_PAGES") == "0" &&
+                  memory("RX_D3D12_MESH_BATCH") == "0" && memory("RX_D3D12_LAZY_POOLS") == "3" &&
+                  memory("RX_D3D12_MAX_RT_DIM") == "2048" && memory("HOS_RT_POOL_MB") == "160" &&
+                  memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
+                  memory("RX_D3D12_UPLOAD_MB") == "24" && memory("RX_D3D12_STORAGE_MB") == "12" &&
+                  memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "512" &&
+                  memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
                   memory("RX_D3D12_LIVE_BOUNCE") == "0" && memory("RX_D3D12_WS_TRIM_MB") == "900" &&
                   memory("RX_D3D12_WS_TRIM_PRESENTS") == "60",
-              "the Direct3D 12 low-memory profile is 1 GB/900 MB with 128 MB textures, 32 MB mirrors, tight caches "
-              "and 9,472 MB of guest memory");
+              "the Direct3D 12 low-memory profile sets the 5 GB Series S caps, lazy pools, rings and tight caches");
         CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");
     }
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,
@@ -138,12 +143,12 @@ int main() {
           "the preset is replaced, a doubled key kept once");
     CHECK(after.find("pad_a=0\n") == 0 && after.find("sharpness=40\n") != std::string::npos && after.find("key_b=66\n") != std::string::npos,
           "the player's other lines are kept, in order");
-    CHECK(after.find("output_res=1920x1080\n") != std::string::npos && after.find("frame_rate_cap=0\n") != std::string::npos,
+    CHECK(after.find("output_res=1280x720\n") != std::string::npos && after.find("frame_rate_cap=0\n") != std::string::npos,
           "missing keys are added");
     CHECK(lx::apply_options(after, lx::series_s()) == after, "applying twice changes nothing");
     CHECK(lx::apply_options(after, lx::series_x()).find("output_res=2560x1440\n") != std::string::npos, "switching modes rewrites");
     CHECK(lx::apply_options("", lx::series_s()) ==
-              "quality_preset=1\noutput_res=1920x1080\nframe_rate_cap=0\nhandheld_profile=0\n",
+              "quality_preset=1\noutput_res=1280x720\nframe_rate_cap=0\nhandheld_profile=0\n",
           "an empty options file gets every profile line, in its order");
     const std::string kept = lx::apply_options("; the player's settings\n\nquality_preset=5\n", lx::series_x());
     CHECK(kept.rfind("; the player's settings\n", 0) == 0 && kept.find("\n\nquality_preset=2\n") != std::string::npos,

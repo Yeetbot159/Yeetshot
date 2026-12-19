@@ -318,6 +318,8 @@ struct Target {
     int64_t first_present = -1;           // (the presents counted when a draw or the game's clear first wrote it; -1: none yet)
     uint64_t bytes = 0;                   // (its VRAM)
     uint64_t size = 0;                    // (its storage's bytes in guest memory: the texture's layout's)
+    float scale_x = 1.0f, scale_y = 1.0f; // (RX_D3D12_MAX_RT_DIM: physical / logical)
+    uint32_t phys_w = 0, phys_h = 0;
     uint64_t used_present = 0;            // (the presents counted when it was last bound, drawn into, cleared, presented, stored to or sampled)
     uint64_t written_present = 0;         // (the presents counted when a draw, a clear, a store or a copy last wrote it)
     int64_t released_present = -1;        // (the presents counted when the game finalized its texture, targets_pressure; -1: not)
@@ -422,6 +424,9 @@ std::string textures_line();   // (replay_mu) the sampled textures held, their V
 /// (replay_mu) the render targets held and their VRAM: those not used lately, those an address's newer target took over from, the
 /// dead ones let go, and the sizes that hold the most
 std::string targets_line();
+uint64_t draw_vram_census();
+uint64_t targets_vram_census();
+uint64_t pool_eager_commit_bytes();
 /// (any thread: the game finalized t) its storage's address kept for targets_pressure
 void target_released_note(const nvn_tex* t);
 /// (replay_mu, after textures_frame) the render targets of textures the game finalized, unused since, let go while VRAM is short

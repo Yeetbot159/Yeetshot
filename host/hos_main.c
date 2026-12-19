@@ -1011,7 +1011,7 @@ int main(int argc, char **argv) {
         hos_log_flush();
         return 1;
     }
-    HANDLE t = CreateThread(NULL, 64u << 20, game_thread, NULL, 0, NULL);
+    HANDLE t = CreateThread(NULL, 64u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t) {
         fprintf(stderr, "cannot start the game's thread\n");
         return 1;

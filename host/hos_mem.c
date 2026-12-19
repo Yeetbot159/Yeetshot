@@ -118,7 +118,11 @@ void hos_mem_init(uint64_t image_end) {
                           hos_output_size(0) == 1280 && hos_output_size(1) == 720;
 #endif
     hos_program_size = image_end - hos_image_base;
+#if defined(_WIN32)
+    if (env_on("HOS_HEAP_COMMIT")) hos_commit(HOS_SYSTEM_BASE, HOS_SYSTEM_END - HOS_SYSTEM_BASE);
+#else
     hos_commit(HOS_SYSTEM_BASE, HOS_SYSTEM_END - HOS_SYSTEM_BASE);
+#endif
     low_hole[0][0] = 0x00100000ULL, low_hole[0][1] = HOS_SYSTEM_BASE;
     low_hole[1][0] = (image_end + 0xFFFFFULL) & ~0xFFFFFULL, low_hole[1][1] = HOS_HEAP_BASE;
     /* Retail Switch gives an application 3285 MB. system/memory-settings:memory_mb (HOS_MEMORY_MB's; 0 Auto) overrides it:
@@ -170,6 +174,9 @@ uint64_t hos_sys_alloc(uint64_t size, uint64_t align) {
     }
     sys_next = a + size;
     UNLOCK();
+#if defined(_WIN32)
+    hos_commit(a, size);
+#endif
     memset(GP(a), 0, size);
     HOS_WRITTEN(GP(a), size);
     return a;
@@ -287,7 +294,11 @@ static uint64_t region_alloc(uint64_t size, uint64_t align, int boot_output, int
     }
     UNLOCK();
     if (boot_output) return found;
+#if defined(_WIN32)
+    if (found && env_on("HOS_HEAP_COMMIT")) hos_commit(found, size);
+#else
     if (found) hos_commit(found, size);
+#endif
     if (!found) hos_fatal(NULL, "address space exhausted (%#llx bytes asked, heap %#llx)", (unsigned long long)size,
                           (unsigned long long)hos_heap_size);
     return found;
@@ -585,6 +596,16 @@ static void pages_report_locked(void) {
    base alone with HOS_MEMINFO_OLD=1. QueryMemoryInfo below, and svc GetInfo's used memory (hos_svc.c). Never more than the
    console's total: nothing refuses AllocateMemoryPages by default (HOS_PAGES_LIMIT), and past the total the game's
    free = total - used would wrap to a huge figure and it would map without limit again */
+static uint64_t resource_budget_bytes(void) {
+    static int64_t mb = -1;
+    if (mb < 0) {
+        const char *e = getenv("HOS_RESOURCE_BUDGET_MB");
+        mb = e && *e ? atoll(e) : 0;
+        if (mb < 0) mb = 0;
+    }
+    return (uint64_t)mb << 20;
+}
+
 uint64_t hos_used_memory(uint64_t base) {
     static int old = -1;
     if (old < 0) old = env_on("HOS_MEMINFO_OLD");
@@ -592,7 +613,19 @@ uint64_t hos_used_memory(uint64_t base) {
     LOCK();
     const uint64_t mapped = mapped_bytes + output_boot_bytes;
     UNLOCK();
-    const uint64_t used = base + hos_heap_size + mapped;
+    uint64_t used = base + hos_heap_size + mapped;
+    const uint64_t cap = resource_budget_bytes();
+    if (cap && hos_heap_size && mapped >= (256ULL << 20)) {
+        static int logged;
+        if (!logged) {
+            logged = 1;
+            hos_log("mem: HOS_RESOURCE_BUDGET_MB=%llu MB (resource free capped at %llu MB)",
+                    (unsigned long long)(cap >> 20), (unsigned long long)(cap >> 20));
+        }
+        const uint64_t floor_used = hos_total_memory > cap ? hos_total_memory - cap : 0;
+        const uint64_t capped_used = floor_used + mapped;
+        if (capped_used > used) used = capped_used;
+    }
     return used < hos_total_memory ? used : hos_total_memory;
 }
 
@@ -617,14 +650,20 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
         static int limit = -1;
         if (limit < 0) limit = env_on("HOS_PAGES_LIMIT");
         LOCK();
-        if (limit && hos_heap_size + mapped_bytes + output_boot_bytes + (uint64_t)pages_count_locked(a, n, 2) > hos_total_memory) {
+        const uint64_t new_pages = (uint64_t)pages_count_locked(a, n, 2);
+        const uint64_t res_cap = resource_budget_bytes();
+        const int over_total = hos_heap_size + mapped_bytes + output_boot_bytes + new_pages > hos_total_memory;
+        const int over_res = res_cap && hos_heap_size && mapped_bytes >= (256ULL << 20) &&
+                             (mapped_bytes + output_boot_bytes + new_pages > res_cap);
+        if (limit && (over_total || over_res)) {
             UNLOCK();
             hos_output_page_change_end();
             static int told;
             if (told++ < 20)
-                hos_log("mem: AllocateMemoryPages(%#llx, %llu MB) refused: %llu MB mapped + %llu MB heap would pass the console's %llu MB",
+                hos_log("mem: AllocateMemoryPages(%#llx, %llu MB) refused: %llu MB mapped + %llu MB heap (total %llu MB, res cap %llu MB)",
                         (unsigned long long)a, (unsigned long long)(n >> 20), (unsigned long long)(mapped_bytes >> 20),
-                        (unsigned long long)(hos_heap_size >> 20), (unsigned long long)(hos_total_memory >> 20));
+                        (unsigned long long)(hos_heap_size >> 20), (unsigned long long)(hos_total_memory >> 20),
+                        (unsigned long long)(res_cap >> 20));
             RET(0xCA01);   /* svc::ResultOutOfMemory */
             return;
         }

@@ -624,13 +624,28 @@ Target* target_for(const nvn_tex* t) {
     rd.Dimension = volume ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     rd.Width = t->d.width;
     rd.Height = t->d.height;
+    static const uint32_t max_rt_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_RT_DIM", 0));
+    if (max_rt_dim > 0 && !volume && (depth || rd.Width == rd.Height) && (rd.Width > max_rt_dim || rd.Height > max_rt_dim)) {
+        const double sc = (double)max_rt_dim / (double)std::max<UINT64>(rd.Width, rd.Height);
+        rd.Width = std::max<UINT64>(1, (UINT64)(rd.Width * sc + 0.5));
+        rd.Height = std::max<UINT>(1, (UINT)(rd.Height * sc + 0.5));
+        x->scale_x = (float)rd.Width / (float)t->d.width;
+        x->scale_y = (float)rd.Height / (float)t->d.height;
+        static std::unordered_set<uint64_t> logged_clamps;
+        const uint64_t ck = ((uint64_t)t->d.width << 32) | (uint64_t)t->d.height;
+        if (logged_clamps.insert(ck).second)
+            logf("d3d12: RX_D3D12_MAX_RT_DIM=%u: clamped %ux%u -> %llux%u",
+                 max_rt_dim, t->d.width, t->d.height, (unsigned long long)rd.Width, rd.Height);
+    }
+    x->phys_w = (uint32_t)rd.Width;
+    x->phys_h = (uint32_t)rd.Height;
     const bool array = array_target(target);
     rd.DepthOrArraySize = (UINT16)target_slices(t->d);
     const UINT samples = (UINT)std::max(t->d.samples, 1);
     // (the texture's levels: clears, draws and presents take the first, views of the others draw a chain of mips into them, as the
     // ambient light's cube maps and the bloom's chain are made)
     uint32_t full = 1;
-    for (uint32_t m = std::max({t->d.width, t->d.height, volume ? t->d.depth : 1u}); m > 1; m >>= 1) full++;
+    for (uint32_t m = std::max<uint32_t>({x->phys_w, x->phys_h, volume ? t->d.depth : 1u}); m > 1; m >>= 1) full++;
     x->levels = samples > 1 ? 1 : std::clamp<uint32_t>(t->d.levels, 1, full);
     rd.MipLevels = (UINT16)x->levels;
     rd.Format = family(format);
@@ -927,7 +942,7 @@ struct KeyHash {
 // for one. What the textures let go leave free inside the heaps the driver still counts: tex_compact gives it back, moving the
 // textures of the emptiest heap into the others. RX_D3D12_TEX_HEAPS=0: a committed resource each, as before
 // (tests/test_d3d12_tex_heaps.py)
-constexpr uint64_t kTexHeapBytes = 32ull << 20, kTexPlacedMax = 8ull << 20;   // (heap halved: 64 -> 32 MB; the <=8 MB textures still fit, just more heaps)
+constexpr uint64_t kTexHeapBytes = 16ull << 20, kTexPlacedMax = 8ull << 20;   // (heap halved again: 32 -> 16 MB; <=8 MB textures still fit)
 struct TexRanges {                       // (a heap's books)
     std::map<uint64_t, uint64_t> free;   // (offset: bytes; none touches another)
     uint64_t used = 0;                   // (kTexHeapBytes less the free: the textures' ranges, and those let go not back yet)
@@ -2563,8 +2578,10 @@ void textures_frame(int64_t present) {
     }
     const bool look = tex_now % 10 == 0;   // (every 10 presents: what the driver counts and allows)
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+    static const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const bool known = look && a3 && SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) && local.Budget;
-    tex_compact(look, known && local.CurrentUsage > local.Budget / 10 * 9);   // (the heaps' free bytes given back, section 8.7)
+    const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
+    tex_compact(look, known && local.CurrentUsage > eff_budget / 10 * 9);   // (the heaps' free bytes given back, section 8.7)
     if (!budget || !look) return;
     uint64_t over = tex_bytes > budget ? tex_bytes - budget / 16 * 15 : 0;
     bool pressed = false;
@@ -2572,13 +2589,14 @@ void textures_frame(int64_t present) {
         // (what tex_compact gives back of the heaps' free bytes is not counted: letting more textures go for it gives no more
         // back. Counted while no heap's textures fit in the others: then only letting textures go makes room)
         const uint64_t usage = local.CurrentUsage - std::min(local.CurrentUsage, tex_compact_stuck ? 0 : tex_heaps_returnable());
-        if (usage > local.Budget / 10 * 9) {
-            pressed = usage > local.Budget / 20 * 19;
-            over = std::max(over, usage - local.Budget / 100 * 85);
+        if (usage > eff_budget / 10 * 9) {
+            pressed = usage > eff_budget / 20 * 19;
+            over = std::max(over, usage - eff_budget / 100 * 85);
         }
     }
     if (!over) return;
-    const uint64_t done = dev.fence->GetCompletedValue(), min_age = pressed ? 30 : 120;
+    const uint64_t done = dev.fence->GetCompletedValue();
+    const uint64_t min_age = pressed ? (cap_mb > 0 ? 4 : 30) : 120;
     static std::vector<std::pair<uint64_t, const Key*>> old;
     old.clear();
     for (const auto& [k, x] : sampled)
@@ -2654,6 +2672,36 @@ std::string targets_line() {
     return b;
 }
 
+uint64_t targets_vram_census() {
+    uint64_t heaps_total = 0;
+    uint32_t heaps_live = 0;
+    for (const TexHeap& h : tex_heaps)
+        if (h.heap) heaps_total += kTexHeapBytes, heaps_live++;
+    uint64_t tex_committed = 0;
+    for (const auto& [_, t] : sampled)
+        if (t && t->heap < 0) tex_committed += t->bytes;
+    uint64_t rt_finalized = 0;
+    std::vector<const Target*> all;
+    all.reserve(n_targets);
+    for (const auto& [_, at] : targets)
+        for (const auto& x : at) {
+            all.push_back(x.get());
+            if (x->released_present >= 0) rt_finalized += x->bytes;
+        }
+    std::sort(all.begin(), all.end(), [](const Target* a, const Target* b) { return a->bytes > b->bytes; });
+    logf("d3d12: vram census: textures held %.1f MB (%u heaps = %.1f MB, unplaced committed %.1f MB)",
+         tex_bytes / 1048576.0, heaps_live, heaps_total / 1048576.0, tex_committed / 1048576.0);
+    logf("d3d12: vram census: render targets %.1f MB (%zu live, finalized %.1f MB), target pool %.1f MB (%zu kept)",
+         target_bytes / 1048576.0, n_targets, rt_finalized / 1048576.0, pool_bytes / 1048576.0, pool.size());
+    for (size_t i = 0; i < all.size() && i < 10; i++) {
+        const Target* x = all[i];
+        logf("d3d12: vram census:   RT[%zu] %ux%u fmt=%#x %7.1f MB idle=%lld finalized=%s",
+             i, x->d.width, x->d.height, (unsigned)x->d.format, x->bytes / 1048576.0,
+             (long long)(targets_now - x->used_present), x->released_present >= 0 ? "yes" : "no");
+    }
+    return heaps_total + tex_committed + target_bytes + pool_bytes;
+}
+
 // doc: docs/d3d12.md#84-dead-render-targets
 // The game finalizes a texture when it is done with it (nvn_texture_released). Its render target is kept all the same: OoT makes a
 // new texture over the same storage and samples what was drawn there. But one no draw, clear, copy or sample took since, for
@@ -2662,7 +2710,11 @@ std::string targets_line() {
 // play 18 and 800 MB. While the driver's allowance is short (textures_frame's own bound: past 90% of it), the largest of them
 // go, down to 85%. Their texels are in no memory (no write-back here): a texture made over that storage later reads what guest
 // memory holds, as after the Vulkan back end's eviction of a target it cannot write back. RX_D3D12_KEEP_FINALIZED=1: all kept
-constexpr uint64_t kReleasedIdle = 1800;
+static uint64_t released_idle_presents() {
+    static const uint64_t n = env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : (env_on("RX_D3D12_LEAN_MEMORY") ? 60 : 1800);
+    return n;
+}
+#define kReleasedIdle released_idle_presents()
 std::mutex released_mu;
 std::vector<uint64_t> released_new;   // (released_mu) the storage of the textures finalized since the last present
 int64_t st_released_gone = 0, st_released_gone_bytes = 0;   // (replay_mu)
@@ -2709,7 +2761,9 @@ void targets_pressure(int64_t present) {
                 idle.push_back(x.get()), idle_bytes += x->bytes;
         }
     uint64_t over = 0;
-    if (known && local.CurrentUsage > local.Budget / 10 * 9) over = local.CurrentUsage - local.Budget / 100 * 85;
+    const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
+    const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
+    if (known && local.CurrentUsage > eff_budget / 10 * 9) over = local.CurrentUsage - eff_budget / 100 * 85;
     uint64_t freed = 0, n = 0;
     if (over && !idle.empty()) {
         std::sort(idle.begin(), idle.end(), [](const Target* a, const Target* b) { return a->bytes > b->bytes; });

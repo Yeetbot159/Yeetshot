@@ -646,11 +646,14 @@ bool setup() {
         logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps are lowered as partitioned guest warps "
              "(RX_D3D12_STRICT_WAVES=1 refuses these adapters)",
              dev.caps.wave_min, dev.caps.wave_max);
+    const uint64_t upload_bytes = (uint64_t)std::clamp(env_int("RX_D3D12_UPLOAD_MB", (int)(kUploadBytes >> 20)), 8, 512) << 20;
+    const uint64_t storage_bytes = (uint64_t)std::clamp(env_int("RX_D3D12_STORAGE_MB", (int)(kStorageBytes >> 20)), 4, 256) << 20;
+    const uint64_t bounce_bytes = (uint64_t)std::clamp(env_int("RX_D3D12_BOUNCE_MB", (int)(kBounceBytes >> 20)), 4, 512) << 20;
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_UPLOAD;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = kUploadBytes;
+    rd.Width = upload_bytes;
     rd.Height = 1;
     rd.DepthOrArraySize = 1;
     rd.MipLevels = 1;
@@ -664,7 +667,7 @@ bool setup() {
     const D3D12_RANGE none{0, 0};
     if (!device_ok(upload_buf->Map(0, &none, reinterpret_cast<void**>(&upload_cpu)), "Map (the upload ring)")) return false;
     upload_va = upload_buf->GetGPUVirtualAddress();
-    upload.size = kUploadBytes;
+    upload.size = upload_bytes;
     {   // (storage buffers: snapshots of the guest memory they name, which the shaders read through raw UAVs. A UAV needs a heap
         // the GPU may write, and the GPU upload heap (resizable BAR) is one the CPU writes too. Without it they read 0)
         D3D12_FEATURE_DATA_D3D12_OPTIONS16 o16{};
@@ -672,12 +675,12 @@ bool setup() {
             D3D12_HEAP_PROPERTIES gp{};
             gp.Type = D3D12_HEAP_TYPE_GPU_UPLOAD;
             D3D12_RESOURCE_DESC sd = rd;
-            sd.Width = kStorageBytes;
+            sd.Width = storage_bytes;
             sd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             if (SUCCEEDED(dev.dev->CreateCommittedResource(&gp, D3D12_HEAP_FLAG_NONE, &sd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                            IID_PPV_ARGS(storage_buf.put()))) &&
                 SUCCEEDED(storage_buf->Map(0, &none, reinterpret_cast<void**>(&storage_cpu))))
-                storage.size = kStorageBytes, name_object(storage_buf.get(), "the storage ring");
+                storage.size = storage_bytes, name_object(storage_buf.get(), "the storage ring");
             else
                 storage_buf.reset(), storage_cpu = nullptr;
         }
@@ -692,10 +695,10 @@ bool setup() {
                                                            IID_PPV_ARGS(upload_vram_buf.put()))) &&
                 SUCCEEDED(upload_vram_buf->Map(0, &none, reinterpret_cast<void**>(&upload_vram_cpu)))) {
                 upload_vram_va = upload_vram_buf->GetGPUVirtualAddress();
-                upload_vram.size = kUploadBytes;
+                upload_vram.size = upload_bytes;
                 name_object(upload_vram_buf.get(), "the upload ring in VRAM");
                 logf("d3d12: draws: RX_D3D12_UPLOAD_VRAM: an upload ring of %llu MB in VRAM (a GPU upload heap) for the lists "
-                     "that take it", (unsigned long long)(kUploadBytes >> 20));
+                     "that take it", (unsigned long long)(upload_bytes >> 20));
             } else {
                 upload_vram_buf.reset(), upload_vram_cpu = nullptr;
                 logf("d3d12: draws: RX_D3D12_UPLOAD_VRAM: no GPU upload heap here: every list takes system memory");
@@ -706,11 +709,11 @@ bool setup() {
         D3D12_HEAP_PROPERTIES dp{};
         dp.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC bd = rd;
-        bd.Width = kBounceBytes;
+        bd.Width = bounce_bytes;
         bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (SUCCEEDED(dev.dev->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                        IID_PPV_ARGS(bounce_buf.put()))))
-            bounce.size = kBounceBytes, name_object(bounce_buf.get(), "the bounce ring (storage buffers that atomics write)");
+            bounce.size = bounce_bytes, name_object(bounce_buf.get(), "the bounce ring (storage buffers that atomics write)");
         bd.Width = homes_bytes();
         if (bd.Width && bounce.size &&
             SUCCEEDED(dev.dev->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
@@ -883,7 +886,7 @@ bool setup() {
     given_up = false;
     ready = true;
     logf("d3d12: draws: a %llu MB upload ring, %u views, %u heaps of %u samplers; storage buffers: %s",
-         (unsigned long long)(kUploadBytes >> 20), kViews, kSamplerHeaps, kSamplers,
+         (unsigned long long)(upload.size >> 20), kViews, kSamplerHeaps, kSamplers,
          storage.size ? "a 64 MB ring in the GPU upload heap" : "none");
     logf("d3d12: draws: the views' heap at GPU handle %#llx (%u bytes a view), the samplers' at %#llx (%u), the upload ring at GPU "
          "address %#llx", (unsigned long long)view_gpu.ptr, view_step, (unsigned long long)samp_gpu.ptr, samp_step,
@@ -3661,7 +3664,7 @@ uint8_t color_type(DXGI_FORMAT f) {
 /// counted; 0 and 0 when there is no other)
 bool read_indices(const State& s, const DrawArgs& a, std::vector<uint32_t>& out, uint32_t* largest, uint32_t* least) {
     const uint32_t unit = a.itype == 0 ? 1 : a.itype == 1 ? 2 : 4;
-    if (!a.ibuf || (uint64_t)a.count * unit > kMaxCopy) return false;
+    if (!a.ibuf || (uint64_t)a.count * unit > std::min(kMaxCopy, upload.size / 2)) return false;
     thread_local std::vector<uint8_t> raw;   // (kept: grown, never shrunk, so a draw allocates nothing)
     const size_t bytes = (size_t)a.count * unit;
     if (raw.size() < bytes) raw.resize(bytes);
@@ -3715,7 +3718,7 @@ bool scan_indices(const State& s, const DrawArgs& a, const uint8_t** p, uint32_t
         return v;
     }();
     const uint32_t unit = a.itype == 1 ? 2 : a.itype == 2 ? 4 : 0;
-    if (off || !unit || !a.ibuf || a.count <= 0 || (uint64_t)a.count * unit > kMaxCopy) return false;
+    if (off || !unit || !a.ibuf || a.count <= 0 || (uint64_t)a.count * unit > std::min(kMaxCopy, upload.size / 2)) return false;
     thread_local std::vector<uint8_t> raw;   // (kept: grown, never shrunk, so a draw allocates nothing)
     const size_t bytes = (size_t)a.count * unit;
     if (raw.size() < bytes) raw.resize(bytes);
@@ -3831,7 +3834,7 @@ StreamCopy stream_copy(uint32_t stride, uint32_t divisor, uint32_t reach, int64_
     }
     uint64_t bytes = (elems - 1) * stride + std::max<uint64_t>(reach, stride);
     if (bound) bytes = from < bound ? std::min(bytes, bound - from) : 0;
-    return {from, std::min(bytes, kMaxCopy)};
+    return {from, std::min({bytes, kMaxCopy, upload.size / 2})};
 }
 
 /// The vertex streams the input layout reads, copied into the upload ring (stream_copy). Copied from their start, the streams
@@ -4178,13 +4181,19 @@ void targets_set(ID3D12GraphicsCommandList* l, const S& s, const DrawTargets& g,
     }
     b.list = flushes, b.views = views;
     D3D12_RECT sc[16];
+    const Target* scale_rt = (g.nrt && g.ct[0]) ? g.ct[0] : g.ds;
+    const float sx = scale_rt ? scale_rt->scale_x : 1.0f;
+    const float sy = scale_rt ? scale_rt->scale_y : 1.0f;
     const uint32_t width = g.width, height = g.height;
+    const uint32_t pwidth = (scale_rt && scale_rt->phys_w) ? scale_rt->phys_w : width;
+    const uint32_t pheight = (scale_rt && scale_rt->phys_h) ? scale_rt->phys_h : height;
     const float zn = std::clamp(s.depth_near, 0.0f, 1.0f), zf = std::clamp(s.depth_far, 0.0f, 1.0f);
-    D3D12_RECT r{0, 0, (LONG)width, (LONG)height};
+    D3D12_RECT r{0, 0, (LONG)pwidth, (LONG)pheight};
     if (s.scissor[2] > 0 && s.scissor[3] > 0) {
-        r.left = std::max(0, s.scissor[0]), r.top = std::max(0, s.scissor[1]);
-        r.right = std::max<LONG>(r.left, std::min<LONG>((LONG)s.scissor[0] + s.scissor[2], (LONG)width));
-        r.bottom = std::max<LONG>(r.top, std::min<LONG>((LONG)s.scissor[1] + s.scissor[3], (LONG)height));
+        r.left = std::max<LONG>(0, (LONG)(s.scissor[0] * sx));
+        r.top = std::max<LONG>(0, (LONG)(s.scissor[1] * sy));
+        r.right = std::max<LONG>(r.left, std::min<LONG>((LONG)((s.scissor[0] + s.scissor[2]) * sx + 0.5f), (LONG)pwidth));
+        r.bottom = std::max<LONG>(r.top, std::min<LONG>((LONG)((s.scissor[1] + s.scissor[3]) * sy + 0.5f), (LONG)pheight));
     }
     for (int i = 0; i < 16; i++) {
         float x = s.viewport[i][0], y = s.viewport[i][1], w = s.viewport[i][2], h = s.viewport[i][3];
@@ -4196,7 +4205,7 @@ void targets_set(ID3D12GraphicsCommandList* l, const S& s, const DrawTargets& g,
             y += h, h = -h;
         }
         if (w < 0) x += w, w = -w;
-        vp[i] = {x, y, std::max(w, 1.0f), std::max(h, 1.0f), zn, zf};
+        vp[i] = {x * sx, y * sy, std::max(w * sx, 1.0f), std::max(h * sy, 1.0f), zn, zf};
         sc[i] = r;
     }
     if (fresh || std::memcmp(b.vp, vp, sizeof b.vp)) {
@@ -8382,5 +8391,51 @@ void list_state_lost() {
 // (the draws' checks before the host is told this back end starts: the same setup a draw makes lazily, but now, so an adapter
 // that cannot draw falls back to Vulkan instead of presenting nothing; F1 of the port's review)
 bool draw_path_ready() { return setup(); }
+
+uint64_t draw_vram_census() {
+    uint64_t total_fixed = 0;
+    const auto add = [&](const char* name, ID3D12Resource* r) {
+        if (!r) return;
+        const uint64_t w = desc_of(r).Width;
+        total_fixed += w;
+        logf("d3d12: vram census:   %-28s %7.1f MB", name, w / 1048576.0);
+    };
+    add("upload_buf (SYS)", upload_buf.get());
+    add("upload_vram_buf (VRAM)", upload_vram_buf.get());
+    add("storage_buf (GPU_UPLOAD)", storage_buf.get());
+    add("bounce_buf (DEFAULT)", bounce_buf.get());
+    add("home_buf (DEFAULT)", home_buf.get());
+    add("shadow_buf (DEFAULT)", shadow_buf.get());
+    add("pages_buf (GPU_UPLOAD)", pages_buf.get());
+    add("mirror_pages_buf (GPU_UPLOAD)", mirror_pages_buf.get());
+    add("indirect_args", indirect_args.get());
+    add("args_seen", args_seen.get());
+    add("fb.records", fb.records.get());
+    add("fb.payload", fb.payload.get());
+    add("fb.consts", fb.consts.get());
+    add("batch_payload", batch_payload.get());
+    uint64_t brec = 0;
+    size_t brec_n = 0;
+    for (const Ref<ID3D12Resource>& r : batch_records)
+        if (r) brec += desc_of(r.get()).Width, brec_n++;
+    if (brec) {
+        total_fixed += brec;
+        logf("d3d12: vram census:   %-28s %7.1f MB (%zu bufs)", "batch_records", brec / 1048576.0, brec_n);
+    }
+    uint64_t mbytes = 0;
+    for (const auto& [_, m] : mirrors)
+        if (m.buf) mbytes += desc_of(m.buf.get()).Width;
+    if (mbytes) {
+        total_fixed += mbytes;
+        logf("d3d12: vram census:   %-28s %7.1f MB (%zu pools)", "mirrors (GPU_UPLOAD)", mbytes / 1048576.0, mirrors.size());
+    }
+    const uint64_t vh = (uint64_t)kViews * view_step;
+    const uint64_t sh = (uint64_t)kSamplerHeaps * kSamplers * samp_step;
+    logf("d3d12: vram census:   %-28s %7.1f MB (%u descs)", "view_heap", vh / 1048576.0, (unsigned)kViews);
+    logf("d3d12: vram census:   %-28s %7.1f MB (%u heaps)", "samp_heaps", sh / 1048576.0, (unsigned)kSamplerHeaps);
+    total_fixed += vh + sh;
+    logf("d3d12: vram census: draw fixed total = %.1f MB; pipelines = %zu", total_fixed / 1048576.0, pipelines.size());
+    return total_fixed;
+}
 
 }  // namespace d3d

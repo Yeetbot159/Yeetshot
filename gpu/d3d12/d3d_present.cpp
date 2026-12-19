@@ -608,6 +608,22 @@ void present(const nvn_tex* t, const int crop[4]) {
         targets_pressure(number);   // (the finalized textures' render targets, while VRAM is short)
         diag_present(number, draw_log_frame());   // (the GPU times; RX_D3D12_PIX and RX_D3D12_RENDERDOC's captures)
         work_add(kWorkFrameEnd, work_clock() - end_at);
+        if ((number == 600 || number == 1800) && env_on("RX_D3D12_VRAM_LOG")) {
+            logf("d3d12: vram census at present %lld:", (long long)number);
+            const uint64_t df = draw_vram_census();
+            const uint64_t tf = targets_vram_census();
+            Ref<IDXGIAdapter3> a3;
+            DXGI_QUERY_VIDEO_MEMORY_INFO local{}, system{};
+            if (dev.adapter && SUCCEEDED(dev.adapter->QueryInterface(IID_PPV_ARGS(a3.put()))) &&
+                SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) &&
+                SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &system))) {
+                const uint64_t acct = df + tf;
+                logf("d3d12: vram census: accounted=%.1f MB, DXGI local=%.1f MB, DXGI non-local=%.1f MB, delta(local-acct)=%.1f MB, pool_eager_commit=%.1f MB",
+                     acct / 1048576.0, local.CurrentUsage / 1048576.0, system.CurrentUsage / 1048576.0,
+                     ((int64_t)local.CurrentUsage - (int64_t)acct) / 1048576.0,
+                     pool_eager_commit_bytes() / 1048576.0);
+            }
+        }
         if (number % 600 == 0) {   // (what the frames took: the draws and the textures)
             int64_t made = 0, uploads = 0, mb = 0, not_sampled = 0, copies = 0, copies_left = 0;
             texture_stats(&made, &uploads, &mb, &not_sampled, &copies, &copies_left);

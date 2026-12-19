@@ -25,7 +25,7 @@ try {
 $required = @('appxmanifest.xml', 'longshot.exe', 'longshot_tls.dll', 'libc++.dll', 'libunwind.dll')
 if (-not $NoTools) {
     # (the on-console build the Build row runs: a standalone CPython, llvm-mingw, and the sources it compiles)
-    $required += 'tools/python/python.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/host/hos.h', 'tools/longshot-builder.exe'
+    $required += 'tools/python/python.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/host/hos.h', 'tools/longshot-builder.exe', 'tools/romfs-optimise/bntx_downscale.py'
 }
 if ($D3D12) {
     # (the renderer, Mesa's SPIR-V to DXIL compiler it loads, its licence, and Windows' DXIL signer)

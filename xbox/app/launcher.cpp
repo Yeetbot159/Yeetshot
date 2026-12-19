@@ -364,7 +364,7 @@ void run_romfs_optimise() {
     fs::path drive = drive_of(romfs_folder);
     fs::path drive_tools = drive / "Longshot" / "tools";
 
-    fs::path py_exe, script, model_script, heap_script;
+    fs::path py_exe, script, downscale_script, model_script, heap_script;
     std::error_code ec;
     if (fs::exists(tools_pkg / "python" / "python.exe", ec) &&
         fs::exists(tools_pkg / "romfs-optimise" / "bntx_mipdrop_batch.py", ec)) {
@@ -379,6 +379,10 @@ void run_romfs_optimise() {
         S.note("The ROMFS optimiser (Python and scripts/romfs-optimise) is not in the app or USB drive.");
         return finish();
     }
+    if (fs::exists(tools_pkg / "romfs-optimise" / "bntx_downscale.py", ec))
+        downscale_script = tools_pkg / "romfs-optimise" / "bntx_downscale.py";
+    else if (!drive_tools.empty() && fs::exists(drive_tools / "romfs-optimise" / "bntx_downscale.py", ec))
+        downscale_script = drive_tools / "romfs-optimise" / "bntx_downscale.py";
     if (fs::exists(tools_pkg / "model-optimise" / "optimise_romfs.py", ec))
         model_script = tools_pkg / "model-optimise" / "optimise_romfs.py";
     else if (!drive_tools.empty() && fs::exists(drive_tools / "model-optimise" / "optimise_romfs.py", ec))
@@ -425,7 +429,7 @@ void run_romfs_optimise() {
             return finish();
         }
     }
-    S.note("Dropping the top three mips of every texture and the lower LODs of every BFRES model in the full copy...");
+    S.note("Dropping the top five mips of every texture, downscaling UI/RBake, and reducing BFRES models to 1 LOD...");
 
     // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
     SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
@@ -437,16 +441,26 @@ void run_romfs_optimise() {
         S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
         return finish();
     }
-    // (two more mips: each pass removes about 70% of what is left, pressing texture memory and VRAM down; the
-    // passes run in place on the full copy, one file at a time)
-    for (int pass = 2; pass <= 3; ++pass) {
-        S.note("Dropping texture mip " + std::to_string(pass) + " of 3...");
+    // (four more mips: 5 total removes the oversized top levels across all world textures for <5 GB Series S RAM+VRAM)
+    for (int pass = 2; pass <= 5; ++pass) {
+        S.note("Dropping texture mip " + std::to_string(pass) + " of 5...");
         const std::wstring again_args = L"\"" + out.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
         exit_code = run_python_tool(py_exe, script, again_args, false);
         if (exit_code == DWORD(-1)) return finish();
         if (exit_code != 0) {
             S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
             return finish();
+        }
+    }
+    if (!downscale_script.empty()) {
+        S.note("Downscaling single-mip UI atlases and baked lightmaps (RBake)...");
+        const std::wstring ds_args = L"\"" + out.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
+        exit_code = run_python_tool(py_exe, downscale_script, ds_args, false);
+        if (exit_code == 0) {
+            S.note("UI atlases and baked lightmaps downscaled.");
+        } else {
+            S.note("The single-mip BNTX downscaler finished with exit code " + std::to_string(exit_code) +
+                   "; continuing.");
         }
     }
     if (!heap_script.empty()) {
@@ -468,9 +482,9 @@ void run_romfs_optimise() {
         return finish();
     }
 
-    S.note("Dropping the BFRES models' lower LODs (keep 3; no vertex welding)...");
+    S.note("Dropping the BFRES models' lower LODs (keep 1; no vertex welding)...");
     const std::wstring model_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() +
-                                    L"\" --keep-lods 3 --cell 0 --jobs 1";
+                                    L"\" --keep-lods 1 --cell 0 --jobs 1";
     exit_code = run_python_tool(py_exe, model_script, model_args, true);
     if (exit_code == 0) {
         S.note("Optimised romfs written to " + narrow(out.wstring()) +
@@ -705,7 +719,7 @@ void play() {
     if (lx::modules::renderer_lean_memory(renderer)) {
         for (const auto& [name, value] : lx::modules::renderer_memory_env(renderer))
             SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
-        S.note("Direct3D 12 low memory: 128 MB textures, 32 MB mirrors, a 1 GB working-set cap trimmed to 900 MB while playing.");
+        S.note("Direct3D 12 <5 GB Series S profile: lazy pools, 32 MB textures, 0 MB mirrors, 2048 RT cap, 1 GB WS cap.");
     }
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
@@ -925,7 +939,7 @@ private:
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
-                {"Optimise ROMFS", S.busy ? "Optimising textures and models..." : "Drop texture mips and model LODs"},
+                {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI/RBake, 1-LOD models"},
                 {"Build", S.busy ? "Building on console..." : "Compile on this console"},
                 {"Play", g_playing ? "Game running" : "Start the built game"}};
     }
@@ -961,16 +975,15 @@ private:
         case kExefs:
             return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
         case kOptimise:
-            return {"Optimise ROMFS", "Drops the three largest mips of every texture, the lower LODs of every BFRES "
-                                     "model (keeps 3 LODs, no vertex welding) and trims the game's own heap definitions "
-                                     "(TextureHeap and other large pools), then writes a full playable copy to "
-                                     "Longshot\\game\\romfs-optimised (or the next free -N). The ROMFS row lists it; "
-                                     "select it before building."};
+            return {"Optimise ROMFS", "Runs the full <5 GB Series S pipeline: 5 texture mip drops, single-mip UI and "
+                                     "baked lightmap (RBake) downscale, 1-LOD BFRES model reduction, and HeapDef "
+                                     "trim, writing a full playable copy to Longshot\\game\\romfs-optimised (or the "
+                                     "next free -N)."};
         case kBuild:
             return {"Build on console", "Reads the selected folders and keeps the output on the ROMFS drive in "
                                             "Longshot\\game. It can take hours."};
         case kPlay:
-            return {"Start the game", "Loads YeetShot's game module from Longshot\\game on the selected ROMFS drive and "
+            return {"Start the game", "Loads Longshot's game module from Longshot\\game on the selected ROMFS drive and "
                                           "starts it with sound."};
         }
         return {"Ready", "Choose your game folders, build the module on this console, then start it."};
@@ -1135,8 +1148,8 @@ private:
         } else {
             panel(x, y, 64 * ui_, 64 * ui_, 12 * ui_, accent_.get(), nullptr, 0);
         }
-        text("YEETSHOT", title_.get(), fg_.get(), x + 84 * ui_, y - 6 * ui_, 900 * ui_, 54 * ui_);
-        text("YEETSHOT-XBOX / YOUR GAME FILES STAY ON YOUR STORAGE", subtitle_.get(), dim_.get(), x + 86 * ui_,
+        text("LONGSHOT", title_.get(), fg_.get(), x + 84 * ui_, y - 6 * ui_, 900 * ui_, 54 * ui_);
+        text("LONGSHOT FOR XBOX  -  SERIES S <5 GB READY  -  FILES STAY ON YOUR STORAGE", subtitle_.get(), dim_.get(), x + 86 * ui_,
              y + 50 * ui_, 1000 * ui_, 20 * ui_);
         const std::string badge = console_badge();
         const float badge_w = measure(badge, section_.get()) + 44 * ui_;
@@ -1144,6 +1157,16 @@ private:
         panel(badge_x, y + 15 * ui_, badge_w, 30 * ui_, 15 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
         ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{badge_x + 15 * ui_, y + 30 * ui_}, 3 * ui_, 3 * ui_}, accent_.get());
         text(badge, section_.get(), value_brush_.get(), badge_x + 26 * ui_, y + 15 * ui_, badge_w - 34 * ui_, 30 * ui_);
+        std::string tier_badge;
+        {
+            std::lock_guard lk(S.m);
+            tier_badge = S.renderer == lx::modules::Renderer::d3d12 ? "D3D12  |  <5 GB" : "VULKAN";
+        }
+        const float tier_w = measure(tier_badge, section_.get()) + 44 * ui_;
+        const float tier_x = badge_x - tier_w - 12 * ui_;
+        panel(tier_x, y + 15 * ui_, tier_w, 30 * ui_, 15 * ui_, tile_.get(), edge_focused_.get(), 1.0f * ui_);
+        ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{tier_x + 15 * ui_, y + 30 * ui_}, 3 * ui_, 3 * ui_}, accent_.get());
+        text(tier_badge, section_.get(), accent_.get(), tier_x + 26 * ui_, y + 15 * ui_, tier_w - 34 * ui_, 30 * ui_);
     }
 
     // (the footer: the controller's hints as quiet keys, and the package's version at the right end)
@@ -1179,15 +1202,23 @@ private:
         const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 182.0f * scale, row_h = 72.0f * scale, row_gap = 10.0f * scale;
+        const float content_y = 180.0f * scale, row_h = 62.0f * scale, row_gap = 8.0f * scale;
         const float radius = 12.0f * scale;
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
         auto r = rows();
         std::vector<std::string> notes;
+        bool has_romfs = false, has_exefs = false, has_module = false;
         {
             std::lock_guard lk(S.m);
             notes = S.notes;
+            has_romfs = S.romfs >= 0 && S.romfs < int(S.romfs_folders.size());
+            has_exefs = S.exefs >= 0 && S.exefs < int(S.exefs_folders.size());
+            if (has_romfs) {
+                std::error_code ec;
+                const fs::path mod = lx::module_path(drive_of(S.romfs_folders[S.romfs].folder));
+                has_module = fs::exists(mod, ec);
+            }
         }
         const bool building = busy();
         ctx_->BeginDraw();
@@ -1197,14 +1228,19 @@ private:
         ctx_->FillRectangle(D2D1_RECT_F{margin, 132.0f * scale, width_ - margin, 133.0f * scale}, edge_.get());
         ctx_->FillRectangle(D2D1_RECT_F{margin, 131.0f * scale, margin + 120.0f * scale, 134.0f * scale}, accent_.get());
         section_label("GAME SETUP", left_x, 148.0f * scale, left_w);
-        // (the rows: the label in caps at the left, its value on the right, the focused one lifted with the accent)
+        // (the rows: setup rows first, then ACTIONS for Optimise / Build / Play)
         const float label_w = 200.0f * scale;
         float y = content_y;
         for (int i = 0; i < kRows; ++i, y += row_h + row_gap) {
+            if (i == kOptimise) {
+                y += 10.0f * scale;
+                section_label("ACTIONS", left_x, y, left_w);
+                y += 28.0f * scale;
+            }
             const bool focused = i == row_;
             panel(left_x, y, left_w, row_h, radius, focused ? selected_.get() : tile_.get(),
                   focused ? edge_focused_.get() : edge_.get(), (focused ? 1.6f : 1.0f) * scale);
-            if (focused) panel(left_x, y + 14 * scale, 4 * scale, row_h - 28 * scale, 2 * scale, accent_.get(), nullptr, 0);
+            if (focused) panel(left_x, y + 12 * scale, 4 * scale, row_h - 24 * scale, 2 * scale, accent_.get(), nullptr, 0);
             text(upper(r[i].first), label_.get(), focused ? accent_.get() : dim_.get(), left_x + 24 * scale, y, label_w,
                  row_h);
             text(r[i].second, value_.get(), focused ? fg_.get() : value_brush_.get(), left_x + 24 * scale + label_w, y,
@@ -1228,7 +1264,23 @@ private:
         text(guide.first, text_.get(), fg_.get(), right_x + 24 * scale, content_y + 34 * scale, right_w - 48 * scale,
              32 * scale);
         text(guide.second, small_.get(), dim_.get(), right_x + 24 * scale, content_y + 82 * scale, right_w - 48 * scale,
-             guide_h - 104 * scale);
+             guide_h - 144 * scale);
+        // (compact readiness strip inside the GUIDE panel: ROMFS, ExeFS, Module)
+        {
+            const float chip_y = content_y + guide_h - 48 * scale;
+            float cx = right_x + 24 * scale;
+            auto chip = [&](const char* name, bool ready) {
+                const float cw = measure(name, hint_.get()) + 34 * scale;
+                panel(cx, chip_y, cw, 26 * scale, 13 * scale, tile_.get(), ready ? edge_focused_.get() : edge_.get(), 1.0f * scale);
+                ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{cx + 13 * scale, chip_y + 13 * scale}, 3.5f * scale, 3.5f * scale},
+                                  ready ? accent_.get() : quiet_.get());
+                text(name, hint_.get(), ready ? fg_.get() : quiet_.get(), cx + 22 * scale, chip_y, cw - 28 * scale, 26 * scale);
+                cx += cw + 10 * scale;
+            };
+            chip("ROMFS", has_romfs);
+            chip("ExeFS", has_exefs);
+            chip("Module", has_module);
+        }
         // (below it, the activity: the last messages, the newest brightest)
         const float activity_label_y = content_y + guide_h + 20 * scale;
         section_label("ACTIVITY", right_x, activity_label_y, right_w);
@@ -1264,7 +1316,7 @@ private:
     com_ptr<IDWriteFactory> dw_;
     com_ptr<IDWriteTextFormat> title_, subtitle_, section_, text_, value_, label_, small_, hint_;
     com_ptr<ID2D1SolidColorBrush> fg_, value_brush_, dim_, quiet_, accent_, panel_, tile_, selected_, edge_, edge_focused_;
-    std::string version_ = "YEETSHOT-XBOX";   // (the package's version once Run reads it)
+    std::string version_ = "LONGSHOT-XBOX";   // (the package's version once Run reads it)
     float width_ = 1920, height_ = 1080;
     float ui_ = 1.0f;   // (draw's scale: every size below is the 1080p figure times it)
     int row_ = kRomfs;

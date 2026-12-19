@@ -1030,15 +1030,27 @@ void hos_memory_map_log(void) {
     if (on < 0) on = env_on("HOS_MEM_MAP");
     if (!on) return;
     uint64_t committed = 0, regions = 0;
+    uint64_t c_img = 0, c_sys = 0, c_heap = 0, c_hi = 0, c_other = 0;
+    const uint64_t heap_end = HOS_HEAP_BASE + hos_heap_size;
     for (uint64_t a = 0; a < HOS_GUEST_SPACE;) {
         MEMORY_BASIC_INFORMATION m;
         if (!VirtualQuery(GP(a), &m, sizeof m)) break;
         const uint64_t end = (uint64_t)((uint8_t *)m.BaseAddress + m.RegionSize - (uint8_t *)GP(0));
-        if (m.State == MEM_COMMIT) committed += m.RegionSize, regions++;
+        if (m.State == MEM_COMMIT) {
+            committed += m.RegionSize, regions++;
+            if (a >= hos_image_base && a < hos_image_end) c_img += m.RegionSize;
+            else if (a >= HOS_SYSTEM_BASE && a < HOS_SYSTEM_END) c_sys += m.RegionSize;
+            else if (a >= HOS_HEAP_BASE && a < heap_end) c_heap += m.RegionSize;
+            else if (a >= heap_end) c_hi += m.RegionSize;
+            else c_other += m.RegionSize;
+        }
         a = end > a ? end : a + 0x1000;
     }
-    hos_log("mem: guest window %llu MB committed in %llu regions", (unsigned long long)(committed >> 20),
-            (unsigned long long)regions);
+    hos_log("mem: guest window %llu MB committed in %llu regions (image %llu MB, system %llu MB, heap %llu/%llu MB, above-heap %llu MB, other %llu MB)",
+            (unsigned long long)(committed >> 20), (unsigned long long)regions,
+            (unsigned long long)(c_img >> 20), (unsigned long long)(c_sys >> 20),
+            (unsigned long long)(c_heap >> 20), (unsigned long long)(hos_heap_size >> 20),
+            (unsigned long long)(c_hi >> 20), (unsigned long long)(c_other >> 20));
     /* the rest of the address space: private memory by allocation, the largest */
     struct { uint64_t base, bytes; } top[8] = {{0}};
     uint64_t other = 0, cur_base = 0, cur = 0;
@@ -1059,12 +1071,22 @@ void hos_memory_map_log(void) {
         if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (a < g0 || a >= g1)) other += m.RegionSize, cur += m.RegionSize;
         a = end > a ? end : a + 0x1000;
     }
+    for (int k = 0; k < 8 && cur; k++)
+        if (cur > top[k].bytes) {
+            memmove(&top[k + 1], &top[k], (size_t)(7 - k) * sizeof top[0]);
+            top[k].base = cur_base, top[k].bytes = cur;
+            break;
+        }
     hos_log("mem: private outside the guest window %llu MB; largest: %llx %llu MB, %llx %llu MB, %llx %llu MB, %llx %llu "
-            "MB, %llx %llu MB, %llx %llu MB", (unsigned long long)(other >> 20), (unsigned long long)top[0].base,
-            (unsigned long long)(top[0].bytes >> 20), (unsigned long long)top[1].base, (unsigned long long)(top[1].bytes >> 20),
-            (unsigned long long)top[2].base, (unsigned long long)(top[2].bytes >> 20), (unsigned long long)top[3].base,
-            (unsigned long long)(top[3].bytes >> 20), (unsigned long long)top[4].base, (unsigned long long)(top[4].bytes >> 20),
-            (unsigned long long)top[5].base, (unsigned long long)(top[5].bytes >> 20));
+            "MB, %llx %llu MB, %llx %llu MB, %llx %llu MB, %llx %llu MB", (unsigned long long)(other >> 20),
+            (unsigned long long)top[0].base, (unsigned long long)(top[0].bytes >> 20),
+            (unsigned long long)top[1].base, (unsigned long long)(top[1].bytes >> 20),
+            (unsigned long long)top[2].base, (unsigned long long)(top[2].bytes >> 20),
+            (unsigned long long)top[3].base, (unsigned long long)(top[3].bytes >> 20),
+            (unsigned long long)top[4].base, (unsigned long long)(top[4].bytes >> 20),
+            (unsigned long long)top[5].base, (unsigned long long)(top[5].bytes >> 20),
+            (unsigned long long)top[6].base, (unsigned long long)(top[6].bytes >> 20),
+            (unsigned long long)top[7].base, (unsigned long long)(top[7].bytes >> 20));
 }
 void hos_ultrawide_apply(void) {}                 /* (totk_ultrawide.c) */
 float hos_view_aspect;                            /* (totk_ultrawide.c: 0, the game's own 16:9) */

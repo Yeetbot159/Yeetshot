@@ -999,7 +999,11 @@ int rx_control_picture(HosControlPicture *out) {
 }
 
 static void nvn_present_with_generation(const nvn_tex *t, const int crop[4], uint64_t generation) {
-    InterlockedIncrement(&presents);
+    const LONG p_now = InterlockedIncrement(&presents);
+    if (p_now == 600 || p_now == 1800) {
+        void hos_memory_map_log(void);
+        hos_memory_map_log();
+    }
     hos_slow_frame_present();   /* (HOS_SLOW_FRAMES: a late frame's samples written out, host/slow_frames.c) */
     hos_ab_present();   /* (longshot) HOS_AB: the frame counted for its side (host/hos_ab.c) */
     if (hos_control_on) control_picture_note(t, crop);

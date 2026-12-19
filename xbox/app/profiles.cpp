@@ -45,11 +45,11 @@ const Profile& series_s() {
     static const Profile p{
         "series_s",
         "Series S",
-        "1080p, Minimum preset, 60 fps, up to 2 GB renderer cap, 768 MB textures, 256 MB mirrors; one build job",
+        "720p, Minimum preset, 60 fps, <5 GB Series S shared RAM+VRAM target; one build job",
         5120,
         2048,
         1,
-        {{"quality_preset", "1"}, {"output_res", "1920x1080"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
+        {{"quality_preset", "1"}, {"output_res", "1280x720"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
         {{"RX_VK_VRAM_MB", "768"}, {"RX_VK_MIRROR_MB", "256"}, {"RX_VK_IMAGE_PREALLOC", "0"},
          {"RX_VK_WORKERS", "1"}, {"RX_VK_LOAD_WORKERS", "1"}},
     };
