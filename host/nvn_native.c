@@ -37,6 +37,7 @@
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
 uint64_t hos_hostcall(const char *name, void (*fn)(Ctx *, void *), void *user);   /* hos_hostcall.c */
+static void guest_chain(Ctx *c, char *b, size_t cap);
 void hos_gpu_track(uint64_t guest, uint64_t size, int on);                          /* nvdrv.c */
 
 /* ---- calling convention: arguments from the guest registers ---- */
@@ -491,9 +492,12 @@ NV(nvnMemoryPoolInitialize) {
             hos_log("SCAN980 done: %d hits", hits);
         }
     }
-    if (o->size >= (32ull << 20))
-        hos_log("nvn: BIGPOOL mem %#llx size %#llx flags %#x lr %#llx", (unsigned long long)b->mem,
-                (unsigned long long)o->size, o->flags, (unsigned long long)c->x[30]);
+    if (o->size >= (32ull << 20)) {
+        char chain[320];
+        guest_chain(c, chain, sizeof chain);
+        hos_log("nvn: BIGPOOL mem %#llx size %#llx flags %#x chain %s", (unsigned long long)b->mem,
+                (unsigned long long)o->size, o->flags, chain);
+    }
     o->mem = b->mem;
     o->gpu = b->mem;
     if (u_ == &detached_descriptor_only) { RET(1); return; }
