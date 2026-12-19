@@ -157,10 +157,6 @@ jobs:
             $p = Join-Path $builder_dir $dll
             if (Test-Path $p) { Copy-Item $p $out }
           }
-          foreach ($dll in 'SDL2.dll', 'SDL3.dll') {
-            $p = Join-Path "$env:TOOLS\sdl" $dll
-            if (Test-Path $p) { Copy-Item $p $out }
-          }
           Copy-Item 'scripts\pc\Play.bat' $out
           Copy-Item 'docs\install-pc.md' $out
           if ($env:GITHUB_REF_NAME -like '*-nightly-*') {
@@ -221,8 +217,6 @@ jobs:
             pc-release/longshot-builder.exe
             pc-release/libc++.dll
             pc-release/libunwind.dll
-            pc-release/SDL2.dll
-            pc-release/SDL3.dll
             ${{ contains(github.ref_name, '-nightly-') && 'pc-release/longshot_vk.dll' || '' }}
             pc-release/Play.bat
             pc-release/install-pc.md

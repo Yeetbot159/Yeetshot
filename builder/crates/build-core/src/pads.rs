@@ -1288,8 +1288,9 @@ mod sdl {
         /// game's `SDL_*` ones (crate::control::pad_switches), set as hints when it starts, over the builder's own.
         pub fn load(fallback: Option<&std::path::Path>, switches: Vec<(String, String)>) -> Self {
             let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_owned));
+            let env_sdl = std::env::var_os("LONGSHOT_SDL_DIR").map(std::path::PathBuf::from);
             let mut at: Vec<std::path::PathBuf> =
-                [beside.as_deref(), fallback].into_iter().flatten().map(|d| d.join(FILE)).collect();
+                [beside.as_deref(), fallback, env_sdl.as_deref()].into_iter().flatten().map(|d| d.join(FILE)).collect();
             if cfg!(unix) {
                 at.push(FILE.into());
             }
