@@ -364,7 +364,7 @@ void run_romfs_optimise() {
     fs::path drive = drive_of(romfs_folder);
     fs::path drive_tools = drive / "Longshot" / "tools";
 
-    fs::path py_exe, script, model_script;
+    fs::path py_exe, script, model_script, heap_script;
     std::error_code ec;
     if (fs::exists(tools_pkg / "python" / "python.exe", ec) &&
         fs::exists(tools_pkg / "romfs-optimise" / "bntx_mipdrop_batch.py", ec)) {
@@ -383,6 +383,10 @@ void run_romfs_optimise() {
         model_script = tools_pkg / "model-optimise" / "optimise_romfs.py";
     else if (!drive_tools.empty() && fs::exists(drive_tools / "model-optimise" / "optimise_romfs.py", ec))
         model_script = drive_tools / "model-optimise" / "optimise_romfs.py";
+    if (fs::exists(tools_pkg / "romfs-optimise" / "heapdef_patch.py", ec))
+        heap_script = tools_pkg / "romfs-optimise" / "heapdef_patch.py";
+    else if (!drive_tools.empty() && fs::exists(drive_tools / "romfs-optimise" / "heapdef_patch.py", ec))
+        heap_script = drive_tools / "romfs-optimise" / "heapdef_patch.py";
 
     // (the optimisers write only the files they change: make a new full copy of the selected ROMFS first, so the
     // result is a complete game folder the ROMFS row can select and build. A new name each run keeps a previous
@@ -445,6 +449,19 @@ void run_romfs_optimise() {
             return finish();
         }
     }
+    if (!heap_script.empty()) {
+        S.note("Trimming the game's own heap definitions (TextureHeap and other large pools)...");
+        const std::wstring heap_args = L"\"" + out.wstring() + L"\"";
+        exit_code = run_python_tool(py_exe, heap_script, heap_args, false);
+        if (exit_code == 0) {
+            S.note("Heap definitions trimmed; the game will allocate smaller pools.");
+        } else {
+            S.note("The heap definition patch finished with exit code " + std::to_string(exit_code) +
+                   "; the ROMFS is still usable.");
+        }
+    } else {
+        S.note("The heap definition patch is not in the app's tools; the ROMFS keeps its original heap sizes.");
+    }
     if (model_script.empty()) {
         S.note("The BFRES model optimiser (scripts/model-optimise) is not in the app or USB drive; the texture-only "
                "result is in " + narrow(out.wstring()) + ".");
@@ -457,7 +474,7 @@ void run_romfs_optimise() {
     exit_code = run_python_tool(py_exe, model_script, model_args, true);
     if (exit_code == 0) {
         S.note("Optimised romfs written to " + narrow(out.wstring()) +
-               " (textures and BFRES models): point the ROMFS row at it and build.");
+               " (textures, BFRES models and the game's heap definitions): point the ROMFS row at it and build.");
     } else {
         S.note("The BFRES model optimiser finished with exit code " + std::to_string(exit_code) +
                "; the texture-optimised romfs is in " + narrow(out.wstring()) + ".");
@@ -944,8 +961,9 @@ private:
         case kExefs:
             return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
         case kOptimise:
-            return {"Optimise ROMFS", "Drops the three largest mips of every texture and the lower LODs of every BFRES "
-                                     "model (keeps 3 LODs, no vertex welding), then writes a full playable copy to "
+            return {"Optimise ROMFS", "Drops the three largest mips of every texture, the lower LODs of every BFRES "
+                                     "model (keeps 3 LODs, no vertex welding) and trims the game's own heap definitions "
+                                     "(TextureHeap and other large pools), then writes a full playable copy to "
                                      "Longshot\\game\\romfs-optimised (or the next free -N). The ROMFS row lists it; "
                                      "select it before building."};
         case kBuild:
