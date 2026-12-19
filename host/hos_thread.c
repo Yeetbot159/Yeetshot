@@ -706,6 +706,9 @@ HosThread *hos_thread_create(uint64_t guest_tt, uint64_t entry, uint64_t arg, ui
     t->ideal_core = core;
     t->id = InterlockedIncrement64(&next_id);
     snprintf(t->name, sizeof t->name, "Thread_%llx", (unsigned long long)entry);
+    if (env_on("HOS_THREAD_LOG"))
+        hos_log("thread create entry %#llx arg %#llx lr %#llx", (unsigned long long)entry,
+                (unsigned long long)arg, (unsigned long long)0);
     setup_guest(t);   /* FPCR starts at 0, as the kernel does it; TOTK sets FZ itself (nnMain+0x474, thread entries) */
     track(t);
     return t;
@@ -714,6 +717,38 @@ HosThread *hos_thread_create(uint64_t guest_tt, uint64_t entry, uint64_t arg, ui
 void hos_thread_start(HosThread *t) {
     if (t->started) return;
     t->started = 1;
+    {
+        const char *skip = getenv("HOS_SKIP_THREADS");
+        if (skip && *skip) {
+            char want[24];
+            snprintf(want, sizeof want, "%llx", (unsigned long long)t->entry);
+            const char *p = skip;
+            while ((p = strstr(p, want))) {
+                const int end = (p[strlen(want)] == 0 || p[strlen(want)] == ',' || p[strlen(want)] == ' ');
+                if (end) {
+                    hos_log("thread skip %s (entry %#llx): not started", t->name, (unsigned long long)t->entry);
+                    return;
+                }
+                p += strlen(want);
+            }
+        }
+    }
+    {
+        const char *skip = getenv("HOS_SKIP_THREAD_NAMES");
+        if (skip && *skip && t->name[0]) {
+            const char *p = skip;
+            while (*p) {
+                const char *bar = strchr(p, '|');
+                const size_t n = bar ? (size_t)(bar - p) : strlen(p);
+                if (n == strlen(t->name) && !memcmp(p, t->name, n)) {
+                    hos_log("thread skip name %s: not started", t->name);
+                    return;
+                }
+                if (!bar) break;
+                p = bar + 1;
+            }
+        }
+    }
     /* Host stack: lifted code nests a C call per guest call, so give it plenty. */
     t->handle = CreateThread(NULL, 64 << 20, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t->handle) hos_fatal(NULL, "CreateThread failed for %s", t->name);
@@ -1488,6 +1523,8 @@ HLE(_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc) {
     HosThread *t = thread_arg(c, ARG(0));
     hos_thread_set_name(t, ARG(1) ? (const char *)GP(ARG(1)) : "");
     if (hos_trace) hos_log("SetThreadName %s", t->name);
+    if (env_on("HOS_THREAD_LOG"))
+        hos_log("thread name %s entry %#llx", t->name, (unsigned long long)t->entry);
 }
 
 HLE(_ZN2nn2os16GetCurrentThreadEv) { RET(cur->guest_tt); }
