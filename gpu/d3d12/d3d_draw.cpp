@@ -4768,7 +4768,7 @@ bool wrap_buffers_ready();
 bool wrap_view_fill(const Program& p, Tables& t);
 constexpr uint32_t kWrapMaxTriangles = 8192;           // (per draw in the tiled rasteriser)
 constexpr uint32_t kWrapTriWords = (kWrapMaxTriangles + 31) / 32;
-bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
+bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList*& l, const Program& p, const Tables& t, const uint32_t* push,
                                const D3D12_VIEWPORT& vp, int triangle, bool front_ccw, uint32_t cull_mode, Target* depth_target,
                                bool depth_test, bool depth_write, uint32_t depth_func, float depth_near, float depth_far,
                                uint32_t tri_offset = 0, const DrawTargets* resolve_tg = nullptr, int resolve_kind = 0);
@@ -5458,7 +5458,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         static const bool no_compute_depth_test = env_on("RX_D3D12_NO_COMPUTE_DEPTH_TEST");
         static const bool one_tri = env_on("RX_D3D12_DEPTH_ONE_TRI");
         static const bool per_triangle_env = env_on("RX_D3D12_DEPTH_PER_TRIANGLE");
-        static const bool use_peel = env_on("RX_D3D12_COMPUTE_PEEL");
+        static const bool use_peel = env_int("RX_D3D12_COMPUTE_PEEL", 1) != 0;
         const bool wrap_depth_test = wrap_depth && s.ds.dt && !no_compute_depth_test;
         const bool wrap_depth_write =
             wrap_depth && (resolve_kind == 6 || resolve_kind == 7 || resolve_kind == 8) && s.ds.dw && s.ds.dt;
@@ -5507,9 +5507,11 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     } else if (compute_only) {
         dispatch_compute_resolve(l, *p, tg, vp[0], resolve_kind);
     }
-    diag_draw_done(l, p->key, !in_place, sysmem_reads - sysmem_before);   // (RX_D3D12_GPU_TIMES=<presents>,draws)
-    serial_barrier(l);
-    if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
+    if (l) {
+        diag_draw_done(l, p->key, !in_place, sysmem_reads - sysmem_before);   // (RX_D3D12_GPU_TIMES=<presents>,draws)
+        serial_barrier(l);
+        if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
+    }
     st_drawn++;
     return true;
 }
@@ -7079,7 +7081,7 @@ Pipe* bin_test_pipeline() {
     return pe;
 }
 
-bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, const Tables& t, const uint32_t* push,
+bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList*& l, const Program& p, const Tables& t, const uint32_t* push,
                                const D3D12_VIEWPORT& vp, int triangle, bool front_ccw, uint32_t cull_mode,
                                Target* depth_target, bool depth_test, bool depth_write, uint32_t depth_func,
                                float depth_near, float depth_far, uint32_t tri_offset,
@@ -7218,6 +7220,31 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     buffer_use(l, wrap_buffers.outputs.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, wrap_buffers.valid.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (wrap_buffers.bitset) buffer_use(l, wrap_buffers.bitset.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    static const int wrap_flush_chunks = [] {
+        const int v = std::max(0, env_int("RX_D3D12_WRAP_FLUSH_CHUNKS", 0));
+        if (v > 0) logf("d3d12: wrapped fragment: flushing every %d chunk(s) to stay under TDR", v);
+        return v;
+    }();
+    auto rebind_wrap_list = [&]() -> bool {
+        cmd_flush();
+        l = cmd();
+        if (!l) return false;
+        set_heaps(l);
+        l->SetComputeRootSignature(root_compute.get());
+        compute_root_at = flushes;
+        buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer_use(l, wrap_buffers.geometry.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer_use(l, wrap_buffers.outputs.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer_use(l, wrap_buffers.valid.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (wrap_buffers.bitset) buffer_use(l, wrap_buffers.bitset.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        return true;
+    };
+    auto mark_wrap = [&](const char* phase, uint32_t off, uint32_t layer) {
+        if (markers < 2) return;
+        char b[160];
+        snprintf(b, sizeof b, "wrap %016llx %s chunk %u/%u L%u", (unsigned long long)p.key, phase, off, total_groups, layer);
+        diag_mark(b);
+    };
     if (pd) {
         const uint64_t cur_seq = depth_write_seq[depth_target];
         if (pd->synced_seq != cur_seq) {
@@ -7244,6 +7271,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
                 }
                 uav_barrier(l);
                 pd->synced_seq = cur_seq;
+                if (wrap_flush_chunks > 0 && !rebind_wrap_list()) return false;
             }
         }
     }
@@ -7255,14 +7283,26 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         return (e && *e) ? strtof(e, nullptr) : 1e-4f;
     }();
     static const uint32_t peel_cap = (uint32_t)std::max(1, env_int("RX_D3D12_PEEL_LAYERS", 8));
-    for (uint32_t group_offset = 0; group_offset < total_groups; group_offset += (uint32_t)wrap_buffers.chunk_groups) {
+    static std::atomic<uint64_t> ws_calls{0}, ws_chunks{0}, ws_layers{0}, ws_bin{0}, ws_depth{0}, ws_resolve{0}, ws_so_gpu{0};
+    static std::atomic<int64_t> ws_next_log{0};
+    ws_calls++;
+    if (geom && geom->gpu_count) ws_so_gpu++;
+    uint32_t chunk_index = 0;
+    for (uint32_t group_offset = 0; group_offset < total_groups;
+         group_offset += (uint32_t)wrap_buffers.chunk_groups, ++chunk_index) {
+        ws_chunks++;
+        if (wrap_flush_chunks > 0 && chunk_index > 0 && (chunk_index % (uint32_t)wrap_flush_chunks) == 0) {
+            if (!rebind_wrap_list()) return false;
+        }
         const uint32_t groups = std::min<uint32_t>(total_groups - group_offset, (uint32_t)wrap_buffers.chunk_groups);
         if (run_bin) {
+            ws_bin++;
             const uint64_t total_words = (uint64_t)groups * words;
             set_pso(l, bp->pso.get());
             l->SetComputeRootDescriptorTable(4, wrap_table);
             uint32_t bin_push[kPushWords]{};
             if (wrap_buffers.bitset_dirty || is_peel) {
+                mark_wrap("bin-clear", group_offset, 0);
                 bin_push[0] = 0u;
                 bin_push[4] = (uint32_t)total_words;
                 constexpr uint64_t kClearChunkWords = 32768ull * 32ull;
@@ -7275,6 +7315,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
                 uav_barrier(l);
             }
             wrap_buffers.bitset_dirty = is_peel;
+            mark_wrap("bin", group_offset, 0);
             bin_push[0] = 1u;
             bin_push[1] = batch_vert_off_vec4;
             bin_push[2] = geom->stride / 16;
@@ -7292,6 +7333,11 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
         }
         const uint32_t layers = (is_peel && full) ? std::min<uint32_t>(tri_count, peel_cap) : 1u;
         for (uint32_t layer = 0; layer < layers; ++layer) {
+            ws_layers++;
+            if (wrap_flush_chunks > 0 && layer > 0) {
+                if (!rebind_wrap_list()) return false;
+            }
+            mark_wrap("raster", group_offset, layer);
             set_pso(l, rp->pso.get());
             uint32_t raster_push[kPushWords]{};
             if (use_so) {
@@ -7334,6 +7380,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
                 buffer_use(l, wrap_buffers.records.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                 wrap_buffers.seen_pending = true;
             }
+            mark_wrap("shade", group_offset, layer);
             set_pso(l, pe->pso.get());
             l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
             compute_runtime(l, groups, 1, 1);
@@ -7341,6 +7388,8 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
             l->Dispatch(groups, 1, 1);
             uav_barrier(l);
             if (defer_depth_write) {
+                ws_depth++;
+                mark_wrap("depth", group_offset, layer);
                 set_pso(l, rp->pso.get());
                 uint32_t dp[kPushWords]{};
                 dp[0] = 5u;
@@ -7352,7 +7401,24 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
                 l->Dispatch(groups, 1, 1);
                 uav_barrier(l);
             }
-            if (resolve_tg && resolve_kind) dispatch_compute_resolve(l, p, *resolve_tg, vp, resolve_kind, groups);
+            if (resolve_tg && resolve_kind) {
+                ws_resolve++;
+                mark_wrap("resolve", group_offset, layer);
+                dispatch_compute_resolve(l, p, *resolve_tg, vp, resolve_kind, groups);
+            }
+        }
+    }
+    static const bool log_wrap_stats = env_on("RX_D3D12_LOG_WRAP_STATS");
+    if (log_wrap_stats) {
+        const int64_t now = work_clock();
+        int64_t prev = ws_next_log.load();
+        if (now >= prev && ws_next_log.compare_exchange_weak(prev, now + 5'000'000'000ll)) {
+            logf("d3d12: wrap stats: calls=%llu (gpu_count=%llu) chunks=%llu bin=%llu layers=%llu depth=%llu resolve=%llu last=%016llx vp=%.0fx%.0f total_groups=%u is_peel=%d tri=%u",
+                 (unsigned long long)ws_calls.exchange(0), (unsigned long long)ws_so_gpu.exchange(0),
+                 (unsigned long long)ws_chunks.exchange(0), (unsigned long long)ws_bin.exchange(0),
+                 (unsigned long long)ws_layers.exchange(0), (unsigned long long)ws_depth.exchange(0),
+                 (unsigned long long)ws_resolve.exchange(0), (unsigned long long)p.key,
+                 vp.Width, vp.Height, total_groups, is_peel ? 1 : 0, tri_count);
         }
     }
     static std::atomic<int> told{0};
@@ -8353,7 +8419,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
         l->ExecuteIndirect(draw_signature.get(), 1, indirect_args.get(), draw_slot, nullptr, 0);
         if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
     }
-    serial_barrier(l);
+    if (l) serial_barrier(l);
     diag_aside_end();
     st_drawn++;
     st_mesh_fallback++;

@@ -14,9 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # (llvm-mingw for the builder's C crates, the CPM headers + DirectX-Headers for the D3D12 renderer, and FFmpeg 9.0.2
-      # + dav1d for host/nn_video.c)
-      - name: Fetch the build tools (llvm-mingw + CPM + FFmpeg) and DirectX-Headers
+      # (llvm-mingw for the builder's C crates, the CPM headers + DirectX-Headers for the D3D12 renderer, FFmpeg 9.0.2
+      # + dav1d for host/nn_video.c, and SDL3 + sdl2-compat for controllers)
+      - name: Fetch the build tools (llvm-mingw + CPM + FFmpeg + SDL) and DirectX-Headers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -25,22 +25,29 @@ jobs:
           $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
           $cpm = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/cpm-linux-x64/v1.4.345-vulkan-sdk-1.4.341.0-v3.3.0/5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb-cpm.tar.zst"
           $ffmpeg = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-windows-x64/9.0.2-dav1d-1.5.4/d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092-ffmpeg.tar.zst"
+          $sdl = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/sdl-windows-x64/3.4.20-compat-2.32.74/ea35e9e0e648bd1a3d7401f869bc0aca6292df00b40ba78cb49d9aa255e0514a-sdl.tar.zst"
           Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
           Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
           Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst"
+          Invoke-WebRequest $sdl -OutFile "$tools\sdl.tar.zst"
+          $sdlSha = (Get-FileHash "$tools\sdl.tar.zst" -Algorithm SHA256).Hash.ToLower()
+          if ($sdlSha -ne 'ea35e9e0e648bd1a3d7401f869bc0aca6292df00b40ba78cb49d9aa255e0514a') { throw "sdl.tar.zst: sha256 $sdlSha is not tools.lock's" }
           pip install zstandard
           $env:LONGSHOT_TOOLS = $tools
-          python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; [zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,i),'rb'),open(os.path.join(d,o),'wb')) for i,o in [('llvm-mingw.tar.zst','llvm-mingw.tar'),('cpm.tar.zst','cpm.tar'),('ffmpeg.tar.zst','ffmpeg.tar')]]"
+          python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; [zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,i),'rb'),open(os.path.join(d,o),'wb')) for i,o in [('llvm-mingw.tar.zst','llvm-mingw.tar'),('cpm.tar.zst','cpm.tar'),('ffmpeg.tar.zst','ffmpeg.tar'),('sdl.tar.zst','sdl.tar')]]"
           if ($LASTEXITCODE) { throw "decompressing the tools failed ($LASTEXITCODE)" }
-          New-Item -ItemType Directory -Force "$tools\llvm-mingw", "$tools\cpm", "$tools\ffmpeg" | Out-Null
+          New-Item -ItemType Directory -Force "$tools\llvm-mingw", "$tools\cpm", "$tools\ffmpeg", "$tools\sdl" | Out-Null
           tar -xf "$tools\llvm-mingw.tar" -C "$tools\llvm-mingw"
           if ($LASTEXITCODE) { throw "llvm-mingw did not unpack ($LASTEXITCODE)" }
           tar -xf "$tools\cpm.tar" -C "$tools\cpm"
           if ($LASTEXITCODE) { throw "the CPM packages did not unpack ($LASTEXITCODE)" }
           tar -xf "$tools\ffmpeg.tar" -C "$tools\ffmpeg"
           if ($LASTEXITCODE) { throw "FFmpeg did not unpack ($LASTEXITCODE)" }
+          tar -xf "$tools\sdl.tar" -C "$tools\sdl"
+          if ($LASTEXITCODE) { throw "SDL did not unpack ($LASTEXITCODE)" }
           if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe" }
           if (-not (Test-Path "$tools\ffmpeg\lib\libavcodec.a")) { throw "no libavcodec.a under $tools\ffmpeg" }
+          if (-not (Test-Path "$tools\sdl\SDL3.dll") -or -not (Test-Path "$tools\sdl\SDL2.dll")) { throw "no SDL3.dll/SDL2.dll under $tools\sdl" }
           # (Microsoft's DirectX-Headers, not in tools.lock)
           git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
           if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
@@ -110,6 +117,7 @@ jobs:
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
           LONGSHOT_FFMPEG: ${{ env.TOOLS }}\ffmpeg
+          LONGSHOT_SDL: ${{ env.TOOLS }}\sdl
           LONGSHOT_HEADERS: ${{ env.TOOLS }}\cpm
           LONGSHOT_D3D12: renderer-d3d12\longshot_d3d12.dll
           CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: ${{ env.TOOLS }}\llvm-mingw\bin\x86_64-w64-mingw32-clang.exe
@@ -147,6 +155,10 @@ jobs:
           $builder_dir = Split-Path $env:BUILDER -Parent
           foreach ($dll in 'libc++.dll', 'libunwind.dll') {
             $p = Join-Path $builder_dir $dll
+            if (Test-Path $p) { Copy-Item $p $out }
+          }
+          foreach ($dll in 'SDL2.dll', 'SDL3.dll') {
+            $p = Join-Path "$env:TOOLS\sdl" $dll
             if (Test-Path $p) { Copy-Item $p $out }
           }
           Copy-Item 'scripts\pc\Play.bat' $out
@@ -209,6 +221,8 @@ jobs:
             pc-release/longshot-builder.exe
             pc-release/libc++.dll
             pc-release/libunwind.dll
+            pc-release/SDL2.dll
+            pc-release/SDL3.dll
             ${{ contains(github.ref_name, '-nightly-') && 'pc-release/longshot_vk.dll' || '' }}
             pc-release/Play.bat
             pc-release/install-pc.md

@@ -1,4 +1,4 @@
-# Builds the longshot-builder a release ships: the linked program, then the tree and the game's Rust appended as its
+﻿# Builds the longshot-builder a release ships: the linked program, then the tree and the game's Rust appended as its
 # pack (build-driver's sources format, longshot-packager's `sources` + `attach`), so the program carries what it builds
 # from and a player needs no checkout. The zstd the pack's members are compressed with is the pin (builder/tools/pins.sh).
 #
@@ -57,6 +57,7 @@ if (-not (Test-Path $game_rust)) { throw "no $game_rust" }
 # package, so it carries llvm-mingw itself.)
 $llvmTool = if ($NoUi) { @() } else { @('--tool', "llvm-mingw=$mingw") }
 $headersTool = if ($NoUi) { @() } else { @('--tool', "headers=$env:LONGSHOT_HEADERS") }
+$sdlTool = if ($env:LONGSHOT_SDL) { @('--tool', "sdl=$env:LONGSHOT_SDL") } else { @() }
 # (the pre-built Direct3D 12 back end, gpu/d3d12/build.py's longshot_d3d12.dll, carried in the pack at the tree's root;
 # the game build places it beside the game. Only when LONGSHOT_D3D12 names it: the console package carries it separately.)
 $d3d12Add = if ($env:LONGSHOT_D3D12) { @('--add', "longshot_d3d12.dll=$env:LONGSHOT_D3D12") } else { @() }
@@ -69,6 +70,7 @@ if (-not $NoUi -and (-not $env:LONGSHOT_D3D12 -or -not $env:LONGSHOT_DXIL -or -n
     @llvmTool `
     @headersTool `
     --tool "ffmpeg=$env:LONGSHOT_FFMPEG" `
+    @sdlTool `
     @d3d12Add `
     @dxilAdd `
     --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$game_rust"
