@@ -1,6 +1,16 @@
 **Longshot Xbox Probe**: not the game. A small app that measures what an Xbox Series X|S in Developer Mode gives a
 UWP game, so that Longshot's Xbox port can be built to fit. It contains nothing of any game.
 
+### 0.3.0
+
+Adds a **D3D12 custom CPU-writable heap** test (`CreateHeap` with `D3D12_HEAP_TYPE_CUSTOM`,
+`D3D12_CPU_PAGE_PROPERTY_WRITE_BACK`, `D3D12_MEMORY_POOL_L0`, a placed buffer that is `Map`ped, a GPU read, a GPU
+write, and a placed texture at an offset). On the PC this works on every adapter (AMD RX 9070 XT, AMD Radeon iGPU,
+Microsoft Basic Render Driver): the mapped memory is readable and writable by the GPU. If the Series S returns `ok`
+here, guest pools can live in D3D12 custom heaps instead of using `OpenExistingHeapFromAddress` (which returns
+`E_INVALIDARG` on Series S), and the allocator redesign has a path. The result is in `probe.txt`/`probe.json` under
+`D3D12 custom CPU-writable heap`.
+
 ### Install (Xbox Series X|S in Developer Mode)
 
 1. Download `LongshotXboxProbe.msix` below.

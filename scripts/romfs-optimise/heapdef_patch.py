@@ -8,11 +8,13 @@ and the same file is written back compressed with zstd.  The game then
 allocates smaller NVN pools at source instead of only having a renderer-side
 view of a larger pool.
 
-Verified on the Market at HOS_MEMORY_MB=9216 and 720p: TextureHeap 2400 MB ->
+Verified on the Market at HOS_MEMORY_MB=8704 and 720p: TextureHeap 2400 MB ->
 128 MB, DynamicTextureAllocatorMem 305 -> 128, AdditionalTexHeapForDevelop
-50 -> 16, ModelResourceMgrGpuHeap 16 -> 8, Actor 407 -> 256 and
-ActorInstanceHeap 325 -> 128.  This is an optional memory saver: if the file
-is absent or cannot be read, the caller keeps the optimised ROMFS as it is.
+50 -> 16, ModelResourceMgrGpuHeap 16 -> 8, Actor 407 -> 256, ActorInstanceHeap
+325 -> 96, Graphics 841 -> 700, GameTerrain 297 -> 160, Physics 110 -> 88,
+PhiveBackEnd 73 -> 40, Sound 200 -> 192 and Program 137 -> 128 (private commit
+~7.75 -> ~7.42 GB at 720p).  This is an optional memory saver: if the file is
+absent or cannot be read, the caller keeps the optimised ROMFS as it is.
 
 Usage: python heapdef_patch.py <romfs folder>
 """
@@ -28,7 +30,13 @@ TARGETS = {
     "AdditionalTexHeapForDevelop": 16,
     "ModelResourceMgrGpuHeap": 8,
     "Actor": 256,
-    "ActorInstanceHeap": 128,
+    "ActorInstanceHeap": 96,
+    "Graphics": 700,
+    "GameTerrain": 160,
+    "Physics": 88,
+    "PhiveBackEnd": 40,
+    "Sound": 192,
+    "Program": 128,
 }
 
 REL = os.path.join("System", "HeapSize", "Product.Nin_Ounce_NVN2.HeapDef.byml.zs")

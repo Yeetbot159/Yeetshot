@@ -928,6 +928,124 @@ void existing_heap_test_v13(Gpu& g, uint8_t* mem, const char* label, ID3D12Pipel
     R.add(label, size1 + fmt("heap ok, GPU copy %s, shader write %s", copy_ok ? "ok" : "WRONG", shader.c_str()));
 }
 
+// An alternative to importing CPU memory: a D3D12 custom heap with CPU page property WRITE_BACK and memory pool L0.
+// On a UMA-style adapter the host can Map a placed buffer over the heap and place other resources (buffers, textures)
+// at offsets in the same heap; guest pools would then live in D3D memory without OpenExistingHeapFromAddress.
+void custom_heap_test(Gpu& g) {
+    const uint64_t SZ = 16 * MB;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_CUSTOM;
+    hp.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK;
+    hp.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+    hp.CreationNodeMask = 1;
+    hp.VisibleNodeMask = 1;
+    D3D12_HEAP_DESC hd{};
+    hd.SizeInBytes = SZ;
+    hd.Properties = hp;
+    hd.Alignment = 0;
+    hd.Flags = D3D12_HEAP_FLAG_NONE;
+    com_ptr<ID3D12Heap> heap;
+    HRESULT hr = g.dev->CreateHeap(&hd, __uuidof(ID3D12Heap), heap.put_void());
+    if (FAILED(hr)) { R.add("D3D12 custom CPU-writable heap", "CreateHeap " + hr_text(hr)); return; }
+    D3D12_RESOURCE_DESC bd{D3D12_RESOURCE_DIMENSION_BUFFER, 0, SZ, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0},
+                           D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+    com_ptr<ID3D12Resource> buf;
+    hr = g.dev->CreatePlacedResource(heap.get(), 0, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                     __uuidof(ID3D12Resource), buf.put_void());
+    if (FAILED(hr)) { R.add("D3D12 custom CPU-writable heap", "CreatePlacedResource " + hr_text(hr)); return; }
+    void* p = nullptr;
+    hr = buf->Map(0, nullptr, &p);
+    if (FAILED(hr) || !p) {
+        R.add("D3D12 custom CPU-writable heap", "Map " + hr_text(hr));
+        return;
+    }
+    for (uint64_t i = 0; i < 1024; ++i) static_cast<uint32_t*>(p)[i] = uint32_t(i * 7 + 3);
+    buf->Unmap(0, nullptr);
+
+    auto readback = [&](uint64_t size, com_ptr<ID3D12Resource>& rb) -> HRESULT {
+        D3D12_HEAP_PROPERTIES rp{};
+        rp.Type = D3D12_HEAP_TYPE_READBACK;
+        rp.CreationNodeMask = 1;
+        rp.VisibleNodeMask = 1;
+        D3D12_RESOURCE_DESC rd{D3D12_RESOURCE_DIMENSION_BUFFER, 0, size, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0},
+                               D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+        return g.dev->CreateCommittedResource(&rp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                              nullptr, __uuidof(ID3D12Resource), rb.put_void());
+    };
+    com_ptr<ID3D12Resource> rb;
+    hr = readback(4096, rb);
+    if (FAILED(hr)) { R.add("D3D12 custom CPU-writable heap", "readback " + hr_text(hr)); return; }
+    g.begin();
+    {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = buf.get();
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        g.list->ResourceBarrier(1, &b);
+        g.list->CopyBufferRegion(rb.get(), 0, buf.get(), 0, 4096);
+    }
+    hr = g.run();
+    if (FAILED(hr)) { R.add("D3D12 custom CPU-writable heap", "GPU copy " + hr_text(hr)); return; }
+    void* rp = nullptr;
+    hr = rb->Map(0, nullptr, &rp);
+    const bool read_ok = SUCCEEDED(hr) && rp && memcmp(rp, p, 4096) == 0;
+    if (rp) rb->Unmap(0, nullptr);
+    R.add("D3D12 custom CPU-writable heap (Map + GPU read)", read_ok ? "ok" : "WRONG data");
+
+    // GPU write into the mapped custom memory, then CPU read it back.
+    D3D12_HEAP_PROPERTIES up{};
+    up.Type = D3D12_HEAP_TYPE_UPLOAD;
+    up.CreationNodeMask = 1;
+    up.VisibleNodeMask = 1;
+    D3D12_RESOURCE_DESC sd = bd;
+    sd.Flags = D3D12_RESOURCE_FLAG_NONE;
+    com_ptr<ID3D12Resource> src;
+    hr = g.dev->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &sd, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                        nullptr, __uuidof(ID3D12Resource), src.put_void());
+    if (SUCCEEDED(hr)) {
+        void* sp = nullptr;
+        src->Map(0, nullptr, &sp);
+        for (uint64_t i = 0; i < 1024; ++i) static_cast<uint32_t*>(sp)[i] = uint32_t(0x5a5a0000u + i);
+        src->Unmap(0, nullptr);
+        g.begin();
+        {
+            D3D12_RESOURCE_BARRIER b{};
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource = buf.get();
+            b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            g.list->ResourceBarrier(1, &b);
+            g.list->CopyBufferRegion(buf.get(), 0, src.get(), 0, 4096);
+        }
+        hr = g.run();
+        bool write_ok = SUCCEEDED(hr);
+        for (uint64_t i = 0; write_ok && i < 1024; ++i)
+            if (static_cast<uint32_t*>(p)[i] != uint32_t(0x5a5a0000u + i)) write_ok = false;
+        R.add("D3D12 custom CPU-writable heap (GPU write, CPU read)", write_ok ? "ok" : "WRONG data");
+    }
+
+    // A texture at an offset in the same custom heap (guest pools hold render targets and sampled textures too).
+    {
+        D3D12_RESOURCE_DESC td{};
+        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        td.Width = 256;
+        td.Height = 256;
+        td.DepthOrArraySize = 1;
+        td.MipLevels = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        com_ptr<ID3D12Resource> tex;
+        HRESULT th = g.dev->CreatePlacedResource(heap.get(), 8 * MB, &td, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                 __uuidof(ID3D12Resource), tex.put_void());
+        R.add("D3D12 custom heap placed texture", SUCCEEDED(th) ? "ok" : hr_text(th));
+    }
+    R.flush();
+}
+
 void probe_d3d12() {
     R.section("Direct3D 12");
     com_ptr<IDXGIFactory4> fac;
@@ -1038,11 +1156,12 @@ void probe_d3d12() {
     R.flush();
 
     uint8_t* plain = static_cast<uint8_t*>(pVirtualAlloc ? pVirtualAlloc(nullptr, 16 * MB, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : nullptr);
-    if (plain) {
-        existing_heap_test(g, plain, "host memory import (ordinary allocation)", pso.get(), rs.get());
-        existing_heap_test_v13(g, plain, "Dozen host import API (ordinary allocation)", pso.get(), rs.get());
-    }
-    R.flush();
+if (plain) {
+    existing_heap_test(g, plain, "host memory import (ordinary allocation)", pso.get(), rs.get());
+    existing_heap_test_v13(g, plain, "Dozen host import API (ordinary allocation)", pso.get(), rs.get());
+}
+custom_heap_test(g);
+R.flush();
     if (g_guest) {
         uint8_t* in = static_cast<uint8_t*>(pVirtualAlloc(g_guest + (100ull << 30), 16 * MB, MEM_COMMIT, PAGE_READWRITE));
         if (in) {
