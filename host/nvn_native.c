@@ -335,6 +335,56 @@ static char detached_descriptor_only;
 NV(nvnMemoryPoolInitialize) {
     const nvn_pool_builder *b = (const nvn_pool_builder *)P(1);
     nvn_pool *o = (nvn_pool *)P(0);
+    {
+        // (diagnostic: the game's memory-budget field holds 2,432 (0x980) MB; lower every 2,432 in the heap before
+        // the memory configuration reads it, to see whether the game's own pool-storage allocations shrink)
+        extern uint64_t hos_heap_size;
+        const char *patch = getenv("HOS_PATCH_980_MB");
+        const uint32_t to = patch ? (uint32_t)atoi(patch) : 0;
+        const char *one = getenv("HOS_PATCH_980_ADDR");
+        if (one && to && b->size >= (32ull << 20) && b->size != 0x98000000ull) {
+            static int done;
+            if (!done) {
+                const uint64_t addr = strtoull(one, NULL, 0);
+                uint32_t v = 0;
+                if (addr >= 0x1000000000ull && addr < 0x1000000000ull + hos_heap_size) {
+                    memcpy(&v, GP(addr), 4);
+                    if (v == 2432) {
+                        memcpy(GP(addr), &to, 4);
+                        done = 1;
+                        hos_log("PATCH980ADDR %#llx: 2432 -> %u (at pool %llu MB)", (unsigned long long)addr,
+                                (unsigned)to, (unsigned long long)(b->size >> 20));
+                    }
+                }
+            }
+        }
+        if (!one && patch && to && b->size >= (32ull << 20) && b->size != 0x98000000ull) {
+            uint32_t count = 0;
+            uint64_t a = 0x1000000000ull, end = a + hos_heap_size;
+            while (a + 4 <= end) {
+                MEMORY_BASIC_INFORMATION mi;
+                if (!VirtualQuery(GP(a), &mi, sizeof mi)) break;
+                const uint64_t step = (uint64_t)mi.RegionSize;
+                if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                    uint8_t *p = (uint8_t *)GP(a);
+                    const uint64_t n = (uint64_t)mi.RegionSize & ~3ull;
+                    for (uint64_t i = 0; i + 4 <= n; i += 4) {
+                        uint32_t v;
+                        memcpy(&v, p + i, 4);
+                        if (v == 2432) {
+                            count++;
+                            if (count <= 20)
+                                hos_log("PATCH980 %#llx -> %u", (unsigned long long)(a + i), (unsigned)to);
+                            memcpy(p + i, &to, 4);
+                        }
+                    }
+                }
+                a += step;
+            }
+            hos_log("PATCH980 at pool %#llx (%llu MB): %u values 2432 replaced by %u",
+                    (unsigned long long)b->mem, (unsigned long long)(b->size >> 20), count, (unsigned)to);
+        }
+    }
     memset(o, 0, sizeof *o);
     o->magic = NVN_MAGIC('P', 'O', 'O', 'L');
     o->flags = b->flags;
@@ -398,6 +448,49 @@ NV(nvnMemoryPoolInitialize) {
     }
     if (!b->mem) die("memory pool without storage (flags %#x size %#llx)", o->flags, (unsigned long long)o->size);
     gw(b->mem, o->size);   /* (longshot: the storage lies in guest memory) */
+    if (getenv("HOS_SCAN_980") && orig_size == 0x98000000ull) {
+        // (diagnostic: locate the game's memory-budget object field that holds 2,432 MB; scan the image and heap)
+        extern uint64_t hos_heap_size;
+        static int done;
+        if (!done) {
+            done = 1;
+            const uint64_t ranges[2][2] = {{0x80000000ull, 0x06000000ull}, {0x1000000000ull, hos_heap_size}};
+            int hits = 0;
+            for (int r = 0; r < 2; r++) {
+                uint64_t a = ranges[r][0], end = ranges[r][0] + ranges[r][1];
+                while (a + 4 <= end) {
+                    MEMORY_BASIC_INFORMATION mi;
+                    if (!VirtualQuery(GP(a), &mi, sizeof mi)) break;
+                    uint64_t step = (uint64_t)mi.RegionSize;
+                    if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) { a += step; continue; }
+                    const uint8_t *p = (const uint8_t *)GP(a);
+                    const uint64_t n = (uint64_t)mi.RegionSize & ~3ull;
+                    for (uint64_t i = 0; i + 4 <= n; i += 4) {
+                        uint32_t v;
+                        memcpy(&v, p + i, 4);
+                        if (v != 2432) continue;
+                        hits++;
+                        if (hits <= 40) {
+                            uint64_t wa = a + i;
+                            hos_log("SCAN980 %#llx: %08x %08x [%08x] %08x %08x | %08x %08x [%08x] %08x %08x",
+                                    (unsigned long long)wa,
+                                    i >= 8 ? p[i - 8] | p[i - 7] << 8 | p[i - 6] << 16 | (uint32_t)p[i - 5] << 24 : 0,
+                                    i >= 4 ? p[i - 4] | p[i - 3] << 8 | p[i - 2] << 16 | (uint32_t)p[i - 1] << 24 : 0, v,
+                                    i + 8 <= n ? p[i + 4] | p[i + 5] << 8 | p[i + 6] << 16 | (uint32_t)p[i + 7] << 24 : 0,
+                                    i + 12 <= n ? p[i + 8] | p[i + 9] << 8 | p[i + 10] << 16 | (uint32_t)p[i + 11] << 24 : 0,
+                                    i >= 0x200020 ? p[i - 0x200020] : 0,
+                                    i >= 0x20001c ? p[i - 0x20001c] : 0,
+                                    i >= 0x200018 ? p[i - 0x200018] : 0,
+                                    i >= 0x200014 ? p[i - 0x200014] : 0,
+                                    i >= 0x200010 ? p[i - 0x200010] : 0);
+                        }
+                    }
+                    a += step;
+                }
+            }
+            hos_log("SCAN980 done: %d hits", hits);
+        }
+    }
     if (o->size >= (32ull << 20))
         hos_log("nvn: BIGPOOL mem %#llx size %#llx flags %#x lr %#llx", (unsigned long long)b->mem,
                 (unsigned long long)o->size, o->flags, (unsigned long long)c->x[30]);
