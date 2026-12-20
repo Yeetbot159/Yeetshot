@@ -146,24 +146,32 @@ def run_pipeline(src, out, passes=5, jobs=8, models=True, stop=None, log=print):
     t0 = time.time()
     copied = copy_tree(src, out)
     log(f"  copied {copied} files ({human(src_bytes)}) in {time.time() - t0:.1f}s")
-    os.environ["ROMFS_ROOT"] = out
+    # (the launcher's Optimise ROMFS: the dictionaries come from the player's own source romfs, Pack\ZsDic.pack.zs)
+    os.environ["ROMFS_ROOT"] = src
 
     for p in range(1, max(1, int(passes)) + 1):
         if stop is not None and stop.is_set():
             return False, f"stopped before mip-drop pass {p}"
         log(f"texture mip drop pass {p}/{passes}...")
-        rc = _mp_batch(out, out, jobs)
+        # (the first pass reads the source romfs into the copy; the rest work inside the copy - as the launcher does)
+        rc = _mp_batch(src, out, jobs) if p == 1 else _mp_batch(out, out, jobs)
         if rc not in (0, None):
             return False, f"texture mip-drop pass {p} failed (exit {rc})"
         log(f"  pass {p} done")
 
     if stop is not None and stop.is_set():
         return False, "stopped before the UI/RBake downscale"
-    log("single-mip UI / RBake downscale...")
-    rc = _downscale(out, out, jobs)
-    if rc not in (0, None):
-        return False, f"UI/RBake downscale failed (exit {rc})"
-    log("  done")
+    # (the launcher runs the single-mip downscaler on the copy's data\longshot_romfs.idx when it is there; the
+    # PC extracted romfs has the index in its data folder too when it came from a Longshot game folder)
+    idx = os.path.join(out, "data", "longshot_romfs.idx")
+    if os.path.exists(idx):
+        log("single-mip UI / RBake downscale...")
+        rc = _downscale(idx, out, jobs)
+        if rc not in (0, None):
+            return False, f"UI/RBake downscale failed (exit {rc})"
+        log("  done")
+    else:
+        log(f"no {idx}: UI/RBake downscale skipped (the launcher skips it too).")
 
     if stop is not None and stop.is_set():
         return False, "stopped before the RBake lightmap pass"
