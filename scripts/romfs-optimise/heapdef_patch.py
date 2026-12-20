@@ -26,19 +26,19 @@ import sys
 TARGETS = {
     # heap name: size in MB (the BYML stores it in KB)
     "TextureHeap": 128,
-    # DynamicTextureAllocatorMem (305 MB) stays untrimmed: trimming to 128 MB caused
-    # OOM NULL deref (+0x48 at longshot-game.exe+0x1e61be) when opening the items/equipment menu.
+    # DynamicTextureAllocatorMem 305 -> 192: 128 MB crashed the items/equipment menu (the pool ran
+    # out at ~113 MB); 192 MB opens the Items and System tabs without the OOM crash.
+    "DynamicTextureAllocatorMem": 192,
     "AdditionalTexHeapForDevelop": 16,
     "ModelResourceMgrGpuHeap": 8,
-    # Actor (407 MB), ActorInstanceHeap (325 MB), Graphics (841 MB), and DynamicTextureAllocatorMem (305 MB)
-    # stay untrimmed: trimming Actor/ActorInstanceHeap broke Market -> Hyrule Field, and trimming
-    # DynamicTextureAllocatorMem/Graphics caused OOM NULL deref (+0x48 at longshot-game.exe+0x1e61be)
-    # when opening the in-game items/equipment menu.
+    # Actor (407 MB) and ActorInstanceHeap (325 MB) stay untrimmed: trimming them (256/96) stopped
+    # the Market -> Hyrule Field gate transition from triggering (2026-12-20).
     "GameTerrain": 160,
     "Physics": 88,
     "PhiveBackEnd": 40,
     "Sound": 192,
     "Program": 128,
+    # Graphics (841 MB) stays untrimmed: 700 MB aborted the game at boot.
 }
 
 REL = os.path.join("System", "HeapSize", "Product.Nin_Ounce_NVN2.HeapDef.byml.zs")
