@@ -25,7 +25,7 @@ import sys
 
 TARGETS = {
     # heap name: size in MB (the BYML stores it in KB)
-    "TextureHeap": 128,
+    "TextureHeap": 112,
     # DynamicTextureAllocatorMem 305 -> 192: 128 MB crashed the items/equipment menu (the pool ran
     # out at ~113 MB); 192 MB opens the Items and System tabs without the OOM crash.
     "DynamicTextureAllocatorMem": 192,
@@ -35,12 +35,14 @@ TARGETS = {
     # Hyrule Field gate transition still triggers (the 256/96 values stopped it from triggering).
     "Actor": 300,
     "ActorInstanceHeap": 220,
-    "GameTerrain": 160,
-    "Physics": 88,
-    "PhiveBackEnd": 40,
+    "GameTerrain": 144,
+    "Physics": 80,
+    "PhiveBackEnd": 36,
+    # Sound 192 stays: 176 aborted the game at boot (5 s in, 0xc0000005 in ucrtbase).
     "Sound": 192,
-    "Program": 128,
-    # Graphics (841 MB) stays untrimmed: 700 MB aborted the game at boot.
+    "Program": 124,
+    # Graphics 841 stays: 760 boots but the Market load hung (the graphics heap runs out; the 75 MB it
+    # would save are below the field's actual usage anyway).
 }
 
 REL = os.path.join("System", "HeapSize", "Product.Nin_Ounce_NVN2.HeapDef.byml.zs")
