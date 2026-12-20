@@ -264,6 +264,13 @@ struct Opened {
     int64_t retired_ms = -1;      // (when the game freed its pool, on work_clock; -1: in use)
     uint64_t retired_at = 0;      // (the open list's timeline value then)
     uint64_t closed_at = 0;       // (not 0: its entries went while this value's list was open; released once the GPU passed it)
+    // (the pages the game freed under the heap since it opened: one bit per 4 KB page. The host zeroes such pages in place
+    // and keeps them committed because the heap holds them; a pool nearly all of whose pages the game has freed is retired in
+    // pools_present, so the pages go back to the system as a pool the game dropped from its table's do)
+    std::unique_ptr<std::atomic<uint64_t>[]> freed_bits;
+    uint64_t freed_total = 0;     // (the pool's pages)
+    uint64_t freed_words = 0;
+    std::atomic<uint64_t> freed_pages{0};
 };
 std::shared_mutex opened_mu;                       // (inplace_covers asks on the game's threads)
 std::map<uint64_t, Opened*> opened;                // (opened_mu) by the pool's start: the newest
@@ -501,6 +508,8 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
         retired.erase(retired.begin() + (std::ptrdiff_t)i);
         if (back->closed_at) closing_bytes -= back->hi - back->lo;
         back->retired_ms = -1, back->retired_at = 0, back->closed_at = 0;
+        back->freed_pages.store(0, std::memory_order_relaxed);
+        for (uint64_t i = 0; i < back->freed_words; ++i) back->freed_bits[i].store(0, std::memory_order_relaxed);
         taken_back++;
         pages_map(*back, lo, hi);
         std::unique_lock lk(opened_mu);
@@ -526,6 +535,12 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     // opened in place holds them, and the host's MEM_DECOMMIT of those the game frees is refused under it)
     auto o = std::make_unique<Opened>();
     o->lo = olo, o->hi = ohi;
+    {
+        const uint64_t pages = (o->hi - o->lo) >> 12;
+        o->freed_total = pages;
+        o->freed_words = (pages + 63) / 64;
+        o->freed_bits = std::make_unique<std::atomic<uint64_t>[]>(o->freed_words);
+    }
     uint8_t* p = host->guest_base() + o->lo;   // (below 1 TB a pool's GPU address is its guest address)
     const char* why = nullptr;
     HRESULT hr = S_OK;
@@ -904,7 +919,25 @@ bool inplace_covers(uint64_t lo, uint64_t hi) {
                  (unsigned long long)lo, (unsigned long long)hi, (unsigned long long)opening_lo, (unsigned long long)opening_hi);
         return true;
     }
-    return cover.any(lo, hi);
+    const bool covered = cover.any(lo, hi);
+    if (covered) {
+        // (the pages the game frees under an opened heap: the host zeroes them and keeps them committed while the heap holds
+        // them. Record them per pool so pools_present can retire a heap the game has emptied; the page table, the views and
+        // the heap go by the same retire/close path a pool the game dropped from its table takes)
+        for (const auto& [start, o] : opened) {
+            if (hi <= o->lo || lo >= o->hi) continue;
+            if (!o->freed_bits) continue;
+            const uint64_t a = std::max(lo, o->lo), b = std::min(hi, o->hi);
+            if (b <= a) continue;
+            const uint64_t p0 = (a - o->lo) >> 12, p1 = ((b - o->lo) + 0xFFF) >> 12;
+            for (uint64_t p = p0; p < p1; ++p) {
+                const uint64_t w = p >> 6, bit = 1ull << (p & 63);
+                if (!(o->freed_bits[w].fetch_or(bit, std::memory_order_relaxed) & bit))
+                    o->freed_pages.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    }
+    return covered;
 }
 
 namespace {
@@ -1108,6 +1141,22 @@ void pools_present(int64_t number) {
                 any = true;
             }
             if (any) opened_gen.fetch_add(1, std::memory_order_release);
+        }
+        // (an opened heap the game has emptied: the pages it freed under the heap are zeroed in place and stay committed
+        // while the heap holds them; retired here by the same path as a pool the game dropped from its table, they go back
+        // to the system once the GPU has passed)
+        if (!opened.empty()) {
+            std::unique_lock lk(opened_mu);
+            for (auto it = opened.begin(); it != opened.end();) {
+                Opened* const o = it->second;
+                if (o->freed_total && o->freed_pages.load(std::memory_order_relaxed) * 100 >= o->freed_total * 95) {
+                    retire(o, true);
+                    it = opened.erase(it);
+                    opened_gen.fetch_add(1, std::memory_order_release);
+                } else {
+                    ++it;
+                }
+            }
         }
         if (!retired.empty()) pools_close(mode);
     }
