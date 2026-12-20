@@ -714,16 +714,16 @@ pub fn ask(p: Option<&impl Pipe>, cmd: &[u8]) -> (i32, Vec<u8>) {
 /// The answer to `cmd` from the controller the builder holds now (Windows; elsewhere none).
 #[must_use]
 pub fn ask_now(cmd: &[u8]) -> (i32, Vec<u8>) {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(feature = "xbox-console")))]
     return os::ask(cmd);
-    #[cfg(not(windows))]
+    #[cfg(any(not(windows), feature = "xbox-console"))]
     return ask(None::<&NoPipe>, cmd);
 }
 
 /// (No controller: a pipe that is never there.)
-#[cfg(not(windows))]
+#[cfg(any(not(windows), feature = "xbox-console"))]
 struct NoPipe;
-#[cfg(not(windows))]
+#[cfg(any(not(windows), feature = "xbox-console"))]
 impl Pipe for NoPipe {
     fn write(&self, _: &[u8]) -> bool {
         false
@@ -744,12 +744,15 @@ pub fn switches(game: &[(String, String)]) -> (bool, bool) {
     (on("HOS_SWITCH2", true), on("HOS_SWITCH2_RUMBLE_TEST", false))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 pub use os::start as start_driver;
+
+#[cfg(all(windows, feature = "xbox-console"))]
+pub fn start_driver(_sdl: &crate::pads::Sdl, _game: &[(String, String)]) {}
 
 /// The Windows device: the controller found by its two interfaces, the vendor interface over WinUSB, the reports over
 /// HID, the virtual pad in the builder's SDL3.
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 #[allow(unsafe_code)]
 mod os {
     use super::{Calibration, Fail, Pipe, Play, Rumble, RumbleTest};

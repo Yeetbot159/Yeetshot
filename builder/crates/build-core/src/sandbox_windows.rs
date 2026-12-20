@@ -398,6 +398,7 @@ mod os {
         REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID,
         TRUSTEE_IS_WELL_KNOWN_GROUP,
     };
+    #[cfg(not(feature = "xbox-console"))]
     use windows_sys::Win32::Security::Isolation::{
         CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
     };
@@ -463,6 +464,12 @@ mod os {
         }
     }
 
+    #[cfg(feature = "xbox-console")]
+    fn container_sid(_make: bool) -> Result<Sid, String> {
+        Err("AppContainer sandbox profiles are unavailable on Xbox Dev Mode".into())
+    }
+
+    #[cfg(not(feature = "xbox-console"))]
     fn container_sid(make: bool) -> Result<Sid, String> {
         let name = wide(CONTAINER);
         let mut sid: PSID = std::ptr::null_mut();
@@ -789,6 +796,7 @@ mod os {
         if failed == 0 {
             let name = wide(CONTAINER);
             // SAFETY: a NUL-ended name living across the call.
+            #[cfg(not(feature = "xbox-console"))]
             unsafe { DeleteAppContainerProfile(name.as_ptr()) };
         }
         println!(
@@ -2004,6 +2012,7 @@ mod os {
         use std::os::windows::io::{AsRawHandle, OwnedHandle};
         use std::path::{Path, PathBuf};
         use windows_sys::Win32::Foundation::HANDLE;
+        #[cfg(not(feature = "xbox-console"))]
         use windows_sys::Win32::System::Diagnostics::Debug::{
             CONTEXT, EXCEPTION_POINTERS, EXCEPTION_RECORD, IncludeThreadCallback, IoFinishCallback, IoStartCallback,
             IoWriteAllCallback, MINIDUMP_CALLBACK_INFORMATION, MINIDUMP_CALLBACK_INPUT, MINIDUMP_CALLBACK_OUTPUT,
@@ -2024,6 +2033,12 @@ mod os {
 
         /// The dump of `game` (process `pid`, crashing thread `tid`, its exception in `block`) taken and copied into
         /// `game_dir`'s `bug-reports\local-only\`: what became of it, for the record.
+        #[cfg(feature = "xbox-console")]
+        pub fn take(_game: &OwnedHandle, _pid: u32, _tid: u32, _block: &[u8], _game_dir: &Path) -> String {
+            "unavailable on Xbox Dev Mode".into()
+        }
+
+        #[cfg(not(feature = "xbox-console"))]
         pub fn take(game: &OwnedHandle, pid: u32, tid: u32, block: &[u8], game_dir: &Path) -> String {
             let portable = crate::portable::own_data().and_then(|d| d.to_str().map(str::to_owned));
             let local = std::env::var("LOCALAPPDATA").ok();
@@ -2048,6 +2063,7 @@ mod os {
             if kept { "written locally, not for sharing".into() } else { outcome.trim_end().to_string() }
         }
 
+        #[cfg(not(feature = "xbox-console"))]
         fn write(game: &OwnedHandle, pid: u32, tid: u32, block: &[u8], work: &Path) -> (Option<PathBuf>, String) {
             use crate::crash_block::{CONTEXT_AT, EXCEPTION_AT};
             let fail = |why: &str| (None, format!("failed; {why}; not for sharing\n"));
@@ -2174,6 +2190,7 @@ mod os {
 
         /// What the dump's callback reads: the crashing thread, the dump's file, and whether a write would have passed
         /// the cap.
+        #[cfg(not(feature = "xbox-console"))]
         struct Filter<'a> {
             only: u32,
             file: &'a std::fs::File,
@@ -2183,6 +2200,7 @@ mod os {
         /// The dump's filter: no extra memory; a module's data and code
         /// segments, CodeView and misc records left out. And the dump's writes, made here (`IoStartCallback` answered
         /// `S_FALSE`), each within [`crate::sandbox_windows::DUMP_MAX`]: the first that would pass it fails the dump.
+        #[cfg(not(feature = "xbox-console"))]
         unsafe extern "system" fn filter(
             param: *mut core::ffi::c_void,
             input: *const MINIDUMP_CALLBACK_INPUT,
@@ -2560,6 +2578,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_game_s_handles_are_not_left_inheritable() {
+        #[cfg(not(feature = "xbox-console"))]
         use std::os::windows::io::AsRawHandle;
         let (r, w) = std::io::pipe().unwrap();
         let hs = [r.as_raw_handle(), w.as_raw_handle()];

@@ -1243,15 +1243,30 @@ pub fn win_id(path: &str, key: &str, last: bool) -> Option<u16> {
     })
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 pub use win::{Dev, Sys};
+
+#[cfg(all(windows, feature = "xbox-console"))]
+pub struct Dev;
+#[cfg(all(windows, feature = "xbox-console"))]
+pub struct Sys;
+#[cfg(all(windows, feature = "xbox-console"))]
+impl Hid for Sys {
+    type Dev = Dev;
+    fn nodes(&self) -> Vec<Node> { Vec::new() }
+    fn open(&self, _: &str, _: bool) -> Option<Dev> { None }
+    fn read(&self, _: &mut Dev, _: &mut [u8]) -> Read { Read::Gone }
+    fn set_feature(&self, _: &mut Dev, _: &[u8]) -> bool { false }
+    fn get_feature(&self, _: &mut Dev, _: &mut [u8]) -> Option<usize> { None }
+    fn close(&self, _: Dev) {}
+}
 
 /// The HID class driver's device interfaces, found with cfgmgr32 (`CM_Get_Device_Interface_ListW` over
 /// `GUID_DEVINTERFACE_HID`) and read with plain file I/O and the driver's own ioctls. Not SetupDi* and HidD_*: started
 /// from Steam with Steam Input on, Steam's overlay hooks those to hide the controllers Steam Input drives (PrimeRecomp's
 /// approach, github.com/gminustwo/primerecomp, runtime/platform/windows.c, MIT, written here from its facts). Reports
 /// as hidraw gives them: Windows puts a 0 in front of an unnumbered input report, and that 0 is taken off.
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 #[allow(unsafe_code)]
 mod win {
     use super::{Hid, Node, Read, family, win_id};

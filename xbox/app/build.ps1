@@ -1,4 +1,4 @@
-# Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
+﻿# Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
 #     powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 [-Version 1.2.3.0] [-Mesa <folder>] [-Mingw <folder>]
 #                                                               [-Renderer <longshot_vk.dll>] [-RendererD3D12 <longshot_d3d12.dll>]
 #                                                               [-Dxil <dxil.dll>] [-NoTools] [-Builder <longshot-builder.exe>]
@@ -122,6 +122,14 @@ if ($NoTools) {
         $site = Join-Path $py 'Lib\site-packages'
         New-Item -ItemType Directory -Force $site | Out-Null
         Copy-Item -Recurse -Force (Join-Path $PythonVenv 'Lib\site-packages\*') $site
+    }
+    # Ensure `import zstandard` works on console Python 3.14+ even when no venv with zstandard is present.
+    $siteOut = Join-Path $py 'Lib\site-packages'
+    $zstdShim = Join-Path $RepoRoot 'scripts\romfs-optimise\zstandard.py'
+    if ((Test-Path $zstdShim) -and -not (Test-Path (Join-Path $siteOut 'zstandard'))) {
+        New-Item -ItemType Directory -Force $siteOut | Out-Null
+        Copy-Item $zstdShim (Join-Path $siteOut 'zstandard.py') -Force
+        Write-Host 'bundled stdlib zstandard.py shim (compression.zstd) into tools/python/Lib/site-packages'
     }
 
     # 2. llvm-mingw

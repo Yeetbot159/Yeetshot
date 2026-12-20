@@ -42,6 +42,7 @@ ui = { workspace = true, optional = true }
 [features]
 default = ["ui"]
 ui = ["dep:ui"]
+xbox-console = ["build-core/xbox-console"]
 
 # (build.rs: the Windows program's version resource)
 [build-dependencies]

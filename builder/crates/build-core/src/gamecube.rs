@@ -158,12 +158,15 @@ pub fn switched_on(game: &[(String, String)]) -> bool {
     game.iter().find(|(n, _)| n == "HOS_GAMECUBE").is_none_or(|(_, v)| crate::switch(v).unwrap_or(true))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 pub use os::start as start_driver;
+
+#[cfg(all(windows, feature = "xbox-console"))]
+pub fn start_driver(_sdl: &crate::pads::Sdl, _game: &[(String, String)]) {}
 
 /// The Windows device: the adapter found on WinUSB, its reports read and its rumble written on one thread, a virtual
 /// pad in the builder's SDL3 for each controller plugged in.
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 #[allow(unsafe_code)]
 mod os {
     use super::{PORTS, Ranges};

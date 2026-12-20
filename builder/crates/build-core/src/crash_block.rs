@@ -648,6 +648,10 @@ mod win {
     }
 
     /// The host stack's frames, from the context the game copied, walked by dbghelp through the game's handle.
+    #[cfg(feature = "xbox-console")]
+    fn frames(_game: &OwnedHandle, _block: &[u8]) -> Vec<u64> { Vec::new() }
+
+    #[cfg(not(feature = "xbox-console"))]
     fn frames(game: &OwnedHandle, block: &[u8]) -> Vec<u64> {
         use windows_sys::Win32::System::Diagnostics::Debug::{
             ADDRESS64, AddrModeFlat, CONTEXT, STACKFRAME64, SYMOPT_DEFERRED_LOADS, SYMOPT_NO_PROMPTS, StackWalk64,

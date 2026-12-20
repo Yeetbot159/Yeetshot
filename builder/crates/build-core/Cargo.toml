@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+# Xbox Dev Mode console build: drops desktop-only controller/sandbox/crash-dump DLLs (winusb, hid, setupapi, cfgmgr32, dbghelp, userenv).
+xbox-console = []
+
 [dependencies]
 # (the one rule for a name an archive or a list gives: fsx)
 build-tools.workspace = true

@@ -1365,7 +1365,10 @@ mod sdl {
     }
 
     /// A device container's id from a HID device's path (Windows' SetupAPI): `None` without one.
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "xbox-console"))]
+    fn container_of(_path: &CStr) -> Option<[u8; 16]> { None }
+
+    #[cfg(all(windows, not(feature = "xbox-console")))]
     fn container_of(path: &CStr) -> Option<[u8; 16]> {
         use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
             HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,

@@ -177,14 +177,24 @@ void save_settings() {
     write_file(local_folder / "launcher.ini", lx::format_settings(settings));
 }
 
+// (Auto picks by console, but if Dev Mode caps app memory at <= 5.5 GB — e.g. Series X reporting 5.0 GB in
+// standard Dev Mode — fall back to the safe <5 GB Series S profile with 1 build job)
+const lx::Profile& active_profile(lx::Mode mode, lx::Model model, uint64_t memory_limit) {
+    constexpr uint64_t kDevModeFiveGbCap = (5ull << 30) + (512ull << 20);
+    if (mode == lx::Mode::automatic && memory_limit > 0 && memory_limit <= kDevModeFiveGbCap)
+        return lx::series_s();
+    return lx::profile_for(mode, model);
+}
+
 void apply_mode() {
     lx::Mode mode;
     lx::Model model;
+    uint64_t memory_limit;
     {
         std::lock_guard lk(S.m);
-        mode = S.mode, model = S.model;
+        mode = S.mode, model = S.model, memory_limit = S.memory_limit;
     }
-    const lx::Profile& p = lx::profile_for(mode, model);
+    const lx::Profile& p = active_profile(mode, model, memory_limit);
     const fs::path ini = local_folder / "longshot_options.ini";
     write_file(ini, lx::apply_options(read_file(ini), p));
     save_settings();
@@ -482,9 +492,9 @@ void run_romfs_optimise() {
             return finish();
         }
     }
-    if (!downscale_script.empty()) {
+    if (!downscale_script.empty() && fs::exists(out / "data" / "longshot_romfs.idx", ec)) {
         S.note("Downscaling single-mip UI atlases and baked lightmaps (RBake)...");
-        const std::wstring ds_args = L"\"" + out.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
+        const std::wstring ds_args = L"\"" + (out / "data" / "longshot_romfs.idx").wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
         exit_code = run_python_tool(py_exe, downscale_script, ds_args, false);
         if (exit_code == 0) {
             S.note("UI atlases and baked lightmaps downscaled.");
@@ -529,20 +539,21 @@ void run_romfs_optimise() {
 void run_or_measure_build() {
     lx::Mode mode;
     lx::Model model;
+    uint64_t memory_limit;
     fs::path romfs_folder, exefs_folder;
     {
         std::lock_guard lk(S.m);
         if (S.busy || g_playing) return;
         if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) romfs_folder = S.romfs_folders[S.romfs].folder;
         if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) exefs_folder = S.exefs_folders[S.exefs].folder;
-        mode = S.mode, model = S.model;
+        mode = S.mode, model = S.model, memory_limit = S.memory_limit;
         S.busy = true;
     }
     auto finish = [] {
         std::lock_guard lk(S.m);
         S.busy = false;
     };
-    const lx::Profile& p = lx::profile_for(mode, model);
+    const lx::Profile& p = active_profile(mode, model, memory_limit);
 
     // Look for the packaged builder, then the optional copy on the ROMFS drive.
     std::wstring pkg_dir = winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str();
@@ -587,10 +598,14 @@ void run_or_measure_build() {
         SetEnvironmentVariableW(L"LONGSHOT_MEM_LIMIT_GB", L"3.0");
         SetEnvironmentVariableW(L"LONGSHOT_MEM_RESERVE_GB", L"1.5");
 
-        // (the Rust builder: ROMFS and ExeFS given apart, events as JSON Lines on stdout)
+        // (the Rust builder: ROMFS and ExeFS given apart, events as JSON Lines on stdout; keep --store on the writable drive)
+        std::error_code store_ec;
+        const fs::path store = work / "store";
+        fs::create_directories(store, store_ec);
         std::wstring cmd = L"\"" + builder.wstring() + L"\" dev build" +
                            L" --romfs \"" + romfs_folder.wstring() + L"\" --exefs \"" + exefs_folder.wstring() +
                            L"\" --out \"" + out.wstring() + L"\" --work \"" + work.wstring() +
+                           L"\" --store \"" + store.wstring() +
                            L"\" --no-prepare-shaders --jobs " + std::to_wstring(p.compile_jobs) + L" --output json";
 
         HANDLE r_pipe, w_pipe;
@@ -650,7 +665,10 @@ void run_or_measure_build() {
         CloseHandle(pi.hThread);
 
         if (exit_code != 0) {
-            S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
+            if (exit_code == 0xC0000135u)
+                S.note("Build failed to start: missing DLL on console (0xC0000135).");
+            else
+                S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
         }
         return finish();
     }
@@ -737,7 +755,7 @@ void play() {
         S.note(std::string("The selected renderer is not in this package: starting with ") +
                lx::modules::renderer_display_name(renderer) + ".");
     }
-    const lx::Profile& profile = lx::profile_for(mode, model);
+    const lx::Profile& profile = active_profile(mode, model, memory_limit);
     for (const auto& [name, value] : profile.env)
         SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
@@ -1046,7 +1064,7 @@ private:
     std::vector<RowItem> rows() {
         std::lock_guard lk(S.m);
         if (tab_ == kTabPlay) {
-            const lx::Profile& p = lx::profile_for(S.mode, S.model);
+            const lx::Profile& p = active_profile(S.mode, S.model, S.memory_limit);
             std::string console = lx::model_name(S.model);
             if (S.memory_limit) console += "  |  " + mb(S.memory_limit);
             std::string mode = S.mode == lx::Mode::automatic ? std::string("Auto (") + p.name + ")" : p.name;
@@ -1095,7 +1113,7 @@ private:
     std::pair<std::string, std::string> detail(int row) {
         std::lock_guard lk(S.m);
         if (tab_ == kTabPlay) {
-            const lx::Profile& p = lx::profile_for(S.mode, S.model);
+            const lx::Profile& p = active_profile(S.mode, S.model, S.memory_limit);
             const std::string console =
                 lx::model_name(S.model) + (S.memory_limit ? "  -  " + mb(S.memory_limit) + " for this app" : std::string());
             auto folder = [&](const std::vector<lx::DataFolder>& folders, int selected) {

@@ -57,7 +57,7 @@ pub mod settings_folder;
 pub mod switch2;
 pub mod user_folder;
 pub mod vulkan;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "xbox-console")))]
 pub mod winusb;
 
 mod error;
