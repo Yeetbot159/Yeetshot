@@ -113,7 +113,7 @@ int main() {
                   memory("HOS_SKIP_THREAD_NAMES") == "VibrationThread" && memory("HOS_DAV1D_THREADS") == "2" &&
                   memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&
-                  memory("RX_D3D12_HARD_LIMIT_MB") == "5000" &&
+                  memory("RX_D3D12_HARD_LIMIT_MB") == "5024" &&
                   memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "64" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
                   memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "1" &&
@@ -214,7 +214,7 @@ int main() {
         lx::reset_tuning_defaults(reset);
         CHECK(reset.mode == lx::Mode::series_s && reset.renderer == d3d && reset.output_res == "1280x720" &&
                   reset.rt_pool_mb == 0 && reset.vram_budget_mb == 0 && reset.tex_budget_mb == 512 &&
-                  reset.max_rt_dim == 1024 && reset.hard_limit_mb == 5000 &&
+                  reset.max_rt_dim == 1024 && reset.hard_limit_mb == 5024 &&
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
                   reset.split_sparse && !reset.skip_movies && !reset.vram_log,
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");
@@ -313,4 +313,3 @@ int main() {
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }
-

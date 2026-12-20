@@ -25,7 +25,7 @@ struct AppSettings {
     int max_rt_dim = 1024;
     int max_vol_dim = 128;
     int max_vol_depth = 0;
-    int hard_limit_mb = 5000;  // RX_D3D12_HARD_LIMIT_MB: the governor trims the renderer's textures/RTs at limit-400/-150/limit
+    int hard_limit_mb = 5024;  // RX_D3D12_HARD_LIMIT_MB: the governor trims at limit-400/-150/limit (Xbox dev mode max 5,024 MB)
     bool skip_title = false;
     bool skip_movies = false;
     bool reclaim_zero = true;
@@ -45,5 +45,4 @@ AppSettings parse_settings(const std::string& ini);
 std::string format_settings(const AppSettings& s);
 
 }  // namespace longshot_xbox
-
 

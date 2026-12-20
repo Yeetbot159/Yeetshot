@@ -97,7 +97,7 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_STORAGE_MB", "8"},
         {"RX_D3D12_BOUNCE_MB", "16"},
         {"RX_D3D12_VRAM_BUDGET_MB", "0"},
-        {"RX_D3D12_HARD_LIMIT_MB", "5000"},
+        {"RX_D3D12_HARD_LIMIT_MB", "5024"},
         {"RX_D3D12_TEXTURE_BUDGET_MB", "512"},
         {"RX_D3D12_MIRROR_MB", "0"},
         {"RX_D3D12_PIPELINE_STORE_MB", "16"},
@@ -136,5 +136,4 @@ void* proc_address(void* module, const char* name);
 std::string where(const char* name);
 
 }  // namespace longshot_xbox::modules
-
 

@@ -1070,7 +1070,7 @@ private:
                 case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {0, 48, 64, 96}, dir); break;
                 case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {0, 256, 384, 512, 768, 1024}, dir); break;
                 case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {64, 128, 256, 320, 512}, dir); break;
-                case kHardLimit: cycle_choice<int>(S.tuning.hard_limit_mb, {4600, 4800, 5000, 5120}, dir); break;
+                case kHardLimit: cycle_choice<int>(S.tuning.hard_limit_mb, {4600, 4800, 5000, 5024, 5120}, dir); break;
                 case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
                 }
             } else if (tab_ == kTabAdvanced) {
@@ -1236,8 +1236,8 @@ private:
                                                 "trims this cache only when memory gets tight."};
             case kHardLimit:
                 return {"5 GB shared limit", "Sets RX_D3D12_HARD_LIMIT_MB: the renderer trims its texture cache and idle "
-                                             "render targets at limit-400, limit-150 and the limit itself (5,000 MB keeps "
-                                             "the app under the Series S 5 GB shared RAM+VRAM ceiling)."};
+                                             "render targets at limit-400, limit-150 and the limit itself (5,024 MB is "
+                                             "the Xbox dev mode's shared RAM+VRAM ceiling)."};
             case kSkipTitle:
                 return {"Skip title screen", "When ON, passes HOS_START_SLOT=0 to boot directly into your first save slot "
                                              "past the title screen."};
