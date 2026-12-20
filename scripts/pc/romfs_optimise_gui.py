@@ -11,6 +11,7 @@ Xbox app's Optimise ROMFS row and shows the optimiser output live.
 import multiprocessing
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -110,12 +111,22 @@ class App:
         self.start_btn.pack(side="left")
         self.stop_btn = ttk.Button(btns, text="Stop", command=self.stop_now, state="disabled")
         self.stop_btn.pack(side="left", padx=(8, 0))
-        self.bar = ttk.Progressbar(btns, mode="indeterminate", length=240)
+        self.bar = ttk.Progressbar(btns, mode="determinate", length=240, maximum=100)
         self.bar.pack(side="left", padx=(14, 0), fill="x", expand=True)
 
-        # log
-        self.log = scrolledtext.ScrolledText(frm, height=18, wrap="word", state="disabled")
-        self.log.grid(row=7, column=0, columnspan=3, sticky="nsew")
+        # (console-like log: monospaced, no wrapping, with a horizontal scrollbar beside the vertical one)
+        logf = ttk.Frame(frm)
+        logf.grid(row=7, column=0, columnspan=3, sticky="nsew")
+        self.log = tk.Text(logf, height=18, wrap="none", state="disabled", font=("Consolas", 10),
+                           bg="#101010", fg="#d8d8d8", insertbackground="#d8d8d8")
+        vs = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
+        hs = ttk.Scrollbar(logf, orient="horizontal", command=self.log.xview)
+        self.log.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
+        self.log.grid(row=0, column=0, sticky="nsew")
+        vs.grid(row=0, column=1, sticky="ns")
+        hs.grid(row=1, column=0, sticky="ew")
+        logf.rowconfigure(0, weight=1)
+        logf.columnconfigure(0, weight=1)
         frm.rowconfigure(7, weight=1)
         frm.columnconfigure(1, weight=1)
 
@@ -158,7 +169,7 @@ class App:
         self.out_dir = out
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
-        self.bar.start(12)
+        self.bar.config(value=0)
         self.status.config(text="Running...")
         self.write_log(f"Optimising {src}\n-> {out}\n")
         # (the pipeline runs in a child process, not a thread: the window's thread never shares the interpreter's
@@ -209,6 +220,46 @@ class App:
         self.log.see("end")
         self.log.config(state="disabled")
 
+    # (the progress line + the percentage, read from the console output of the optimiser)
+    def update_progress(self, text):
+        val = None
+        for line in text.splitlines():
+            t = line.strip()
+            if not t:
+                continue
+            m = re.match(r"texture mip drop pass (\d+)/(\d+)", t)
+            if m:
+                p, n = int(m.group(1)), max(1, int(m.group(2)))
+                val = 10 + int(60 * (p - 1) / n)
+                self.status.config(text=f"Pass {p}/{n}: texture mip drop...")
+            elif t.startswith("copying the ROMFS"):
+                val = 2; self.status.config(text="Copying the ROMFS...")
+            elif t.startswith("  copied "):
+                val = 10; self.status.config(text="Copy done; texture mip drops...")
+            elif t.startswith("single-mip UI"):
+                val = 70; self.status.config(text="UI / RBake downscale...")
+            elif t.startswith("[") and "/" in t and "ok=" in t:
+                m = re.match(r"\[(\d+)/(\d+)\]", t)
+                if m:
+                    a, b = int(m.group(1)), max(1, int(m.group(2)))
+                    val = 70 + int(10 * a / b)
+            elif t.startswith("RBake lightmap"):
+                val = 81; self.status.config(text="RBake lightmap pass...")
+            elif t.startswith("rbake:"):
+                val = 86
+            elif t.startswith("HeapDef trim"):
+                val = 87; self.status.config(text="HeapDef trim...")
+            elif t.startswith("heapdef:"):
+                val = 91
+            elif t.startswith("BFRES models"):
+                val = 92; self.status.config(text="BFRES models to 1 LOD...")
+            elif t.startswith("done in ") or t.startswith("models:"):
+                val = 98
+            elif t.startswith("Done in "):
+                val = 100
+        if val is not None:
+            self.bar.config(value=val)
+
     def poll(self):
         # (the child's log file: read what is new, and end when the child exits)
         if self.log_path:
@@ -218,6 +269,7 @@ class App:
                     data = f.read()
                     self.log_pos = f.tell()
                 if data:
+                    self.update_progress(data)
                     self.write_log(data.rstrip("\n"))
             except OSError:
                 pass
@@ -228,6 +280,7 @@ class App:
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
             if rc == 0:
+                self.bar.config(value=100)
                 self.status.config(text=f"Done: optimised in {self.out_dir}")
                 if not self.autostart:
                     messagebox.showinfo("YeetShot ROMFS Optimiser", f"Done.\n\nOptimised in {self.out_dir}")
