@@ -775,8 +775,9 @@ void play() {
         SetEnvironmentVariableW(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
         SetEnvironmentVariableW(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
         SetEnvironmentVariableW(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
-        S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " + std::to_string(tuning.vram_budget_mb) + " MB VRAM / " +
-               std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
+        S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
+               (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
+               " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
                ", vol " + std::to_string(tuning.max_vol_dim) + "x" + std::to_string(tuning.max_vol_depth) + ".");
     }
     SetEnvironmentVariableW(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
@@ -1447,8 +1448,9 @@ private:
         std::string budget_pill;
         {
             std::lock_guard lk(S.m);
-            budget_pill = S.tuning.output_res + "  |  " + std::to_string(S.tuning.vram_budget_mb) + " MB VRAM  |  " +
-                          std::to_string(S.tuning.tex_budget_mb) + " MB TEX";
+            budget_pill = S.tuning.output_res + "  |  " +
+                          (S.tuning.vram_budget_mb > 0 ? std::to_string(S.tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
+                          " VRAM  |  " + std::to_string(S.tuning.tex_budget_mb) + " MB TEX";
         }
         const float pw = measure(budget_pill, hint_.get()) + 28 * ui_;
         if (cx + pw + 16 * ui_ < x + w) {
