@@ -31,8 +31,10 @@ TARGETS = {
     "DynamicTextureAllocatorMem": 192,
     "AdditionalTexHeapForDevelop": 16,
     "ModelResourceMgrGpuHeap": 8,
-    # Actor (407 MB) and ActorInstanceHeap (325 MB) stay untrimmed: trimming them (256/96) stopped
-    # the Market -> Hyrule Field gate transition from triggering (2026-12-20).
+    # Actor 407 -> 300 and ActorInstanceHeap 325 -> 220: verified 2026-12-20 that the Market ->
+    # Hyrule Field gate transition still triggers (the 256/96 values stopped it from triggering).
+    "Actor": 300,
+    "ActorInstanceHeap": 220,
     "GameTerrain": 160,
     "Physics": 88,
     "PhiveBackEnd": 40,
