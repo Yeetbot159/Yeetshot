@@ -381,12 +381,14 @@ static DWORD run_python_tool(const fs::path& py_exe, const fs::path& script, con
 void run_romfs_optimise() {
     fs::path romfs_folder;
     bool no_romfs = false;
+    std::uintmax_t romfs_bytes = 0;
     {
         std::lock_guard lk(S.m);
         if (S.busy || g_playing) return;
         no_romfs = S.romfs < 0 || S.romfs >= int(S.romfs_folders.size());
         if (!no_romfs) {
             romfs_folder = S.romfs_folders[S.romfs].folder;
+            romfs_bytes = S.romfs_folders[S.romfs].bytes;
             S.busy = true;
         }
     }
@@ -444,6 +446,28 @@ void run_romfs_optimise() {
     fs::path out = game / "romfs-optimised";
     std::error_code output_ec;
     for (int n = 2; fs::exists(out, output_ec); ++n) out = game / ("romfs-optimised-" + std::to_string(n));
+    // (the copy needs the ROMFS's size free before the optimisers run in it; say so before a long copy fills the drive)
+    {
+        std::error_code sp_ec;
+        const fs::space_info si = fs::space(drive, sp_ec);
+        const std::uintmax_t margin = 1ull << 30;
+        if (!sp_ec && si.available < romfs_bytes + margin) {
+            std::string copies;
+            std::error_code ce;
+            for (fs::directory_iterator it(game, fs::directory_options::skip_permission_denied, ce), end;
+                 !ce && it != end; it.increment(ce)) {
+                const std::string name = narrow(it->path().filename().wstring());
+                if (ce) break;
+                if (name.rfind("romfs-optimised", 0) == 0) copies += (copies.empty() ? "" : ", ") + name;
+            }
+            S.note("Not enough free space on this drive to copy the ROMFS before optimising: " +
+                   std::to_string((romfs_bytes + margin) >> 20) + " MB needed, " +
+                   std::to_string(si.available >> 20) + " MB free. The launcher keeps each earlier copy under " +
+                   narrow(game.wstring()) + (copies.empty() ? std::string() : " (" + copies + ")") +
+                   ": delete the old ones (keep the one you play) or free space and try again.");
+            return finish();
+        }
+    }
     {
         S.note("Copying the selected ROMFS to " + narrow(out.wstring()) +
                " before optimising (a full playable copy)...");
@@ -687,7 +711,13 @@ void run_or_measure_build() {
         return finish();
     }
 
-    // Otherwise, measure and provide the estimate
+    if (romfs_folder.empty() || exefs_folder.empty()) {
+        S.note("Select both a ROMFS folder and an ExeFS folder before building. The ExeFS folder is the game dump's "
+               "exefs folder (it holds the main file); the launcher scans the USB drives - press A on the ExeFS row to "
+               "rescan.");
+        return finish();
+    }
+    // (measure and provide the estimate: the builder is not in the package or on the drive)
     S.note("Measuring this console's CPU (about ten seconds)...");
     auto b = bench::run();
     double hours = lx::build_hours(kPcBuildMinutes, kPcBenchAllMs, kPcThreads, b.one_ms, p.compile_jobs);
@@ -695,9 +725,7 @@ void run_or_measure_build() {
     snprintf(line, sizeof line, "CPU: %.0f ms on one thread. Building here in %s mode (%u file(s) at a time): roughly %.1f hours.",
              b.one_ms, p.name, p.compile_jobs, hours);
     S.note(line);
-    if (romfs_folder.empty() || exefs_folder.empty()) {
-        S.note("Select both a ROMFS folder and an ExeFS folder before building.");
-    } else if (!builder.empty() && fs::exists(builder, ec)) {
+    if (!builder.empty() && fs::exists(builder, ec)) {
         S.note("The package's tools are here, but its on-console builder is not: build the game module on a PC for now.");
     } else {
         S.note("Build tools (longshot-builder.exe and llvm-mingw) were not found in the app or USB drive.");
@@ -749,7 +777,8 @@ void play() {
     module = lx::module_path(drive);
     std::error_code ec;
     if (!fs::exists(module, ec)) {
-        S.note("No game module yet at " + narrow(module.wstring()) + ": build the game first.");
+        S.note("No game module yet at " + narrow(module.wstring()) +
+               ": press Build on the Play tab to compile it on this console from the selected ROMFS and ExeFS folders.");
         return done();
     }
     S.note("Loading " + narrow(module.wstring()) + "...");
