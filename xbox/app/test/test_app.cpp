@@ -109,7 +109,7 @@ int main() {
                   memory("RX_D3D12_MAX_VOL_DIM") == "128" && memory("RX_D3D12_MAX_VOL_DEPTH") == "0" &&
                   memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
                   memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
-                  memory("HOS_RT_POOL_MB") == "512" && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
+                  memory("HOS_RT_POOL_MB").empty() && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
                   memory("HOS_SKIP_THREAD_NAMES") == "VibrationThread" && memory("HOS_DAV1D_THREADS") == "2" &&
                   memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&
@@ -191,26 +191,30 @@ int main() {
         custom.renderer = d3d;
         custom.output_res = "1536x864";
         custom.shadow_res = 512;
+        custom.rt_pool_mb = 768;
         custom.vram_budget_mb = 512;
         custom.tex_budget_mb = 32;
         custom.max_rt_dim = 1600;
         custom.max_vol_dim = 256;
         custom.max_vol_depth = 64;
+        custom.hard_limit_mb = 4800;
         custom.skip_title = true;
         custom.skip_movies = true;
         custom.reclaim_zero = false;
         custom.split_sparse = false;
         custom.vram_log = true;
         const lx::AppSettings parsed = lx::parse_settings(lx::format_settings(custom));
-        CHECK(parsed.output_res == "1536x864" && parsed.shadow_res == 512 && parsed.vram_budget_mb == 512 &&
+        CHECK(parsed.output_res == "1536x864" && parsed.shadow_res == 512 && parsed.rt_pool_mb == 768 &&
+                  parsed.vram_budget_mb == 512 &&
                   parsed.tex_budget_mb == 32 && parsed.max_rt_dim == 1600 && parsed.max_vol_dim == 256 &&
-                  parsed.max_vol_depth == 64 && parsed.skip_title && parsed.skip_movies &&
+                  parsed.max_vol_depth == 64 && parsed.hard_limit_mb == 4800 && parsed.skip_title && parsed.skip_movies &&
                   !parsed.reclaim_zero && !parsed.split_sparse && parsed.vram_log,
               "launcher.ini round-trips all Graphics and Advanced tuning settings");
         lx::AppSettings reset = parsed;
         lx::reset_tuning_defaults(reset);
         CHECK(reset.mode == lx::Mode::series_s && reset.renderer == d3d && reset.output_res == "1280x720" &&
-                  reset.vram_budget_mb == 0 && reset.tex_budget_mb == 320 && reset.max_rt_dim == 1024 &&
+                  reset.rt_pool_mb == 0 && reset.vram_budget_mb == 0 && reset.tex_budget_mb == 320 &&
+                  reset.max_rt_dim == 1024 && reset.hard_limit_mb == 5000 &&
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
                   reset.split_sparse && !reset.skip_movies && !reset.vram_log,
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");

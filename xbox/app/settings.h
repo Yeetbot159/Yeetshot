@@ -19,11 +19,13 @@ struct AppSettings {
     // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S/X Dev Mode profile).
     std::string output_res = "1280x720";
     int shadow_res = 1024;
+    int rt_pool_mb = 0;        // 0: the host scales the game's render-target pool with the output (512 at 2560x1440, more at 4K); 305 is the value that crashes Castle Town's guard-house conversation/camera
     int vram_budget_mb = 0;    // 0: the DXGI budget (and RX_D3D12_HARD_LIMIT_MB) decides
     int tex_budget_mb = 320;
     int max_rt_dim = 1024;
     int max_vol_dim = 128;
     int max_vol_depth = 0;
+    int hard_limit_mb = 5000;  // RX_D3D12_HARD_LIMIT_MB: the governor trims the renderer's textures/RTs at limit-400/-150/limit
     bool skip_title = false;
     bool skip_movies = false;
     bool reclaim_zero = true;

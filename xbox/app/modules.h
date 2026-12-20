@@ -69,7 +69,9 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"HOS_WS_FLOOR_MB", "0"},
         {"HOS_MEMORY_MB", "9809"},
         {"HOS_RESOURCE_BUDGET_MB", "128"},
-        {"HOS_RT_POOL_MB", "512"},
+        // (HOS_RT_POOL_MB is left unset on purpose: the host scales the game's render-target pool with the
+        //  output - 512 MB at 2560x1440, more at 4K; an explicit 305 MB crashes Castle Town's guard-house
+        //  conversation/camera at 2560x1440, and an explicit 512 MB would be too small at 4K)
         {"HOS_SHADOW_RES", "1024"},
         {"HOS_SKIP_THREAD_NAMES", "VibrationThread"},
         {"HOS_DAV1D_THREADS", "2"},

@@ -35,11 +35,13 @@ void reset_tuning_defaults(AppSettings& s) {
     const AppSettings d;
     s.output_res = d.output_res;
     s.shadow_res = d.shadow_res;
+    s.rt_pool_mb = d.rt_pool_mb;
     s.vram_budget_mb = d.vram_budget_mb;
     s.tex_budget_mb = d.tex_budget_mb;
     s.max_rt_dim = d.max_rt_dim;
     s.max_vol_dim = d.max_vol_dim;
     s.max_vol_depth = d.max_vol_depth;
+    s.hard_limit_mb = d.hard_limit_mb;
     s.skip_title = d.skip_title;
     s.skip_movies = d.skip_movies;
     s.reclaim_zero = d.reclaim_zero;
@@ -63,11 +65,13 @@ AppSettings parse_settings(const std::string& ini) {
             if (v == "1280x720" || v == "1536x864" || v == "1920x1080" || v == "2048x1152") s.output_res = v;
         }
         else if (line.rfind("shadow_res=", 0) == 0) s.shadow_res = parse_int_clamped(line.substr(11), s.shadow_res, 512, 2048);
+        else if (line.rfind("rt_pool_mb=", 0) == 0) s.rt_pool_mb = parse_int_clamped(line.substr(11), s.rt_pool_mb, 0, 2048);
         else if (line.rfind("vram_budget_mb=", 0) == 0) s.vram_budget_mb = parse_int_clamped(line.substr(15), s.vram_budget_mb, 0, 2048);
         else if (line.rfind("tex_budget_mb=", 0) == 0) s.tex_budget_mb = parse_int_clamped(line.substr(14), s.tex_budget_mb, 16, 1024);
         else if (line.rfind("max_rt_dim=", 0) == 0) s.max_rt_dim = parse_int_clamped(line.substr(11), s.max_rt_dim, 1024, 4096);
         else if (line.rfind("max_vol_dim=", 0) == 0) s.max_vol_dim = parse_int_clamped(line.substr(12), s.max_vol_dim, 64, 512);
         else if (line.rfind("max_vol_depth=", 0) == 0) s.max_vol_depth = parse_int_clamped(line.substr(14), s.max_vol_depth, 0, 96);
+        else if (line.rfind("hard_limit_mb=", 0) == 0) s.hard_limit_mb = parse_int_clamped(line.substr(14), s.hard_limit_mb, 4000, 8192);
         else if (line.rfind("skip_title=", 0) == 0) s.skip_title = parse_bool(line.substr(11), s.skip_title);
         else if (line.rfind("skip_movies=", 0) == 0) s.skip_movies = parse_bool(line.substr(12), s.skip_movies);
         else if (line.rfind("reclaim_zero=", 0) == 0) s.reclaim_zero = parse_bool(line.substr(13), s.reclaim_zero);
@@ -85,11 +89,13 @@ std::string format_settings(const AppSettings& s) {
                       "\nromfs=" + s.romfs + "\nexefs=" + s.exefs + "\n";
     if (s.output_res != d.output_res) out += "output_res=" + s.output_res + "\n";
     if (s.shadow_res != d.shadow_res) out += "shadow_res=" + std::to_string(s.shadow_res) + "\n";
+    if (s.rt_pool_mb != d.rt_pool_mb) out += "rt_pool_mb=" + std::to_string(s.rt_pool_mb) + "\n";
     if (s.vram_budget_mb != d.vram_budget_mb) out += "vram_budget_mb=" + std::to_string(s.vram_budget_mb) + "\n";
     if (s.tex_budget_mb != d.tex_budget_mb) out += "tex_budget_mb=" + std::to_string(s.tex_budget_mb) + "\n";
     if (s.max_rt_dim != d.max_rt_dim) out += "max_rt_dim=" + std::to_string(s.max_rt_dim) + "\n";
     if (s.max_vol_dim != d.max_vol_dim) out += "max_vol_dim=" + std::to_string(s.max_vol_dim) + "\n";
     if (s.max_vol_depth != d.max_vol_depth) out += "max_vol_depth=" + std::to_string(s.max_vol_depth) + "\n";
+    if (s.hard_limit_mb != d.hard_limit_mb) out += "hard_limit_mb=" + std::to_string(s.hard_limit_mb) + "\n";
     if (s.skip_title != d.skip_title) out += std::string("skip_title=") + (s.skip_title ? "1\n" : "0\n");
     if (s.skip_movies != d.skip_movies) out += std::string("skip_movies=") + (s.skip_movies ? "1\n" : "0\n");
     if (s.reclaim_zero != d.reclaim_zero) out += std::string("reclaim_zero=") + (s.reclaim_zero ? "1\n" : "0\n");

@@ -789,6 +789,11 @@ void play() {
         SetEnvironmentVariableW(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
         SetEnvironmentVariableW(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
         SetEnvironmentVariableW(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
+        // (HOS_RT_POOL_MB: Auto leaves it unset so the host scales the render-target pool with the output;
+        //  a chosen value is passed as it is. RX_D3D12_HARD_LIMIT_MB: the governor's 5 GB ceiling)
+        SetEnvironmentVariableW(L"HOS_RT_POOL_MB",
+                                tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
+        SetEnvironmentVariableW(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(tuning.hard_limit_mb)).c_str());
         S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
                (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
@@ -868,7 +873,7 @@ void play() {
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kOptimise, kBuild, kPlay, kPlayRows };
-enum GfxRow { kOutRes, kShadowRes, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kSkipTitle, kGfxRows };
+enum GfxRow { kOutRes, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
@@ -1030,11 +1035,13 @@ private:
                 switch (row_) {
                 case kOutRes: cycle_choice<std::string>(S.tuning.output_res, {"1280x720", "1536x864", "1920x1080", "2048x1152"}, dir); break;
                 case kShadowRes: cycle_choice<int>(S.tuning.shadow_res, {512, 1024, 1536, 2048}, dir); break;
+                case kRtPool: cycle_choice<int>(S.tuning.rt_pool_mb, {0, 305, 512, 768, 1024}, dir); break;
                 case kMaxRtDim: cycle_choice<int>(S.tuning.max_rt_dim, {1024, 1280, 1600, 2048}, dir); break;
                 case kMaxVolDim: cycle_choice<int>(S.tuning.max_vol_dim, {128, 256, 512}, dir); break;
                 case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {0, 48, 64, 96}, dir); break;
                 case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {0, 256, 384, 512, 768, 1024}, dir); break;
                 case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {64, 128, 256, 320, 512}, dir); break;
+                case kHardLimit: cycle_choice<int>(S.tuning.hard_limit_mb, {4600, 4800, 5000, 5120}, dir); break;
                 case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
                 }
             } else if (tab_ == kTabAdvanced) {
@@ -1107,11 +1114,13 @@ private:
             return {
                 {"Output res", "<  " + t.output_res + "  >"},
                 {"Shadow res", "<  " + std::to_string(t.shadow_res) + " px  >"},
+                {"RT pool", t.rt_pool_mb > 0 ? "<  " + std::to_string(t.rt_pool_mb) + " MB  >" : "<  Auto  >"},
                 {"Max RT size", "<  " + std::to_string(t.max_rt_dim) + " px  >"},
                 {"3D vol size", "<  " + std::to_string(t.max_vol_dim) + " px  >"},
                 {"3D fog depth", "<  " + std::to_string(t.max_vol_depth) + " slices  >"},
                 {"VRAM budget", t.vram_budget_mb > 0 ? "<  " + std::to_string(t.vram_budget_mb) + " MB  >" : "<  Auto  >"},
                 {"Tex budget", "<  " + std::to_string(t.tex_budget_mb) + " MB  >"},
+                {"5 GB limit", "<  " + std::to_string(t.hard_limit_mb) + " MB  >"},
                 {"Skip title", t.skip_title ? "ON" : "OFF", true, t.skip_title},
             };
         }
@@ -1157,8 +1166,9 @@ private:
                 return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  Needs a main file; may be on another drive."};
             case kOptimise:
                 return {"Optimise ROMFS", "Runs the full <5 GB Series S pipeline: 5 texture mip drops, single-mip UI and "
-                                          "baked lightmap (RBake) downscale, 1-LOD BFRES model reduction, and HeapDef "
-                                          "trim (keeping Actor untrimmed), saved to Longshot\\game\\romfs-optimised."};
+                                          "baked lightmap (RBake) downscale (RBake trimmed one more step), 1-LOD BFRES model "
+                                          "reduction, and HeapDef trim (Actor 300 MB, ActorInstanceHeap 220 MB, "
+                                          "DynamicTextureAllocatorMem 192 MB), saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
                 return {"Build on console", "Compiles the lifted game module from the selected folders into Longshot\\game."};
             case kPlay:
@@ -1173,6 +1183,11 @@ private:
             case kShadowRes:
                 return {"Shadow resolution", "Sets HOS_SHADOW_RES. 1024 px gives crisp shadows within the <5 GB budget. "
                                              "Lowering to 512 px saves extra memory and GPU time."};
+            case kRtPool:
+                return {"RT pool", "Sets HOS_RT_POOL_MB (the game's render-target GPU pool). Auto leaves it to the host, "
+                                   "which scales it with the output: 512 MB at 2560x1440 and more at 4K. 305 MB (the game's "
+                                   "shipped size) crashes Castle Town's guard-house conversation/camera at 2560x1440; an "
+                                   "explicit 512 MB would be too small on a 4K display."};
             case kMaxRtDim:
                 return {"Max render target size", "Clamps square shadow maps (e.g. 4096x4096, 1920x1920) without touching "
                                                   "non-square color/depth targets. 1024 px gives the best <5 GB margin."};
@@ -1187,9 +1202,13 @@ private:
                                                 "lets RX_D3D12_HARD_LIMIT_MB=5000 trim only when the process nears 5 GB. "
                                                 "A low cap below actual VRAM use evicts the whole texture set every frame."};
             case kTexBudget:
-                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 512 MB keeps Market's active textures "
+                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 320 MB keeps Market's active textures "
                                                 "resident (24 MB caused 2M+ evictions and 2-9 fps); the 5 GB hard limit "
                                                 "trims this cache only when memory gets tight."};
+            case kHardLimit:
+                return {"5 GB shared limit", "Sets RX_D3D12_HARD_LIMIT_MB: the renderer trims its texture cache and idle "
+                                             "render targets at limit-400, limit-150 and the limit itself (5,000 MB keeps "
+                                             "the app under the Series S 5 GB shared RAM+VRAM ceiling)."};
             case kSkipTitle:
                 return {"Skip title screen", "When ON, passes HOS_START_SLOT=0 to boot directly into your first save slot "
                                              "past the title screen."};
@@ -1483,7 +1502,7 @@ private:
         const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 198.0f * scale, row_h = 58.0f * scale, row_gap = 7.0f * scale;
+        const float content_y = 198.0f * scale, row_h = 48.0f * scale, row_gap = 4.0f * scale;
         const float radius = 12.0f * scale;
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
