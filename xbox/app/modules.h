@@ -56,10 +56,11 @@ inline Renderer renderer_toggle(Renderer chosen, bool has_vulkan, bool has_d3d12
 }
 
 // The D3D12 back end's budgets are sized for a desktop card with RAM to spare; a console gives the app a shared pool
-// (about 5 GB on a Series S). play() gives it the measured <5 GB profile (peak7: 4,557 MB Market, 5,077 MB Field,
-// 5,112 MB Market Return on PC including ~475 MB discrete-driver overhead): sparse-pool splitting, instant reclamation
-// of 100%-zero large non-opened pools, clamped 3D volume RTs, tight rings/views/budgets, and live atomic bounces
-// (RX_D3D12_LIVE_BOUNCE=0 hangs on entering Hyrule Field).
+// (about 5 GB on a Series S). play() gives it the <5 GB profile (4.0.10 measurements on PC: Market ~4.8-5.0 GB,
+// Hyrule Field ~5.2 GB steady, scene-transition peaks 5.5-6.4 GB including the PC's AMD driver allocations):
+// sparse-pool splitting, instant reclamation of 100%-zero large non-opened pools, clamped 3D volume RTs, tight
+// rings/views/budgets, and live atomic bounces (RX_D3D12_LIVE_BOUNCE=0 hangs on entering Hyrule Field).
+// The game's render-target pool (HOS_RT_POOL_MB) is left to the host's scaling - 512 MB at 2560x1440 and more at 4K.
 // Portable so the PC test covers what play() sets.
 inline bool renderer_lean_memory(Renderer r) { return r == Renderer::d3d12; }
 inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Renderer r) {
