@@ -61,7 +61,7 @@ export const TABS: readonly Panel[] = [
     { link: "graphics_accessibility", opens: "graphics_accessibility", label: "Accessibility", value: "colour_vision",
       help: "Accessibility: colour vision correction." },
     { link: "graphics_gpu", opens: "graphics_gpu", label: "GPU and memory",
-      help: "GPU and memory: the graphics card and the headset." },
+      help: "GPU and memory: the graphics card, the headset, and Xbox <5 GB Dev Mode memory caps." },
   ] },
   { key: "audio", label: "Audio", entries: [
     { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",
@@ -125,7 +125,9 @@ export const PAGES: readonly Panel[] = [
   ] },
   { key: "graphics_accessibility", label: "Accessibility", from: { tab: "graphics", section: "accessibility" },
     entries: [] },
-  { key: "graphics_gpu", label: "GPU and memory", from: { tab: "graphics", section: "gpu" }, entries: [] },
+  { key: "graphics_gpu", label: "GPU and memory", from: { tab: "graphics", section: "gpu" }, entries: [
+    { heading: "xbox_5gb_memory", label: "Xbox <5 GB memory limits" },
+  ] },
   { key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }, entries: [] },
   { key: "fog_settings", label: "Volumetric Fog", entries: [
     { heading: "fog_ground", label: "Ground fog" },

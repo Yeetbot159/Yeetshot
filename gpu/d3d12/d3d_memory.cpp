@@ -1006,9 +1006,10 @@ void reclaim_zero_sweep(int64_t number, int mode) {
         std::shared_lock lk(pools_mu);
         snap = pools;
     }
+    static const uint64_t min_pool_bytes = (env_int("RX_D3D12_HARD_LIMIT_MB", 0) > 0 ? 8ull : 16ull) << 20;
     for (const Pool& p : snap) {
         const uint64_t psz = p.hi - p.lo;
-        if (psz < (16ull << 20) || p.lo < 0x1000000000ull || p.lo >= kVirtualBase) continue;
+        if (psz < min_pool_bytes || p.lo < 0x1000000000ull || p.lo >= kVirtualBase) continue;
         const uint64_t a0 = (p.lo + 0xFFFFull) & ~0xFFFFull;
         const uint64_t a1 = p.hi & ~0xFFFFull;
         if (a1 <= a0) continue;

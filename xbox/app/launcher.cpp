@@ -1015,10 +1015,10 @@ private:
                 switch (row_) {
                 case kOutRes: cycle_choice<std::string>(S.tuning.output_res, {"1280x720", "1536x864", "1920x1080", "2048x1152"}, dir); break;
                 case kShadowRes: cycle_choice<int>(S.tuning.shadow_res, {512, 1024, 1536, 2048}, dir); break;
-                case kMaxRtDim: cycle_choice<int>(S.tuning.max_rt_dim, {1280, 1600, 2048}, dir); break;
+                case kMaxRtDim: cycle_choice<int>(S.tuning.max_rt_dim, {1024, 1280, 1600, 2048}, dir); break;
                 case kMaxVolDim: cycle_choice<int>(S.tuning.max_vol_dim, {128, 256, 512}, dir); break;
-                case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {48, 64, 96}, dir); break;
-                case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {384, 512, 768, 1024}, dir); break;
+                case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {0, 48, 64, 96}, dir); break;
+                case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {256, 384, 512, 768, 1024}, dir); break;
                 case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {16, 24, 32, 64}, dir); break;
                 case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
                 }
@@ -1159,17 +1159,17 @@ private:
                 return {"Shadow resolution", "Sets HOS_SHADOW_RES. 1024 px gives crisp shadows within the <5 GB budget. "
                                              "Lowering to 512 px saves extra memory and GPU time."};
             case kMaxRtDim:
-                return {"Max render target size", "Clamps square/depth render targets (e.g. 4096x4096 shadow maps). Minimum is "
-                                                  "1280 px so the 1152x648 upscale input stays intact."};
+                return {"Max render target size", "Clamps square shadow maps (e.g. 4096x4096, 1920x1920) without touching "
+                                                  "non-square color/depth targets. 1024 px gives the best <5 GB margin."};
             case kMaxVolDim:
                 return {"3D volume RT size", "Clamps 512x512x64 3D volume targets (RX_D3D12_MAX_VOL_DIM). 128 px saves 60 MB "
                                              "with identical lighting; 256 px saves 48 MB; 512 px disables clamping."};
             case kMaxVolDepth:
-                return {"3D fog froxel depth", "Clamps 3D fog target slices (RX_D3D12_MAX_VOL_DEPTH). 48 slices halves the "
-                                               "24 MB fog buffers to 12 MB with clean visuals."};
+                return {"3D fog froxel depth", "Optional slice cap (RX_D3D12_MAX_VOL_DEPTH). Keep 0 (off) — clamping "
+                                               "64-slice compute volumes causes GPU device-removed hangs (0x887a0005)."};
             case kVramBudget:
-                return {"VRAM eviction budget", "Soft cap for RX_D3D12_VRAM_BUDGET_MB. At 384 MB, even a Market -> Hyrule "
-                                                "Field -> Market round-trip stays under 5,120 MB."};
+                return {"VRAM eviction budget", "Soft cap for RX_D3D12_VRAM_BUDGET_MB. At 256 MB, active textures and "
+                                                "superseded render targets trim faster to stay under 5,000 MB."};
             case kTexBudget:
                 return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 24 MB balances low shared memory with "
                                                 "minimal re-uploads. Lower to 16 MB if tight on RAM."};

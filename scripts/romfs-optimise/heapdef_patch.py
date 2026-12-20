@@ -26,12 +26,14 @@ import sys
 TARGETS = {
     # heap name: size in MB (the BYML stores it in KB)
     "TextureHeap": 128,
-    "DynamicTextureAllocatorMem": 128,
+    # DynamicTextureAllocatorMem (305 MB) stays untrimmed: trimming to 128 MB caused
+    # OOM NULL deref (+0x48 at longshot-game.exe+0x1e61be) when opening the items/equipment menu.
     "AdditionalTexHeapForDevelop": 16,
     "ModelResourceMgrGpuHeap": 8,
-    # Actor (407 MB) and ActorInstanceHeap (325 MB) stay untrimmed: trimming them broke
-    # the Market guard actor and Market -> Hyrule Field transition.
-    "Graphics": 700,
+    # Actor (407 MB), ActorInstanceHeap (325 MB), Graphics (841 MB), and DynamicTextureAllocatorMem (305 MB)
+    # stay untrimmed: trimming Actor/ActorInstanceHeap broke Market -> Hyrule Field, and trimming
+    # DynamicTextureAllocatorMem/Graphics caused OOM NULL deref (+0x48 at longshot-game.exe+0x1e61be)
+    # when opening the in-game items/equipment menu.
     "GameTerrain": 160,
     "Physics": 88,
     "PhiveBackEnd": 40,

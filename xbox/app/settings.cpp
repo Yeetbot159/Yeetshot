@@ -65,9 +65,9 @@ AppSettings parse_settings(const std::string& ini) {
         else if (line.rfind("shadow_res=", 0) == 0) s.shadow_res = parse_int_clamped(line.substr(11), s.shadow_res, 512, 2048);
         else if (line.rfind("vram_budget_mb=", 0) == 0) s.vram_budget_mb = parse_int_clamped(line.substr(15), s.vram_budget_mb, 256, 2048);
         else if (line.rfind("tex_budget_mb=", 0) == 0) s.tex_budget_mb = parse_int_clamped(line.substr(14), s.tex_budget_mb, 16, 256);
-        else if (line.rfind("max_rt_dim=", 0) == 0) s.max_rt_dim = parse_int_clamped(line.substr(11), s.max_rt_dim, 1280, 4096);
+        else if (line.rfind("max_rt_dim=", 0) == 0) s.max_rt_dim = parse_int_clamped(line.substr(11), s.max_rt_dim, 1024, 4096);
         else if (line.rfind("max_vol_dim=", 0) == 0) s.max_vol_dim = parse_int_clamped(line.substr(12), s.max_vol_dim, 64, 512);
-        else if (line.rfind("max_vol_depth=", 0) == 0) s.max_vol_depth = parse_int_clamped(line.substr(14), s.max_vol_depth, 32, 96);
+        else if (line.rfind("max_vol_depth=", 0) == 0) s.max_vol_depth = parse_int_clamped(line.substr(14), s.max_vol_depth, 0, 96);
         else if (line.rfind("skip_title=", 0) == 0) s.skip_title = parse_bool(line.substr(11), s.skip_title);
         else if (line.rfind("skip_movies=", 0) == 0) s.skip_movies = parse_bool(line.substr(12), s.skip_movies);
         else if (line.rfind("reclaim_zero=", 0) == 0) s.reclaim_zero = parse_bool(line.substr(13), s.reclaim_zero);

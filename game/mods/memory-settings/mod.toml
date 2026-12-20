@@ -228,12 +228,12 @@ max = 65537
 step = 1
 default = 0
 label = "Render target pool"
-help = "The cap, in MB, on the pool of render targets kept for reuse. 0 Auto: a twelfth of the VRAM the driver allows, 256 to 768 MB; else the value minus one. Applies after a restart."
+help = "The cap, in MB, on the pool of render targets kept for reuse. Xbox <5 GB D3D12 uses 8 MB (RX_D3D12_TARGET_POOL_MB=8). 0 Auto: hardware rule. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
-hidden = true
 abi = ["renderer"]
+place = { tab = "graphics", section = "gpu", order = 520 }
 
 [[settings]]
 id = "target_pool_hold"
@@ -312,12 +312,12 @@ max = 1048576
 step = 1
 default = 0
 label = "Texture budget"
-help = "The texture budget in MB, for a test, in place of the hardware rule. 0 Auto: by rule from the driver's allowance, the card's VRAM, system RAM and integrated or not (texture_budget.h). Applies after a restart."
+help = "The texture budget in MB. Xbox <5 GB D3D12 uses 24 MB (RX_D3D12_TEXTURE_BUDGET_MB=24) with 256 MB VRAM eviction budget. 0 Auto: hardware rule. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
-hidden = true
 abi = ["renderer"]
+place = { tab = "graphics", section = "gpu", order = 510 }
 
 [[settings]]
 id = "writeback_max_kb"
@@ -542,12 +542,12 @@ max = 10000
 default = 0
 unit = "MB"
 label = "Game memory"
-help = "The memory the game is told it has, MB, up to 10000; the game sizes its heap from it. 0 (Auto): 9809 MB, a Switch 2 application's (3285 MB on the web)."
-hidden = true
+help = "The memory the game is told it has (MB, up to 10000). Xbox <5 GB keeps 9809 MB so game heaps stay stable while Windows demand-commits pages."
 store = "options"
 presetExempt = true
 abi = ["host"]
 restart = true
+place = { tab = "graphics", section = "gpu", order = 530 }
 
 [[settings]]
 id = "guest_memfd"
@@ -571,12 +571,12 @@ min = 0
 max = 10000
 default = 0
 label = "Working set minimum"
-help = "Windows: the game's memory Windows keeps in RAM before it trims, MB plus one (1: none, Windows' own minimum; n + 1: n MB, at most 9999 and half the RAM). 0 (Auto): a quarter of the RAM, at most 4096 MB. HOS_WS_FLOOR_MB=<MB> sets it."
-hidden = true
+help = "Windows working-set floor (MB + 1; 1: none). Xbox <5 GB uses 0 MB floor (HOS_WS_FLOOR_MB=0) with 900 MB self-trim."
 store = "options"
 presetExempt = true
 abi = ["host"]
 restart = true
+place = { tab = "graphics", section = "gpu", order = 540 }
 
 [[settings]]
 id = "astc_chunk_mpx"

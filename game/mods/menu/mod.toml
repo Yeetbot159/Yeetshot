@@ -12,7 +12,7 @@ entry = "src/main.tsx"
 permissions = ["settings.host", "mods.host", "ui.settings", "ui.window"]
 system = { enabled = "always", required = true }
 # The three built-in Menu themes, the ones to copy for a theme of your own (docs/modding/themes.md).
-themes = ["themes/modern-dark.theme.toml", "themes/classic.theme.toml", "themes/modern-blue.theme.toml"]
+themes = ["themes/modern-dark.theme.toml", "themes/classic.theme.toml", "themes/modern-blue.theme.toml", "themes/xbox-5gb.theme.toml"]
 
 [game]
 builds = ["*"]

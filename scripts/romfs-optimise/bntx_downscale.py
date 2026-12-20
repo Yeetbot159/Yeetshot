@@ -53,13 +53,14 @@ def gob_offsets(bx: int, by: int, bpb: int, bh_log2: int):
 
     base = ((block_y * gobs_x + gob_x) << bh_log2 | local_gob_y) * 512
 
-    # Tegra X1 / Maxwell / Ampere GOB swizzle (64 bytes x 8 rows = 512 bytes)
+    # Tegra X1 / Maxwell / Switch 2 GOB swizzle (64 bytes x 8 rows = 512 bytes); matches d3d_texture.cpp:2853
     y = ys & 7
     x = xs & 63
     intra = (
         ((x & 0x20) << 3)
-        | ((y & 0x06) << 5)
-        | ((x & 0x10) << 1)
+        | ((y & 0x04) << 5)
+        | ((x & 0x10) << 2)
+        | ((y & 0x02) << 4)
         | ((y & 0x01) << 4)
         | (x & 0x0F)
     )
@@ -236,6 +237,8 @@ def main():
                     continue
                 full = os.path.join(dirpath, name)
                 rel = os.path.relpath(full, args.source).replace(os.sep, "/")
+                if "title.product." in rel.lower():
+                    continue
                 if filters and not any(f in rel.lower() for f in filters):
                     continue
                 dst = os.path.normpath(os.path.join(args.out_romfs, rel.replace("/", os.sep)))
@@ -246,7 +249,7 @@ def main():
         nup_path, _nup_size, entries = parse_index(args.source)
         for rel, offset, size, stored, zstd_flag in entries:
             low = rel.lower()
-            if not low.endswith(".bntx.zs"):
+            if not low.endswith(".bntx.zs") or "title.product." in low:
                 continue
             if filters and not any(f in low for f in filters):
                 continue

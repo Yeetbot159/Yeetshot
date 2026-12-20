@@ -894,9 +894,11 @@ bool setup() {
     view_rtv(nullptr, &nd, null_rtv);
     given_up = false;
     ready = true;
+    char storage_msg[64];
+    snprintf(storage_msg, sizeof storage_msg, "a %llu MB ring in the GPU upload heap", (unsigned long long)(storage.size >> 20));
     logf("d3d12: draws: a %llu MB upload ring, %u views, %u heaps of %u samplers; storage buffers: %s",
-         (unsigned long long)(upload.size >> 20), kViews, kSamplerHeaps, kSamplers,
-         storage.size ? "a 64 MB ring in the GPU upload heap" : "none");
+         (unsigned long long)(upload.size >> 20), views_cap, kSamplerHeaps, kSamplers,
+         storage.size ? storage_msg : "none");
     logf("d3d12: draws: the views' heap at GPU handle %#llx (%u bytes a view), the samplers' at %#llx (%u), the upload ring at GPU "
          "address %#llx", (unsigned long long)view_gpu.ptr, view_step, (unsigned long long)samp_gpu.ptr, samp_step,
          (unsigned long long)upload_va);

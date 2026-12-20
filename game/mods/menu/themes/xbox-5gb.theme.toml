@@ -1,0 +1,50 @@
+# Xbox <5 GB: matches the Xbox Series S/X Dev Mode launcher palette (deep charcoal-green surfaces, crisp cream ink,
+# Xbox sage-green accents, clean couch-readable spacing).
+name = "Xbox <5 GB"
+
+[colors]
+ink = "#eef5ef"             # text
+inkBright = "#ffffff"       # text that stands out
+muted = "#9eb5a3"           # text that stays back
+accent = "#52b043"          # Xbox green accent
+accentInk = "#09130a"       # text over the accent
+danger = "#e06c58"
+warn = "#e0b341"
+good = "#6cd46e"
+surface = "#0e1610fa"       # a box over the game
+surfaceRaised = "#18241bf5" # a box over a surface
+surfaceSunken = "#080d0afa" # a well inside a surface
+border = "#2d4533"
+focus = "#6cd46e"           # the focus ring
+shade = "#040805c8"         # the game behind a window, dimmed
+selected = "#52b043"        # a selected value's fill
+hover = "#52b04326"         # a row under the pointer or with the focus
+backdrop = "#090f0b"        # the start-up screen's ground
+backdropGlow = "#15301a"    # the soft light on it
+wordmark = "#eef5ef"
+card = "#0b120de8"          # the Insert menu's card over the live game
+cardCompact = "#0b120db8"   # the same, compact
+sand = "#a8d5ab"            # soft ink: tab titles, chevrons, key caps
+tab = "#18261b"             # the selected tab
+tabHover = "#101a12"        # a tab under the pointer
+shadow = "#00000070"
+sandInk = "#061007"         # text on sand
+
+[corners]
+small = 6
+radius = 10
+tab = 10
+card = 16
+pill = 999
+
+[sizes]
+row = 52
+tab = 57
+icon = 24
+space = [0, 4, 8, 12, 16, 24, 32, 48, 64]
+
+[sizes.text]
+small = 21
+body = 27
+large = 32
+title = 36

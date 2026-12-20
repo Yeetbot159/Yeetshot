@@ -624,6 +624,7 @@ Target* target_for(const nvn_tex* t) {
     rd.Dimension = volume ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     rd.Width = t->d.width;
     rd.Height = t->d.height;
+    rd.DepthOrArraySize = (UINT16)target_slices(t->d);
     static const uint32_t max_rt_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_RT_DIM", 0));
     static const bool clamp_all = env_on("RX_D3D12_MAX_RT_DIM_ALL");
     static const uint32_t max_vol_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_VOL_DIM", 0));
@@ -650,7 +651,9 @@ Target* target_for(const nvn_tex* t) {
                      t->d.width, t->d.height, t->d.depth, (unsigned long long)rd.Width, rd.Height, (unsigned)rd.DepthOrArraySize);
         }
     }
-    if (max_rt_dim > 0 && !volume && (clamp_all || depth || rd.Width == rd.Height) && (rd.Width > max_rt_dim || rd.Height > max_rt_dim)) {
+    // (do not clamp non-square depth targets unless RX_D3D12_MAX_RT_DIM_ALL is set: clamping a 1536x864 depth target
+    //  to 1280x720 while its paired color target or copy stays 1536x864 fails ID3D12GraphicsCommandList::Close with 0x80070057)
+    if (max_rt_dim > 0 && !volume && (clamp_all || rd.Width == rd.Height) && (rd.Width > max_rt_dim || rd.Height > max_rt_dim)) {
         const double sc = (double)max_rt_dim / (double)std::max<UINT64>(rd.Width, rd.Height);
         rd.Width = std::max<UINT64>(1, (UINT64)(rd.Width * sc + 0.5));
         rd.Height = std::max<UINT>(1, (UINT)(rd.Height * sc + 0.5));
@@ -665,7 +668,6 @@ Target* target_for(const nvn_tex* t) {
     x->phys_w = (uint32_t)rd.Width;
     x->phys_h = (uint32_t)rd.Height;
     const bool array = array_target(target);
-    rd.DepthOrArraySize = (UINT16)target_slices(t->d);
     const UINT samples = (UINT)std::max(t->d.samples, 1);
     // (the texture's levels: clears, draws and presents take the first, views of the others draw a chain of mips into them, as the
     // ambient light's cube maps and the bloom's chain are made)
@@ -2418,6 +2420,10 @@ int64_t st_dead = 0, st_dead_bytes = 0;   // (replay_mu) the dead render targets
 // later. Let go after one present, the market's walk made one 128 x 128 depth target 2,161 times, every 8 presents. The Vulkan
 // back end keeps those until past its budget, then 60 presents unused: vk_texture.cpp's eviction, RX_VK_EVICT_MIN_UNUSED)
 constexpr uint64_t kSameStartUnused = 60;
+static uint64_t same_start_unused() {
+    static const uint64_t n = env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 8 : kSameStartUnused;
+    return n;
+}
 
 /// (replay_mu) A render target gone: its views given back and its resource pooled for the next target of its shape, or let go
 /// (the GPU is past its last use)
@@ -2466,7 +2472,7 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
         const uint64_t lo = y->gpu, hi = y->gpu + y->size;
         auto j = std::lower_bound(all.begin(), all.end(), lo > widest ? lo - widest : 0,
                                   [](const Target* a, uint64_t v) { return a->gpu < v; });
-        const bool long_unused = now - y->used_present >= kSameStartUnused;
+        const bool long_unused = now - y->used_present >= same_start_unused();
         mkwvk::target_overlap::ShiftedOver shifted{lo, hi, y->used_present};   // (fed in start order, as it takes them)
         bool over = false;
         for (; j != all.end() && (*j)->gpu < hi && !over; ++j) {
@@ -2525,6 +2531,31 @@ uint64_t working_set_bytes() {
     WsCounters c{};
     c.cb = sizeof c;
     return fn(GetCurrentProcess(), &c, sizeof c) ? c.ws : 0;
+}
+
+uint64_t private_commit_bytes() {
+    static const GetWsCountersFn fn = kernel32_fn<GetWsCountersFn>("K32GetProcessMemoryInfo");
+    if (!fn) return 0;
+    WsCounters c{};
+    c.cb = sizeof c;
+    return fn(GetCurrentProcess(), &c, sizeof c) ? c.pagefile : 0;
+}
+
+/// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): 0 normal, 1 soft (>= limit - 400 MB), 2 hard (>= limit - 150 MB),
+/// 3 emergency (>= limit). Cached for 4 presents so K32GetProcessMemoryInfo runs only lightly.
+int hard_limit_level(uint64_t now, uint64_t* out_priv_mb = nullptr) {
+    static const uint64_t limit_mb = (uint64_t)std::max(0, env_int("RX_D3D12_HARD_LIMIT_MB", 0));
+    if (!limit_mb) return 0;
+    static uint64_t last_now = UINT64_MAX, last_mb = 0;
+    if (now != last_now && (last_now == UINT64_MAX || now >= last_now + 4 || now < last_now)) {
+        last_now = now;
+        last_mb = private_commit_bytes() >> 20;
+    }
+    if (out_priv_mb) *out_priv_mb = last_mb;
+    if (last_mb >= limit_mb) return 3;
+    if (limit_mb > 150 && last_mb >= limit_mb - 150) return 2;
+    if (limit_mb > 400 && last_mb >= limit_mb - 400) return 1;
+    return 0;
 }
 
 }  // namespace
@@ -2602,26 +2633,28 @@ void textures_frame(int64_t present) {
             logf("d3d12: textures: no budget (RX_D3D12_TEXTURE_BUDGET_MB=0): none goes");
     }
     static const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
-    const bool look = tex_now % (cap_mb > 0 ? 4 : 10) == 0;   // (every 10 presents, or 4 under an explicit VRAM cap)
+    const int hlevel = hard_limit_level(tex_now);
+    const bool look = (hlevel >= 2) || (tex_now % (cap_mb > 0 ? 4 : 10) == 0);
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
     const bool known = look && a3 && SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) && local.Budget;
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
-    tex_compact(look, known && local.CurrentUsage > eff_budget / 10 * 9);   // (the heaps' free bytes given back, section 8.7)
+    tex_compact(look, hlevel >= 1 || (known && local.CurrentUsage > eff_budget / 10 * 9));   // (the heaps' free bytes given back, section 8.7)
     if (!budget || !look) return;
     uint64_t over = tex_bytes > budget ? tex_bytes - budget / 16 * 15 : 0;
-    bool pressed = false;
+    bool pressed = hlevel >= 1;
     if (known) {
         // (what tex_compact gives back of the heaps' free bytes is not counted: letting more textures go for it gives no more
         // back. Counted while no heap's textures fit in the others: then only letting textures go makes room)
         const uint64_t usage = local.CurrentUsage - std::min(local.CurrentUsage, tex_compact_stuck ? 0 : tex_heaps_returnable());
         if (usage > eff_budget / 10 * 9) {
-            pressed = usage > eff_budget / 20 * 19;
+            pressed = pressed || (usage > eff_budget / 20 * 19);
             over = std::max(over, usage - eff_budget / 100 * 85);
         }
     }
+    if (hlevel >= 2) over = tex_bytes;
     if (!over) return;
     const uint64_t done = dev.fence->GetCompletedValue();
-    const uint64_t min_age = pressed ? (cap_mb > 0 ? 4 : 30) : 120;
+    const uint64_t min_age = hlevel >= 2 ? 1 : (hlevel == 1 ? 2 : (pressed ? (cap_mb > 0 ? 4 : 30) : 120));
     static std::vector<std::pair<uint64_t, const Key*>> old;
     old.clear();
     for (const auto& [k, x] : sampled)
@@ -2772,7 +2805,13 @@ void targets_pressure(int64_t present) {
             if (x->released_present < 0 || x->used_present > (uint64_t)x->released_present) x->released_present = (int64_t)now;
     }
     fresh.clear();
-    if (keep || dump_dir() || now % (env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : 10)) return;
+    uint64_t priv_mb = 0;
+    const int hlevel = hard_limit_level(now, &priv_mb);
+    if (keep || dump_dir() || (hlevel < 2 && now % (env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : 10))) return;
+    if (hlevel >= 2 && !pool.empty()) {
+        pool_bytes = 0;
+        pool.clear();
+    }
     static Ref<IDXGIAdapter3> a3;
     if (!a3 && (!dev.adapter || FAILED(dev.adapter->QueryInterface(IID_PPV_ARGS(a3.put()))))) return;
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
@@ -2781,15 +2820,20 @@ void targets_pressure(int64_t present) {
     idle.clear();
     uint64_t idle_bytes = 0, finalized = 0, finalized_bytes = 0;
     const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
+    const uint64_t stale_idle_presents = hlevel >= 3 ? 4 : (hlevel == 2 ? 16 : (hlevel == 1 ? 120 : (cap_mb > 0 ? 600 : 0)));
     for (const auto& [addr, at] : targets)
         for (const auto& x : at) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
-            if (released_idle(x->released_present, x->used_present, now) && !target_bound(x.get()))
+            const bool fin_idle = released_idle(x->released_present, x->used_present, now);
+            const bool unfin_stale = stale_idle_presents && x->used_present + stale_idle_presents <= now;
+            if ((fin_idle || unfin_stale) && !target_bound(x.get()))
                 idle.push_back(x.get()), idle_bytes += x->bytes;
         }
     uint64_t over = 0;
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
     if (known && local.CurrentUsage > eff_budget / 10 * 9) over = local.CurrentUsage - eff_budget / 100 * 85;
+    if (hlevel >= 3) over = UINT64_MAX;
+    else if (hlevel >= 2) over = std::max(over, idle_bytes);
     uint64_t freed = 0, n = 0;
     if (over && !idle.empty()) {
         std::sort(idle.begin(), idle.end(), [](const Target* a, const Target* b) { return a->bytes > b->bytes; });
@@ -2800,6 +2844,10 @@ void targets_pressure(int64_t present) {
         }
         st_released_gone += (int64_t)n, st_released_gone_bytes += (int64_t)freed;
     }
+    if (hlevel >= 2 && now % 60 == 0)
+        logf("d3d12: hard limit %d MB tier %d (private=%llu MB): freed %llu idle RTs (%llu MB)",
+             env_int("RX_D3D12_HARD_LIMIT_MB", 0), hlevel, (unsigned long long)priv_mb,
+             (unsigned long long)n, (unsigned long long)(freed >> 20));
     if (now % 600 == 0 && (finalized || st_released_gone))
         logf("d3d12: render targets of textures the game finalized: %llu held unused since (%llu MB), %zu of them %llu presents "
              "or more (%llu MB); %lld let go while VRAM was short (%lld MB)",
