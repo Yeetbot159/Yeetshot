@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """YeetShot ROMFS Optimiser - the windowed app (Tkinter).
 
     YeetShot-RomfsOptimise.exe            the window (or: drop a romfs folder on the exe)
@@ -50,8 +50,9 @@ class _QueueStream:
 
 
 class App:
-    def __init__(self, root, initial=None):
+    def __init__(self, root, initial=None, autostart=False):
         self.root = root
+        self.autostart = autostart
         self.root.title("YeetShot ROMFS Optimiser")
         self.root.geometry("900x620")
         self.root.minsize(740, 500)
@@ -216,10 +217,12 @@ class App:
                     self.stop_btn.config(state="disabled")
                     if ok:
                         self.status.config(text=f"Done: {msg}")
-                        messagebox.showinfo("YeetShot ROMFS Optimiser", f"Done.\n\n{msg}")
+                        if not self.autostart:
+                            messagebox.showinfo("YeetShot ROMFS Optimiser", f"Done.\n\n{msg}")
                     else:
                         self.status.config(text=msg)
-                        messagebox.showwarning("YeetShot ROMFS Optimiser", msg)
+                        if not self.autostart:
+                            messagebox.showwarning("YeetShot ROMFS Optimiser", msg)
         except queue.Empty:
             pass
         if self.log_text and ("\n" in self.log_text or len(self.log_text) > 200):
@@ -251,16 +254,24 @@ def main():
         stream.close()
         return rc
     initial = None
-    for a in sys.argv[1:]:
-        if os.path.isdir(a):
+    out_val = None
+    autostart = "--autostart" in sys.argv[1:]
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--out" and i + 1 < len(argv):
+            out_val = argv[i + 1]
+        elif os.path.isdir(a):
             initial = os.path.normpath(a)
-            break
     root = tk.Tk()
     try:
         root.call("tk", "scaling", 1.0)
     except Exception:
         pass
-    App(root, initial)
+    app = App(root, initial, autostart=autostart)
+    if autostart:
+        if out_val:
+            app.out_var.set(out_val)
+        root.after(700, app.start)
     root.mainloop()
     return 0
 
@@ -268,3 +279,4 @@ def main():
 if __name__ == "__main__":
     multiprocessing.freeze_support()
     sys.exit(main())
+
