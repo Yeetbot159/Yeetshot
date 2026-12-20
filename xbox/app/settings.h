@@ -19,8 +19,8 @@ struct AppSettings {
     // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S/X Dev Mode profile).
     std::string output_res = "1280x720";
     int shadow_res = 1024;
-    int vram_budget_mb = 256;
-    int tex_budget_mb = 24;
+    int vram_budget_mb = 0;    // 0: the DXGI budget (and RX_D3D12_HARD_LIMIT_MB) decides
+    int tex_budget_mb = 512;
     int max_rt_dim = 1024;
     int max_vol_dim = 128;
     int max_vol_depth = 0;

@@ -102,17 +102,17 @@ int main() {
         };
         CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
                   memory("HOS_MEMORY_MB") == "9809" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
-                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "24" && memory("RX_D3D12_MIRROR_MB") == "0" &&
+                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "512" && memory("RX_D3D12_MIRROR_MB") == "0" &&
                   memory("RX_D3D12_MIRRORS") == "0" && memory("RX_D3D12_MIRROR_PAGES") == "0" &&
                   memory("RX_D3D12_MESH_BATCH") == "0" && memory("RX_D3D12_LAZY_POOLS") == "3" &&
                   memory("RX_D3D12_MAX_RT_DIM") == "1024" && memory("RX_D3D12_MAX_RT_DIM_ALL") == "0" &&
                   memory("RX_D3D12_MAX_VOL_DIM") == "128" && memory("RX_D3D12_MAX_VOL_DEPTH") == "0" &&
                   memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
                   memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
-                  memory("HOS_RT_POOL_MB") == "160" && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
+                  memory("HOS_RT_POOL_MB") == "305" && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
                   memory("HOS_SKIP_THREAD_NAMES") == "VibrationThread" && memory("HOS_DAV1D_THREADS") == "2" &&
-                  memory("RX_D3D12_UPLOAD_MB") == "8" && memory("RX_D3D12_STORAGE_MB") == "4" &&
-                  memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "256" &&
+                  memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
+                  memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&
                   memory("RX_D3D12_HARD_LIMIT_MB") == "5000" &&
                   memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
@@ -210,7 +210,7 @@ int main() {
         lx::AppSettings reset = parsed;
         lx::reset_tuning_defaults(reset);
         CHECK(reset.mode == lx::Mode::series_s && reset.renderer == d3d && reset.output_res == "1280x720" &&
-                  reset.vram_budget_mb == 256 && reset.tex_budget_mb == 24 && reset.max_rt_dim == 1024 &&
+                  reset.vram_budget_mb == 0 && reset.tex_budget_mb == 512 && reset.max_rt_dim == 1024 &&
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
                   reset.split_sparse && !reset.skip_movies && !reset.vram_log,
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");

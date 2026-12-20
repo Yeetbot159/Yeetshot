@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -2533,24 +2534,42 @@ uint64_t working_set_bytes() {
     return fn(GetCurrentProcess(), &c, sizeof c) ? c.ws : 0;
 }
 
+/// Every MEM_PRIVATE committed region of the process: the same shared RAM+VRAM total the Xbox app and the PC monitor
+/// measure with VirtualQueryEx. (K32GetProcessMemoryInfo's pagefile figure left ~200 MB of WC/VRAM out at a load and
+/// over-reported at idle, so the <5 GB governor could sit at 5,175 MB while it read 4,950.)
 uint64_t private_commit_bytes() {
-    static const GetWsCountersFn fn = kernel32_fn<GetWsCountersFn>("K32GetProcessMemoryInfo");
-    if (!fn) return 0;
-    WsCounters c{};
-    c.cb = sizeof c;
-    return fn(GetCurrentProcess(), &c, sizeof c) ? c.pagefile : 0;
+    uint64_t total = 0;
+    const uint8_t* at = (const uint8_t*)0x10000;
+    MEMORY_BASIC_INFORMATION mi{};
+    while (at < (const uint8_t*)0x7FFFFFFF0000ull) {
+        if (!VirtualQuery(at, &mi, sizeof mi)) break;
+        if (mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE) total += mi.RegionSize;
+        const uint8_t* next = (const uint8_t*)mi.BaseAddress + mi.RegionSize;
+        if (next <= at) break;
+        at = next;
+    }
+    return total;
 }
 
 /// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): 0 normal, 1 soft (>= limit - 400 MB), 2 hard (>= limit - 150 MB),
-/// 3 emergency (>= limit). Cached for 4 presents so K32GetProcessMemoryInfo runs only lightly.
+/// 3 emergency (>= limit). The sweep takes ~50 ms with 5,000 regions, so a thread of its own samples it every 2 s:
+/// no frame is held while it runs, and the governor sees a sample at most that old.
 int hard_limit_level(uint64_t now, uint64_t* out_priv_mb = nullptr) {
+    (void)now;
     static const uint64_t limit_mb = (uint64_t)std::max(0, env_int("RX_D3D12_HARD_LIMIT_MB", 0));
     if (!limit_mb) return 0;
-    static uint64_t last_now = UINT64_MAX, last_mb = 0;
-    if (now != last_now && (last_now == UINT64_MAX || now >= last_now + 4 || now < last_now)) {
-        last_now = now;
-        last_mb = private_commit_bytes() >> 20;
-    }
+    static std::atomic<uint64_t> latest_mb{0};
+    static const bool started = [] {
+        std::thread([] {
+            for (;;) {
+                latest_mb.store(private_commit_bytes() >> 20, std::memory_order_relaxed);
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+            }
+        }).detach();
+        return true;
+    }();
+    (void)started;
+    const uint64_t last_mb = latest_mb.load(std::memory_order_relaxed);
     if (out_priv_mb) *out_priv_mb = last_mb;
     if (last_mb >= limit_mb) return 3;
     if (limit_mb > 150 && last_mb >= limit_mb - 150) return 2;
@@ -2634,7 +2653,7 @@ void textures_frame(int64_t present) {
     }
     static const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const int hlevel = hard_limit_level(tex_now);
-    const bool look = (hlevel >= 2) || (tex_now % (cap_mb > 0 ? 4 : 10) == 0);
+    const bool look = (tex_now % (hlevel >= 2 ? 8 : (cap_mb > 0 ? 12 : 16))) == 0;
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
     const bool known = look && a3 && SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) && local.Budget;
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
@@ -2651,10 +2670,16 @@ void textures_frame(int64_t present) {
             over = std::max(over, usage - eff_budget / 100 * 85);
         }
     }
-    if (hlevel >= 2) over = tex_bytes;
+    // (RX_D3D12_HARD_LIMIT_MB) Near the process's committed+VRAM ceiling, trim the texture cache toward a smaller
+    // static working set. The min_age below keeps the textures the last frames used: forcing over=tex_bytes and
+    // min_age=1 at hlevel 2/3 re-uploaded Market's entire active working set every frame (2.38M evictions, 1-9 fps).
+    if (hlevel >= 1) {
+        const uint64_t keep = (uint64_t)(hlevel >= 3 ? 256 : hlevel == 2 ? 384 : 512) << 20;
+        if (tex_bytes > keep) over = std::max(over, tex_bytes - keep);
+    }
     if (!over) return;
     const uint64_t done = dev.fence->GetCompletedValue();
-    const uint64_t min_age = hlevel >= 2 ? 1 : (hlevel == 1 ? 2 : (pressed ? (cap_mb > 0 ? 4 : 30) : 120));
+    const uint64_t min_age = hlevel >= 3 ? 30 : (hlevel == 2 ? 45 : (hlevel == 1 ? 60 : (pressed ? (cap_mb > 0 ? 60 : 90) : 120)));
     static std::vector<std::pair<uint64_t, const Key*>> old;
     old.clear();
     for (const auto& [k, x] : sampled)
@@ -2820,7 +2845,7 @@ void targets_pressure(int64_t present) {
     idle.clear();
     uint64_t idle_bytes = 0, finalized = 0, finalized_bytes = 0;
     const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
-    const uint64_t stale_idle_presents = hlevel >= 3 ? 4 : (hlevel == 2 ? 16 : (hlevel == 1 ? 120 : (cap_mb > 0 ? 600 : 0)));
+    const uint64_t stale_idle_presents = hlevel >= 3 ? 60 : (hlevel == 2 ? 120 : (hlevel == 1 ? 240 : (cap_mb > 0 ? 600 : 0)));
     for (const auto& [addr, at] : targets)
         for (const auto& x : at) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
@@ -2844,7 +2869,7 @@ void targets_pressure(int64_t present) {
         }
         st_released_gone += (int64_t)n, st_released_gone_bytes += (int64_t)freed;
     }
-    if (hlevel >= 2 && now % 60 == 0)
+    if (hlevel >= 2 && now % 120 == 0)
         logf("d3d12: hard limit %d MB tier %d (private=%llu MB): freed %llu idle RTs (%llu MB)",
              env_int("RX_D3D12_HARD_LIMIT_MB", 0), hlevel, (unsigned long long)priv_mb,
              (unsigned long long)n, (unsigned long long)(freed >> 20));

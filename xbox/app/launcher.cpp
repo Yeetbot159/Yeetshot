@@ -1018,8 +1018,8 @@ private:
                 case kMaxRtDim: cycle_choice<int>(S.tuning.max_rt_dim, {1024, 1280, 1600, 2048}, dir); break;
                 case kMaxVolDim: cycle_choice<int>(S.tuning.max_vol_dim, {128, 256, 512}, dir); break;
                 case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {0, 48, 64, 96}, dir); break;
-                case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {256, 384, 512, 768, 1024}, dir); break;
-                case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {16, 24, 32, 64}, dir); break;
+                case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {0, 256, 384, 512, 768, 1024}, dir); break;
+                case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {64, 128, 256, 512}, dir); break;
                 case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
                 }
             } else if (tab_ == kTabAdvanced) {
@@ -1095,7 +1095,7 @@ private:
                 {"Max RT size", "<  " + std::to_string(t.max_rt_dim) + " px  >"},
                 {"3D vol size", "<  " + std::to_string(t.max_vol_dim) + " px  >"},
                 {"3D fog depth", "<  " + std::to_string(t.max_vol_depth) + " slices  >"},
-                {"VRAM budget", "<  " + std::to_string(t.vram_budget_mb) + " MB  >"},
+                {"VRAM budget", t.vram_budget_mb > 0 ? "<  " + std::to_string(t.vram_budget_mb) + " MB  >" : "<  Auto  >"},
                 {"Tex budget", "<  " + std::to_string(t.tex_budget_mb) + " MB  >"},
                 {"Skip title", t.skip_title ? "ON" : "OFF", true, t.skip_title},
             };
@@ -1168,11 +1168,13 @@ private:
                 return {"3D fog froxel depth", "Optional slice cap (RX_D3D12_MAX_VOL_DEPTH). Keep 0 (off) — clamping "
                                                "64-slice compute volumes causes GPU device-removed hangs (0x887a0005)."};
             case kVramBudget:
-                return {"VRAM eviction budget", "Soft cap for RX_D3D12_VRAM_BUDGET_MB. At 256 MB, active textures and "
-                                                "superseded render targets trim faster to stay under 5,000 MB."};
+                return {"VRAM eviction budget", "Soft cap for RX_D3D12_VRAM_BUDGET_MB. Auto (0) uses the DXGI budget and "
+                                                "lets RX_D3D12_HARD_LIMIT_MB=5000 trim only when the process nears 5 GB. "
+                                                "A low cap below actual VRAM use evicts the whole texture set every frame."};
             case kTexBudget:
-                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 24 MB balances low shared memory with "
-                                                "minimal re-uploads. Lower to 16 MB if tight on RAM."};
+                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 512 MB keeps Market's active textures "
+                                                "resident (24 MB caused 2M+ evictions and 2-9 fps); the 5 GB hard limit "
+                                                "trims this cache only when memory gets tight."};
             case kSkipTitle:
                 return {"Skip title screen", "When ON, passes HOS_START_SLOT=0 to boot directly into your first save slot "
                                              "past the title screen."};

@@ -63,8 +63,8 @@ AppSettings parse_settings(const std::string& ini) {
             if (v == "1280x720" || v == "1536x864" || v == "1920x1080" || v == "2048x1152") s.output_res = v;
         }
         else if (line.rfind("shadow_res=", 0) == 0) s.shadow_res = parse_int_clamped(line.substr(11), s.shadow_res, 512, 2048);
-        else if (line.rfind("vram_budget_mb=", 0) == 0) s.vram_budget_mb = parse_int_clamped(line.substr(15), s.vram_budget_mb, 256, 2048);
-        else if (line.rfind("tex_budget_mb=", 0) == 0) s.tex_budget_mb = parse_int_clamped(line.substr(14), s.tex_budget_mb, 16, 256);
+        else if (line.rfind("vram_budget_mb=", 0) == 0) s.vram_budget_mb = parse_int_clamped(line.substr(15), s.vram_budget_mb, 0, 2048);
+        else if (line.rfind("tex_budget_mb=", 0) == 0) s.tex_budget_mb = parse_int_clamped(line.substr(14), s.tex_budget_mb, 16, 1024);
         else if (line.rfind("max_rt_dim=", 0) == 0) s.max_rt_dim = parse_int_clamped(line.substr(11), s.max_rt_dim, 1024, 4096);
         else if (line.rfind("max_vol_dim=", 0) == 0) s.max_vol_dim = parse_int_clamped(line.substr(12), s.max_vol_dim, 64, 512);
         else if (line.rfind("max_vol_depth=", 0) == 0) s.max_vol_depth = parse_int_clamped(line.substr(14), s.max_vol_depth, 0, 96);
