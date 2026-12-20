@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """YeetShot ROMFS Optimiser - the windowed app (Tkinter).
 
     YeetShot-RomfsOptimise.exe            the window (or: drop a romfs folder on the exe)
@@ -12,7 +12,9 @@ import multiprocessing
 import os
 import queue
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -62,6 +64,9 @@ class App:
         self.out_dir = None
         self.started = False
         self.log_text = ""
+        self.proc = None
+        self.log_path = None
+        self.log_pos = 0
         # (a windowed exe has no console: the optimiser scripts' prints go to the window)
         sys.stdout = _QueueStream(self.q)
         sys.stderr = _QueueStream(self.q)
@@ -137,6 +142,8 @@ class App:
     def start(self):
         if self.worker and self.worker.is_alive():
             return
+        if self.proc is not None and self.proc.poll() is None:
+            return
         src, err = core.check_source(self.src_var.get().strip())
         if err:
             messagebox.showerror("YeetShot ROMFS Optimiser", err)
@@ -146,17 +153,6 @@ class App:
         if os.path.abspath(out) == src:
             messagebox.showerror("YeetShot ROMFS Optimiser", "The output folder must differ from the source.")
             return
-        try:
-            need = core.tree_bytes(src) + (1 << 30)
-            free = shutil.disk_usage(parent).free
-        except OSError as e:
-            messagebox.showerror("YeetShot ROMFS Optimiser", str(e))
-            return
-        if free < need:
-            messagebox.showerror("YeetShot ROMFS Optimiser",
-                                 f"Not enough free space on {os.path.splitdrive(parent)[0]}: need {core.human(need)}, "
-                                 f"have {core.human(free)}.")
-            return
         self.stop.clear()
         self.started = True
         self.out_dir = out
@@ -165,28 +161,45 @@ class App:
         self.bar.start(12)
         self.status.config(text="Running...")
         self.write_log(f"Optimising {src}\n-> {out}\n")
-
-        def work():
-            try:
-                ok, msg = core.run_pipeline(src, out, passes=int(self.passes_var.get()), jobs=int(self.jobs_var.get()),
-                                            models=bool(self.models_var.get()), stop=self.stop,
-                                            log=lambda s: self.q.put(("log", str(s))))
-                self.q.put(("done", (ok, msg)))
-            except Exception as e:  # noqa: BLE001 - the window must survive any optimiser error
-                self.q.put(("done", (False, f"unexpected error: {e}")))
-
-        self.worker = threading.Thread(target=work, daemon=True)
-        self.worker.start()
+        # (the pipeline runs in a child process, not a thread: the window's thread never shares the interpreter's
+        # lock or the CPU with the optimiser, so the window keeps repainting and answering while it works)
+        self.log_path = os.path.join(tempfile.gettempdir(), f"YeetShot-RomfsOptimise-{os.getpid()}.log")
+        try:
+            if os.path.exists(self.log_path):
+                os.remove(self.log_path)
+        except OSError:
+            pass
+        args = [src, out, "--passes", str(int(self.passes_var.get())), "--jobs", str(int(self.jobs_var.get())),
+                "--log", self.log_path]
+        if not self.models_var.get():
+            args.append("--no-models")
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--cli", *args]
+        else:
+            cmd = [sys.executable, os.path.join(_here(), "romfs_optimise.py"), *args]
+        try:
+            self.proc = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            self.start_btn.config(state="normal")
+            self.stop_btn.config(state="disabled")
+            self.bar.stop()
+            self.status.config(text="Could not start.")
+            messagebox.showerror("YeetShot ROMFS Optimiser", str(e))
+            return
+        self.worker = None
+        self.log_pos = 0
 
     def stop_now(self):
         self.stop.set()
-        self.status.config(text="Stopping after the current stage...")
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+        self.status.config(text="Stopping...")
 
     def on_close(self):
-        if self.worker and self.worker.is_alive():
+        if self.proc is not None and self.proc.poll() is None:
             if not messagebox.askokcancel("YeetShot ROMFS Optimiser", "An optimisation is running. Stop and quit?"):
                 return
-            self.stop.set()
+            self.proc.terminate()
         self.root.destroy()
 
     # ---- the log / status pump ----
@@ -197,6 +210,31 @@ class App:
         self.log.config(state="disabled")
 
     def poll(self):
+        # (the child's log file: read what is new, and end when the child exits)
+        if self.log_path:
+            try:
+                with open(self.log_path, "r", encoding="utf-8", errors="replace") as f:
+                    f.seek(self.log_pos)
+                    data = f.read()
+                    self.log_pos = f.tell()
+                if data:
+                    self.write_log(data.rstrip("\n"))
+            except OSError:
+                pass
+        if self.proc is not None and self.proc.poll() is not None:
+            rc = self.proc.returncode
+            self.proc = None
+            self.bar.stop()
+            self.start_btn.config(state="normal")
+            self.stop_btn.config(state="disabled")
+            if rc == 0:
+                self.status.config(text=f"Done: optimised in {self.out_dir}")
+                if not self.autostart:
+                    messagebox.showinfo("YeetShot ROMFS Optimiser", f"Done.\n\nOptimised in {self.out_dir}")
+            else:
+                self.status.config(text=f"Stopped or failed (exit {rc}).")
+                if not self.autostart:
+                    messagebox.showwarning("YeetShot ROMFS Optimiser", f"The optimiser stopped (exit {rc}). See the log.")
         try:
             while True:
                 kind, payload = self.q.get_nowait()
@@ -279,4 +317,3 @@ def main():
 if __name__ == "__main__":
     multiprocessing.freeze_support()
     sys.exit(main())
-
