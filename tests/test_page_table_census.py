@@ -71,7 +71,7 @@ int main() {
     CHECK(page_table_outside(0x11ffff0000ull, 0x1200010000ull) == 64 * KB);
     CHECK(page_table_outside(0x0fffff0000ull, 0x1000010000ull) == 64 * KB);
     CHECK(page_table_outside(0x7fffff0000ull, 0x8000010000ull) == 64 * KB);
-    CHECK(page_table_outside(0, 512 * GB) == 488 * GB);
+    CHECK(page_table_outside(0, 512 * GB) == 496 * GB);
     CHECK(page_table_outside(0x2000000000ull, 0x2000000000ull) == 0 && page_table_outside(5, 4) == 0);
     const GuestPool in_a{0x1000000000ull, 0x1004000000ull}, across_a{0x11ffff0000ull, 0x1200010000ull},
                     at_128{0x2000000000ull, 0x2004000000ull}, at_504{0x7a00000000ull, 0x7a00100000ull},
@@ -179,7 +179,7 @@ int main() {
         std::vector<Pool> pools;
         uint64_t device = 0x100000000ull;   // (device addresses handed out, 4 KB aligned)
         auto take = [&](uint64_t bytes) { const uint64_t at = device; device += (bytes + 0xFFFFull) & ~0xFFFull; return at; };
-        const uint64_t lows[] = {0x1000000000ull, 0x1080000000ull, 0x11f0000000ull, 0x7c00000000ull, 0x7e95460000ull, 0x7fff000000ull};
+        const uint64_t lows[] = {0x1000000000ull, 0x1080000000ull, 0x11f0000000ull, 0x7e00000000ull, 0x7e95460000ull, 0x7fff000000ull};
         std::vector<uint64_t> e(kPageTableEntries, 0);
         std::vector<PageTableRun> pending;
         auto set = [&](uint64_t lo, uint64_t hi, uint64_t address) {
@@ -271,8 +271,8 @@ WANT_FIRST = [
 ]
 WANT_THIRD = ["vk: page table: pool %#x..%#x (1.0 MB) is outside its windows: a pointer into it that no bound buffer holds reads 0"
               % (0x3000000000 + i * 2**20, 0x3000000000 + (i + 1) * 2**20) for i in range(26)]
-WANT_NONE = "vk: page table census (close): no pool outside its windows, 64-72 GB and 496-512 GB and 1024-1028 GB (2 pools in the table now)"
-WANT_SUMMARY = ("vk: page table census (close): 45 pools outside its windows, 64-72 GB and 496-512 GB and 1024-1028 GB, came into the pool table "
+WANT_NONE = "vk: page table census (close): no pool outside its windows, 64-72 GB and 504-512 GB and 1024-1028 GB (2 pools in the table now)"
+WANT_SUMMARY = ("vk: page table census (close): 45 pools outside its windows, 64-72 GB and 504-512 GB and 1024-1028 GB, came into the pool table "
                 "(the first 30 named above), 169.1 MB of them outside; at most 44 at once (105.1 MB), 44 now of 46 pools; between "
                 "0x11ffff0000 and 0x8000010000")
 

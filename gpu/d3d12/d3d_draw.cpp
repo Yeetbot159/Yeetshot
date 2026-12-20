@@ -209,8 +209,11 @@ uint64_t pool_views_used = 0;      // (made, of kPoolViewsMax: page_view)
 Ref<ID3D12Resource> mirror_pages_buf;
 uint64_t* mirror_pages_cpu = nullptr;
 // (the page table's entries as the CPU wrote them, beside the table, which is in the GPU upload heap: write-combined, slow to read
-// back. The twin's are made from them, and a pool closing finds its own in them: d3d_memory.cpp pages_unmap)
-std::vector<uint64_t> pages_shadow;
+// back. Reserved with VirtualAlloc and committed on demand so untouched windows cost no RAM: d3d_memory.cpp pages_map/pages_unmap)
+uint64_t* pages_shadow = nullptr;
+uint64_t pages_shadow_bytes = 0;
+uint64_t pages_shadow_committed_bytes = 0;
+uint32_t views_cap = kViews;
 struct PoolView {
     ID3D12Resource* buf = nullptr;
     uint64_t offset = 0, bytes = 0;
@@ -734,9 +737,10 @@ bool setup() {
         constants_buf->Unmap(0, nullptr);
     }
 
+    views_cap = (uint32_t)std::clamp(env_int("RX_D3D12_VIEWS", (int)kViews), 65536, (int)kViews);
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = kViews;
+    hd.NumDescriptors = views_cap;
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (!device_ok(dev.dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(view_heap.put())), "CreateDescriptorHeap (views)")) return false;
     name_object(view_heap.get(), "the shaders' views");
@@ -752,7 +756,7 @@ bool setup() {
     view_cpu = cpu_start(view_heap.get());
     view_gpu = gpu_start(view_heap.get());
     sampler_heap_use(0);
-    views.size = kViews - kReservedViews;
+    views.size = views_cap - kReservedViews;
     {
         D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
         u.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -780,8 +784,13 @@ bool setup() {
             u.Buffer.NumElements = (UINT)(pd.Width / 4);
             u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
             view_uav(pages_buf.get(), nullptr, &u, {view_cpu.ptr + (SIZE_T)kPagesView * view_step});
-            pages_shadow.assign(mkwvk::kPageTableEntries, 0);
-            logf("d3d12: draws: guest memory's page table made (%llu MB): shaders follow pointers into the pools opened in place",
+            pages_shadow_bytes = mkwvk::kPageTableEntries * 8;
+            pages_shadow = static_cast<uint64_t*>(VirtualAlloc(nullptr, (SIZE_T)pages_shadow_bytes, MEM_RESERVE, PAGE_READWRITE));
+            pages_shadow_committed_bytes = 0;
+            if (!pages_shadow)
+                logf("d3d12: draws: could not reserve guest memory's shadow page table (%llu MB)",
+                     (unsigned long long)(pages_shadow_bytes >> 20));
+            logf("d3d12: draws: guest memory's page table made (%llu MB; shadow reserved on demand): shaders follow pointers into the pools opened in place",
                  (unsigned long long)(pd.Width >> 20));
             if (mirror_pages_wanted() &&
                 SUCCEEDED(dev.dev->CreateCommittedResource(&gp, D3D12_HEAP_FLAG_NONE, &pd, D3D12_RESOURCE_STATE_COMMON, nullptr,
@@ -4493,7 +4502,38 @@ std::string rings_line() {
 }
 
 uint64_t* page_table() { return pages_cpu; }
-uint64_t* page_table_shadow() { return pages_cpu ? pages_shadow.data() : nullptr; }
+uint64_t* page_table_shadow() { return pages_cpu && pages_shadow ? pages_shadow : nullptr; }
+
+void page_table_shadow_commit(uint64_t first, uint64_t count) {
+    if (!pages_shadow || !count) return;
+    const uint64_t end = std::min<uint64_t>(first + count, mkwvk::kPageTableEntries);
+    if (first >= end) return;
+    constexpr uint64_t kAlign = 1ull << 16;   // (64 KB chunks)
+    uint8_t* const base = reinterpret_cast<uint8_t*>(pages_shadow);
+    uint8_t* const p0 = base + ((first * 8) & ~(kAlign - 1));
+    uint8_t* const p1 = base + std::min<uint64_t>((end * 8 + kAlign - 1) & ~(kAlign - 1), pages_shadow_bytes);
+    for (uint8_t* q = p0; q < p1;) {
+        MEMORY_BASIC_INFORMATION mi{};
+        if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi || mi.State == MEM_FREE) break;
+        uint8_t* const r_end = std::min(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize, p1);
+        if (mi.State == MEM_RESERVE) {
+            if (VirtualAlloc(q, (SIZE_T)(r_end - q), MEM_COMMIT, PAGE_READWRITE))
+                pages_shadow_committed_bytes += (uint64_t)(r_end - q);
+        }
+        q = r_end > q ? r_end : q + 0x1000;
+    }
+}
+
+bool page_table_shadow_committed(uint64_t index, uint64_t* end_index) {
+    if (!pages_shadow || index >= mkwvk::kPageTableEntries) return false;
+    MEMORY_BASIC_INFORMATION mi{};
+    uint8_t* const q = reinterpret_cast<uint8_t*>(pages_shadow) + index * 8;
+    if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi) return false;
+    const uint64_t r_end = (uint64_t)((reinterpret_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize) -
+                                      reinterpret_cast<uint8_t*>(pages_shadow)) / 8;
+    if (end_index) *end_index = std::min<uint64_t>(std::max<uint64_t>(r_end, index + 1), mkwvk::kPageTableEntries);
+    return mi.State == MEM_COMMIT;
+}
 
 /// (RX_D3D12_MIRROR_PAGES) The twin's entries of the pages of [lo, hi) in the page table's windows, from the page table's (the
 /// CPU's copy of them, pages_shadow): into the page's pool's mirror where the pool view the entry points into has a mirror's view
@@ -4512,7 +4552,9 @@ void mirror_pages_range(uint64_t lo, uint64_t hi) {
             while (g != gpu_pages.end() && g->second <= p) ++g;
             const bool marked = (g != gpu_pages.end() && g->first <= p) || marked_in(store_pages, p, p + 4096) ||
                                 marked_in(back_pages, p, p + 4096);
-            const uint64_t i = w.first + ((p - w.base) >> 12), e = pages_shadow[i];
+            uint64_t r_end = 0;
+            const uint64_t i = w.first + ((p - w.base) >> 12);
+            const uint64_t e = page_table_shadow_committed(i, &r_end) ? pages_shadow[i] : 0;
             uint64_t v = e;
             if (e && !marked) {
                 const uint64_t s = e >> 32;
@@ -6644,7 +6686,8 @@ bool fallback_ready(uint64_t payload) {
     }
     if (!fb.records) return false;
     if (fb.payload_bytes >= payload) return true;
-    const uint64_t bytes = std::max<uint64_t>((payload + (1ull << 20) - 1) & ~((1ull << 20) - 1), 16ull << 20);
+    const uint64_t fb_min = (uint64_t)std::clamp(env_int("RX_D3D12_FB_PAYLOAD_MB", 16), 4, 64) << 20;
+    const uint64_t bytes = std::max<uint64_t>((payload + (1ull << 20) - 1) & ~((1ull << 20) - 1), fb_min);
     if (fb.payload) {
         const int64_t t0 = work_clock();
         gpu_wait(cmd_flush(), true);
@@ -8429,10 +8472,12 @@ uint64_t draw_vram_census() {
         total_fixed += mbytes;
         logf("d3d12: vram census:   %-28s %7.1f MB (%zu pools)", "mirrors (GPU_UPLOAD)", mbytes / 1048576.0, mirrors.size());
     }
-    const uint64_t vh = (uint64_t)kViews * view_step;
+    const uint64_t vh = (uint64_t)views_cap * view_step;
     const uint64_t sh = (uint64_t)kSamplerHeaps * kSamplers * samp_step;
-    logf("d3d12: vram census:   %-28s %7.1f MB (%u descs)", "view_heap", vh / 1048576.0, (unsigned)kViews);
+    logf("d3d12: vram census:   %-28s %7.1f MB (%u descs)", "view_heap", vh / 1048576.0, (unsigned)views_cap);
     logf("d3d12: vram census:   %-28s %7.1f MB (%u heaps)", "samp_heaps", sh / 1048576.0, (unsigned)kSamplerHeaps);
+    logf("d3d12: vram census:   %-28s %7.1f MB (of %.1f MB reserved)", "pages_shadow (SYS)",
+         pages_shadow_committed_bytes / 1048576.0, pages_shadow_bytes / 1048576.0);
     total_fixed += vh + sh;
     logf("d3d12: vram census: draw fixed total = %.1f MB; pipelines = %zu", total_fixed / 1048576.0, pipelines.size());
     return total_fixed;

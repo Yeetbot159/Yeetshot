@@ -16,7 +16,7 @@
 
 namespace d3d::rec {
 
-constexpr size_t kRingBytes = size_t(16) << 20;     // (~10 frames of the market's calls)
+constexpr size_t kRingBytes = size_t(4) << 20;      // (~2-4 seconds of the market's calls; saves 12 MB on Series S)
 constexpr size_t kMaxPacket = size_t(64) << 10;     // (a packet's room at most: a bigger call is made at once, settled first)
 constexpr size_t kClosureMax = 96;                  // (a call's lambda at most)
 constexpr size_t kMaxPuts = 4;                      // (a call's arrays at most: each starts 16-aligned)

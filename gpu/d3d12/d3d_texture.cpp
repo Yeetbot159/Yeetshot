@@ -625,7 +625,32 @@ Target* target_for(const nvn_tex* t) {
     rd.Width = t->d.width;
     rd.Height = t->d.height;
     static const uint32_t max_rt_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_RT_DIM", 0));
-    if (max_rt_dim > 0 && !volume && (depth || rd.Width == rd.Height) && (rd.Width > max_rt_dim || rd.Height > max_rt_dim)) {
+    static const bool clamp_all = env_on("RX_D3D12_MAX_RT_DIM_ALL");
+    static const uint32_t max_vol_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_VOL_DIM", 0));
+    static const uint32_t max_vol_depth = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_VOL_DEPTH", 0));
+    if (volume && (max_vol_dim > 0 || max_vol_depth > 0)) {
+        bool changed = false;
+        if (max_vol_dim > 0 && (rd.Width > max_vol_dim || rd.Height > max_vol_dim)) {
+            const double sc = (double)max_vol_dim / (double)std::max<UINT64>(rd.Width, rd.Height);
+            rd.Width = std::max<UINT64>(1, (UINT64)(rd.Width * sc + 0.5));
+            rd.Height = std::max<UINT>(1, (UINT)(rd.Height * sc + 0.5));
+            x->scale_x = (float)rd.Width / (float)t->d.width;
+            x->scale_y = (float)rd.Height / (float)t->d.height;
+            changed = true;
+        }
+        if (max_vol_depth > 0 && rd.DepthOrArraySize > max_vol_depth) {
+            rd.DepthOrArraySize = (UINT16)max_vol_depth;
+            changed = true;
+        }
+        if (changed) {
+            static std::unordered_set<uint64_t> logged_vol;
+            const uint64_t ck = ((uint64_t)t->d.width << 40) | ((uint64_t)t->d.height << 20) | (uint64_t)t->d.depth;
+            if (logged_vol.insert(ck).second)
+                logf("d3d12: volume RT clamped %ux%ux%u -> %llux%ux%u",
+                     t->d.width, t->d.height, t->d.depth, (unsigned long long)rd.Width, rd.Height, (unsigned)rd.DepthOrArraySize);
+        }
+    }
+    if (max_rt_dim > 0 && !volume && (clamp_all || depth || rd.Width == rd.Height) && (rd.Width > max_rt_dim || rd.Height > max_rt_dim)) {
         const double sc = (double)max_rt_dim / (double)std::max<UINT64>(rd.Width, rd.Height);
         rd.Width = std::max<UINT64>(1, (UINT64)(rd.Width * sc + 0.5));
         rd.Height = std::max<UINT>(1, (UINT)(rd.Height * sc + 0.5));
@@ -2576,9 +2601,9 @@ void textures_frame(int64_t present) {
         else
             logf("d3d12: textures: no budget (RX_D3D12_TEXTURE_BUDGET_MB=0): none goes");
     }
-    const bool look = tex_now % 10 == 0;   // (every 10 presents: what the driver counts and allows)
-    DXGI_QUERY_VIDEO_MEMORY_INFO local{};
     static const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
+    const bool look = tex_now % (cap_mb > 0 ? 4 : 10) == 0;   // (every 10 presents, or 4 under an explicit VRAM cap)
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{};
     const bool known = look && a3 && SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) && local.Budget;
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
     tex_compact(look, known && local.CurrentUsage > eff_budget / 10 * 9);   // (the heaps' free bytes given back, section 8.7)
@@ -2695,8 +2720,9 @@ uint64_t targets_vram_census() {
          target_bytes / 1048576.0, n_targets, rt_finalized / 1048576.0, pool_bytes / 1048576.0, pool.size());
     for (size_t i = 0; i < all.size() && i < 10; i++) {
         const Target* x = all[i];
-        logf("d3d12: vram census:   RT[%zu] %ux%u fmt=%#x %7.1f MB idle=%lld finalized=%s",
-             i, x->d.width, x->d.height, (unsigned)x->d.format, x->bytes / 1048576.0,
+        logf("d3d12: vram census:   RT[%zu] %ux%u (phys %ux%u) t=%d d=%u l=%u fmt=%#x %7.1f MB idle=%lld finalized=%s",
+             i, x->d.width, x->d.height, x->phys_w, x->phys_h, (int)x->d.target, (unsigned)target_slices(x->d),
+             (unsigned)x->levels, (unsigned)x->d.format, x->bytes / 1048576.0,
              (long long)(targets_now - x->used_present), x->released_present >= 0 ? "yes" : "no");
     }
     return heaps_total + tex_committed + target_bytes + pool_bytes;
@@ -2711,7 +2737,7 @@ uint64_t targets_vram_census() {
 // go, down to 85%. Their texels are in no memory (no write-back here): a texture made over that storage later reads what guest
 // memory holds, as after the Vulkan back end's eviction of a target it cannot write back. RX_D3D12_KEEP_FINALIZED=1: all kept
 static uint64_t released_idle_presents() {
-    static const uint64_t n = env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : (env_on("RX_D3D12_LEAN_MEMORY") ? 60 : 1800);
+    static const uint64_t n = env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 2 : (env_on("RX_D3D12_LEAN_MEMORY") ? 60 : 1800);
     return n;
 }
 #define kReleasedIdle released_idle_presents()
@@ -2746,7 +2772,7 @@ void targets_pressure(int64_t present) {
             if (x->released_present < 0 || x->used_present > (uint64_t)x->released_present) x->released_present = (int64_t)now;
     }
     fresh.clear();
-    if (keep || dump_dir() || now % 10) return;
+    if (keep || dump_dir() || now % (env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : 10)) return;
     static Ref<IDXGIAdapter3> a3;
     if (!a3 && (!dev.adapter || FAILED(dev.adapter->QueryInterface(IID_PPV_ARGS(a3.put()))))) return;
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
@@ -2754,6 +2780,7 @@ void targets_pressure(int64_t present) {
     static std::vector<Target*> idle;
     idle.clear();
     uint64_t idle_bytes = 0, finalized = 0, finalized_bytes = 0;
+    const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     for (const auto& [addr, at] : targets)
         for (const auto& x : at) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
@@ -2761,7 +2788,6 @@ void targets_pressure(int64_t present) {
                 idle.push_back(x.get()), idle_bytes += x->bytes;
         }
     uint64_t over = 0;
-    const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
     if (known && local.CurrentUsage > eff_budget / 10 * 9) over = local.CurrentUsage - eff_budget / 100 * 85;
     uint64_t freed = 0, n = 0;

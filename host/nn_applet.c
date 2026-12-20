@@ -206,7 +206,9 @@ static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
     if (!read) {
         read = 1;
         char text[80] = "";
-        const int chosen = ini_text("output_res", text, sizeof text);   /* (the run's value over the file's: LONGSHOT_SET) */
+        const char *env_res = getenv("HOS_OUTPUT_RES");
+        const int chosen = (env_res && *env_res) ? (snprintf(text, sizeof text, "%s", env_res), 1)
+                                                 : ini_text("output_res", text, sizeof text);   /* (the run's value over the file's: LONGSHOT_SET) */
         if (!handheld() && chosen) hos_output_parse(text, &output_w, &output_h);
         /* (none chosen, a new install: the game's 2560 x 1440, or the screen's size where that has fewer pixels,
            hos_output_default; the menu's first start saves the same. A 2048 x 1152 screen: the game's own reduced size, as

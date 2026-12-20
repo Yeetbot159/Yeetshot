@@ -20,9 +20,9 @@ namespace mkwvk {
 struct PageWindow {
     uint64_t base, bytes, first;   // (first: the window's first entry in the table, after the windows before it)
 };
-inline constexpr PageWindow kPageWindows[] = {{0x1000000000ull, 8ull << 30, 0}, {0x7c00000000ull, 16ull << 30, (8ull << 30) >> 12},
-                                              {0x10000000000ull, 4ull << 30, ((8ull << 30) + (16ull << 30)) >> 12}};
-inline constexpr uint64_t kPageTableEntries = ((8ull << 30) + (16ull << 30) + (4ull << 30)) >> 12;   // (4 KB pages: a device address each)
+inline constexpr PageWindow kPageWindows[] = {{0x1000000000ull, 8ull << 30, 0}, {0x7e00000000ull, 8ull << 30, (8ull << 30) >> 12},
+                                              {0x10000000000ull, 4ull << 30, ((8ull << 30) + (8ull << 30)) >> 12}};
+inline constexpr uint64_t kPageTableEntries = ((8ull << 30) + (8ull << 30) + (4ull << 30)) >> 12;   // (4 KB pages: a device address each)
 
 /// The bytes of [lo, hi) that no window covers
 inline uint64_t page_table_outside(uint64_t lo, uint64_t hi) {

@@ -122,6 +122,7 @@ struct State {
     uint64_t expected_memory_limit = 0;
     lx::Mode mode = lx::Mode::automatic;
     lx::modules::Renderer renderer = lx::modules::Renderer::vulkan_dozen;
+    lx::AppSettings tuning;   // (extended Graphics & Advanced settings persisted in launcher.ini)
     std::vector<fs::path> drives;
     std::vector<lx::DataFolder> romfs_folders, exefs_folders;
     int romfs = -1, exefs = -1;
@@ -167,6 +168,7 @@ void save_settings() {
     lx::AppSettings settings;
     {
         std::lock_guard lk(S.m);
+        settings = S.tuning;
         settings.mode = S.mode;
         settings.renderer = S.renderer;
         if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) settings.romfs = narrow(S.romfs_folders[S.romfs].folder.wstring());
@@ -192,6 +194,7 @@ void load_settings(std::string& romfs, std::string& exefs) {
     const lx::AppSettings settings = lx::parse_settings(read_file(local_folder / "launcher.ini"));
     S.mode = settings.mode;
     S.renderer = settings.renderer;
+    S.tuning = settings;
     romfs = settings.romfs;
     exefs = settings.exefs;
 }
@@ -722,9 +725,10 @@ void play() {
     // environment when it starts)
     lx::Mode mode;
     lx::modules::Renderer renderer;
+    lx::AppSettings tuning;
     {
         std::lock_guard lk(S.m);
-        mode = S.mode, renderer = S.renderer;
+        mode = S.mode, renderer = S.renderer, tuning = S.tuning;
     }
     // (if this package does not carry the selected renderer, start with the one it does: the game has no second chance)
     const lx::modules::Renderer in_package = lx::modules::renderer_for_package(renderer, g_has_vulkan, g_has_d3d12);
@@ -741,13 +745,26 @@ void play() {
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
     SetEnvironmentVariableW(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
     // (the console's memory: the D3D12 back end's budgets sized for a desktop card would take more than this app is given.
-    // The low-memory profile caps the working set at 1 GB, trims it to 900 MB as it plays, and gives the budget switches
-    // their measured low values. The Vulkan back end keeps its profile's RX_VK_* budgets.)
+    // Apply the verified <5 GB Series S defaults first, then layer the player's Graphics & Advanced tab overrides on top.)
     if (lx::modules::renderer_lean_memory(renderer)) {
         for (const auto& [name, value] : lx::modules::renderer_memory_env(renderer))
             SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
-        S.note("Direct3D 12 <5 GB Series S profile: lazy pools, 32 MB textures, 0 MB mirrors, 2048 RT cap, 1 GB WS cap.");
+        SetEnvironmentVariableW(L"RX_D3D12_MAX_RT_DIM", widen(std::to_string(tuning.max_rt_dim)).c_str());
+        SetEnvironmentVariableW(L"RX_D3D12_MAX_VOL_DIM", widen(std::to_string(tuning.max_vol_dim)).c_str());
+        SetEnvironmentVariableW(L"RX_D3D12_MAX_VOL_DEPTH", widen(std::to_string(tuning.max_vol_depth)).c_str());
+        SetEnvironmentVariableW(L"RX_D3D12_VRAM_BUDGET_MB", widen(std::to_string(tuning.vram_budget_mb)).c_str());
+        SetEnvironmentVariableW(L"RX_D3D12_TEXTURE_BUDGET_MB", widen(std::to_string(tuning.tex_budget_mb)).c_str());
+        SetEnvironmentVariableW(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
+        SetEnvironmentVariableW(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
+        SetEnvironmentVariableW(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
+        S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " + std::to_string(tuning.vram_budget_mb) + " MB VRAM / " +
+               std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
+               ", vol " + std::to_string(tuning.max_vol_dim) + "x" + std::to_string(tuning.max_vol_depth) + ".");
     }
+    SetEnvironmentVariableW(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
+    SetEnvironmentVariableW(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
+    SetEnvironmentVariableW(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
+    if (!tuning.skip_movies) SetEnvironmentVariableW(L"HOS_SKIP_THREAD_NAMES", nullptr);
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;
@@ -816,7 +833,32 @@ void play() {
 
 // ---- the window ----
 
-enum Row { kConsole, kMode, kRenderer, kRomfs, kExefs, kOptimise, kBuild, kPlay, kRows };
+enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
+enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kOptimise, kBuild, kPlay, kPlayRows };
+enum GfxRow { kOutRes, kShadowRes, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kSkipTitle, kGfxRows };
+enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
+
+int tab_row_count(int tab) {
+    return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : kAdvRows;
+}
+
+template <typename T>
+void cycle_choice(T& cur, const std::vector<T>& choices, int dir) {
+    int idx = 0;
+    for (size_t i = 0; i < choices.size(); ++i)
+        if (choices[i] == cur) { idx = int(i); break; }
+    idx = (idx + int(choices.size()) + dir) % int(choices.size());
+    cur = choices[size_t(idx)];
+}
+
+struct RowItem {
+    std::string label;
+    std::string value;
+    bool is_toggle = false;
+    bool toggle_on = false;
+    bool is_primary = false;   // (Play button)
+    bool is_action = false;
+};
 
 struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
     IFrameworkView CreateView() { return *this; }
@@ -893,127 +935,250 @@ private:
         const bool down = k == VirtualKey::Down || k == VirtualKey::GamepadDPadDown || k == VirtualKey::GamepadLeftThumbstickDown;
         const bool left = k == VirtualKey::Left || k == VirtualKey::GamepadDPadLeft || k == VirtualKey::GamepadLeftThumbstickLeft;
         const bool right = k == VirtualKey::Right || k == VirtualKey::GamepadDPadRight || k == VirtualKey::GamepadLeftThumbstickRight;
+        const bool lb = k == VirtualKey::GamepadLeftShoulder || k == VirtualKey::Q;
+        const bool rb = k == VirtualKey::GamepadRightShoulder || k == VirtualKey::E || k == VirtualKey::Tab;
         const bool a = k == VirtualKey::Enter || k == VirtualKey::GamepadA;
-        if (up) row_ = (row_ + kRows - 1) % kRows;
-        if (down) row_ = (row_ + 1) % kRows;
+        const bool y = k == VirtualKey::GamepadY || k == VirtualKey::R;
+        if (lb || rb) {
+            tab_rows_[tab_] = row_;
+            tab_ = (tab_ + kTabs + (rb ? 1 : -1)) % kTabs;
+            row_ = (std::min)(tab_rows_[tab_], tab_row_count(tab_) - 1);
+            return;
+        }
+        const int n = tab_row_count(tab_);
+        if (up) row_ = (row_ + n - 1) % n;
+        if (down) row_ = (row_ + 1) % n;
         if (left || right) change(right ? 1 : -1);
         if (a) activate();
+        if (y && (tab_ == kTabGraphics || tab_ == kTabAdvanced)) reset_defaults();
+    }
+
+    void reset_defaults() {
+        {
+            std::lock_guard lk(S.m);
+            lx::reset_tuning_defaults(S.tuning);
+        }
+        save_settings();
+        S.note("Settings reset to verified <5 GB Series S defaults.");
     }
 
     void change(int dir) {
-        if (row_ == kMode) {
-            {
-                std::lock_guard lk(S.m);
-                S.mode = lx::Mode((int(S.mode) + 3 + dir) % 3);
+        if (tab_ == kTabPlay) {
+            if (row_ == kMode) {
+                {
+                    std::lock_guard lk(S.m);
+                    S.mode = lx::Mode((int(S.mode) + 3 + dir) % 3);
+                }
+                apply_mode();
+            } else if (row_ == kRenderer) {
+                {
+                    std::lock_guard lk(S.m);
+                    S.renderer = lx::modules::renderer_toggle(S.renderer, g_has_vulkan, g_has_d3d12);
+                }
+                save_settings();
+            } else if (row_ == kRomfs || row_ == kExefs) {
+                {
+                    std::lock_guard lk(S.m);
+                    if (row_ == kRomfs) {
+                        if (S.romfs_folders.empty()) return;
+                        S.romfs = (S.romfs + int(S.romfs_folders.size()) + dir) % int(S.romfs_folders.size());
+                    } else {
+                        if (S.exefs_folders.empty()) return;
+                        S.exefs = (S.exefs + int(S.exefs_folders.size()) + dir) % int(S.exefs_folders.size());
+                    }
+                }
+                save_settings();
             }
-            apply_mode();
-        } else if (row_ == kRenderer) {
-            {
-                std::lock_guard lk(S.m);
-                S.renderer = lx::modules::renderer_toggle(S.renderer, g_has_vulkan, g_has_d3d12);
-            }
-            save_settings();
-        } else if (row_ == kRomfs || row_ == kExefs) {
-            {
-                std::lock_guard lk(S.m);
-                if (row_ == kRomfs) {
-                    if (S.romfs_folders.empty()) return;
-                    S.romfs = (S.romfs + int(S.romfs_folders.size()) + dir) % int(S.romfs_folders.size());
-                } else {
-                    if (S.exefs_folders.empty()) return;
-                    S.exefs = (S.exefs + int(S.exefs_folders.size()) + dir) % int(S.exefs_folders.size());
+            return;
+        }
+        {
+            std::lock_guard lk(S.m);
+            if (tab_ == kTabGraphics) {
+                switch (row_) {
+                case kOutRes: cycle_choice<std::string>(S.tuning.output_res, {"1280x720", "1536x864", "1920x1080", "2048x1152"}, dir); break;
+                case kShadowRes: cycle_choice<int>(S.tuning.shadow_res, {512, 1024, 1536, 2048}, dir); break;
+                case kMaxRtDim: cycle_choice<int>(S.tuning.max_rt_dim, {1280, 1600, 2048}, dir); break;
+                case kMaxVolDim: cycle_choice<int>(S.tuning.max_vol_dim, {128, 256, 512}, dir); break;
+                case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {48, 64, 96}, dir); break;
+                case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {384, 512, 768, 1024}, dir); break;
+                case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {16, 24, 32, 64}, dir); break;
+                case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
+                }
+            } else if (tab_ == kTabAdvanced) {
+                switch (row_) {
+                case kSplitSparse: S.tuning.split_sparse = !S.tuning.split_sparse; break;
+                case kReclaimZero: S.tuning.reclaim_zero = !S.tuning.reclaim_zero; break;
+                case kSkipMovies: S.tuning.skip_movies = !S.tuning.skip_movies; break;
+                case kVramLog: S.tuning.vram_log = !S.tuning.vram_log; break;
+                default: return;
                 }
             }
-            save_settings();
         }
+        save_settings();
     }
 
     void activate() {
-        if (row_ == kMode) change(1);
-        if (row_ == kRenderer) change(1);
-        if (row_ == kRomfs || row_ == kExefs) {
-            std::string wanted_romfs, wanted_exefs;
-            {
-                std::lock_guard lk(S.m);
-                if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size()))
-                    wanted_romfs = narrow(S.romfs_folders[S.romfs].folder.wstring());
-                if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size()))
-                    wanted_exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
+        if (tab_ == kTabPlay) {
+            if (row_ == kMode || row_ == kRenderer) change(1);
+            if (row_ == kRomfs || row_ == kExefs) {
+                std::string wanted_romfs, wanted_exefs;
+                {
+                    std::lock_guard lk(S.m);
+                    if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size()))
+                        wanted_romfs = narrow(S.romfs_folders[S.romfs].folder.wstring());
+                    if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size()))
+                        wanted_exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
+                }
+                start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
             }
-            start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
+            if (row_ == kOptimise) start_background(run_romfs_optimise);
+            if (row_ == kBuild) start_background(run_or_measure_build);
+            if (row_ == kPlay) start_background(play);
+            return;
         }
-        if (row_ == kOptimise) start_background(run_romfs_optimise);
-        if (row_ == kBuild) start_background(run_or_measure_build);
-        if (row_ == kPlay) start_background(play);
+        if (tab_ == kTabAdvanced && row_ == kResetDefaults) {
+            reset_defaults();
+            return;
+        }
+        change(1);
     }
 
-    std::vector<std::pair<std::string, std::string>> rows() {
+    std::vector<RowItem> rows() {
         std::lock_guard lk(S.m);
-        const lx::Profile& p = lx::profile_for(S.mode, S.model);
-        std::string console = lx::model_name(S.model);
-        if (S.memory_limit) console += "  |  " + mb(S.memory_limit);
-        std::string mode = S.mode == lx::Mode::automatic ? std::string("Auto (") + p.name + ")" : p.name;
-        auto folder_text = [&](const std::vector<lx::DataFolder>& folders, int selected, bool has_size) {
-            if (S.scanning) return std::string("Scanning USB storage...");
-            if (selected < 0 || selected >= int(folders.size())) return std::string("Not selected  -  A to rescan");
-            std::string value = narrow(folders[selected].folder.wstring());
-            if (has_size) value += "  |  " + mb(folders[selected].bytes);
-            if (folders.size() > 1) value += "  |  " + std::to_string(selected + 1) + "/" + std::to_string(folders.size());
-            return value;
-        };
-        return {{"Console", console},
+        if (tab_ == kTabPlay) {
+            const lx::Profile& p = lx::profile_for(S.mode, S.model);
+            std::string console = lx::model_name(S.model);
+            if (S.memory_limit) console += "  |  " + mb(S.memory_limit);
+            std::string mode = S.mode == lx::Mode::automatic ? std::string("Auto (") + p.name + ")" : p.name;
+            auto folder_text = [&](const std::vector<lx::DataFolder>& folders, int selected, bool has_size) {
+                if (S.scanning) return std::string("Scanning USB storage...");
+                if (selected < 0 || selected >= int(folders.size())) return std::string("Not selected  -  A to rescan");
+                std::string value = narrow(folders[selected].folder.wstring());
+                if (has_size) value += "  |  " + mb(folders[selected].bytes);
+                if (folders.size() > 1) value += "  |  " + std::to_string(selected + 1) + "/" + std::to_string(folders.size());
+                return value;
+            };
+            return {
+                {"Console", console},
                 {"Mode", "<  " + mode + "  >"},
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
-                {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI/RBake, 1-LOD models"},
-                {"Build", S.busy ? "Building on console..." : "Compile on this console"},
-                {"Play", g_playing ? "Game running" : "Start the built game"}};
+                {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI/RBake, 1-LOD models", false, false, false, true},
+                {"Build", S.busy ? "Building on console..." : "Compile on this console", false, false, false, true},
+                {"Play", g_playing ? "Game running" : "Launch Longshot", false, false, true, true},
+            };
+        }
+        const auto& t = S.tuning;
+        if (tab_ == kTabGraphics) {
+            return {
+                {"Output res", "<  " + t.output_res + "  >"},
+                {"Shadow res", "<  " + std::to_string(t.shadow_res) + " px  >"},
+                {"Max RT size", "<  " + std::to_string(t.max_rt_dim) + " px  >"},
+                {"3D vol size", "<  " + std::to_string(t.max_vol_dim) + " px  >"},
+                {"3D fog depth", "<  " + std::to_string(t.max_vol_depth) + " slices  >"},
+                {"VRAM budget", "<  " + std::to_string(t.vram_budget_mb) + " MB  >"},
+                {"Tex budget", "<  " + std::to_string(t.tex_budget_mb) + " MB  >"},
+                {"Skip title", t.skip_title ? "ON" : "OFF", true, t.skip_title},
+            };
+        }
+        return {
+            {"Split sparse", t.split_sparse ? "ON" : "OFF", true, t.split_sparse},
+            {"Zero reclaim", t.reclaim_zero ? "ON" : "OFF", true, t.reclaim_zero},
+            {"Skip movies", t.skip_movies ? "ON" : "OFF", true, t.skip_movies},
+            {"VRAM log", t.vram_log ? "ON" : "OFF", true, t.vram_log},
+            {"Reset defaults", "Restore <5 GB Series S profile", false, false, false, true},
+        };
     }
 
     // (the GUIDE panel's text for the focused row: its own figures, where the row itself is too narrow for them)
     std::pair<std::string, std::string> detail(int row) {
         std::lock_guard lk(S.m);
-        const lx::Profile& p = lx::profile_for(S.mode, S.model);
-        const std::string console =
-            lx::model_name(S.model) + (S.memory_limit ? "  -  " + mb(S.memory_limit) + " for this app" : std::string());
-        auto folder = [&](const std::vector<lx::DataFolder>& folders, int selected) {
-            if (S.scanning) return std::string("Scanning USB storage...");
-            if (selected < 0 || selected >= int(folders.size()))
-                return std::string("Not selected. Plug in the USB drive and press A to rescan.");
-            std::string text = narrow(folders[selected].folder.wstring());
-            if (folders.size() > 1)
-                text += "  (" + std::to_string(selected + 1) + " of " + std::to_string(folders.size()) + ")";
-            return text;
-        };
-        switch (row) {
-        case kConsole:
-            return {"Console profile", console + ". Auto applies the safer of the two graphics profiles."};
-        case kMode:
-            return {"Graphics profile", std::string(p.name) + ": " + p.summary + "."};
-        case kRenderer:
-            return {"Renderer", std::string(lx::modules::renderer_display_name(S.renderer)) +
-                                    " is the game module's graphics back end; the module must be built for the same one. " +
-                                    (g_has_vulkan && g_has_d3d12 ? "This package carries both."
-                                     : g_has_d3d12           ? "This package carries the Direct3D 12 back end."
-                                                             : "This package carries Vulkan + Dozen.")};
-        case kRomfs:
-            return {"ROMFS folder", folder(S.romfs_folders, S.romfs) + "  Left and right choose another; A rescans."};
-        case kExefs:
-            return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
-        case kOptimise:
-            return {"Optimise ROMFS", "Runs the full <5 GB Series S pipeline: 5 texture mip drops, single-mip UI and "
-                                     "baked lightmap (RBake) downscale, 1-LOD BFRES model reduction, and HeapDef "
-                                     "trim, writing a full playable copy to Longshot\\game\\romfs-optimised (or the "
-                                     "next free -N)."};
-        case kBuild:
-            return {"Build on console", "Reads the selected folders and keeps the output on the ROMFS drive in "
-                                            "Longshot\\game. It can take hours."};
-        case kPlay:
-            return {"Start the game", "Loads Longshot's game module from Longshot\\game on the selected ROMFS drive and "
-                                          "starts it with sound."};
+        if (tab_ == kTabPlay) {
+            const lx::Profile& p = lx::profile_for(S.mode, S.model);
+            const std::string console =
+                lx::model_name(S.model) + (S.memory_limit ? "  -  " + mb(S.memory_limit) + " for this app" : std::string());
+            auto folder = [&](const std::vector<lx::DataFolder>& folders, int selected) {
+                if (S.scanning) return std::string("Scanning USB storage...");
+                if (selected < 0 || selected >= int(folders.size()))
+                    return std::string("Not selected. Plug in the USB drive and press A to rescan.");
+                std::string text = narrow(folders[selected].folder.wstring());
+                if (folders.size() > 1)
+                    text += "  (" + std::to_string(selected + 1) + " of " + std::to_string(folders.size()) + ")";
+                return text;
+            };
+            switch (row) {
+            case kConsole:
+                return {"Console profile", console + ". Auto applies the safer of the two graphics profiles."};
+            case kMode:
+                return {"Graphics profile", std::string(p.name) + ": " + p.summary + "."};
+            case kRenderer:
+                return {"Renderer", std::string(lx::modules::renderer_display_name(S.renderer)) +
+                                        " is the game module's graphics back end; D3D12 uses the verified <5 GB Series S profile. " +
+                                        (g_has_vulkan && g_has_d3d12 ? "This package carries both."
+                                         : g_has_d3d12           ? "This package carries the Direct3D 12 back end."
+                                                                 : "This package carries Vulkan + Dozen.")};
+            case kRomfs:
+                return {"ROMFS folder", folder(S.romfs_folders, S.romfs) + "  Left/Right switch; A rescans."};
+            case kExefs:
+                return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  Needs a main file; may be on another drive."};
+            case kOptimise:
+                return {"Optimise ROMFS", "Runs the full <5 GB Series S pipeline: 5 texture mip drops, single-mip UI and "
+                                          "baked lightmap (RBake) downscale, 1-LOD BFRES model reduction, and HeapDef "
+                                          "trim (keeping Actor untrimmed), saved to Longshot\\game\\romfs-optimised."};
+            case kBuild:
+                return {"Build on console", "Compiles the lifted game module from the selected folders into Longshot\\game."};
+            case kPlay:
+                return {"Start the game", "Loads Longshot's game module from Longshot\\game and launches with D3D12 <5 GB "
+                                          "budgets plus your Graphics & Advanced tab settings."};
+            }
+        } else if (tab_ == kTabGraphics) {
+            switch (row) {
+            case kOutRes:
+                return {"Output resolution", "Sets HOS_OUTPUT_RES. 1280x720 is recommended for Xbox Series S (best FPS and "
+                                             "lowest shared RAM + VRAM). Higher sizes use substantially more memory."};
+            case kShadowRes:
+                return {"Shadow resolution", "Sets HOS_SHADOW_RES. 1024 px gives crisp shadows within the <5 GB budget. "
+                                             "Lowering to 512 px saves extra memory and GPU time."};
+            case kMaxRtDim:
+                return {"Max render target size", "Clamps square/depth render targets (e.g. 4096x4096 shadow maps). Minimum is "
+                                                  "1280 px so the 1152x648 upscale input stays intact."};
+            case kMaxVolDim:
+                return {"3D volume RT size", "Clamps 512x512x64 3D volume targets (RX_D3D12_MAX_VOL_DIM). 128 px saves 60 MB "
+                                             "with identical lighting; 256 px saves 48 MB; 512 px disables clamping."};
+            case kMaxVolDepth:
+                return {"3D fog froxel depth", "Clamps 3D fog target slices (RX_D3D12_MAX_VOL_DEPTH). 48 slices halves the "
+                                               "24 MB fog buffers to 12 MB with clean visuals."};
+            case kVramBudget:
+                return {"VRAM eviction budget", "Soft cap for RX_D3D12_VRAM_BUDGET_MB. At 384 MB, even a Market -> Hyrule "
+                                                "Field -> Market round-trip stays under 5,120 MB."};
+            case kTexBudget:
+                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 24 MB balances low shared memory with "
+                                                "minimal re-uploads. Lower to 16 MB if tight on RAM."};
+            case kSkipTitle:
+                return {"Skip title screen", "When ON, passes HOS_START_SLOT=0 to boot directly into your first save slot "
+                                             "past the title screen."};
+            }
+        } else {
+            switch (row) {
+            case kSplitSparse:
+                return {"Split sparse NVN pools", "When ON (RX_D3D12_SPLIT_SPARSE_POOLS=1), opens only committed 64 KB runs "
+                                                  "of sparse pools so untouched holes stay uncommitted (~186 MB saved)."};
+            case kReclaimZero:
+                return {"Zero-pool reclamation", "When ON (RX_D3D12_RECLAIM_ZERO=1), decommits 100%-zero large non-opened "
+                                                 "GPU-only pools on scene loads (~320 MB saved per load)."};
+            case kSkipMovies:
+                return {"Skip movie threads", "When ON, skips background video/vibration threads to save memory and CPU "
+                                              "overhead during gameplay."};
+            case kVramLog:
+                return {"VRAM census log", "When ON (RX_D3D12_VRAM_LOG=1), writes detailed render-target, pool, and heap "
+                                           "breakdowns to the log for debugging."};
+            case kResetDefaults:
+                return {"Reset tuning defaults", "Restores every Graphics and Advanced option to the verified <5 GB Xbox "
+                                                 "Series S profile without changing your folders, Mode, or Renderer."};
+            }
         }
-        return {"Ready", "Choose your game folders, build the module on this console, then start it."};
+        return {"Ready", "Use LB / RB to switch tabs, D-PAD to move, L / R to change, and A to select."};
     }
 
     bool busy() {
@@ -1100,6 +1265,20 @@ private:
         ctx_->CreateSolidColorBrush(kTileFocused, selected_.put());
         ctx_->CreateSolidColorBrush(kEdge, edge_.put());
         ctx_->CreateSolidColorBrush(kEdgeFocused, edge_focused_.put());
+        ctx_->CreateSolidColorBrush(D2D1::ColorF(0.118f, 0.250f, 0.140f, 1.0f), play_fill_.put());
+        ctx_->CreateSolidColorBrush(D2D1::ColorF(0.160f, 0.340f, 0.180f, 1.0f), play_focused_.put());
+        {
+            const D2D1_GRADIENT_STOP stops[2] = {
+                {0.0f, D2D1::ColorF(0.043f, 0.078f, 0.060f, 1.0f)},
+                {1.0f, D2D1::ColorF(0.020f, 0.035f, 0.030f, 1.0f)},
+            };
+            com_ptr<ID2D1GradientStopCollection> coll;
+            if (SUCCEEDED(ctx_->CreateGradientStopCollection(stops, 2, coll.put()))) {
+                ctx_->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, float(sd.Height))),
+                    coll.get(), bg_grad_.put());
+            }
+        }
         width_ = float(sd.Width);
         height_ = float(sd.Height);
     }
@@ -1210,13 +1389,52 @@ private:
             text(action, small_.get(), quiet_.get(), cursor, center_y - 12 * ui_, action_w, 24 * ui_);
             cursor += action_w + 28 * ui_;
         };
+        hint("LB / RB", "Tabs");
         hint("D-PAD", "Navigate");
         hint("L / R", "Change");
-        hint("A", "Select / rescan");
+        hint("A", "Select / toggle");
+        if (tab_ == kTabGraphics || tab_ == kTabAdvanced) hint("Y", "Reset defaults");
         if (!version_.empty()) {
             const float version_w = measure(version_, hint_.get()) + 8 * ui_;
             text(version_, hint_.get(), quiet_.get(), x + w - version_w - 18 * ui_, center_y - 12 * ui_, version_w,
                  24 * ui_);
+        }
+    }
+
+    void draw_tabs(float x, float y, float w) {
+        static const char* const kNames[kTabs] = {"PLAY", "GRAPHICS", "ADVANCED"};
+        const float h = 36 * ui_;
+        float cx = x;
+        auto shoulder = [&](const char* lbl) {
+            const float sw = measure(lbl, hint_.get()) + 18 * ui_;
+            panel(cx, y + 6 * ui_, sw, 24 * ui_, 6 * ui_, tile_.get(), edge_.get(), 1.0f * ui_);
+            text(lbl, hint_.get(), dim_.get(), cx, y + 6 * ui_, sw, 24 * ui_);
+            cx += sw + 10 * ui_;
+        };
+        shoulder("LB");
+        for (int i = 0; i < kTabs; ++i) {
+            const bool active = i == tab_;
+            const float tw = measure(kNames[i], section_.get()) + 40 * ui_;
+            panel(cx, y, tw, h, 8 * ui_, active ? selected_.get() : panel_.get(),
+                  active ? edge_focused_.get() : edge_.get(), (active ? 1.5f : 1.0f) * ui_);
+            text(kNames[i], section_.get(), active ? accent_.get() : dim_.get(), cx + 20 * ui_, y + 7 * ui_, tw - 40 * ui_, 22 * ui_);
+            if (active)
+                ctx_->FillRectangle(D2D1_RECT_F{cx + 12 * ui_, y + h - 3 * ui_, cx + tw - 12 * ui_, y + h}, accent_.get());
+            cx += tw + 10 * ui_;
+        }
+        shoulder("RB");
+        // Compact right-aligned summary of active <5 GB budget
+        std::string budget_pill;
+        {
+            std::lock_guard lk(S.m);
+            budget_pill = S.tuning.output_res + "  |  " + std::to_string(S.tuning.vram_budget_mb) + " MB VRAM  |  " +
+                          std::to_string(S.tuning.tex_budget_mb) + " MB TEX";
+        }
+        const float pw = measure(budget_pill, hint_.get()) + 28 * ui_;
+        if (cx + pw + 16 * ui_ < x + w) {
+            const float px = x + w - pw;
+            panel(px, y + 5 * ui_, pw, 26 * ui_, 13 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
+            text(budget_pill, hint_.get(), dim_.get(), px, y + 5 * ui_, pw, 26 * ui_);
         }
     }
 
@@ -1229,7 +1447,7 @@ private:
         const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 180.0f * scale, row_h = 62.0f * scale, row_gap = 8.0f * scale;
+        const float content_y = 198.0f * scale, row_h = 58.0f * scale, row_gap = 7.0f * scale;
         const float radius = 12.0f * scale;
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
@@ -1255,40 +1473,62 @@ private:
         }
         const bool building = busy();
         ctx_->BeginDraw();
-        ctx_->Clear(kBackground);
-        header(margin, 28.0f * scale, width_ - 2 * margin);
+        if (bg_grad_) ctx_->FillRectangle(D2D1_RECT_F{0, 0, width_, height_}, bg_grad_.get());
+        else ctx_->Clear(kBackground);
+        header(margin, 24.0f * scale, width_ - 2 * margin);
         // (a hairline under the header, with the accent's segment at its left: the title area ends here)
-        ctx_->FillRectangle(D2D1_RECT_F{margin, 132.0f * scale, width_ - margin, 133.0f * scale}, edge_.get());
-        ctx_->FillRectangle(D2D1_RECT_F{margin, 131.0f * scale, margin + 120.0f * scale, 134.0f * scale}, accent_.get());
-        section_label("GAME SETUP", left_x, 148.0f * scale, left_w);
-        // (the rows: setup rows first, then ACTIONS for Optimise / Build / Play)
-        const float label_w = 200.0f * scale;
+        ctx_->FillRectangle(D2D1_RECT_F{margin, 114.0f * scale, width_ - margin, 115.0f * scale}, edge_.get());
+        ctx_->FillRectangle(D2D1_RECT_F{margin, 113.0f * scale, margin + 120.0f * scale, 116.0f * scale}, accent_.get());
+        draw_tabs(margin, 128.0f * scale, width_ - 2 * margin);
+        const char* left_heading = tab_ == kTabPlay ? "GAME SETUP" : tab_ == kTabGraphics ? "GRAPHICS & BUDGETS" : "MEMORY & ADVANCED";
+        section_label(left_heading, left_x, 174.0f * scale, left_w);
+        const float label_w = 210.0f * scale;
         float y = content_y;
-        for (int i = 0; i < kRows; ++i, y += row_h + row_gap) {
-            if (i == kOptimise) {
-                y += 10.0f * scale;
+        for (int i = 0; i < int(r.size()); ++i, y += row_h + row_gap) {
+            if (tab_ == kTabPlay && i == kOptimise) {
+                y += 8.0f * scale;
                 section_label("ACTIONS", left_x, y, left_w);
-                y += 28.0f * scale;
+                y += 26.0f * scale;
             }
             const bool focused = i == row_;
-            panel(left_x, y, left_w, row_h, radius, focused ? selected_.get() : tile_.get(),
-                  focused ? edge_focused_.get() : edge_.get(), (focused ? 1.6f : 1.0f) * scale);
-            if (focused) panel(left_x, y + 12 * scale, 4 * scale, row_h - 24 * scale, 2 * scale, accent_.get(), nullptr, 0);
-            text(upper(r[i].first), label_.get(), focused ? accent_.get() : dim_.get(), left_x + 24 * scale, y, label_w,
-                 row_h);
-            text(r[i].second, value_.get(), focused ? fg_.get() : value_brush_.get(), left_x + 24 * scale + label_w, y,
-                 left_w - label_w - 48 * scale, row_h);
+            const bool primary = r[i].is_primary && has_module;
+            ID2D1Brush* fill = primary ? (focused ? play_focused_.get() : play_fill_.get())
+                                       : (focused ? selected_.get() : tile_.get());
+            ID2D1Brush* border = (focused || primary) ? edge_focused_.get() : edge_.get();
+            panel(left_x, y, left_w, row_h, radius, fill, border, (focused ? 1.8f : 1.0f) * scale);
+            if (focused) panel(left_x, y + 11 * scale, 4 * scale, row_h - 22 * scale, 2 * scale, accent_.get(), nullptr, 0);
+            text(upper(r[i].label), label_.get(), (focused || primary) ? accent_.get() : dim_.get(),
+                 left_x + 24 * scale, y, label_w, row_h);
+            if (r[i].is_toggle) {
+                const float pill_w = 88 * scale, pill_h = 30 * scale;
+                const float px = left_x + left_w - 24 * scale - pill_w;
+                const float py = y + (row_h - pill_h) * 0.5f;
+                panel(px, py, pill_w, pill_h, pill_h * 0.5f,
+                      r[i].toggle_on ? play_focused_.get() : panel_.get(),
+                      r[i].toggle_on ? edge_focused_.get() : edge_.get(), 1.2f * scale);
+                const float dot_x = r[i].toggle_on ? (px + pill_w - 15 * scale) : (px + 15 * scale);
+                ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{dot_x, py + pill_h * 0.5f}, 6.5f * scale, 6.5f * scale},
+                                  r[i].toggle_on ? accent_.get() : quiet_.get());
+                text(r[i].toggle_on ? "ON" : "OFF", hint_.get(), r[i].toggle_on ? fg_.get() : quiet_.get(),
+                     r[i].toggle_on ? px + 8 * scale : px + 24 * scale, py, pill_w - 32 * scale, pill_h);
+            } else {
+                text(r[i].value, value_.get(), focused ? fg_.get() : value_brush_.get(),
+                     left_x + 24 * scale + label_w, y, left_w - label_w - 48 * scale, row_h);
+            }
         }
         const float rows_end = y - row_gap;
         // (under them, the status line: the newest activity message and, while the console builds, its progress)
-        const float status_y = rows_end + 16 * scale, status_h = footer_y - 16 * scale - status_y;
-        panel(left_x, status_y, left_w, status_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
-        section_label("STATUS", left_x + 22 * scale, status_y + 14 * scale, left_w - 44 * scale);
-        text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 44 * scale,
-             left_w - 48 * scale, 76 * scale);
-        progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 5 * scale, building);
+        const float status_y = (std::min)(rows_end + 14 * scale, footer_y - 108 * scale);
+        const float status_h = footer_y - 14 * scale - status_y;
+        if (status_h >= 70 * scale) {
+            panel(left_x, status_y, left_w, status_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
+            section_label("STATUS", left_x + 22 * scale, status_y + 12 * scale, left_w - 44 * scale);
+            text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 38 * scale,
+                 left_w - 48 * scale, status_h - 60 * scale);
+            progress(left_x + 24 * scale, status_y + status_h - 18 * scale, left_w - 48 * scale, 5 * scale, building);
+        }
         // (the guide on the right: what the focused row is, and the figures its row has no room for)
-        const float guide_h = 284 * scale;
+        const float guide_h = 286 * scale;
         panel(right_x, content_y, right_w, guide_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
         const auto guide = detail(row_);
         ctx_->FillRectangle(
@@ -1296,11 +1536,11 @@ private:
             accent_.get());
         text(guide.first, text_.get(), fg_.get(), right_x + 24 * scale, content_y + 34 * scale, right_w - 48 * scale,
              32 * scale);
-        text(guide.second, small_.get(), dim_.get(), right_x + 24 * scale, content_y + 82 * scale, right_w - 48 * scale,
-             guide_h - 144 * scale);
+        text(guide.second, small_.get(), dim_.get(), right_x + 24 * scale, content_y + 78 * scale, right_w - 48 * scale,
+             guide_h - 138 * scale);
         // (compact readiness strip inside the GUIDE panel: ROMFS, ExeFS, Module)
         {
-            const float chip_y = content_y + guide_h - 48 * scale;
+            const float chip_y = content_y + guide_h - 46 * scale;
             float cx = right_x + 24 * scale;
             auto chip = [&](const char* name, bool ready) {
                 const float cw = measure(name, hint_.get()) + 34 * scale;
@@ -1315,10 +1555,10 @@ private:
             chip("Module", has_module);
         }
         // (below it, the activity: the last messages, the newest brightest)
-        const float activity_label_y = content_y + guide_h + 20 * scale;
+        const float activity_label_y = content_y + guide_h + 18 * scale;
         section_label("ACTIVITY", right_x, activity_label_y, right_w);
         const float activity_y = activity_label_y + 26 * scale;
-        const float activity_h = footer_y - 16 * scale - activity_y;
+        const float activity_h = footer_y - 14 * scale - activity_y;
         panel(right_x, activity_y, right_w, activity_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
         if (notes.empty()) {
             text("A build's progress and the game's messages are listed here.", small_.get(), quiet_.get(),
@@ -1326,7 +1566,7 @@ private:
         } else {
             const size_t shown = std::min<size_t>(notes.size(), 6);
             float note_y = activity_y + 16 * scale;
-            for (size_t i = notes.size() - shown; i < notes.size(); ++i, note_y += 50 * scale) {
+            for (size_t i = notes.size() - shown; i < notes.size(); ++i, note_y += 48 * scale) {
                 ctx_->FillEllipse(
                     D2D1_ELLIPSE{D2D1_POINT_2F{right_x + 26 * scale, note_y + 9 * scale}, 3 * scale, 3 * scale},
                     accent_.get());
@@ -1348,10 +1588,14 @@ private:
     com_ptr<ID2D1Bitmap> logo_;
     com_ptr<IDWriteFactory> dw_;
     com_ptr<IDWriteTextFormat> title_, subtitle_, section_, text_, value_, label_, small_, hint_;
-    com_ptr<ID2D1SolidColorBrush> fg_, value_brush_, dim_, quiet_, accent_, panel_, tile_, selected_, edge_, edge_focused_;
+    com_ptr<ID2D1SolidColorBrush> fg_, value_brush_, dim_, quiet_, accent_, panel_, tile_, selected_, edge_, edge_focused_,
+        play_fill_, play_focused_;
+    com_ptr<ID2D1LinearGradientBrush> bg_grad_;
     std::string version_ = "LONGSHOT-XBOX";   // (the package's version once Run reads it)
     float width_ = 1920, height_ = 1080;
     float ui_ = 1.0f;   // (draw's scale: every size below is the 1080p figure times it)
+    int tab_ = kTabPlay;
+    int tab_rows_[kTabs] = {kRomfs, 0, 0};
     int row_ = kRomfs;
 };
 

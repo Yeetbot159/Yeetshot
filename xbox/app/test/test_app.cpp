@@ -101,19 +101,22 @@ int main() {
             return std::string();
         };
         CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
-                  memory("HOS_MEMORY_MB") == "8704" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
-                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "32" && memory("RX_D3D12_MIRROR_MB") == "0" &&
+                  memory("HOS_MEMORY_MB") == "9809" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
+                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "24" && memory("RX_D3D12_MIRROR_MB") == "0" &&
                   memory("RX_D3D12_MIRRORS") == "0" && memory("RX_D3D12_MIRROR_PAGES") == "0" &&
                   memory("RX_D3D12_MESH_BATCH") == "0" && memory("RX_D3D12_LAZY_POOLS") == "3" &&
-                  memory("RX_D3D12_MAX_RT_DIM") == "2048" && memory("HOS_RT_POOL_MB") == "160" &&
-                  memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
-                  memory("RX_D3D12_UPLOAD_MB") == "24" && memory("RX_D3D12_STORAGE_MB") == "12" &&
-                  memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "512" &&
+                  memory("RX_D3D12_MAX_RT_DIM") == "1280" && memory("RX_D3D12_MAX_RT_DIM_ALL") == "0" &&
+                  memory("RX_D3D12_MAX_VOL_DIM") == "128" && memory("RX_D3D12_MAX_VOL_DEPTH") == "48" &&
+                  memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
+                  memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
+                  memory("HOS_RT_POOL_MB") == "160" && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
+                  memory("RX_D3D12_UPLOAD_MB") == "8" && memory("RX_D3D12_STORAGE_MB") == "4" &&
+                  memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "384" &&
                   memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
-                  memory("RX_D3D12_LIVE_BOUNCE") == "0" && memory("RX_D3D12_WS_TRIM_MB") == "900" &&
-                  memory("RX_D3D12_WS_TRIM_PRESENTS") == "60",
-              "the Direct3D 12 low-memory profile sets the 5 GB Series S caps, lazy pools, rings and tight caches");
+                  memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "1" &&
+                  memory("RX_D3D12_WS_TRIM_MB") == "900" && memory("RX_D3D12_WS_TRIM_PRESENTS") == "60",
+              "the Direct3D 12 low-memory profile sets the verified <5 GB Series S caps, sparse split, zero reclaim, rings and tight caches");
         CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");
     }
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,
@@ -181,6 +184,34 @@ int main() {
         const lx::AppSettings separate = lx::parse_settings("game=D:\\old\nromfs=E:\\new\\romfs\n");
         CHECK(separate.romfs == "E:\\new\\romfs" && separate.exefs == "D:\\old\\exefs",
               "a saved folder wins over the old line's");
+        lx::AppSettings custom;
+        custom.mode = lx::Mode::series_s;
+        custom.renderer = d3d;
+        custom.output_res = "1536x864";
+        custom.shadow_res = 512;
+        custom.vram_budget_mb = 512;
+        custom.tex_budget_mb = 32;
+        custom.max_rt_dim = 1600;
+        custom.max_vol_dim = 256;
+        custom.max_vol_depth = 64;
+        custom.skip_title = true;
+        custom.skip_movies = false;
+        custom.reclaim_zero = false;
+        custom.split_sparse = false;
+        custom.vram_log = true;
+        const lx::AppSettings parsed = lx::parse_settings(lx::format_settings(custom));
+        CHECK(parsed.output_res == "1536x864" && parsed.shadow_res == 512 && parsed.vram_budget_mb == 512 &&
+                  parsed.tex_budget_mb == 32 && parsed.max_rt_dim == 1600 && parsed.max_vol_dim == 256 &&
+                  parsed.max_vol_depth == 64 && parsed.skip_title && !parsed.skip_movies &&
+                  !parsed.reclaim_zero && !parsed.split_sparse && parsed.vram_log,
+              "launcher.ini round-trips all Graphics and Advanced tuning settings");
+        lx::AppSettings reset = parsed;
+        lx::reset_tuning_defaults(reset);
+        CHECK(reset.mode == lx::Mode::series_s && reset.renderer == d3d && reset.output_res == "1280x720" &&
+                  reset.vram_budget_mb == 384 && reset.tex_budget_mb == 24 && reset.max_rt_dim == 1280 &&
+                  reset.max_vol_dim == 128 && reset.max_vol_depth == 48 && reset.reclaim_zero &&
+                  reset.split_sparse && reset.skip_movies && !reset.vram_log,
+              "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");
     }
 
     // (a console as fast per thread as the PC, one file at a time: the PC's 15 minutes times its 24 threads, scaled by

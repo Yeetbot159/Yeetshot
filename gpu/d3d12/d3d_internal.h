@@ -554,6 +554,8 @@ int64_t page_views_free();
 /// the CPU's copy of the page table's entries, written beside them (null: no table; the table is write-combined, slow to read);
 /// (RX_D3D12_MIRROR_PAGES) the twin's entries over [lo, hi) made again from it
 uint64_t* page_table_shadow();
+void page_table_shadow_commit(uint64_t first, uint64_t count);
+bool page_table_shadow_committed(uint64_t index, uint64_t* end_index);
 void mirror_pages_range(uint64_t lo, uint64_t hi);
 int64_t page_views_used();
 /// (RX_D3D12_BLOCKS) the program whose shader counts the threads that start each block of its entry point (0: none); the pointer,

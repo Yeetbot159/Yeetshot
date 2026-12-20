@@ -18,7 +18,7 @@ struct GuestPageWindow {
 // (spirv_emit_context.cpp kGuestPagesBase .. kGuestPagesBytes3; page_table_census.h kPageWindows, checked equal by
 // tests/test_page_table_census.py)
 inline constexpr GuestPageWindow kGuestPageWindows[3] = {
-    {0x1000000000ull, 8ull << 30}, {0x7c00000000ull, 16ull << 30}, {0x10000000000ull, 4ull << 30}};
+    {0x1000000000ull, 8ull << 30}, {0x7e00000000ull, 8ull << 30}, {0x10000000000ull, 4ull << 30}};
 
 struct GuestPageWindow32 {
     uint32_t mask, base_hi, delta;   // (in: (hi & mask) == base_hi; entry: ((hi + delta) << 20) | (lo >> 12), mod 2^32)

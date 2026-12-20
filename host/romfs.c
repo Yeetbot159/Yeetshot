@@ -54,7 +54,12 @@ static uint8_t *map_ro(const uint8_t *data, size_t size, RomfsMap *m) {
                           FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
     if (m->file == INVALID_HANDLE_VALUE) return NULL;
     DWORD wrote = 0;
+    const uint8_t zero = 0;
     if (size && (!WriteFile(m->file, data, (DWORD)size, &wrote, NULL) || wrote != size)) {
+        CloseHandle(m->file);
+        return NULL;
+    }
+    if (!size && (!WriteFile(m->file, &zero, 1, &wrote, NULL) || wrote != 1)) {
         CloseHandle(m->file);
         return NULL;
     }
@@ -168,7 +173,7 @@ static Decoded *decode(const HosRomfsEntry *e) {
     LOCK();
     if ((had = reopen(e))) {
         UNLOCK();
-        free(data), free(mine);
+        unmap_ro(view, (size_t)e->size, &map), free(mine);
         return had;
     }
     mine->next = decoded, decoded = mine;

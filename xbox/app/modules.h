@@ -56,11 +56,10 @@ inline Renderer renderer_toggle(Renderer chosen, bool has_vulkan, bool has_d3d12
 }
 
 // The D3D12 back end's budgets are sized for a desktop card with RAM to spare; a console gives the app a shared pool
-// (about 5 GB on a Series S). play() gives it the measured low-memory profile: 128 MB of textures, 32 MB mirrors, a
-// 1 GB working-set cap and a 900 MB trim while it plays, with the small-machine target and pipeline budgets tightened
-// further (64 MB pipeline store, 16 MB target pool, no bounce homes, 2 MB bounce cap, no live bounces) and the
-// PC launcher's 9,472 MB guest memory setting. The Vulkan back end needs none of these; its profile's RX_VK_* budgets
-// apply instead.
+// (about 5 GB on a Series S). play() gives it the measured <5 GB profile (peak7: 4,557 MB Market, 5,077 MB Field,
+// 5,112 MB Market Return on PC including ~475 MB discrete-driver overhead): sparse-pool splitting, instant reclamation
+// of 100%-zero large non-opened pools, clamped 3D volume RTs, tight rings/views/budgets, and live atomic bounces
+// (RX_D3D12_LIVE_BOUNCE=0 hangs on entering Hyrule Field).
 // Portable so the PC test covers what play() sets.
 inline bool renderer_lean_memory(Renderer r) { return r == Renderer::d3d12; }
 inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Renderer r) {
@@ -68,7 +67,7 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
     return {
         {"HOS_WS_CAP_MB", "1024"},
         {"HOS_WS_FLOOR_MB", "0"},
-        {"HOS_MEMORY_MB", "8704"},
+        {"HOS_MEMORY_MB", "9809"},
         {"HOS_RESOURCE_BUDGET_MB", "128"},
         {"HOS_RT_POOL_MB", "160"},
         {"HOS_SHADOW_RES", "1024"},
@@ -77,21 +76,30 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_KEEP_RETIRED", "0"},
         {"RX_D3D12_LAZY_POOLS", "3"},
         {"RX_D3D12_TEX_HEAPS", "0"},
-        {"RX_D3D12_MAX_RT_DIM", "2048"},
+        {"RX_D3D12_MAX_RT_DIM", "1280"},
+        {"RX_D3D12_MAX_RT_DIM_ALL", "0"},
+        {"RX_D3D12_MAX_VOL_DIM", "128"},
+        {"RX_D3D12_MAX_VOL_DEPTH", "48"},
+        {"RX_D3D12_SPLIT_SPARSE_POOLS", "1"},
+        {"RX_D3D12_SPLIT_MIN_MB", "1"},
+        {"RX_D3D12_SPLIT_MAX_MB", "0"},
+        {"RX_D3D12_RECLAIM_ZERO", "1"},
+        {"RX_D3D12_VIEWS", "131072"},
+        {"RX_D3D12_FB_PAYLOAD_MB", "4"},
         {"RX_D3D12_MESH_BATCH", "0"},
         {"RX_D3D12_MIRRORS", "0"},
         {"RX_D3D12_MIRROR_PAGES", "0"},
-        {"RX_D3D12_UPLOAD_MB", "24"},
-        {"RX_D3D12_STORAGE_MB", "12"},
+        {"RX_D3D12_UPLOAD_MB", "8"},
+        {"RX_D3D12_STORAGE_MB", "4"},
         {"RX_D3D12_BOUNCE_MB", "16"},
-        {"RX_D3D12_VRAM_BUDGET_MB", "512"},
-        {"RX_D3D12_TEXTURE_BUDGET_MB", "32"},
+        {"RX_D3D12_VRAM_BUDGET_MB", "384"},
+        {"RX_D3D12_TEXTURE_BUDGET_MB", "24"},
         {"RX_D3D12_MIRROR_MB", "0"},
         {"RX_D3D12_PIPELINE_STORE_MB", "16"},
         {"RX_D3D12_TARGET_POOL_MB", "8"},
         {"RX_D3D12_BOUNCE_HOMES", "0"},
         {"RX_D3D12_BOUNCE_CAP_MB", "2"},
-        {"RX_D3D12_LIVE_BOUNCE", "0"},
+        {"RX_D3D12_WORKERS", "1"},
         {"RX_D3D12_WS_TRIM_MB", "900"},
         {"RX_D3D12_WS_TRIM_PRESENTS", "60"},
     };

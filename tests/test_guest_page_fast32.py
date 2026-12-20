@@ -57,9 +57,9 @@ static long checked = 0, inside = 0;
 struct Ref { bool in; uint64_t index, offset; };
 // (spirv_emit_context.cpp table_window, the 64-bit form)
 static Ref reference(uint64_t addr) {
-    const uint64_t oa = addr - 0x1000000000ull, ob = addr - 0x7c00000000ull, oc = addr - 0x10000000000ull;
-    const bool in_a = oa < (8ull << 30), in_b = ob < (16ull << 30), in_c = oc < (4ull << 30);
-    const uint64_t pc = (oc >> 12) + (((8ull << 30) + (16ull << 30)) >> 12), pb = (ob >> 12) + ((8ull << 30) >> 12);
+    const uint64_t oa = addr - 0x1000000000ull, ob = addr - 0x7e00000000ull, oc = addr - 0x10000000000ull;
+    const bool in_a = oa < (8ull << 30), in_b = ob < (8ull << 30), in_c = oc < (4ull << 30);
+    const uint64_t pc = (oc >> 12) + (((8ull << 30) + (8ull << 30)) >> 12), pb = (ob >> 12) + ((8ull << 30) >> 12);
     return {in_a || in_b || in_c, in_a ? oa >> 12 : in_b ? pb : pc, addr & 0xfff};
 }
 
@@ -93,9 +93,9 @@ int main() {
             for (int64_t d : {-4097, -4096, -4095, -16, -1, 0, 1, 15, 4095, 4096, 4097}) edges.push_back(g + d);
         }
     }
-    for (uint64_t a : {0ull, 1ull, 0xfffull, 0x1000ull, 0xffffffffull, 0x100000000ull, 0x0fffffffffull, 0x7bffffffffull,
+    for (uint64_t a : {0ull, 1ull, 0xfffull, 0x1000ull, 0xffffffffull, 0x100000000ull, 0x0fffffffffull, 0x7dffffffffull,
                        0xffffffffffull, 0x10100000000ull, 0x20000000000ull, 0x7fffffffffffull, 0x8000000000000000ull,
-                       0xfffffffffffff000ull, 0xffffffffffffffffull, 0x1000000000ull | (1ull << 40), 0x7c00000000ull | (1ull << 48),
+                       0xfffffffffffff000ull, 0xffffffffffffffffull, 0x1000000000ull | (1ull << 40), 0x7e00000000ull | (1ull << 48),
                        0x10000000000ull | (1ull << 63)})
         edges.push_back(a);
     for (uint64_t a : edges) check(a);
@@ -209,7 +209,7 @@ WORDS_LO = "OpCompositeExtract(U32[1], words, 0U)"
 WORDS_HI = "OpCompositeExtract(U32[1], words, 1U)"
 
 # (the 64-bit rule, as the C++ reference above: an address's entry is its page in its window, after the windows before it)
-WINDOWS = [(0x1000000000, 8 << 30), (0x7C00000000, 16 << 30), (0x10000000000, 4 << 30)]
+WINDOWS = [(0x1000000000, 8 << 30), (0x7E00000000, 8 << 30), (0x10000000000, 4 << 30)]
 ENTRIES = sum(size >> 12 for _, size in WINDOWS)
 TABLE = 0x6000_0000_0000   # (the pushed table's device address)
 PAGES = 0x7000_0000_0000
@@ -269,9 +269,9 @@ def addresses():
             out.update(edge + d for d in near)
         for g in range(base - (8 << 32), base + size + (9 << 32), 1 << 32):
             out.update(g + d for d in (-4097, -4096, -1, 0, 1, 4092, 4093, 4095, 4096))
-    out.update([0, 1, 0xFFC, 0xFFF, 0x1000, 0xFFFFFFFF, 1 << 32, 0xFFFFFFFFF, 0x7BFFFFFFFF, (1 << 40) - 1,
+    out.update([0, 1, 0xFFC, 0xFFF, 0x1000, 0xFFFFFFFF, 1 << 32, 0xFFFFFFFFF, 0x7DFFFFFFFF, (1 << 40) - 1,
                 (1 << 40) + (4 << 30), 0x10100000000, 0x20000000000, 0x7FFFFFFFFFFF, 1 << 63, (1 << 64) - 4096, (1 << 64) - 1,
-                0x1000000000 | (1 << 40), 0x1000000000 | (1 << 35), 0x7C00000000 | (1 << 48), 0x10000000000 | (1 << 63),
+                0x1000000000 | (1 << 40), 0x1000000000 | (1 << 35), 0x7E00000000 | (1 << 48), 0x10000000000 | (1 << 63),
                 0x10000000000 | (1 << 32)])
     rng = random.Random(1234)
     out.update(rng.getrandbits(64) for _ in range(300))

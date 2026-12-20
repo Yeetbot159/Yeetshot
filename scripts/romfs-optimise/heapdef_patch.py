@@ -29,8 +29,8 @@ TARGETS = {
     "DynamicTextureAllocatorMem": 128,
     "AdditionalTexHeapForDevelop": 16,
     "ModelResourceMgrGpuHeap": 8,
-    "Actor": 256,
-    "ActorInstanceHeap": 96,
+    # Actor (407 MB) and ActorInstanceHeap (325 MB) stay untrimmed: trimming them broke
+    # the Market guard actor and Market -> Hyrule Field transition.
     "Graphics": 700,
     "GameTerrain": 160,
     "Physics": 88,
@@ -108,14 +108,21 @@ def patch_byml(data, log):
 
 
 def patch_file(path, log):
-    try:
-        import zstandard
-    except ImportError:
-        log("  heap patch skipped: zstandard is not available")
-        return 0
     raw = open(path, "rb").read()
     try:
-        data = zstandard.ZstdDecompressor().decompress(raw)
+        import zstandard
+        decompress = lambda b: zstandard.ZstdDecompressor().decompress(b)
+        compress = lambda b: zstandard.ZstdCompressor(level=6).compress(b)
+    except ImportError:
+        try:
+            import compression.zstd as cz
+            decompress = cz.decompress
+            compress = lambda b: cz.compress(b, level=6)
+        except ImportError:
+            log("  heap patch skipped: zstandard is not available")
+            return 0
+    try:
+        data = decompress(raw)
     except Exception as exc:
         log("  heap patch skipped: %s could not be decompressed (%s)" % (path, exc))
         return 0
@@ -123,7 +130,7 @@ def patch_file(path, log):
     if not changed:
         log("  %s: no heap needed trimming" % path)
         return 0
-    out = zstandard.ZstdCompressor(level=19).compress(patched)
+    out = compress(patched)
     tmp = path + ".longshot-tmp"
     with open(tmp, "wb") as f:
         f.write(out)

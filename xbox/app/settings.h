@@ -15,13 +15,31 @@ struct AppSettings {
     std::string romfs;        // (the ROMFS folder as saved; empty until one is chosen)
     std::string exefs;
     std::string legacy_game;  // (launcher.ini's old game= line: one folder whose romfs/ and exefs/ were used)
+
+    // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S profile: peak7).
+    std::string output_res = "1280x720";
+    int shadow_res = 1024;
+    int vram_budget_mb = 384;
+    int tex_budget_mb = 24;
+    int max_rt_dim = 1280;
+    int max_vol_dim = 128;
+    int max_vol_depth = 48;
+    bool skip_title = false;
+    bool skip_movies = true;
+    bool reclaim_zero = true;
+    bool split_sparse = true;
+    bool vram_log = false;
 };
+
+// Reset only the tuning fields back to the verified <5 GB Series S profile (preserving mode, renderer, and folders).
+void reset_tuning_defaults(AppSettings& s);
 
 // What launcher.ini's lines say. A mode or renderer line it does not know is the default; a legacy game= line fills the
 // folders it named when they are not there themselves (as launcher.ini's older versions wrote it).
 AppSettings parse_settings(const std::string& ini);
 
-// launcher.ini's text: mode=, renderer=, romfs= and exefs=, in that order, each line ending in "\n".
+// launcher.ini's text: mode=, renderer=, romfs= and exefs=, in that order (each line ending in "\n"),
+// followed by any extended tuning lines that differ from the defaults.
 std::string format_settings(const AppSettings& s);
 
 }  // namespace longshot_xbox

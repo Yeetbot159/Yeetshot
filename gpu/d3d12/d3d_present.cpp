@@ -512,8 +512,15 @@ void present(const nvn_tex* t, const int crop[4]) {
             logf("d3d12: present %lld: %#llx %ux%u fmt %#x%s", (long long)presents.load(), (unsigned long long)t->gpu, t->d.width,
                  t->d.height, (unsigned)t->d.format, src && src->drawn ? "" : " (never drawn)");
         mkwvk::PresentSourceRect r{0, 0, 0, 0};
-        if (src && !src->depth && std::max(src->d.samples, 1) == 1)
+        if (src && !src->depth && std::max(src->d.samples, 1) == 1) {
             r = mkwvk::present_source_rect(src->d.width, src->d.height, crop);
+            if (src->phys_w && src->phys_h && (src->phys_w != src->d.width || src->phys_h != src->d.height)) {
+                r.x = std::min<uint32_t>(src->phys_w, (uint32_t)(r.x * src->scale_x + 0.5f));
+                r.y = std::min<uint32_t>(src->phys_h, (uint32_t)(r.y * src->scale_y + 0.5f));
+                r.w = std::min<uint32_t>(src->phys_w - r.x, std::max<uint32_t>(1, (uint32_t)(r.w * src->scale_x + 0.5f)));
+                r.h = std::min<uint32_t>(src->phys_h - r.y, std::max<uint32_t>(1, (uint32_t)(r.h * src->scale_y + 0.5f)));
+            }
+        }
         const DXGI_FORMAT family = src ? swap_format_for(src->format) : DXGI_FORMAT_UNKNOWN;
         const bool picture = src && r.w && r.h && family != DXGI_FORMAT_UNKNOWN;
         diag_pass(Pass::present);
