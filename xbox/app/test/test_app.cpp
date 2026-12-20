@@ -109,7 +109,7 @@ int main() {
                   memory("RX_D3D12_MAX_VOL_DIM") == "128" && memory("RX_D3D12_MAX_VOL_DEPTH") == "0" &&
                   memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
                   memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
-                  memory("HOS_RT_POOL_MB") == "305" && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
+                  memory("HOS_RT_POOL_MB") == "512" && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
                   memory("HOS_SKIP_THREAD_NAMES") == "VibrationThread" && memory("HOS_DAV1D_THREADS") == "2" &&
                   memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&

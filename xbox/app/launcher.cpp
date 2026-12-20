@@ -431,6 +431,11 @@ void run_romfs_optimise() {
         heap_script = tools_pkg / "romfs-optimise" / "heapdef_patch.py";
     else if (!drive_tools.empty() && fs::exists(drive_tools / "romfs-optimise" / "heapdef_patch.py", ec))
         heap_script = drive_tools / "romfs-optimise" / "heapdef_patch.py";
+    fs::path rbake_script;
+    if (fs::exists(tools_pkg / "romfs-optimise" / "rbake_pass.py", ec))
+        rbake_script = tools_pkg / "romfs-optimise" / "rbake_pass.py";
+    else if (!drive_tools.empty() && fs::exists(drive_tools / "romfs-optimise" / "rbake_pass.py", ec))
+        rbake_script = drive_tools / "romfs-optimise" / "rbake_pass.py";
 
     // (the optimisers write only the files they change: make a new full copy of the selected ROMFS first, so the
     // result is a complete game folder the ROMFS row can select and build. A new name each run keeps a previous
@@ -500,6 +505,15 @@ void run_romfs_optimise() {
             S.note("UI atlases and baked lightmaps downscaled.");
         } else {
             S.note("The single-mip BNTX downscaler finished with exit code " + std::to_string(exit_code) +
+                   "; continuing.");
+        }
+    }
+    if (!rbake_script.empty()) {
+        S.note("Downscaling the baked lightmaps (RBake) one step further...");
+        const std::wstring rb_args = L"\"" + out.wstring() + L"\" --jobs 1";
+        exit_code = run_python_tool(py_exe, rbake_script, rb_args, false);
+        if (exit_code != 0) {
+            S.note("The RBake lightmap pass finished with exit code " + std::to_string(exit_code) +
                    "; continuing.");
         }
     }

@@ -69,7 +69,7 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"HOS_WS_FLOOR_MB", "0"},
         {"HOS_MEMORY_MB", "9809"},
         {"HOS_RESOURCE_BUDGET_MB", "128"},
-        {"HOS_RT_POOL_MB", "305"},
+        {"HOS_RT_POOL_MB", "512"},
         {"HOS_SHADOW_RES", "1024"},
         {"HOS_SKIP_THREAD_NAMES", "VibrationThread"},
         {"HOS_DAV1D_THREADS", "2"},
