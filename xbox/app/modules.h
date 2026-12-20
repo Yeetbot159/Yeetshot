@@ -73,7 +73,7 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         // (HOS_RT_POOL_MB is left unset on purpose: the host scales the game's render-target pool with the
         //  output - 512 MB at 2560x1440, more at 4K; an explicit 305 MB crashes Castle Town's guard-house
         //  conversation/camera at 2560x1440, and an explicit 512 MB would be too small at 4K)
-        {"HOS_SHADOW_RES", "1024"},
+        {"HOS_SHADOW_RES", "512"},
         {"HOS_SKIP_THREAD_NAMES", "VibrationThread"},
         {"HOS_DAV1D_THREADS", "2"},
         {"RX_D3D12_LEAN_MEMORY", "1"},
@@ -136,4 +136,5 @@ void* proc_address(void* module, const char* name);
 std::string where(const char* name);
 
 }  // namespace longshot_xbox::modules
+
 
