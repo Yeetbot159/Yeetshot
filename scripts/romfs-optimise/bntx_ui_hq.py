@@ -247,6 +247,12 @@ def process_bntx_ui_hq(src: bytes, scale_override: int = 0):
     old_brtd_size = struct.unpack_from("<Q", src, brtd + 8)[0]
     old_brtd_end = brtd + old_brtd_size
 
+    # Message/balloon windows are 9-sliced by the game's layouts and were authored for these pixel sizes: resizing
+    # them (4x/2x) makes the boxes and their borders draw from the wrong texels ("text boxes don't load correctly").
+    # Keep their pixels and only convert the format; the whole set costs ~8 MB more than the 4x-downscaled one.
+    keep_size = ("messagewindow", "messagenametextbg", "menumessage", "messagebtn", "messagelog",
+                 "messagedemonamebase", "balloonwindow")
+
     texs = []
     for i in range(count):
         brti = struct.unpack_from("<I", src, array + i * 8)[0]
@@ -260,7 +266,13 @@ def process_bntx_ui_hq(src: bytes, scale_override: int = 0):
         img_sz = struct.unpack_from("<I", src, brti + 0x50)[0]
         tex_align = struct.unpack_from("<I", src, brti + 0x54)[0]
         mip0 = struct.unpack_from("<Q", src, brti + 0x2A0)[0]
-        texs.append((i, brti, mips, fmt, w, h, d, layers, bh_log2, img_sz, tex_align, mip0))
+        name = ""
+        nptr = struct.unpack_from("<Q", src, brti + 0x60)[0]
+        if 0 < nptr < len(src) - 2:
+            nlen = struct.unpack_from("<H", src, nptr)[0]
+            if nptr + 2 + nlen <= len(src):
+                name = src[nptr + 2 : nptr + 2 + nlen].decode("utf-8", "replace")
+        texs.append((i, brti, mips, fmt, w, h, d, layers, bh_log2, img_sz, tex_align, mip0, name))
     if not texs:
         return None, 0
 
@@ -271,7 +283,7 @@ def process_bntx_ui_hq(src: bytes, scale_override: int = 0):
     changed = 0
     new_mips = {}
 
-    for i, brti, mips, fmt, w, h, d, layers, bh_log2, img_sz, tex_align, mip0 in texs:
+    for i, brti, mips, fmt, w, h, d, layers, bh_log2, img_sz, tex_align, mip0, name in texs:
         raw_data = src[mip0 : mip0 + img_sz]
         fmt_hi = (fmt >> 8) & 0xFF
         bpb = BLOCK_BYTES.get(fmt_hi)
@@ -283,7 +295,8 @@ def process_bntx_ui_hq(src: bytes, scale_override: int = 0):
         new_mip0 = brtd_data_start + len(payload)
 
         did_scale = False
-        if mips == 1 and d == 1 and fmt_hi in (0x2D, 0x1D, 0x1C) and bpb is not None and img_sz >= 65536 and bh_log2 <= 4:
+        if mips == 1 and d == 1 and fmt_hi in (0x2D, 0x1D, 0x1C) and bpb is not None and img_sz >= 65536 and bh_log2 <= 4 \
+                and not any(k in name.lower() for k in keep_size):
             max_dim = max(w, h)
             if scale_override >= 2:
                 scale = scale_override if max_dim >= 256 else 0

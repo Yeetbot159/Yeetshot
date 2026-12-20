@@ -95,7 +95,7 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_BOUNCE_MB", "16"},
         {"RX_D3D12_VRAM_BUDGET_MB", "0"},
         {"RX_D3D12_HARD_LIMIT_MB", "5000"},
-        {"RX_D3D12_TEXTURE_BUDGET_MB", "512"},
+        {"RX_D3D12_TEXTURE_BUDGET_MB", "320"},
         {"RX_D3D12_MIRROR_MB", "0"},
         {"RX_D3D12_PIPELINE_STORE_MB", "16"},
         {"RX_D3D12_TARGET_POOL_MB", "8"},

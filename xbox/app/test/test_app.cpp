@@ -102,7 +102,7 @@ int main() {
         };
         CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
                   memory("HOS_MEMORY_MB") == "9809" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
-                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "512" && memory("RX_D3D12_MIRROR_MB") == "0" &&
+                  memory("RX_D3D12_TEXTURE_BUDGET_MB") == "320" && memory("RX_D3D12_MIRROR_MB") == "0" &&
                   memory("RX_D3D12_MIRRORS") == "0" && memory("RX_D3D12_MIRROR_PAGES") == "0" &&
                   memory("RX_D3D12_MESH_BATCH") == "0" && memory("RX_D3D12_LAZY_POOLS") == "3" &&
                   memory("RX_D3D12_MAX_RT_DIM") == "1024" && memory("RX_D3D12_MAX_RT_DIM_ALL") == "0" &&
@@ -210,7 +210,7 @@ int main() {
         lx::AppSettings reset = parsed;
         lx::reset_tuning_defaults(reset);
         CHECK(reset.mode == lx::Mode::series_s && reset.renderer == d3d && reset.output_res == "1280x720" &&
-                  reset.vram_budget_mb == 0 && reset.tex_budget_mb == 512 && reset.max_rt_dim == 1024 &&
+                  reset.vram_budget_mb == 0 && reset.tex_budget_mb == 320 && reset.max_rt_dim == 1024 &&
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
                   reset.split_sparse && !reset.skip_movies && !reset.vram_log,
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");

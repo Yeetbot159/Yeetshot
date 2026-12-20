@@ -1019,7 +1019,7 @@ private:
                 case kMaxVolDim: cycle_choice<int>(S.tuning.max_vol_dim, {128, 256, 512}, dir); break;
                 case kMaxVolDepth: cycle_choice<int>(S.tuning.max_vol_depth, {0, 48, 64, 96}, dir); break;
                 case kVramBudget: cycle_choice<int>(S.tuning.vram_budget_mb, {0, 256, 384, 512, 768, 1024}, dir); break;
-                case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {64, 128, 256, 512}, dir); break;
+                case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {64, 128, 256, 320, 512}, dir); break;
                 case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
                 }
             } else if (tab_ == kTabAdvanced) {
