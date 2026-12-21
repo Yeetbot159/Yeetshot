@@ -635,6 +635,17 @@ void run_or_measure_build() {
 
         SetEnvironmentVariableW(L"LONGSHOT_XBOX", L"1");
         SetEnvironmentVariableW(L"LONGSHOT_MINGW", mingw_dir.c_str());
+        // (the package's own tools, not the builder's pack's copy: an AppContainer cannot execute a program unpacked
+        // into its cache (the build log's clang-23: Permission denied), while the package folder's files execute)
+        SetEnvironmentVariableW(L"LONGSHOT_OWN_TOOLS", L"1");
+        {
+            const fs::path ffmpeg = tools_pkg / "ffmpeg";
+            const fs::path headers = tools_pkg / "headers";
+            const fs::path sdl = tools_pkg / "third_party" / "sdl2";
+            if (fs::exists(ffmpeg, ec)) SetEnvironmentVariableW(L"LONGSHOT_FFMPEG", ffmpeg.c_str());
+            if (fs::exists(headers, ec)) SetEnvironmentVariableW(L"LONGSHOT_HEADERS", headers.c_str());
+            if (fs::exists(sdl, ec)) SetEnvironmentVariableW(L"LONGSHOT_SDL_DIR", sdl.c_str());
+        }
         // (the builder's cache (its unpacked sources and tools) follows the chosen storage: the ROMFS drive's
         // Longshot\cache\longshot-builder, or the internal storage's; the default is the app's sandboxed %LOCALAPPDATA%)
         const fs::path cache = base / "Longshot" / "cache" / "longshot-builder";

@@ -1,4 +1,4 @@
-﻿# Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
+# Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
 #     powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 [-Version 1.2.3.0] [-Mesa <folder>] [-Mingw <folder>]
 #                                                               [-Renderer <longshot_vk.dll>] [-RendererD3D12 <longshot_d3d12.dll>]
 #                                                               [-Dxil <dxil.dll>] [-NoTools] [-Builder <longshot-builder.exe>]
@@ -20,6 +20,9 @@ param(
     # (the FFmpeg prefix: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile takes it from
     # LONGSHOT_FFMPEG — its include/ and lib/ go in the package as tools/ffmpeg)
     [string]$Ffmpeg = $(if ($env:LONGSHOT_FFMPEG) { $env:LONGSHOT_FFMPEG } else { 'D:\longshot-tools\ffmpeg' }),
+    # (the Vulkan, SPIR-V and VMA headers: tools/headers in the package, named to the builder's LONGSHOT_OWN_TOOLS
+    # build so the compile reads the package's copy (whose files execute) instead of the builder's pack cache)
+    [string]$Headers = $(if ($env:LONGSHOT_HEADERS) { $env:LONGSHOT_HEADERS } else { 'D:\longshot-tools\headers' }),
     [string]$Renderer = '',
     [string]$RendererD3D12 = '',
     [string]$Dxil = '',
@@ -154,6 +157,12 @@ if ($NoTools) {
         Write-Host 'bundled the FFmpeg headers and libraries (tools/ffmpeg)'
     } else {
         Write-Warning "no FFmpeg at '$Ffmpeg': the Build row will fail on host/nn_video.c (pass -Ffmpeg or set LONGSHOT_FFMPEG)"
+    }
+    if ($Headers -and (Test-Path $Headers)) {
+        Copy-Item -Recurse $Headers (Join-Path $tools 'headers')
+        Write-Host 'bundled the Vulkan/SPIR-V/VMA headers (tools/headers)'
+    } else {
+        Write-Warning "no headers at '$Headers': the Build row will fail to find the Vulkan headers (pass -Headers or set LONGSHOT_HEADERS)"
     }
     # (the ROMFS optimiser's scripts, run by the Optimise ROMFS row with the bundled Python, which has zstandard)
     $romfs_opt = Join-Path $RepoRoot 'scripts\romfs-optimise'
