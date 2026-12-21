@@ -40,8 +40,9 @@ with the controller (D-pad, A):
 | Renderer | **Vulkan + Dozen** or **D3D12**; a package carrying only one renderer starts on it, and the row stays on what the package has |
 | ROMFS folder | Cycle through detected `romfs\` folders on removable storage, including `Longshot\game\romfs`; press A to rescan |
 | ExeFS folder | Independently cycle through detected `exefs\` folders containing `main`, including `Longshot\game\ExeFS` |
-| Build | Compiles from the selected folders on-console; estimates the build when its tools are unavailable |
-| Play | Loads `<ROMFS drive>\Longshot\game\longshot_game.dll` and starts the game with the selected ROMFS |
+| Build storage | **External (USB)** = the ROMFS drive's `Longshot\game` / `Longshot\work` / `Longshot\cache`; **Internal** = the app's local storage (`LocalState\Longshot\...`) on the console's internal drive. Build writes the game folder, work folder and the builder's cache to the chosen storage |
+| Build | Compiles from the selected folders on-console into the chosen Build storage; estimates the build when its tools are unavailable |
+| Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS |
 
 The modes use the consoles' published hardware specifications as starting points, not as promises about what a UWP
 app can use. Series S has an 8-core Zen 2 CPU, a 20-CU RDNA 2 GPU rated at 4 TFLOPS, and 10 GB GDDR6 (8 GB at

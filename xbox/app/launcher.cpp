@@ -579,12 +579,14 @@ void run_or_measure_build() {
     lx::Model model;
     uint64_t memory_limit;
     fs::path romfs_folder, exefs_folder;
+    std::string build_storage;
     {
         std::lock_guard lk(S.m);
         if (S.busy || g_playing) return;
         if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) romfs_folder = S.romfs_folders[S.romfs].folder;
         if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) exefs_folder = S.exefs_folders[S.exefs].folder;
         mode = S.mode, model = S.model, memory_limit = S.memory_limit;
+        build_storage = S.tuning.build_storage;
         S.busy = true;
     }
     auto finish = [] {
@@ -598,6 +600,8 @@ void run_or_measure_build() {
     fs::path tools_pkg = fs::path(pkg_dir) / "tools";
     fs::path drive = romfs_folder.empty() ? fs::path() : drive_of(romfs_folder);
     fs::path drive_tools = drive.empty() ? fs::path() : (drive / "Longshot" / "tools");
+    // (the storage the build writes to: the ROMFS drive or the app's local storage on the console's internal drive)
+    const fs::path base = build_storage == "internal" ? local_folder : drive;
 
     fs::path builder, mingw_dir;
     std::error_code ec;
@@ -614,8 +618,8 @@ void run_or_measure_build() {
     if (!romfs_folder.empty() && !exefs_folder.empty() && !builder.empty() && fs::exists(builder, ec)) {
         S.note(std::string("Building from selected ROMFS and ExeFS on console in ") + p.name + " mode (" +
                std::to_string(p.compile_jobs) + " job(s))...");
-        fs::path out = lx::game_out(drive);
-        fs::path work = lx::work_folder(drive);
+        fs::path out = lx::game_out(base);
+        fs::path work = lx::work_folder(base);
         {
             // (the app makes them first: the builder then only fills them, and a folder that cannot be made is said as
             // such, not as the builder's own os error 5)
@@ -624,13 +628,17 @@ void run_or_measure_build() {
             fs::create_directories(work, ec2);
             if (ec2) {
                 S.note("Could not make " + narrow((out).wstring()) + " or " + narrow(work.wstring()) +
-                       " on the ROMFS drive: " + ec2.message() + ". Is the drive writable?");
+                       " in the build storage: " + ec2.message() + ". Is the storage writable?");
                 return finish();
             }
         }
 
         SetEnvironmentVariableW(L"LONGSHOT_XBOX", L"1");
         SetEnvironmentVariableW(L"LONGSHOT_MINGW", mingw_dir.c_str());
+        // (the builder's cache (its unpacked sources and tools) follows the chosen storage: the ROMFS drive's
+        // Longshot\cache\longshot-builder, or the internal storage's; the default is the app's sandboxed %LOCALAPPDATA%)
+        const fs::path cache = base / "Longshot" / "cache" / "longshot-builder";
+        SetEnvironmentVariableW(L"LONGSHOT_CACHE", cache.c_str());
         // The Series S probe measured a 5,120 MB app limit and a 4,864 MB commit ceiling. Compile one
         // translation unit at a time and leave headroom for the linker.
         SetEnvironmentVariableW(L"LONGSHOT_MEM_LIMIT_GB", L"3.0");
@@ -757,6 +765,7 @@ void play() {
     fs::path module, romfs_folder, drive;
     lx::Model model;
     uint64_t memory_limit, expected_memory_limit;
+    std::string build_storage;
     {
         std::lock_guard lk(S.m);
         if (S.busy || g_playing) return;
@@ -767,6 +776,7 @@ void play() {
         romfs_folder = S.romfs_folders[S.romfs].folder;
         drive = S.romfs_folders[S.romfs].drive_root;
         model = S.model, memory_limit = S.memory_limit, expected_memory_limit = S.expected_memory_limit;
+        build_storage = S.tuning.build_storage;
         S.busy = true;
     }
     auto done = [] {
@@ -774,7 +784,9 @@ void play() {
         S.busy = false;
     };
     if (drive.empty()) drive = romfs_folder.root_path();
-    module = lx::module_path(drive);
+    // (the module lives where Build put it: the chosen storage)
+    const fs::path base = build_storage == "internal" ? local_folder : drive;
+    module = lx::module_path(base);
     std::error_code ec;
     if (!fs::exists(module, ec)) {
         S.note("No game module yet at " + narrow(module.wstring()) +
@@ -867,7 +879,7 @@ void play() {
         pel_unload(m);
         return done();
     }
-    const fs::path work = lx::work_folder(drive);
+    const fs::path work = lx::work_folder(base);
     const fs::path game_folder = romfs_folder.parent_path();
     lx::PlatformPaths paths{narrow(local_folder.wstring()), narrow(game_folder.wstring()), narrow(work.wstring())};
     const LongshotUwpPlatform* table =
@@ -901,7 +913,7 @@ void play() {
 // ---- the window ----
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
-enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kOptimise, kBuild, kPlay, kPlayRows };
+enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kOptimise, kBuild, kPlay, kPlayRows };
 enum GfxRow { kOutRes, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
@@ -1055,6 +1067,12 @@ private:
                     }
                 }
                 save_settings();
+            } else if (row_ == kBuildStorage) {
+                {
+                    std::lock_guard lk(S.m);
+                    S.tuning.build_storage = S.tuning.build_storage == "internal" ? "external" : "internal";
+                }
+                save_settings();
             }
             return;
         }
@@ -1133,6 +1151,7 @@ private:
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
+                {"Build storage", std::string("<  ") + (S.tuning.build_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
                 {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI/RBake, 1-LOD models", false, false, false, true},
                 {"Build", S.busy ? "Building on console..." : "Compile on this console", false, false, false, true},
                 {"Play", g_playing ? "Game running" : "Launch Longshot", false, false, true, true},
@@ -1193,6 +1212,8 @@ private:
                 return {"ROMFS folder", folder(S.romfs_folders, S.romfs) + "  Left/Right switch; A rescans."};
             case kExefs:
                 return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  Needs a main file; may be on another drive."};
+            case kBuildStorage:
+                return {"Build storage", "Where Build writes the game folder, work folder and build cache: Internal = the app's local storage on the console's internal drive, External = the ROMFS drive (USB). Play loads the module from the chosen storage."};
             case kOptimise:
                 return {"Optimise ROMFS", "Runs the full <5 GB Series S pipeline: 5 texture mip drops, single-mip UI and "
                                           "baked lightmap (RBake) downscale (RBake trimmed one more step), 1-LOD BFRES model "

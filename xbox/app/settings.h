@@ -15,6 +15,7 @@ struct AppSettings {
     std::string romfs;        // (the ROMFS folder as saved; empty until one is chosen)
     std::string exefs;
     std::string legacy_game;  // (launcher.ini's old game= line: one folder whose romfs/ and exefs/ were used)
+    std::string build_storage = "external";  // "external": the ROMFS drive (USB); "internal": the app's local storage (console internal drive)
 
     // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S/X Dev Mode profile).
     std::string output_res = "1280x720";
@@ -45,4 +46,3 @@ AppSettings parse_settings(const std::string& ini);
 std::string format_settings(const AppSettings& s);
 
 }  // namespace longshot_xbox
-

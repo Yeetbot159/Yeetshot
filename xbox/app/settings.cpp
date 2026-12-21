@@ -60,6 +60,10 @@ AppSettings parse_settings(const std::string& ini) {
         else if (line.rfind("romfs=", 0) == 0) s.romfs = line.substr(6);
         else if (line.rfind("exefs=", 0) == 0) s.exefs = line.substr(6);
         else if (line.rfind("game=", 0) == 0) s.legacy_game = line.substr(5);
+        else if (line.rfind("build_storage=", 0) == 0) {
+            const std::string v = line.substr(14);
+            if (v == "internal" || v == "external") s.build_storage = v;
+        }
         else if (line.rfind("output_res=", 0) == 0) {
             const std::string v = line.substr(11);
             if (v == "1280x720" || v == "1536x864" || v == "1920x1080" || v == "2048x1152") s.output_res = v;
@@ -101,6 +105,7 @@ std::string format_settings(const AppSettings& s) {
     if (s.reclaim_zero != d.reclaim_zero) out += std::string("reclaim_zero=") + (s.reclaim_zero ? "1\n" : "0\n");
     if (s.split_sparse != d.split_sparse) out += std::string("split_sparse=") + (s.split_sparse ? "1\n" : "0\n");
     if (s.vram_log != d.vram_log) out += std::string("vram_log=") + (s.vram_log ? "1\n" : "0\n");
+    if (s.build_storage != d.build_storage) out += "build_storage=" + s.build_storage + "\n";
     return out;
 }
 
