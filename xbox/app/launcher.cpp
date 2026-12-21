@@ -670,8 +670,18 @@ void run_or_measure_build() {
         std::error_code store_ec;
         const fs::path store = work / "store";
         fs::create_directories(store, store_ec);
+        // (the player's ROMFS may sit in the build's game folder (Longshot\game\romfs, the documented layout): the
+        // builder hard-links it into out\romfs and must be given that path to recognise it as the very dump being built;
+        // otherwise it takes it for a foreign folder and refuses with romfs_folder_theirs)
+        fs::path build_romfs = romfs_folder;
+        {
+            const std::wstring r = romfs_folder.wstring(), o = out.wstring();
+            if (r.size() > o.size() && _wcsicmp(r.c_str(), o.c_str()) == 0 &&
+                (r[o.size()] == L'\\' || r[o.size()] == L'/'))
+                build_romfs = out / "romfs";
+        }
         std::wstring cmd = L"\"" + builder.wstring() + L"\" dev build" +
-                           L" --romfs \"" + romfs_folder.wstring() + L"\" --exefs \"" + exefs_folder.wstring() +
+                           L" --romfs \"" + build_romfs.wstring() + L"\" --exefs \"" + exefs_folder.wstring() +
                            L"\" --out \"" + out.wstring() + L"\" --work \"" + work.wstring() +
                            L"\" --store \"" + store.wstring() +
                            L"\" --no-prepare-shaders --jobs " + std::to_wstring(p.compile_jobs) + L" --output json";
