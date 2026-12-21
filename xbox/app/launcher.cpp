@@ -115,6 +115,8 @@ std::string mb(uint64_t bytes) {
 
 // ---- the launcher's state, shared by the window and the worker ----
 
+fs::path local_folder;
+
 struct State {
     std::mutex m;
     lx::Model model = lx::Model::unknown;
@@ -133,11 +135,23 @@ struct State {
         std::lock_guard lk(m);
         notes.push_back(s);
         if (notes.size() > 14) notes.erase(notes.begin());
+        // (the Activity's own log: on the ROMFS drive's Longshot\launcher.log while a ROMFS is selected, else in the
+        // LocalState; a tester can copy it off the console)
+        fs::path log;
+        if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
+            log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
+        else if (!local_folder.empty())
+            log = local_folder / "launcher.log";
+        if (!log.empty()) {
+            std::error_code ec;
+            fs::create_directories(log.parent_path(), ec);
+            std::ofstream out(log, std::ios::app);
+            if (out) out << s << "\n";
+        }
     }
 };
 
 State S;
-fs::path local_folder;
 fs::path package_folder;
 bool g_has_vulkan = true, g_has_d3d12 = false;   // (what the installed package carries; detect_package_renderers sets them)
 std::atomic<bool> g_playing{false};
