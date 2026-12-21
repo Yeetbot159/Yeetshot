@@ -685,6 +685,14 @@ void run_or_measure_build() {
                            L"\" --out \"" + out.wstring() + L"\" --work \"" + work.wstring() +
                            L"\" --store \"" + store.wstring() +
                            L"\" --no-prepare-shaders --jobs " + std::to_wstring(p.compile_jobs) + L" --output json";
+        // (also write the build log to the ROMFS drive's Longshot\build.log: the work folder may be in the internal
+        // storage, where the log cannot be copied off the console)
+        if (!drive.empty()) {
+            std::error_code le;
+            fs::create_directories(drive / "Longshot", le);
+            if (!le)
+                cmd += L" --log \"" + (drive / "Longshot" / "build.log").wstring() + L"\"";
+        }
 
         HANDLE r_pipe, w_pipe;
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
