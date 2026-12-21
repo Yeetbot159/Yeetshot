@@ -264,6 +264,19 @@ static int setup_tls(pel_module *m, const pel_options *opt, char *err, size_t er
         if (t->AddressOfIndex && in_image(m, index, 4)) memset(m->base + index, 0, 4);
         return 1;
     }
+    /* (a module whose thread-local template is all zeros and has no zero-fill — a MinGW C runtime's empty template
+       when the real thread-locals are emulated (-femulated-tls), as the D3D12 back end is built — needs no slot:
+       its thread-local access goes through the emulated runtime, so give it index 0 and leave the slot alone) */
+    if (t->EndAddressOfRawData >= t->StartAddressOfRawData && t->SizeOfZeroFill == 0 &&
+        in_image(m, t->StartAddressOfRawData - base, raw)) {
+        const uint8_t *tpl = m->base + (t->StartAddressOfRawData - base);
+        int zero = 1;
+        for (uint64_t i = 0; i < raw && zero; i++) zero = tpl[i] == 0;
+        if (zero) {
+            if (t->AddressOfIndex && in_image(m, index, 4)) memset(m->base + index, 0, 4);
+            return 1;
+        }
+    }
     pel_tls_slot *slot = opt ? opt->tls : NULL;
     if (!slot)
         return fail(err, errlen, "the module has %llu bytes of thread-local data: build it with -femulated-tls, or give the loader a TLS slot",

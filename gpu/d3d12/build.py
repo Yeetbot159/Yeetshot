@@ -41,7 +41,9 @@ DLL = "longshot_d3d12.dll"
 TRIPLE = ["--target=x86_64-w64-mingw32"]
 # (every compile's: the checkout's folder written as "." where an object keeps a source's path, __FILE__ in the
 # translator's checks, so the DLL names no folder of the PC that built it, as longshot-builder's -ffile-prefix-map does)
-TARGET = TRIPLE + ["-ffile-prefix-map=%s=." % ROOT]
+# (-femulated-tls: the UWP loader gives one module its own thread-local slot and the game module takes it; the back end's
+# thread_local data is emulated instead, so it needs no PE TLS directory and loads beside the game module)
+TARGET = TRIPLE + ["-ffile-prefix-map=%s=." % ROOT, "-femulated-tls"]
 # (Mesa's spirv_to_dxil interface: the DLL is loaded at run time, nothing of Mesa's is linked)
 MESA_HEADERS = os.path.join(ROOT, "third_party", "mesa-spirv-to-dxil", "include")
 # (Intel's MIT XeSS headers, for their types: d3d_xess.cpp loads the player's libxess.dll at run time, nothing of Intel's is
