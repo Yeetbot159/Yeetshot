@@ -253,6 +253,9 @@ HMODULE open_module(const char* name) {
         return (HMODULE)pel_base(m->m);
     }
     if (b == "longshot_vk.dll") {
+        // (the Xbox package carries the Direct3D 12 back end only: an older game module's Vulkan fallback asks for
+        // longshot_vk.dll after D3D12 fails - there is no such file here, so answer null with no module-load error)
+        if (GetFileAttributesW(in_folder("longshot_vk.dll").c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
         Mapped* m = map(b, in_folder("longshot_vk.dll"), {});
         return m ? (HMODULE)pel_base(m->m) : nullptr;
     }
