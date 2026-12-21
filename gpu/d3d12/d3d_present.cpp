@@ -12,6 +12,7 @@
 #include "../vk/vk_fps.h"     // (the FPS counter's Breakdown: the present's waits)
 #include "../vk/vk_paths.h"   // (log_path: the game folder's logs/)
 #include "../vk/vk_present_rect.h"
+#include <dcomp.h>
 
 #include <algorithm>
 #include <chrono>
@@ -27,6 +28,24 @@ namespace {
 
 constexpr UINT kMaxBuffers = 8;
 HWND window;
+// (the Xbox: the renderer's window is the host's MkwVkWindow, not an HWND (a CoreWindow has none); the swapchain is a
+// composition swapchain and DirectComposition (dcomp.dll, which the app answers - the path Dozen takes) shows it)
+bool uwp;
+constexpr uintptr_t kUwpWindowToken = 0x4C53;   // (the token the app's shim accepts in CreateTargetForHwnd)
+// (the host's window object on the Xbox, gpu/vk/vk_api.h's MkwVkWindow: not defined for a Windows build of the back end,
+// so the same layout is declared here; version 3)
+struct UwpWindow {
+    uint32_t version;
+    int (*create_surface)(void* window, void* instance, void* surface_out);
+    void (*drawable_size)(void* window, int* width, int* height);
+    void* window;
+    int (*refresh_mhz)(void* window);
+    void (*desktop_size)(void* window, int* width, int* height);
+};
+constexpr uint32_t kUwpWindowVersion = 3;
+Ref<IDCompositionDevice> uwp_dcomp;
+Ref<IDCompositionTarget> uwp_target;
+Ref<IDCompositionVisual> uwp_visual;
 // (never released: released by the static destructors at the process's exit, it raised an exception in DXGI, and the crash
 // handler logged a crash at each quit; the process's end frees it)
 Ref<IDXGISwapChain3>& swap = *new Ref<IDXGISwapChain3>;
@@ -185,6 +204,29 @@ bool buffers_get() {
     return true;
 }
 
+// (the Xbox: hand the composition swapchain to the app through dcomp.dll; the app's dcomp shim answers
+// DCompositionCreateDevice and its Commit shows the swapchain on the CoreWindow's composition tree)
+bool uwp_show(IDXGISwapChain1* sc) {
+    using CreateFn = HRESULT(WINAPI*)(IUnknown*, REFIID, void**);
+    static CreateFn create = [] {
+        HMODULE m = LoadLibraryA("dcomp.dll");
+        return m ? (CreateFn)(void*)GetProcAddress(m, "DCompositionCreateDevice") : nullptr;
+    }();
+    if (!create) {
+        logf("d3d12: dcomp.dll (DirectComposition, the app's) is not here: the Xbox swapchain cannot be shown");
+        return false;
+    }
+    if (!device_ok(create(nullptr, __uuidof(IDCompositionDevice), (void**)uwp_dcomp.put()), "DCompositionCreateDevice") ||
+        !device_ok(uwp_dcomp->CreateTargetForHwnd((HWND)(uintptr_t)kUwpWindowToken, TRUE, uwp_target.put()),
+                   "IDCompositionDevice::CreateTargetForHwnd") ||
+        !device_ok(uwp_dcomp->CreateVisual(uwp_visual.put()), "IDCompositionDevice::CreateVisual") ||
+        !device_ok(uwp_target->SetRoot(uwp_visual.get()), "IDCompositionTarget::SetRoot") ||
+        !device_ok(uwp_visual->SetContent(sc), "IDCompositionVisual::SetContent") ||
+        !device_ok(uwp_dcomp->Commit(), "IDCompositionDevice::Commit"))
+        return false;
+    return true;
+}
+
 bool swap_make(UINT w, UINT h) {
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = w;
@@ -197,6 +239,21 @@ bool swap_make(UINT w, UINT h) {
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     d.Flags = swap_flags(true);
+    if (uwp) {
+        // (the Xbox: a composition swapchain; DirectComposition shows it on the CoreWindow)
+        d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        d.Flags = 0;
+        Ref<IDXGISwapChain1> s1;
+        if (!device_ok(dev.factory->CreateSwapChainForComposition(dev.queue.get(), &d, nullptr, s1.put()),
+                       "CreateSwapChainForComposition") ||
+            !device_ok(s1->QueryInterface(IID_PPV_ARGS(swap.put())), "IDXGISwapChain3"))
+            return false;
+        if (!uwp_show(s1.get())) return false;
+        waitable = nullptr;
+        sw_w = w, sw_h = h;
+        menu_swapchain_made();
+        return buffers_get();
+    }
     if (xefg_swap_make(window, d, swap.put())) {   // (RX_D3D12_XEFG: XeSS-FG's swapchain in its place, d3d_xefg.cpp)
         dev.factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         waitable = nullptr;
@@ -440,6 +497,18 @@ std::function<void()> shots_unwritten(const nvn_tex* t, const Target* src, int64
 }  // namespace
 
 bool present_start(void* hwnd) {
+    // (the Xbox: the host passes its MkwVkWindow*, not an HWND - a CoreWindow has none; a composition swapchain is made
+    // and shown through DirectComposition)
+    if (hwnd && !IsWindow(static_cast<HWND>(hwnd)) && *static_cast<const uint32_t*>(hwnd) == kUwpWindowVersion) {
+        auto* win = static_cast<UwpWindow*>(hwnd);
+        int ww = 0, hh = 0;
+        if (win->drawable_size) win->drawable_size(win->window, &ww, &hh);
+        uwp = true;
+        window = nullptr;
+        std::lock_guard<std::mutex> lk(replay_mu);
+        return swap_make((UINT)std::max(1, ww), (UINT)std::max(1, hh));
+    }
+    uwp = false;
     window = static_cast<HWND>(hwnd);
     if (!window) {
         logf("d3d12: no window: the presents are made, and only shots show them");
@@ -465,6 +534,10 @@ void present_stop() {
     for (auto& b : buffers) b.reset();
     if (waitable) CloseHandle(waitable), waitable = nullptr;
     swap.reset();
+    uwp_visual.reset();
+    uwp_target.reset();
+    uwp_dcomp.reset();
+    uwp = false;
     xefg_stop();
     xell_stop();
     window = nullptr;
