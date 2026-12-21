@@ -694,61 +694,72 @@ void run_or_measure_build() {
                 cmd += L" --log \"" + (drive / "Longshot" / "build.log").wstring() + L"\"";
         }
 
-        HANDLE r_pipe, w_pipe;
-        SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-        if (!CreatePipe(&r_pipe, &w_pipe, &sa, 0)) {
-            S.note("Could not create pipe for build output.");
-            return finish();
-        }
-        SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
+        // (a link that failed without the linker's own error, the objects not at fault, is retried once: the builder
+        // keeps the lift and the objects and only links again)
+        DWORD exit_code = 0;
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            HANDLE r_pipe, w_pipe;
+            SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+            if (!CreatePipe(&r_pipe, &w_pipe, &sa, 0)) {
+                S.note("Could not create pipe for build output.");
+                return finish();
+            }
+            SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
 
-        STARTUPINFOW si{sizeof si};
-        si.dwFlags |= STARTF_USESTDHANDLES;
-        si.hStdOutput = w_pipe;
-        si.hStdError = w_pipe;
-        PROCESS_INFORMATION pi{};
+            STARTUPINFOW si{sizeof si};
+            si.dwFlags |= STARTF_USESTDHANDLES;
+            si.hStdOutput = w_pipe;
+            si.hStdError = w_pipe;
+            PROCESS_INFORMATION pi{};
+            std::wstring cmd_line = cmd;
 
-        if (!CreateProcessW(builder.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            DWORD err = GetLastError();
-            S.note("CreateProcessW failed (" + std::to_string(err) + ").");
-            CloseHandle(r_pipe);
+            if (!CreateProcessW(builder.c_str(), cmd_line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                DWORD err = GetLastError();
+                S.note("CreateProcessW failed (" + std::to_string(err) + ").");
+                CloseHandle(r_pipe);
+                CloseHandle(w_pipe);
+                return finish();
+            }
             CloseHandle(w_pipe);
-            return finish();
-        }
-        CloseHandle(w_pipe);
 
-        std::string line_buf;
-        char buf[256];
-        DWORD read_bytes = 0;
-        while (ReadFile(r_pipe, buf, sizeof buf, &read_bytes, nullptr) && read_bytes > 0) {
-            for (DWORD i = 0; i < read_bytes; ++i) {
-                if (buf[i] == '\n') {
-                    if (!line_buf.empty()) {
-                        const std::string type = json_str(line_buf, "type");
-                        if (type == "stage") {
-                            const std::string text = json_str(line_buf, "text");
-                            const std::string stage = json_str(line_buf, "stage");
-                            S.note(text.empty() ? stage : text);
-                        } else if (type == "log") {
-                            S.note(json_str(line_buf, "text"));
-                        } else if (type == "error") {
-                            S.note("Error: " + json_str(line_buf, "text"));
-                        } else if (type == "done") {
-                            S.note("Build complete! YeetShot's game module is ready. Press A on Play to start.");
+            bool link_retry = false;
+            std::string line_buf;
+            char buf[256];
+            DWORD read_bytes = 0;
+            while (ReadFile(r_pipe, buf, sizeof buf, &read_bytes, nullptr) && read_bytes > 0) {
+                for (DWORD i = 0; i < read_bytes; ++i) {
+                    if (buf[i] == '\n') {
+                        if (!line_buf.empty()) {
+                            const std::string type = json_str(line_buf, "type");
+                            if (type == "stage") {
+                                const std::string text = json_str(line_buf, "text");
+                                const std::string stage = json_str(line_buf, "stage");
+                                S.note(text.empty() ? stage : text);
+                            } else if (type == "log") {
+                                const std::string text = json_str(line_buf, "text");
+                                S.note(text);
+                                if (attempt == 1 && text.find("not for its objects' sake") != std::string::npos) link_retry = true;
+                            } else if (type == "error") {
+                                S.note("Error: " + json_str(line_buf, "text"));
+                            } else if (type == "done") {
+                                S.note("Build complete! YeetShot's game module is ready. Press A on Play to start.");
+                            }
+                            line_buf.clear();
                         }
-                        line_buf.clear();
+                    } else if (buf[i] != '\r') {
+                        line_buf.push_back(buf[i]);
                     }
-                } else if (buf[i] != '\r') {
-                    line_buf.push_back(buf[i]);
                 }
             }
+            CloseHandle(r_pipe);
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            GetExitCodeProcess(pi.hProcess, &exit_code);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+
+            if (exit_code == 0 || !link_retry || attempt == 2) break;
+            S.note("The link failed, the objects not at fault: the next build links again - retrying once...");
         }
-        CloseHandle(r_pipe);
-        WaitForSingleObject(pi.hProcess, INFINITE);
-        DWORD exit_code = 0;
-        GetExitCodeProcess(pi.hProcess, &exit_code);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
 
         if (exit_code != 0) {
             if (exit_code == 0xC0000135u)
