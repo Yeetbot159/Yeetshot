@@ -400,6 +400,17 @@ void run_romfs_optimise() {
         std::lock_guard lk(S.m);
         S.busy = false;
     };
+    // (a ROMFS optimised on a PC (the PC optimiser writes YeetShot-romfs-optimised.txt) or an earlier optimised copy
+    // named romfs-optimised*: use it directly, no new copy)
+    {
+        std::error_code mc;
+        const std::string folder_name = narrow(romfs_folder.filename().wstring());
+        if (fs::exists(romfs_folder / "YeetShot-romfs-optimised.txt", mc) || folder_name.rfind("romfs-optimised", 0) == 0) {
+            S.note("This ROMFS is already optimised (a PC-made or earlier optimised copy): using it directly, no new copy. "
+                   "Select it in the ROMFS row and press Build.");
+            return finish();
+        }
+    }
 
     std::wstring pkg_dir = winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str();
     fs::path tools_pkg = fs::path(pkg_dir) / "tools";

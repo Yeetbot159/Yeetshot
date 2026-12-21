@@ -199,6 +199,14 @@ def run_pipeline(src, out, passes=5, jobs=8, models=True, stop=None, log=print):
     total = tree_bytes(out)
     log(f"Done in {time.time() - started:.1f}s. Output romfs: {out} ({human(total)}, was {human(src_bytes)}).")
     log("Point the launcher / game at the output folder instead of your original romfs.")
+    # (a marker the Xbox launcher reads: this ROMFS has already been optimised, so select it and Build directly
+    # instead of making another copy)
+    try:
+        with open(os.path.join(out, "YeetShot-romfs-optimised.txt"), "w", encoding="utf-8") as f:
+            f.write("optimised by the YeetShot PC ROMFS optimiser\n")
+            f.write(f"passes={passes}\nmodels={'yes' if models else 'no'}\n")
+    except OSError:
+        pass
     return True, f"optimised in {out}"
 
 
