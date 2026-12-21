@@ -1404,9 +1404,14 @@ fn link_uwp_module(
     let t = Instant::now();
     let res = link::run(&cmd, dll, cc_id, &log)?;
     if !res.ok {
+        // (the link's whole output beside the DLL: the log keeps only its first error line and end; the rest may
+        // hold why the linker stopped)
+        let link_log = dll.with_extension("link.log");
+        let _ = std::fs::write(&link_log, &res.said);
         let text = compile::short(&res.said, 3000);
         r.log(format!("the Xbox module's link FAILED ({:.0}s)", compile::since(t)));
         r.log(text.as_str());
+        r.log(format!("the link's whole output: {}", link_log.display()));
         return Ok(link_failure_of(text));
     }
     if !res.skipped {
