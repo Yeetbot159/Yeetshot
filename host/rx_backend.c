@@ -825,6 +825,12 @@ int rx_start(void *hwnd) {
         }
         hos_log("rx: the Direct3D 12 back end did not start: Vulkan instead");
     }
+#ifdef LONGSHOT_UWP
+    /* (the Xbox package carries the Direct3D 12 back end only: there is no Vulkan fallback to try) */
+    hos_log("rx: the Direct3D 12 back end did not start: nothing is drawn");
+    flush_early();
+    return 0;
+#endif
 #endif
     /* (longshot: Vulkan, the only renderer; RX_BACKEND, which once picked the WebGPU one, is not read) */
     const char *dll = "longshot_vk.dll";
