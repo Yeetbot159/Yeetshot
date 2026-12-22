@@ -137,7 +137,11 @@ fn link_trace(cmd: &[String]) -> Option<Vec<String>> {
     if t.contains("msvc") {
         Some(vec!["-Xlinker".into(), "/verbose".into()])
     } else if t.contains("mingw") || t.contains("windows") {
-        Some(vec!["-Wl,--verbose".into()])
+        // (no link trace on Windows/MinGW: ld.lld's --verbose output goes through libc++'s Windows console writer,
+        // which throws std::system_error when the child has no console (the builder's CREATE_NO_WINDOW + pipes) - an
+        // unhandled LLVM crash, the console build's "the Xbox module's link FAILED" with the libc++ stack.
+        // Without the trace the link key has no input list and the link runs rather than being skipped as unchanged)
+        None
     } else if t.contains("linux") {
         Some(vec!["-Wl,--trace".into()])
     } else {
