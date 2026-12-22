@@ -1,4 +1,4 @@
-﻿#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
 id = "system/renderer-settings"
 name = "Renderer settings"
 version = "1.0.0"

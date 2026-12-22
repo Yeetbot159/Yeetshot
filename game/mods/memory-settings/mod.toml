@@ -1,4 +1,4 @@
-﻿#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
 id = "system/memory-settings"
 name = "Memory settings"
 version = "1.0.0"
