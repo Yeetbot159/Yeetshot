@@ -72,7 +72,8 @@ static void *mem_alloc(void *at, size_t size) {
 static int mem_protect(void *at, size_t size, DWORD prot) {
     ULONG old_app;
     DWORD old;
-    if (sys.protect_app) return sys.protect_app(at, size, prot, &old_app) != 0;
+    // (the app's call first; a desktop process (xbox/app/test/pc_run) is refused it (5): the plain call then)
+    if (sys.protect_app && sys.protect_app(at, size, prot, &old_app)) return 1;
     return sys.protect && sys.protect(at, size, prot, &old);
 }
 

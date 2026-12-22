@@ -546,15 +546,20 @@ void run_romfs_optimise() {
             return finish();
         }
     }
-    if (!downscale_script.empty() && fs::exists(out / "data" / "longshot_romfs.idx", ec)) {
-        S.note("Downscaling single-mip UI atlases and baked lightmaps (RBake)...");
-        const std::wstring ds_args = L"\"" + (out / "data" / "longshot_romfs.idx").wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
-        exit_code = run_python_tool(py_exe, downscale_script, ds_args, false);
-        if (exit_code == 0) {
-            S.note("UI atlases and baked lightmaps downscaled.");
-        } else {
-            S.note("The single-mip BNTX downscaler finished with exit code " + std::to_string(exit_code) +
-                   "; continuing.");
+    if (!downscale_script.empty()) {
+        fs::path downscale_source;
+        if (fs::exists(out / "data" / "longshot_romfs.idx", ec)) downscale_source = out / "data" / "longshot_romfs.idx";
+        else if (fs::is_directory(romfs_folder, ec)) downscale_source = romfs_folder;
+        if (!downscale_source.empty()) {
+            S.note("Downscaling single-mip UI atlases and baked lightmaps (RBake)...");
+            const std::wstring ds_args = L"\"" + downscale_source.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
+            exit_code = run_python_tool(py_exe, downscale_script, ds_args, false);
+            if (exit_code == 0) {
+                S.note("UI atlases and baked lightmaps downscaled.");
+            } else {
+                S.note("The single-mip BNTX downscaler finished with exit code " + std::to_string(exit_code) +
+                       "; continuing.");
+            }
         }
     }
     if (!rbake_script.empty()) {

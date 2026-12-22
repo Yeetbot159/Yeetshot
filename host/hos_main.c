@@ -614,7 +614,12 @@ static int game_main(int argc, char **argv) {
         if (!strcmp(argv[i], "--romfs") && i + 1 < argc) hos_romfs_dir = argv[++i];
         else if (!strcmp(argv[i], "--compile-shaders") && i + 1 < argc) i++;   /* (taken above) */
         else if (hos_prepare_arg_switch(argv[i]) && i + 1 < argc) i++;         /* (taken above) */
-        else if (!strcmp(argv[i], "--user") && i + 1 < argc) i++;   /* (the builder's choice: user_dir_early) */
+        else if (!strcmp(argv[i], "--user") && i + 1 < argc) {
+            /* The builder's hello is authoritative when there is a channel; a module
+               started directly by the Xbox app (or a test) passes its LocalState here. */
+            if (!hos_user_dir) hos_user_dir = argv[++i];
+            else i++;
+        }
         else if (!strcmp(argv[i], "--trace")) hos_trace = 1;
         /* (longshot) a build's last step: no game. Only as the first argument, as the builder starts it
            (build_core::sandbox_linux prepare_run): anywhere else it starts no unconfined run */

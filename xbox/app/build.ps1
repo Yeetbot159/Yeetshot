@@ -134,6 +134,27 @@ if ($NoTools) {
         Copy-Item $zstdShim (Join-Path $siteOut 'zstandard.py') -Force
         Write-Host 'bundled stdlib zstandard.py shim (compression.zstd) into tools/python/Lib/site-packages'
     }
+    # The UI/RBake BNTX downscaler needs numpy. The app runs its bundled Python with -I (isolated), so a
+    # package only in the build user's site-packages would be invisible on the console.
+    if (-not (Test-Path (Join-Path $siteOut 'numpy'))) {
+        $numpySource = $null
+        foreach ($pythonRoot in @($PythonVenv, $PythonHome)) {
+            $probe = Join-Path $pythonRoot 'python.exe'
+            if (-not (Test-Path $probe)) { $probe = Join-Path $pythonRoot 'Scripts\python.exe' }
+            if (-not (Test-Path $probe)) { continue }
+            $userSite = (& $probe -c "import site; print(site.getusersitepackages())" 2>$null | Select-Object -First 1)
+            if ($userSite -and (Test-Path (Join-Path $userSite 'numpy'))) { $numpySource = $userSite; break }
+        }
+        if ($numpySource) {
+            New-Item -ItemType Directory -Force $siteOut | Out-Null
+            foreach ($item in Get-ChildItem $numpySource -Filter 'numpy*') {
+                Copy-Item -Recurse -Force $item.FullName $siteOut
+            }
+            Write-Host "bundled numpy from $numpySource into tools/python/Lib/site-packages"
+        } else {
+            Write-Warning 'numpy is not installed for the build Python; the UI/RBake downscale stage will be skipped'
+        }
+    }
 
     # 2. llvm-mingw
     $m = Join-Path $tools 'llvm-mingw'
