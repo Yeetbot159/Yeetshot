@@ -2,13 +2,15 @@
 # pack (build-driver's sources format, longshot-packager's `sources` + `attach`), so the program carries what it builds
 # from and a player needs no checkout. The zstd the pack's members are compressed with is the pin (builder/tools/pins.sh).
 #
-#     powershell -File scripts\ci\pack-builder.ps1 <tag> [-NoUi]
+#     powershell -File scripts\ci\pack-builder.ps1 <tag> [-NoUi] [-XboxConsole]
 #
 # Leaves the release's longshot-builder.exe under release-builder\, and writes BUILDER=<its path> into GITHUB_ENV.
 # -NoUi: a console/headless builder without the desktop windows (no ui feature), so it imports no desktop-only DLL a
 # console lacks (dwmapi, comctl32, uxtheme, shell32, hid, ...).
-param([Parameter(Mandatory = $true)][string]$Tag, [switch]$NoUi)
+# -XboxConsole: the Xbox app's builder: no UI and the console modules (no desktop controller/USB imports).
+param([Parameter(Mandatory = $true)][string]$Tag, [switch]$NoUi, [switch]$XboxConsole)
 $ErrorActionPreference = 'Stop'
+$headless = $NoUi -or $XboxConsole
 $mingw = $env:LONGSHOT_MINGW
 if (-not $mingw) { throw 'LONGSHOT_MINGW is not set' }
 $env:PATH = "$mingw\bin;$env:PATH"
@@ -36,7 +38,8 @@ $builder = "target\$triple\release\longshot-builder.exe"
 # linked a builder that needs libc++.dll, which a player's PC does not have.)
 # (the whole argument list splatted: a single-element `@('--no-ui')` splat is flattened to its characters by pwsh)
 $buildArgs = @('build', '--target', 'windows', '--llvm-mingw', $mingw, '--out', $builder)
-if ($NoUi) { $buildArgs += '--no-ui' }
+if ($headless) { $buildArgs += '--no-ui' }
+if ($XboxConsole) { $buildArgs += '--xbox-console' }
 python -I scripts/longshot_builder.py @buildArgs
 if ($LASTEXITCODE) { throw "longshot_builder.py build failed ($LASTEXITCODE)" }
 if (-not (Test-Path $builder)) { throw "no $builder after longshot_builder.py build" }
@@ -55,13 +58,13 @@ if (-not (Test-Path $game_rust)) { throw "no $game_rust" }
 # builder's own copy, unpacked into the AppContainer's cache, does not — clang-23: Permission denied. The console builder
 # carries none and takes LONGSHOT_MINGW, which the launcher points at the package's executable tools. A PC builder has no
 # package, so it carries llvm-mingw itself.)
-$llvmTool = if ($NoUi) { @() } else { @('--tool', "llvm-mingw=$mingw") }
-$headersTool = if ($NoUi) { @() } else { @('--tool', "headers=$env:LONGSHOT_HEADERS") }
+$llvmTool = if ($headless) { @() } else { @('--tool', "llvm-mingw=$mingw") }
+$headersTool = if ($headless) { @() } else { @('--tool', "headers=$env:LONGSHOT_HEADERS") }
 # (the pre-built Direct3D 12 back end, gpu/d3d12/build.py's longshot_d3d12.dll, carried in the pack at the tree's root;
 # the game build places it beside the game. Only when LONGSHOT_D3D12 names it: the console package carries it separately.)
 $d3d12Add = if ($env:LONGSHOT_D3D12) { @('--add', "longshot_d3d12.dll=$env:LONGSHOT_D3D12") } else { @() }
 $dxilAdd = if ($env:LONGSHOT_DXIL) { @('--add', "dxil.dll=$env:LONGSHOT_DXIL") } else { @() }
-if (-not $NoUi -and (-not $env:LONGSHOT_D3D12 -or -not $env:LONGSHOT_DXIL -or -not (Test-Path $env:LONGSHOT_HEADERS -PathType Container))) {
+if (-not $headless -and (-not $env:LONGSHOT_D3D12 -or -not $env:LONGSHOT_DXIL -or -not (Test-Path $env:LONGSHOT_HEADERS -PathType Container))) {
     throw 'The PC builder needs LONGSHOT_D3D12, LONGSHOT_DXIL and LONGSHOT_HEADERS for its renderers'
 }
 & $packager release sources --out "$out\pack.lspak" --version $Tag --root . `
@@ -85,6 +88,9 @@ Write-Host "the release builder: $((Get-Item $path).Length) bytes"
 # (a self-contained builder: the static link leaves no C++ runtime DLL import, which neither a player's PC nor a
 # console has. longshot_builder.py check reads the program's own headers even with the pack appended, so a dynamic
 # builder fails the release here instead of shipping one a console cannot start)
-python -I scripts/longshot_builder.py check $path
+$checkArgs = @('check', $path)
+if ($XboxConsole) { $checkArgs += '--xbox-console' }
+elseif ($NoUi) { $checkArgs += '--no-ui' }
+python -I scripts/longshot_builder.py @checkArgs
 if ($LASTEXITCODE) { throw "the release builder is not self-contained (it imports a C++ runtime DLL)" }
 Write-Host 'the builder is self-contained: no C++ runtime DLL beside it'

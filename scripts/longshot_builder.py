@@ -78,8 +78,13 @@ TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gn
 # Windows' own DLLs, rust_toolchain.SYSTEM_IMPORT's and those the windows (builder/crates/ui: winit, rfd's file chooser) import,
 # and the game's controllers' (hid, setupapi, cfgmgr32, winusb: SDL's, in the program that is the game too), all in System32)
 WINDOWS_UI_IMPORT = re.compile(r"^(gdi32|dwmapi|uxtheme|imm32|comctl32|comdlg32|shell32|ole32|oleaut32|shlwapi|"
-                               r"propsys|uiautomationcore|winmm|dbghelp|version|opengl32|crypt32|secur32|psapi|combase|dwrite|"
-                               r"hid|setupapi|cfgmgr32|winusb)\.dll$", re.I)
+r"propsys|uiautomationcore|winmm|dbghelp|version|opengl32|crypt32|secur32|psapi|combase|dwrite|"
+r"hid|setupapi|cfgmgr32|winusb)\.dll$", re.I)
+# (the xbox-console build drops the desktop UI and game-controller/USB modules; the two system libraries
+# that remain in its linked code are these, and the console carries them)
+WINDOWS_CONSOLE_IMPORT = re.compile(r"^(shell32|crypt32)\.dll$", re.I)
+# (the libraries only the desktop `ui` feature pulls in: a headless console builder must not import them)
+WINDOWS_UI_ONLY_IMPORT = re.compile(r"^(comctl32|dwmapi|dwrite|gdi32|imm32|ole32|shlwapi|uxtheme)\.dll$", re.I)
 GLIBC_MAX = (2, 35)   # (Ubuntu 22.04's: the game's floor, tools.lock's sysroot)
 # (the platform names of the program's pack, build-driver's sources.rs, and of tools.lock)
 PLATFORMS = {"linux": "linux-x64", "windows": "windows-x64"}
@@ -116,7 +121,7 @@ def elf_interpreter(data):
                for i in range(phnum))
 
 
-def problems(data, target, this_pc=False):
+def problems(data, target, this_pc=False, no_ui=False, xbox_console=False):
     """What makes the program unusable on a player's PC of target's system: [] when nothing does"""
     is_elf = data[:4] == b"\x7fELF"
     if target == "windows":
@@ -124,8 +129,19 @@ def problems(data, target, this_pc=False):
             return ["a Linux (ELF) program, not a Windows one (--target windows)"]
         machine, imports, _ = rust_toolchain.pe_info(data)
         out = [] if machine == 0x8664 else ["machine %#x, not x86-64" % machine]
-        return out + ["needs %s, which is not part of Windows: a player would need it installed" % i
-                      for i in imports if not (rust_toolchain.SYSTEM_IMPORT.match(i) or WINDOWS_UI_IMPORT.match(i))]
+        bad = []
+        for i in imports:
+            if rust_toolchain.SYSTEM_IMPORT.match(i):
+                continue
+            if xbox_console:
+                allowed = WINDOWS_CONSOLE_IMPORT.match(i) is not None
+            elif no_ui:
+                allowed = WINDOWS_UI_IMPORT.match(i) is not None and WINDOWS_UI_ONLY_IMPORT.match(i) is None
+            else:
+                allowed = WINDOWS_UI_IMPORT.match(i) is not None
+            if not allowed:
+                bad.append("needs %s, which is not part of Windows: a player would need it installed" % i)
+        return out + bad
     if not is_elf:
         return ["not a Linux (ELF) program (--target linux)"]
     machine, needed, _ = rust_toolchain.elf_info(data)
@@ -167,7 +183,7 @@ def cmd_check(a):
         print("%s: carries a pack of %d bytes (the program's own headers checked)" % (a.file, pack))
     target = a.target or ("windows" if a.file.lower().endswith(".exe") else "linux")
     print("%s: %d bytes, sha256 %s" % (a.file, len(whole), hashlib.sha256(whole).hexdigest()))
-    bad = problems(data, target)
+    bad = problems(data, target, no_ui=a.no_ui, xbox_console=a.xbox_console)
     for p in bad:
         print("  " + p)
     print("  usable" if not bad else "  not usable")
@@ -449,6 +465,7 @@ def cmd_build(a):
         env.pop(k, None)
     cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", a.profile, "--locked", "--offline",
            "-p", "longshot-builder", "--target", triple] + (["--no-default-features"] if a.no_ui else []) \
+        + (["--features", "xbox-console"] if a.xbox_console else []) \
         + (["--jobs", str(a.jobs)] if a.jobs else [])
     print("longshot_builder: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), rust_toolchain.RUST_VERSION, linker), flush=True)
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
@@ -466,7 +483,7 @@ def cmd_build(a):
         built += ".stripped"
     with open(built, "rb") as f:
         data = f.read()
-    bad = problems(data, target, this_pc=a.this_pc)
+    bad = problems(data, target, this_pc=a.this_pc, no_ui=a.no_ui, xbox_console=a.xbox_console)
     if bad:
         fail("what was built is not usable: " + "; ".join(bad))
     install(built, out, data)
@@ -623,7 +640,9 @@ def main(argv=None):
     b.add_argument("--jobs", type=int, help="cargo's jobs")
     b.add_argument("--no-ui", action="store_true",
                    help="a console/headless builder: without the desktop windows (no ui feature, so no desktop-only DLL "
-                        "imports a console lacks: dwmapi, comctl32, uxtheme, shell32, hid, ...)")
+                   "imports a console lacks: dwmapi, comctl32, uxtheme, shell32, hid, ...)")
+    b.add_argument("--xbox-console", action="store_true",
+                   help="the console builder: enables xbox-console (no desktop controller/USB modules; use with --no-ui)")
     b.add_argument("--symbols", help="strip the program, keeping its symbols in this file (a release's); without it "
                                      "they stay in the program")
     b.add_argument("--this-pc", action="store_true",
@@ -658,6 +677,10 @@ def main(argv=None):
     c = s.add_parser("check", help="check a longshot-builder program's headers: x86-64, and no library a player lacks")
     c.add_argument("file")
     c.add_argument("--target", choices=sorted(TARGETS), help="its system (default: by its name)")
+    c.add_argument("--no-ui", action="store_true",
+                   help="check the headless console builder: no desktop-only UI DLL imports")
+    c.add_argument("--xbox-console", action="store_true",
+                   help="check the console builder's imports: no desktop UI or game-controller/USB DLLs")
     c.set_defaults(fn=cmd_check)
     a = p.parse_args(argv)
     return a.fn(a)

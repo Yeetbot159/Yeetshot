@@ -204,9 +204,9 @@ if ($NoTools) {
         # (the builder is linked self-contained: it must not import libc++.dll or libunwind.dll, which no console has.
         # longshot_builder.py check reads the program's own headers even with the pack appended, so a dynamic builder
         # fails here — not on a console as 0xC0000135)
-        python -I (Join-Path $RepoRoot 'scripts\longshot_builder.py') check $dstBuilder
-        if ($LASTEXITCODE) { throw "the builder is not self-contained (it imports a C++ runtime DLL a console lacks)" }
-        Write-Host 'bundled longshot-builder.exe (self-contained: no C++ runtime DLL beside it)'
+    python -I (Join-Path $RepoRoot 'scripts\longshot_builder.py') check $dstBuilder --no-ui
+    if ($LASTEXITCODE) { throw "the builder is not a headless console builder (it imports a desktop-only UI or C++ runtime DLL a console lacks)" }
+    Write-Host 'bundled longshot-builder.exe (headless console builder: no desktop UI or C++ runtime DLL imports)'
     } else {
         Write-Warning 'no -Builder given: this package has no longshot-builder.exe, so its Build row can only measure this console'
     }
