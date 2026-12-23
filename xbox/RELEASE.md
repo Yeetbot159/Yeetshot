@@ -29,6 +29,8 @@
 ## Builder
 - Includes the no-UI on-console builder fix from 4.0.31: the packaged
   `longshot-builder.exe` is the headless build and imports no desktop-only DLLs.
+- Fixes the `0xC0000135` "missing DLL" Build-row failure seen with 4.0.28's
+  desktop-UI builder.
 - Packaged builder SHA-256: `de79c6ba77415554d91b0779bd0dea1901ea144d51afafdaec7211b51c5aaa3f`.
 
 ## Package
