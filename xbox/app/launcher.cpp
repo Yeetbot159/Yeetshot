@@ -563,13 +563,7 @@ void run_romfs_optimise() {
         }
     }
     if (!rbake_script.empty()) {
-        S.note("Downscaling the baked lightmaps (RBake) one step further...");
-        const std::wstring rb_args = L"\"" + out.wstring() + L"\" --jobs 1";
-        exit_code = run_python_tool(py_exe, rbake_script, rb_args, false);
-        if (exit_code != 0) {
-            S.note("The RBake lightmap pass finished with exit code " + std::to_string(exit_code) +
-                   "; continuing.");
-        }
+        S.note("Keeping the RBake lightmaps full size: the current game stops loading a save when they are downscaled.");
     }
     if (!heap_script.empty()) {
         S.note("Trimming the game's own heap definitions (TextureHeap and other large pools)...");
@@ -1222,7 +1216,7 @@ private:
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
                 {"Build storage", std::string("<  ") + (S.tuning.build_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
-                {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI/RBake, 1-LOD models", false, false, false, true},
+                {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.busy ? "Building on console..." : "Compile on this console", false, false, false, true},
                 {"Play", g_playing ? "Game running" : "Launch Longshot", false, false, true, true},
             };
@@ -1285,10 +1279,11 @@ private:
             case kBuildStorage:
                 return {"Build storage", "Where Build writes the game folder, work folder and build cache: Internal = the app's local storage on the console's internal drive, External = the ROMFS drive (USB). Play loads the module from the chosen storage."};
             case kOptimise:
-                return {"Optimise ROMFS", "Runs the full <5 GB Series S pipeline: 5 texture mip drops, single-mip UI and "
-                                          "baked lightmap (RBake) downscale (RBake trimmed one more step), 1-LOD BFRES model "
-                                          "reduction, and HeapDef trim (Actor 300 MB, ActorInstanceHeap 220 MB, "
-                                          "DynamicTextureAllocatorMem 192 MB), saved to Longshot\\game\\romfs-optimised."};
+                return {"Optimise ROMFS", "Runs the console optimiser: 5 texture mip drops, single-mip UI downscale, "
+                                          "1-LOD BFRES model reduction, and HeapDef trim (Actor 300 MB, "
+                                          "ActorInstanceHeap 220 MB, DynamicTextureAllocatorMem 192 MB). RBake lightmaps "
+                                          "stay full size because the current game stops loading saves when they are "
+                                          "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
                 return {"Build on console", "Compiles the lifted game module from the selected folders into Longshot\\game."};
             case kPlay:

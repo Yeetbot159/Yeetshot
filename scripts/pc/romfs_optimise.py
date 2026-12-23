@@ -12,8 +12,7 @@ full playable copy in <out> (default: <parent>\\romfs-optimised or <parent>\\rom
 Pipeline (same as the Xbox app's Optimise ROMFS row):
   * copy the selected ROMFS to the output folder (a complete playable copy);
   * N passes (default 5) of the texture mip-drop;
-  * single-mip UI and RBake downscale (bntx_downscale, directory mode - no .nup needed);
-  * the extra RBake lightmap pass (rbake_pass);
+  * single-mip UI downscale (bntx_downscale, directory mode - no .nup needed); RBake lightmaps stay full;
   * the game's HeapDef trim (heapdef_patch);
   * 1-LOD BFRES model reduction (model-optimise/optimise_romfs.py, keep-lods 1, no vertex welding).
 """
@@ -165,21 +164,17 @@ def run_pipeline(src, out, passes=5, jobs=8, models=True, stop=None, log=print):
     # PC extracted romfs has the index in its data folder too when it came from a Longshot game folder)
     idx = os.path.join(out, "data", "longshot_romfs.idx")
     if os.path.exists(idx):
-        log("single-mip UI / RBake downscale...")
+        log("single-mip UI downscale (RBake stays full)...")
         rc = _downscale(idx, out, jobs)
         if rc not in (0, None):
-            return False, f"UI/RBake downscale failed (exit {rc})"
+            return False, f"UI downscale failed (exit {rc})"
         log("  done")
     else:
-        log(f"no {idx}: UI/RBake downscale skipped (the launcher skips it too).")
+        log(f"no {idx}: UI downscale skipped (the launcher skips it too).")
 
-    if stop is not None and stop.is_set():
-        return False, "stopped before the RBake lightmap pass"
-    log("RBake lightmap extra pass...")
-    rc = _rbake(out, jobs)
-    if rc not in (0, None):
-        return False, f"RBake lightmap pass failed (exit {rc})"
-    log("  done")
+    # (the extra RBake lightmap downscale is skipped: with the current game, a save stops loading
+    # right after the save list; the UI downscale above stays)
+    log("RBake lightmap extra pass skipped (the current game does not load downscaled RBake).")
 
     log("HeapDef trim...")
     rc = _heapdef(out)

@@ -2,6 +2,8 @@
 """Vectorized single-mip Tegra block-linear BNTX downscaler (read-only from .nup via longshot_romfs.idx).
 
 Never modifies the .nup file. Writes downscaled .bntx.zs replacements into a Longshot mod romfs folder.
+UI textures are downscaled; Tex/RBake_* lightmaps are left at full size (the current game stops loading a
+save when they are downscaled).
 
     python scripts/romfs-optimise/bntx_downscale.py <longshot_romfs.idx> <out-romfs-dir> [--filter SUBSTR] [--jobs N]
 """
@@ -239,6 +241,8 @@ def main():
                 rel = os.path.relpath(full, args.source).replace(os.sep, "/")
                 if "title.product." in rel.lower():
                     continue
+                if "/rbake_" in rel.lower() or rel.lower().startswith("rbake_"):
+                    continue  # (the current game only loads full RBake lightmaps)
                 if filters and not any(f in rel.lower() for f in filters):
                     continue
                 dst = os.path.normpath(os.path.join(args.out_romfs, rel.replace("/", os.sep)))
@@ -251,6 +255,8 @@ def main():
             low = rel.lower()
             if not low.endswith(".bntx.zs") or "title.product." in low:
                 continue
+            if "/rbake_" in low or low.startswith("rbake_"):
+                continue  # (the current game only loads full RBake lightmaps)
             if filters and not any(f in low for f in filters):
                 continue
             dst = os.path.normpath(os.path.join(args.out_romfs, rel.replace("/", os.sep)))
