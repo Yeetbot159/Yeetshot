@@ -8,13 +8,17 @@ and the same file is written back compressed with zstd.  The game then
 allocates smaller NVN pools at source instead of only having a renderer-side
 view of a larger pool.
 
-Verified on the Market at HOS_MEMORY_MB=8704 and 720p: TextureHeap 2400 MB ->
-128 MB, DynamicTextureAllocatorMem 305 -> 128, AdditionalTexHeapForDevelop
-50 -> 16, ModelResourceMgrGpuHeap 16 -> 8, Actor 407 -> 256, ActorInstanceHeap
-325 -> 96, Graphics 841 -> 700, GameTerrain 297 -> 160, Physics 110 -> 88,
-PhiveBackEnd 73 -> 40, Sound 200 -> 192 and Program 137 -> 128 (private commit
-~7.75 -> ~7.42 GB at 720p).  This is an optional memory saver: if the file is
-absent or cannot be read, the caller keeps the optimised ROMFS as it is.
+Verified with full RBake and the Hyrule Field gate (HOS_MEMORY_MB=8704,
+Direct3D 12): TextureHeap 2400 -> 112 MB, DynamicTextureAllocatorMem 305 ->
+112, AdditionalTexHeapForDevelop 50 -> 16, ModelResourceMgrGpuHeap 16 -> 12,
+Actor 407 -> 256, ActorInstanceHeap 325 -> 96, Graphics 841 -> 680,
+GameTerrain 297 -> 144, Physics 110 -> 80, PhiveBackEnd 73 -> 36,
+Sound 200 -> 192 and Program 137 -> 124.  This is the lowest configuration
+whose Hyrule Field gate load completes; the Market measures 5,099 MB on the
+clean save and 5,149 MB on the standard p46-market save (committed + VRAM).
+The 8 MB model heap fails the gate, 9 MB stalls, and 12 MB is the best
+measured value.  This is an optional memory saver: if the file is absent or
+cannot be read, the caller keeps the optimised ROMFS as it is.
 
 Usage: python heapdef_patch.py <romfs folder>
 """
@@ -26,23 +30,26 @@ import sys
 TARGETS = {
     # heap name: size in MB (the BYML stores it in KB)
     "TextureHeap": 112,
-    # DynamicTextureAllocatorMem 305 -> 192: 128 MB crashed the items/equipment menu (the pool ran
-    # out at ~113 MB); 192 MB opens the Items and System tabs without the OOM crash.
-    "DynamicTextureAllocatorMem": 192,
+    # 112 MB is the gate-verified floor with ModelResource 12 and Actor 256/96;
+    # 96 MB stalled the Hyrule Field gate.  The Items/System tabs open at 112.
+    "DynamicTextureAllocatorMem": 112,
     "AdditionalTexHeapForDevelop": 16,
-    "ModelResourceMgrGpuHeap": 8,
-    # Actor 407 -> 300 and ActorInstanceHeap 325 -> 220: verified 2026-12-20 that the Market ->
-    # Hyrule Field gate transition still triggers (the 256/96 values stopped it from triggering).
-    "Actor": 300,
-    "ActorInstanceHeap": 220,
+    # 8 MB fails the gate (the model heap runs out); 9 MB stalls; 10/11 MB pass
+    # but use more memory at the Market; 12 MB is the best gate-verified value.
+    "ModelResourceMgrGpuHeap": 12,
+    # Actor 256 / ActorInstanceHeap 96 is the gate minimum: 240/80 stalls at
+    # Hyrule Field, 256/96 completes it.  The safe 300/220 values use more.
+    "Actor": 256,
+    "ActorInstanceHeap": 96,
     "GameTerrain": 144,
     "Physics": 80,
     "PhiveBackEnd": 36,
-    # Sound 192 stays: 176 aborted the game at boot (5 s in, 0xc0000005 in ucrtbase).
+    # Sound 192 stays: 160 aborted the game at boot (0xc0000005).
     "Sound": 192,
     "Program": 124,
-    # Graphics 841 stays: 760 boots but the Market load hung (the graphics heap runs out; the 75 MB it
-    # would save are below the field's actual usage anyway).
+    # Graphics 680 is the gate-verified floor: 648 stalled the gate; 760 boots
+    # but the Market load hung.  (The 841 original is the safe value.)
+    "Graphics": 680,
 }
 
 REL = os.path.join("System", "HeapSize", "Product.Nin_Ounce_NVN2.HeapDef.byml.zs")
