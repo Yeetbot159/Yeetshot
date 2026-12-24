@@ -1,3 +1,32 @@
+# Longshot Xbox Series S D3D12 (v4.0.35.0) — link temporary-file fix
+
+## Console link temp fix (the next tester failure after 4.0.34)
+- 4.0.34 removed the `-lc++` failure; a full 623-unit console/clone build then reached
+  the link and failed with `clang-23: error: unable to make temporary file: Permission
+  denied`. The compile had succeeded; only the link driver could not make its temp file
+  in the app's temp path.
+- Re-linking the same objects with `TMP`/`TEMP` pointed at the build's own work folder
+  succeeds, with the Series S memory caps restored (`3.0 GB` limit, `1.5 GB` reserve).
+  It is the temp path, not the memory limit.
+- The launcher now sets `TMP`/`TEMP` for the builder to `<work>\tmp` and creates it.
+  The 4.0.35 package contains that launcher change.
+
+## Kept from 4.0.34
+- The packaged encoded `libc%2B%2B.dll.a` link fix.
+- numpy `.libs` DLLs beside `python.exe`, no delvewheel directory call.
+- BFRES optimiser runs in-process on the console (`LONGSHOT_CONSOLE`).
+- Old non-selected `romfs-optimised*` copies are removed when space is short.
+
+## 4.0.33 trigger fix kept
+- Actor 300 / ActorInstanceHeap 220. Market trigger and Kokiri house-exit cutscene
+  verified; the Kokiri forest-exit cutscene remains unverified.
+
+## 5 GB status (not met)
+- Full-function 300/220 with full RBake remains **5,520 MB** steady Market in the lean
+  test profile. The 5 GB / 5,024 MB target remains open.
+- The experimental `actor-stream` user mod is not included (it despawned the Market
+  gate guard/door trigger; disabled).
+
 # Longshot Xbox Series S D3D12 (v4.0.34.0) — console Build and ROMFS optimiser fixes
 
 ## Console Build fixed (the 4.0.32 tester logs)

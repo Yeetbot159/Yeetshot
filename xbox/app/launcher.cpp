@@ -703,6 +703,17 @@ void run_or_measure_build() {
         // Longshot\cache\longshot-builder, or the internal storage's; the default is the app's sandboxed %LOCALAPPDATA%)
         const fs::path cache = base / "Longshot" / "cache" / "longshot-builder";
         SetEnvironmentVariableW(L"LONGSHOT_CACHE", cache.c_str());
+        // (the link driver makes temporary files in TMP/TEMP: keep them in the build's own writable work folder,
+        // rather than the app's restricted temp, so the full link can finish on the console)
+        {
+            const fs::path build_tmp = work / "tmp";
+            std::error_code te;
+            fs::create_directories(build_tmp, te);
+            if (!te) {
+                SetEnvironmentVariableW(L"TMP", build_tmp.c_str());
+                SetEnvironmentVariableW(L"TEMP", build_tmp.c_str());
+            }
+        }
         // The Series S probe measured a 5,120 MB app limit and a 4,864 MB commit ceiling. Compile one
         // translation unit at a time and leave headroom for the linker.
         SetEnvironmentVariableW(L"LONGSHOT_MEM_LIMIT_GB", L"3.0");
