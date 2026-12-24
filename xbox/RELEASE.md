@@ -1,3 +1,35 @@
+# Longshot Xbox Series S D3D12 (v4.0.37.0) — console linker output fix
+
+## Console linker `0x20474343` root cause and fix
+- 4.0.36's removal of `/threads:1` did not stop the crash. The new stack shows
+  `ld.lld.exe` -> `libc++.dll!std::__1::__write_to_windows_console` ->
+  `std::__1::__throw_system_error`, with `Exception Code: 0x20474343`.
+- The linker throws while writing its diagnostics to the console under the Xbox
+  app. The link runner now sends the linker's stdout/stderr to
+  `<output>.link.out` in the build folder, reads it back for the link log, and
+  removes the file. This keeps the linker off the console/pipe path.
+- With that change the full 623-unit object set links successfully on this PC
+  with the packaged app tools, the Series S caps (`3.0 GB` limit, `1.5 GB`
+  reserve), and the 4.0.35 temp path.
+
+## Kept from 4.0.34 / 4.0.35 / 4.0.36
+- Packaged encoded `libc%2B%2B.dll.a` link fix.
+- `TMP`/`TEMP` set to the build work folder for the link.
+- numpy `.libs` DLLs beside `python.exe`, no delvewheel directory call.
+- BFRES optimiser runs in-process on the console (`LONGSHOT_CONSOLE`).
+- Old non-selected `romfs-optimised*` copies are removed when space is short.
+- Windows link no longer passes `/threads`; Linux keeps its `--threads` count.
+
+## 4.0.33 trigger fix kept
+- Actor 300 / ActorInstanceHeap 220. Market trigger and Kokiri house-exit cutscene
+  verified; the Kokiri forest-exit cutscene remains unverified.
+
+## 5 GB status (not met)
+- Full-function 300/220 with full RBake remains **5,520 MB** steady Market in the lean
+  test profile. The 5 GB / 5,024 MB target remains open.
+- The experimental `actor-stream` user mod is not included (it despawned the Market
+  gate guard/door trigger; disabled).
+
 # Longshot Xbox Series S D3D12 (v4.0.36.0) — console linker crash fix
 
 ## Console linker `0x20474343` fixed

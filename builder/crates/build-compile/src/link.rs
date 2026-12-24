@@ -11,6 +11,7 @@ use crate::state::Stat;
 use build_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 /// The record's format.
 const RECORD: u32 = 2;
@@ -241,8 +242,22 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let trace = link_trace(cmd);
     let mut full = cmd.to_vec();
     full.extend(trace.iter().flatten().cloned());
-    let out = build_core::child::output(crate::toolchain::clang(&full[0]).args(&full[1..]))
+    // (the console's ld.lld throws 0x20474343 while writing its diagnostics to the app's console; give it a file in
+    // the build folder instead, then read that file back into the output the caller logs)
+    let link_log = PathBuf::from(format!("{}.link.out", output.display()));
+    let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+    let mut command = crate::toolchain::clang(&full[0]);
+    command
+        .args(&full[1..])
+        .stdin(Stdio::null())
+        .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
+        .stderr(file);
+    let status = build_core::child::spawn(&mut command)
+        .and_then(|mut child| child.wait())
         .map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+    let said = std::fs::read_to_string(&link_log).unwrap_or_default();
+    let _ = std::fs::remove_file(&link_log);
+    let out = std::process::Output { status, stdout: said.into_bytes(), stderr: Vec::new() };
     let (so, se) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let (mut read, said) = if trace.is_some() {
         let (f1, r1) = traced_files(&so);
