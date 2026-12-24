@@ -1,41 +1,39 @@
-# Longshot Xbox Series S <5 GB D3D12 (v4.0.32.0)
+# Longshot Xbox Series S D3D12 (v4.0.33.0) — Market trigger fix
 
-## RBake lightmaps stay full so saves load
-- The ROMFS optimiser no longer downscales `Tex/RBake_*` lightmaps. The current game
-  stops loading a save when they are downscaled. Full RBake lightmaps are kept; the
-  BNTX/UI and five-mip texture passes remain.
-- The app launcher and the ROMFS optimiser both leave RBake full.
+## Market → Hyrule Field trigger regression fixed
+- 4.0.32's Actor 256 / ActorInstanceHeap 96 stopped the Market → Hyrule Field
+  transition. 4.0.33 restores **Actor 300 / ActorInstanceHeap 220**.
+- 300/96 does not fire the Market trigger and 256/220 crashes at startup;
+  300/220 is the minimum verified full-function pair.
+- Verified with 300/220: the Market → Hyrule Field transition fires with the full
+  actor set, and the Kokiri house-exit cutscene `Dm_Kokiri_0050` triggers and
+  completes.
+- The Kokiri forest-exit / Hyrule Field leaving cutscene was **not verified** in
+  the local harness; the new bridge run could not get past the Save/Continue
+  list. It is covered by the same actor-heap fix but has not been confirmed.
 
-## Gate-verified low-memory heap profile
-- The Optimise ROMFS heap trim now uses (MB): TextureHeap 112,
-  DynamicTextureAllocatorMem 112, AdditionalTexHeapForDevelop 16,
-  ModelResourceMgrGpuHeap 12, Actor 256, ActorInstanceHeap 96, Graphics 680,
-  GameTerrain 144, Physics 80, PhiveBackEnd 36, Sound 192, Program 124.
-- Hyrule Field gate: teleport accepted, `play` in `HyruleField_Child` at 60.3 fps,
-  with no ModelResource/Actor heap failures.
-- Kokiri Forest: 4,694-4,845 MB. Kakariko Village: enters play. Pause/items menu:
-  4,586 MB private. Market: 5,099 MB clean save, 5,104 MB vanilla save,
-  5,149 MB standard p46-market save, 5,151 MB menu, 5,161 MB old 5gb save.
-
-## 5 GB status
-- The clean and vanilla Market saves are below 5.0 GiB (5,120 MB). The standard
-  p46-market test save is 5,149 MB, 29 MB above that ceiling.
-- Every further heap trim that would reach 5,120 MB either crashes at boot or
-  stalls the Hyrule Field gate. Reducing the D3D12 renderer budgets increased
-  memory (5,565 MB). The full-function floor is 5,149 MB on the standard save.
-- This release ships the full-RBake, gate-verified configuration; it does not
-  claim the standard test save is below the 5,120 MB ceiling.
+## 5 GB status (not met)
+- The 4.0.32 figure of 5,149 MB on the standard p46-market save was measured
+  with the trigger-broken 256/96 values. It was not a full-function measurement.
+- Full-function 300/220 with full RBake measures **5,520 MB** steady Market in
+  the lean test profile (4% above 5,149). The app's default profile is heavier
+  than that lean profile.
+- This release does **not** claim below 5 GB or the 5,024 MB dev-mode ceiling.
+  The 5 GB target remains open.
+- RBake lightmaps remain full in this release. A tested base RBake downscale
+  (Market 5,506 MB steady, 5,491 MB transition) is not enabled because the
+  reported save-load regression with downscaled RBake is not resolved.
 
 ## Builder
-- Includes the no-UI on-console builder fix from 4.0.31: the packaged
-  `longshot-builder.exe` is the headless build and imports no desktop-only DLLs.
-- Fixes the `0xC0000135` "missing DLL" Build-row failure seen with 4.0.28's
-  desktop-UI builder.
+- The packaged no-UI builder is unchanged from 4.0.32: the headless
+  `longshot-builder.exe` with the 4.0.31 missing-DLL Build-row fix.
 - Packaged builder SHA-256: `de79c6ba77415554d91b0779bd0dea1901ea144d51afafdaec7211b51c5aaa3f`.
 
 ## Package
-- `Longshot.msix` v4.0.32.0 + `LongshotXbox.cer`.
-- Branch `xbox-series-5gb`; tag `v4.0.32.0-xbox-5gb`.
+- `Longshot.msix` v4.0.33.0 + `LongshotXbox.cer`.
+- Branch `xbox-series-5gb`; tag `v4.0.33.0-xbox-5gb`.
+- Previous release: `v4.0.32.0-xbox-5gb` (still available, but it has the
+  256/96 Market trigger regression).
 
 ## Install
 1. Put the console in Developer Mode (the **Dev Mode Activation** app).

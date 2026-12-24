@@ -11,11 +11,14 @@ view of a larger pool.
 Verified with full RBake and the Hyrule Field gate (HOS_MEMORY_MB=8704,
 Direct3D 12): TextureHeap 2400 -> 112 MB, DynamicTextureAllocatorMem 305 ->
 112, AdditionalTexHeapForDevelop 50 -> 16, ModelResourceMgrGpuHeap 16 -> 12,
-Actor 407 -> 256, ActorInstanceHeap 325 -> 96, Graphics 841 -> 680,
+Actor 407 -> 300, ActorInstanceHeap 325 -> 220, Graphics 841 -> 680,
 GameTerrain 297 -> 144, Physics 110 -> 80, PhiveBackEnd 73 -> 36,
 Sound 200 -> 192 and Program 137 -> 124.  This is the lowest configuration
-whose Hyrule Field gate load completes; the Market measures 5,099 MB on the
-clean save and 5,149 MB on the standard p46-market save (committed + VRAM).
+whose Hyrule Field gate load and Market trigger complete.  The 4.0.32
+5,149 MB Market figure was measured with the trigger-broken 256/96 values;
+the full-function 300/220 configuration measures 5,520 MB on the standard
+p46-market save with full RBake (lean profile), so it does not meet the 5 GB
+target.
 The 8 MB model heap fails the gate, 9 MB stalls, and 12 MB is the best
 measured value.  This is an optional memory saver: if the file is absent or
 cannot be read, the caller keeps the optimised ROMFS as it is.
@@ -30,17 +33,18 @@ import sys
 TARGETS = {
     # heap name: size in MB (the BYML stores it in KB)
     "TextureHeap": 112,
-    # 112 MB is the gate-verified floor with ModelResource 12 and Actor 256/96;
+    # 112 MB is the gate-verified floor with ModelResource 12 and Actor 300/220;
     # 96 MB stalled the Hyrule Field gate.  The Items/System tabs open at 112.
     "DynamicTextureAllocatorMem": 112,
     "AdditionalTexHeapForDevelop": 16,
     # 8 MB fails the gate (the model heap runs out); 9 MB stalls; 10/11 MB pass
     # but use more memory at the Market; 12 MB is the best gate-verified value.
     "ModelResourceMgrGpuHeap": 12,
-    # Actor 256 / ActorInstanceHeap 96 is the gate minimum: 240/80 stalls at
-    # Hyrule Field, 256/96 completes it.  The safe 300/220 values use more.
-    "Actor": 256,
-    "ActorInstanceHeap": 96,
+    # Actor 300 / ActorInstanceHeap 220 is the minimum full-function pair:
+    # 256/96 and 300/96 stop the Market -> Hyrule Field trigger; 256/220
+    # crashes at startup.  300/220 triggers and completes the Market gate.
+    "Actor": 300,
+    "ActorInstanceHeap": 220,
     "GameTerrain": 144,
     "Physics": 80,
     "PhiveBackEnd": 36,

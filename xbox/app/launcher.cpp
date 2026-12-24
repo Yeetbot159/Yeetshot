@@ -1281,7 +1281,7 @@ private:
             case kOptimise:
                 return {"Optimise ROMFS", "Runs the console optimiser: 5 texture mip drops, single-mip UI downscale, "
                                           "1-LOD BFRES model reduction, and HeapDef trim (Actor 300 MB, "
-                                          "ActorInstanceHeap 220 MB, DynamicTextureAllocatorMem 192 MB). RBake lightmaps "
+                                          "ActorInstanceHeap 220 MB, DynamicTextureAllocatorMem 112 MB). RBake lightmaps "
                                           "stay full size because the current game stops loading saves when they are "
                                           "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
