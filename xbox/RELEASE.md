@@ -1,3 +1,33 @@
+# Longshot Xbox Series S D3D12 (v4.0.36.0) — console linker crash fix
+
+## Console linker `0x20474343` fixed
+- After 4.0.35 removed the `-lc++` and temp-file failures, the console link reached the
+  linker and crashed with `clang-23: error: linker command failed with exit code
+  541541187` / `Exception Code: 0x20474343`. That is llvm-mingw's code for an uncaught
+  C++ exception out of the linker.
+- The console command carried `-Xlink=/threads:1` (the Series S one-job link). The same
+  full link on the PC succeeded, and with the explicit `/threads` flag removed the
+  pc-hosted console link succeeds with the Series S caps and the 4.0.35 temp path. The
+  Windows link no longer passes `/threads`; Linux keeps its `--threads` count.
+- 4.0.36's builder carries that change and its launcher carries the 4.0.35 `TMP`/`TEMP`
+  work-folder fix.
+
+## Kept from 4.0.34 / 4.0.35
+- The packaged encoded `libc%2B%2B.dll.a` link fix.
+- numpy `.libs` DLLs beside `python.exe`, no delvewheel directory call.
+- BFRES optimiser runs in-process on the console (`LONGSHOT_CONSOLE`).
+- Old non-selected `romfs-optimised*` copies are removed when space is short.
+
+## 4.0.33 trigger fix kept
+- Actor 300 / ActorInstanceHeap 220. Market trigger and Kokiri house-exit cutscene
+  verified; the Kokiri forest-exit cutscene remains unverified.
+
+## 5 GB status (not met)
+- Full-function 300/220 with full RBake remains **5,520 MB** steady Market in the lean
+  test profile. The 5 GB / 5,024 MB target remains open.
+- The experimental `actor-stream` user mod is not included (it despawned the Market
+  gate guard/door trigger; disabled).
+
 # Longshot Xbox Series S D3D12 (v4.0.35.0) — link temporary-file fix
 
 ## Console link temp fix (the next tester failure after 4.0.34)

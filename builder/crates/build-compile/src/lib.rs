@@ -1096,7 +1096,9 @@ fn links(
     let log = |t: &str| r.log(t);
     let objs = |m: Module| p.units.iter().filter(|u| u.module == m).map(|u| u.object.clone()).collect::<Vec<_>>();
     // (lld's own threads: the link runs alone, after the compile, with the build's workers)
-    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else { format!("/threads:{jobs}") }]);
+    // (the console's lld has thrown an uncaught C++ exception (0x20474343) with /threads:1; let lld keep its own
+    // default threading on Windows, and keep the explicit worker count on the Linux link)
+    let threads = if linux { tc.linker(&[format!("--threads={jobs}")]) } else { Vec::new() };
     let host_libs: Vec<String> = if linux {
         ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
     } else {
@@ -1514,7 +1516,7 @@ fn link_renderer(
     if vk_objs.is_empty() {
         return Ok(Ok(None));
     }
-    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else { format!("/threads:{jobs}") }]);
+    let threads = if linux { tc.linker(&[format!("--threads={jobs}")]) } else { Vec::new() };
     let vdll = l.out.join(if linux { "longshot_vk.so" } else { "longshot_vk.dll" });
     let vrsp = l.out.join("vk_objs.rsp");
     link::response_file(&vrsp, &vk_objs)?;
