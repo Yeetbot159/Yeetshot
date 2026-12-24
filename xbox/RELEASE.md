@@ -1,3 +1,39 @@
+# Longshot Xbox Series S D3D12 (v4.0.34.0) — console Build and ROMFS optimiser fixes
+
+## Console Build fixed (the 4.0.32 tester logs)
+- The game compiled but the link failed with `lld: error: unable to find library -lc++`.
+  The app package's llvm-mingw carries `libc%2B%2B.dll.a` / `libc%2B%2B.a` because
+  makeappx encodes `+` in MSIX file names, while the builder linked `-lc++`.
+  4.0.34's builder links the packaged import library by its actual file name.
+- This is the only change to the console builder; its game source is the 4.0.33
+  source (4.0.33.0, source c3f70236749f694c), packed with the 4.0.33 pack.
+
+## ROMFS optimisers fixed
+- numpy's delvewheel patch called `os.add_dll_directory` on the packaged
+  `numpy.libs` path, which the console rejects with `WinError 87`. 4.0.34 puts
+  the `numpy.libs` DLLs beside `python.exe` and removes that call, so the BNTX
+  downscaler runs.
+- The BFRES model optimiser's `multiprocessing.Pool` failed with
+  `PermissionError (WinError 5)` in the console's AppContainer. 4.0.34 runs it
+  in-process via `LONGSHOT_CONSOLE`; no named pipes are used.
+- When the drive is short, the launcher now removes old `romfs-optimised*`
+  copies that are not the selected source before copying the new one (the
+  testers' 26,045 MB needed / 13,822 MB free error). The selected source is
+  never removed.
+
+## 4.0.33 trigger fix kept
+- Actor 300 / ActorInstanceHeap 220. The Market -> Hyrule Field transition
+  fires and the Kokiri house-exit cutscene `Dm_Kokiri_0050` triggers and
+  completes. The Kokiri forest-exit cutscene is still not verified.
+
+## 5 GB status (not met)
+- The testers' builds could not be tested at all while the link and the ROMFS
+  optimisers were failing; those are fixed in 4.0.34.
+- Full-function 300/220 with full RBake remains **5,520 MB** steady Market in
+  the lean test profile. The 5 GB / 5,024 MB target remains open.
+- The experimental `actor-stream` user mod is not part of this release. It ran
+  at Market but despawned the Market gate guard/door trigger; it is disabled.
+
 # Longshot Xbox Series S D3D12 (v4.0.33.0) — Market trigger fix
 
 ## Market → Hyrule Field trigger regression fixed

@@ -155,6 +155,27 @@ if ($NoTools) {
             Write-Warning 'numpy is not installed for the build Python; the UI/RBake downscale stage will be skipped'
         }
     }
+    # The console's AppContainer refuses numpy's delvewheel os.add_dll_directory call on the packaged numpy.libs
+    # path (WinError 87 in the tester logs). Put the .libs DLLs beside python.exe (the loader's application
+    # directory, searched for every extension module's imports) and drop the delvewheel call from numpy/__init__.py.
+    $numpyDir = Join-Path $siteOut 'numpy'
+    $numpyLibs = Join-Path $siteOut 'numpy.libs'
+    if ((Test-Path $numpyDir) -and (Test-Path $numpyLibs)) {
+        foreach ($dll in Get-ChildItem $numpyLibs -Filter '*.dll' -File -ErrorAction SilentlyContinue) {
+            Copy-Item $dll.FullName (Join-Path $py $dll.Name) -Force
+        }
+        $numpyInit = Join-Path $numpyDir '__init__.py'
+        if (Test-Path $numpyInit) {
+            $text = [System.IO.File]::ReadAllText($numpyInit)
+            $pattern = '(?s)# start delvewheel patch.*?# end delvewheel patch'
+            if ($text -match $pattern) {
+                $replacement = "# start delvewheel patch`r`n# (the package's numpy.libs DLLs are beside python.exe: no directory call)`r`n# end delvewheel patch"
+                $text = [regex]::Replace($text, $pattern, $replacement)
+                [System.IO.File]::WriteAllText($numpyInit, $text, (New-Object System.Text.UTF8Encoding($false)))
+                Write-Host 'patched numpy: .libs DLLs beside python.exe, no delvewheel directory call'
+            }
+        }
+    }
 
     # 2. llvm-mingw
     $m = Join-Path $tools 'llvm-mingw'

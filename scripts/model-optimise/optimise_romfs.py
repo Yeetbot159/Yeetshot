@@ -150,8 +150,10 @@ def main(argv=None):
         return 2
     print('loaded %d zstd dictionaries from %s' % (count, dict_root))
     work = _walk(args.romfs, args.only, args.limit)
+    serial = bool(os.environ.get('LONGSHOT_CONSOLE')) or os.environ.get('LONGSHOT_SERIAL') == '1'
     print('%d models to reduce (%d workers, keep-lods %d, cell %g)%s'
-          % (len(work), args.jobs, args.keep_lods, args.cell, ' (check only)' if args.check else ''))
+          % (len(work), 1 if serial else args.jobs, args.keep_lods, args.cell,
+             ' (check only)' if args.check else ''))
     if not work:
         return 0
     started = time.time()
@@ -160,9 +162,18 @@ def main(argv=None):
     jobs = [(full, os.path.join(args.out, os.path.relpath(full, args.romfs))) for full in work]
     counts = {}
     before = after = 0
-    with multiprocessing.Pool(max(1, args.jobs), initializer=_init_worker,
-                              initargs=(dict_root, options)) as pool:
-        for i, (status, a, b, detail) in enumerate(pool.imap_unordered(_reduce_one, jobs, chunksize=1)):
+    # The console's app folder cannot create the named pipes multiprocessing needs (WinError 5 in the tester logs):
+    # the launcher sets LONGSHOT_CONSOLE for its children, and the same reductions run in this process.
+    pool = None
+    if serial:
+        _init_worker(dict_root, options)
+        results = (_reduce_one(job) for job in jobs)
+    else:
+        pool = multiprocessing.Pool(max(1, args.jobs), initializer=_init_worker,
+                                    initargs=(dict_root, options))
+        results = pool.imap_unordered(_reduce_one, jobs, chunksize=1)
+    try:
+        for i, (status, a, b, detail) in enumerate(results):
             counts[status] = counts.get(status, 0) + 1
             before += a
             after += b
@@ -170,6 +181,10 @@ def main(argv=None):
                 print('  %s: %s' % (status, detail))
             if (i + 1) % 100 == 0:
                 print('  %d/%d' % (i + 1, len(jobs)), flush=True)
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
     seconds = time.time() - started
     print('done in %.1fs: %s' % (seconds, ', '.join('%d %s' % (n, k) for k, n in sorted(counts.items()))))
     if before:

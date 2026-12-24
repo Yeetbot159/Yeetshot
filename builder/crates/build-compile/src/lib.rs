@@ -1208,7 +1208,7 @@ fn links(
                 cmd.push(d.join("lib/libdav1d.a").display().to_string());
             }
             if tc.mingw.is_some() {
-                cmd.extend(["-lc++".into(), "-lunwind".into()]); // (llvm-mingw: the C++ parts' runtime, linked in)
+                cmd.extend(mingw_cxx_runtime(tc)); // (llvm-mingw: the C++ parts' runtime, linked in)
             }
             if s.tracy {
                 // (the client's sockets, the user name it shows the viewer, and its C API's import library for the renderer)
@@ -1388,7 +1388,7 @@ fn link_uwp_module(
     }
     // (the C++ runtime as DLLs: libc++abi keeps real thread-locals, which a module loaded by hand cannot have; the
     // package carries libc++.dll and libunwind.dll. Not -static: no desktop DLL may be named)
-    cmd.extend(["-lc++".into(), "-lunwind".into()]);
+    cmd.extend(mingw_cxx_runtime(tc));
     // (the UWP import library and the C runtime alone: user32, winmm, shell32 and the rest are host/uwp/win32_uwp.c's;
     // winhttp for the mods' network engine, which probes it at run time and does without when the console has none)
     cmd.extend([
@@ -1544,7 +1544,7 @@ fn link_renderer(
             cmd.extend(tc.linker(&["/nodefaultlib:clang_rt.profile.lib".into()]));
         }
         if tc.mingw.is_some() {
-            cmd.extend(["-lc++".into(), "-lunwind".into()]);
+            cmd.extend(mingw_cxx_runtime(tc));
         }
         if let Some(sdk) = &p.ngx {
             // (NVIDIA's library and the registry calls it makes; with llvm-mingw not the C++ runtime it names:
@@ -1837,6 +1837,24 @@ fn prepare_link_command(
 /// libc++; an archive nothing calls into adds nothing. The game's link and the shader preparation's driver's both.
 fn linux_cxx_runtime() -> [String; 3] {
     ["-Wl,--push-state,-Bstatic", "-lstdc++", "-Wl,--pop-state"].map(String::from)
+}
+
+/// The C++ runtime an llvm-mingw link uses. The app's packaged toolchain travels in an MSIX, whose makeappx encodes
+/// `+` in file names: its `libc++.dll.a` and `libc++.a` arrive as `libc%2B%2B.dll.a` and `libc%2B%2B.a`. Link the
+/// import library by its actual file name (it imports the same libc++.dll the package carries) so `-lc++` does not
+/// miss it. A developer's toolchain with the plain names still links `-lc++`.
+fn mingw_cxx_runtime(tc: &toolchain::Toolchain) -> Vec<String> {
+    if let Some(m) = &tc.mingw {
+        for dir in [m.join("x86_64-w64-mingw32").join("lib"), m.join("lib")] {
+            for name in ["libc%2B%2B.dll.a", "libc%2B%2B.a"] {
+                let file = dir.join(name);
+                if file.is_file() {
+                    return vec![file.display().to_string(), "-lunwind".into()];
+                }
+            }
+        }
+    }
+    vec!["-lc++".into(), "-lunwind".into()]
 }
 
 #[cfg(test)]
