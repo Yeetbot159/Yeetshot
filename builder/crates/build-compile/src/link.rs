@@ -215,6 +215,22 @@ fn link_program(cmd: &[String]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The linker command the compiler would run, from `-###`'s last quoted line.
+fn direct_link_command(cmd: &[String]) -> Option<Vec<String>> {
+    let out = build_core::child::output(crate::toolchain::clang(&cmd[0]).args(&cmd[1..]).arg("-###")).ok()?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    let line = err.lines().rev().find(|l| l.trim_start().starts_with('"'))?;
+    let mut args = Vec::new();
+    let mut rest = line.trim_start();
+    while let Some(open) = rest.find('"') {
+        let after = &rest[open + 1..];
+        let close = after.find('"')?;
+        args.push(after[..close].to_string());
+        rest = &after[close + 1..];
+    }
+    (args.len() >= 2).then_some(args)
+}
+
 /// Runs a link, or nothing when everything it reads and writes is as the last successful one left it.
 pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str)) -> Result<Linked> {
     let record_path = PathBuf::from(format!("{}.linkkey", output.display()));
@@ -246,9 +262,35 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     // the build folder instead, then read that file back into the output the caller logs)
     let link_log = PathBuf::from(format!("{}.link.out", output.display()));
     let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
-    let mut command = crate::toolchain::clang(&full[0]);
+    // (on Windows, run the linker itself: the clang driver's spawned ld.lld has been seen to put its diagnostics
+    // back on the console, where libc++ throws 0x20474343; the direct linker keeps the build file)
+    let direct = if cfg!(windows) { direct_link_command(cmd) } else { None };
+    let direct_rsp = PathBuf::from(format!("{}.link.rsp", output.display()));
+    let mut command = match &direct {
+        Some(args) => {
+            let body = args[1..]
+                .iter()
+                .map(|a| {
+                    if a.contains(' ') || a.contains('"') {
+                        format!("\"{}\"", a.replace('"', "\\\""))
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            std::fs::write(&direct_rsp, body).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+            let mut c = std::process::Command::new(&args[0]);
+            c.arg(format!("@{}", direct_rsp.display()));
+            c
+        }
+        None => {
+            let mut c = crate::toolchain::clang(&full[0]);
+            c.args(&full[1..]);
+            c
+        }
+    };
     command
-        .args(&full[1..])
         .stdin(Stdio::null())
         .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
         .stderr(file);
@@ -257,6 +299,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         .map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
     let said = std::fs::read_to_string(&link_log).unwrap_or_default();
     let _ = std::fs::remove_file(&link_log);
+    let _ = std::fs::remove_file(&direct_rsp);
     let out = std::process::Output { status, stdout: said.into_bytes(), stderr: Vec::new() };
     let (so, se) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let (mut read, said) = if trace.is_some() {
