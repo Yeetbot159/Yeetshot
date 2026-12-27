@@ -127,7 +127,24 @@ drive. The reported console access-denied error requires a fresh on-console buil
     set LONGSHOT_MINGW=<llvm-mingw folder>
     python -I nx2\make_game.py --romfs <dump>\romfs --exefs <dump>\exefs --out <folder> --work <drive>\Longshot\work --no-prepare-shaders
 
-## Graphics: Vulkan on Direct3D 12
+## Graphics: Direct3D 12
+
+What the package draws with (`gpu/d3d12`). Not run on a console yet; what the console gives an app is from the probe's reports.
+
+| The console | The renderer |
+|---|---|
+| Feature level 11.0, shader model 6.4 | Takes both. Guest pointers go through a table of raw views (`d3d_pointer_table.h`) where shader model 6.6 would index the heap |
+| No GPU upload heap | Custom heaps in the one system memory, which the CPU and the GPU both write |
+| `OpenExistingHeapFromAddress1` returns `0x80070057` | The game's pools get copies for the GPU, kept in step both ways (`d3d_copy_pools.h`). Tried once at the start; `RX_D3D12_COPY_POOLS=1` always, `0` never |
+| Signed shaders | The real hash, not the BYPASS value (`d3d_dxil_hash.h`) |
+
+The same limits on a PC: `RX_D3D12_FAKE_SHADER_MODEL=4`, `RX_D3D12_NO_GPU_UPLOAD=1` and `RX_D3D12_COPY_POOLS=1`. The tests with
+no GPU or game: `tests/test_d3d12_xbox.py`, `test_d3d12_pointer_table.py`, `test_d3d12_copy_pools.py`, `test_d3d12_dxil_hash.py`.
+
+The release workflow (`.github/workflows/release.yml`) builds the renderer, the builder, the packager and the game's Rust side
+by side, then packs. Run by hand it releases nothing: the package is the run's artifact, `Longshot-xbox-test`.
+
+## Graphics, the older way: Vulkan on Direct3D 12
 
 The renderer (`gpu/vk`) calls 165 Vulkan functions, 72 of them commands, and leans on buffer device addresses
 (`PhysicalStorageBuffer` in its shaders), push descriptors, dynamic rendering, extended dynamic state 3, mesh
