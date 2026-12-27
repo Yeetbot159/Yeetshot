@@ -1,3 +1,44 @@
+# Longshot Xbox Series S D3D12 (v4.0.40.0) - the console's settings, the controller, a log
+
+An experimental test build, for issue 15: on a Series S 4.0.39 played its music, showed no picture and did not answer the
+controller. **Not run on a console yet.** The main fixes have tests that failed before them and pass now, on a PC, without
+the game and with Windows' software graphics.
+
+**New certificate:** this package is signed with a different certificate from 4.0.39 and earlier. Install this release's
+`LongshotXbox.cer` before `Longshot.msix`, even if you installed an older one. Updating over an older version has not been tried on a
+console. If it is refused, do not uninstall the old version before backing up: that can delete your saves and the built game.
+
+**Press Build again after installing it.** A part of the controller's fix and the game's log are in the built game. Your game files
+and the optimised copy stay as they are.
+
+## The picture
+- None of the launcher's settings reached the game or its renderer: they were put where neither reads them. A Series S ran with a
+  PC's output size, memory rings, copies and texture budget in its 5 GB, not at 1280x720 with the low-memory profile. They arrive
+  now. This is very likely why there was no picture; only a console can show whether it was all of it.
+- The Graphics and Advanced tabs' rows now do something for the same reason. If you changed one before, it takes effect with this
+  version; **Reset defaults** puts them back.
+- Two settings that keep a PC's memory in its page file are off: a console has none, and the game would have stuttered.
+- The launcher's page stays alive until the first picture, and says that the first start can take several minutes with only sound.
+
+## The controller
+- The game thought another window was in front and dropped every button. It takes the controller now.
+- It asked for a Windows controller file a console may not have. It is given the app's own controller reader now.
+
+## If something still goes wrong
+- The game keeps a log on the console: `longshot_log.txt`, in the `Longshot` folder of the storage you build to (on the USB drive,
+  beside `launcher.log`, unless you chose Internal). The run before is `longshot_log_previous.txt`.
+- With no picture after 1, 3 and 10 minutes, `launcher.log` says how far the renderer got and how much memory is in use. Leave the
+  game running for at least 3 minutes, then add both files to issue 15.
+
+## What is still open
+- Memory. Where the console does not let the GPU use the game's memory in place, the used parts of it are held twice, and a large
+  area may still go over 5 GB. **App type** must be **Game** in Dev Home: an App gets 1 GB.
+- With the Grass distance at 4x some grass is drawn white.
+
+## How the package is made
+- The release workflow now starts the built renderer as the app does, by its loader, with the launcher's settings, and reads back
+  each picture it presents. It also tests that a setting and a controller reach the game.
+
 # Longshot Xbox Series S D3D12 (v4.0.39.0) - the link, the picture, the package
 
 An experimental test build. **Not run on a console yet, and not in the game since these changes.** The renderer's memory
