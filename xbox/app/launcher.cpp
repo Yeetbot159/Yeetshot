@@ -909,8 +909,7 @@ void play() {
         return done();
     }
     S.note("Loading " + narrow(module.wstring()) + "...");
-    // (the mode's renderer settings: in the process's environment before the module loads, as its C runtime copies the
-    // environment when it starts)
+    // (the mode's renderer settings: in the environment the modules read (set_env), before they load and read it)
     lx::Mode mode;
     lx::modules::Renderer renderer;
     lx::AppSettings tuning;

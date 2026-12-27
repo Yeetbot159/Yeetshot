@@ -439,7 +439,23 @@ void set_win32(Lookup lookup) {
     g_win32 = lookup;
 }
 
-void set_env(const wchar_t* name, const wchar_t* value) { SetEnvironmentVariableW(name, value); }
+// (the process's environment is not enough: getenv reads the C runtime's copy of it, made when that runtime starts. The app has
+// one of its own inside (/MT); the game module and the renderer share ucrtbase.dll, which Windows' own DLLs loaded with the app.
+// Their getenv answered none of the settings: the game ran with a desktop's sizes and budgets in the console's 5 GB)
+void set_env(const wchar_t* name, const wchar_t* value) {
+    SetEnvironmentVariableW(name, value);
+    using start_t = int(__cdecl*)();
+    using put_t = int(__cdecl*)(const wchar_t*, const wchar_t*);
+    static const put_t put = [] {
+        std::lock_guard lk(g_mu);
+        HMODULE crt = open_windows("ucrtbase.dll");
+        if (!crt) return put_t(nullptr);
+        // (a copy no one asked for yet is made first, with all the process has: else it would hold these settings alone)
+        if (auto start = (start_t)(void*)GetProcAddress(crt, "_initialize_narrow_environment")) start();
+        return (put_t)(void*)GetProcAddress(crt, "_wputenv_s");
+    }();
+    if (put) put(name, value ? value : L"");   // ("": taken out)
+}
 
 pel_module* load(const std::wstring& path, char* err, size_t errlen) {
     std::lock_guard lk(g_mu);
