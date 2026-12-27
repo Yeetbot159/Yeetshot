@@ -37,6 +37,7 @@
 
 #include "../loader/pe_loader.h"
 #include "../probe/bench.h"
+#include "build_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
 #include "modules.h"
@@ -129,6 +130,7 @@ struct State {
     std::vector<lx::DataFolder> romfs_folders, exefs_folders;
     int romfs = -1, exefs = -1;
     bool scanning = false, busy = false;
+    lx::BuildProgress build;   // (of the build that runs; empty while none does)
     std::vector<std::string> notes;   // (the panel under the rows)
 
     void note(const std::string& s) {
@@ -645,6 +647,7 @@ void run_or_measure_build() {
     auto finish = [] {
         std::lock_guard lk(S.m);
         S.busy = false;
+        S.build = {};
     };
     const lx::Profile& p = active_profile(mode, model, memory_limit);
 
@@ -783,6 +786,10 @@ void run_or_measure_build() {
                 for (DWORD i = 0; i < read_bytes; ++i) {
                     if (buf[i] == '\n') {
                         if (!line_buf.empty()) {
+                            {
+                                std::lock_guard lk(S.m);
+                                S.build.line(line_buf);
+                            }
                             const std::string type = json_str(line_buf, "type");
                             if (type == "stage") {
                                 const std::string text = json_str(line_buf, "text");
@@ -812,6 +819,10 @@ void run_or_measure_build() {
 
             if (exit_code == 0 || !link_retry || attempt == 2) break;
             S.note("The link failed, the objects not at fault: the next build links again - retrying once...");
+            {
+                std::lock_guard lk(S.m);
+                S.build = {};
+            }
         }
 
         if (exit_code != 0) {
@@ -964,6 +975,7 @@ void play() {
         }
         lx::modules::configure(cfg);
         lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
+        lx::present::set_note([](const char* s) { S.note(s); });
         lx::dcomp::set_show(lx::present::set_game);
         return true;
     }();
@@ -994,7 +1006,8 @@ void play() {
         return done();
     }
     char line[200];
-    snprintf(line, sizeof line, "The game module loads: %s at %p. Starting...", mb(pel_size(m)).c_str(), pel_base(m));
+    snprintf(line, sizeof line, "The game module loads: %s at %p, %s of it code read as it runs. Starting...",
+             mb(pel_size(m)).c_str(), pel_base(m), mb(pel_demand_size(m)).c_str());
     S.note(line);
     // (the command line a PC's launcher gives: the built image, the player's romfs, the user folder)
     auto* start = new GameStart{game_main, {"longshot"}};
@@ -1545,10 +1558,15 @@ private:
         text(upper(s), section_.get(), accent_.get(), x + 22 * ui_, y, w - 22 * ui_, 22 * ui_);
     }
 
-    // (a status line: the track, with the accent's segment travelling along it while the console builds)
-    void progress(float x, float y, float w, float h, bool moving) {
+    // (a status line: the track, filled as far as the build is (fraction, 0 to 1); under 0 it is not known, and the accent's
+    // segment travels along it while the console works)
+    void progress(float x, float y, float w, float h, bool moving, double fraction) {
         panel(x, y, w, h, h / 2, edge_.get(), nullptr, 0);
         if (!moving) return;
+        if (fraction >= 0) {
+            panel(x, y, (std::max)(h, w * float(fraction)), h, h / 2, accent_.get(), nullptr, 0);
+            return;
+        }
         const float segment = w * 0.26f;
         const double t = double(GetTickCount64() % 2400) / 2400.0;
         const float phase = float(t < 0.5 ? t * 2 : (1.0 - t) * 2);
@@ -1733,9 +1751,19 @@ private:
         if (status_h >= 70 * scale) {
             panel(left_x, status_y, left_w, status_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
             section_label("STATUS", left_x + 22 * scale, status_y + 12 * scale, left_w - 44 * scale);
+            lx::BuildProgress build;
+            {
+                std::lock_guard lk(S.m);
+                build = S.build;
+            }
+            if (const std::string words = building ? build.words() : std::string(); !words.empty()) {
+                const float words_w = measure(words, section_.get()) + 8 * scale;
+                text(words, section_.get(), fg_.get(), left_x + left_w - 24 * scale - words_w, status_y + 12 * scale, words_w, 22 * scale);
+            }
             text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 38 * scale,
                  left_w - 48 * scale, status_h - 60 * scale);
-            progress(left_x + 24 * scale, status_y + status_h - 18 * scale, left_w - 48 * scale, 5 * scale, building);
+            progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 8 * scale, building,
+                     build.fraction);
         }
         // (the guide on the right: what the focused row is, and the figures its row has no room for)
         const float guide_h = 286 * scale;

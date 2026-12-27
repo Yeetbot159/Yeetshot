@@ -6,6 +6,7 @@
 #include <fstream>
 #include <string>
 
+#include "../build_progress.h"
 #include "../game_files.h"
 #include "../modules.h"
 #include "../profiles.h"
@@ -56,6 +57,27 @@ int main() {
               std::string(lx::model_name(lx::Model::series_x_devkit)) == "Xbox Series X dev kit" &&
               std::string(lx::model_name(lx::Model::xbox_one)) == "Xbox One family",
           "the dev kit and Xbox One ids and their names");
+
+    {   // (the build's progress bar, from longshot-builder's own lines)
+        lx::BuildProgress b;
+        CHECK(b.fraction < 0 && b.words().empty(), "no bar before the builder says anything");
+        b.line(R"({"v":1,"type":"progress","stage":"read","fraction":0.5,"overall":0.075})");
+        CHECK(b.words() == "7%", "the build's share, not the step's, before the forecast");
+        b.line(R"({"v":1,"type":"compile_plan","changed":2,"total":3})");
+        b.line(R"({"v":1,"type":"unit","name":"lifted_1.ll","seconds":0.0,"result":"cached"})");
+        b.line(R"({"v":1,"type":"unit","name":"lifted_2.ll","seconds":4.0,"result":"failed"})");
+        b.line(R"({"v":1,"type":"unit","name":"lifted_2.ll","seconds":9.0,"result":"retried"})");
+        b.line(R"({"v":1,"type":"build_progress","fraction":0.42,"seconds":1061})");
+        CHECK(b.words() == "42%  |  2 of 3 files  |  about 18 min left", "the share, the files and the time left");
+        b.line(R"({"v":1,"type":"progress","stage":"compile","fraction":0.9,"overall":0.8})");
+        b.line(R"({"v":1,"type":"build_progress","fraction":0.40,"seconds":7500})");
+        CHECK(b.words() == "42%  |  2 of 3 files  |  about 2 h 5 min left", "the bar follows the forecast and never goes back");
+        b.line(R"({"v":1,"type":"build_progress","fraction":1.0,"seconds":0})");
+        CHECK(b.fraction < 1, "not full before the build is done");
+        b.line("clang: error: not a line of JSON \"type\":");
+        b.line(R"({"v":1,"type":"done","folder":"x","seconds":812.0})");
+        CHECK(b.fraction == 1 && b.words() == "100%  |  2 of 3 files", "full when it is done");
+    }
 
     // (the Renderer row: what launcher.ini saves, what it reads back, and RX_D3D12, the switch play() gives the game
     // module before it loads it: 1 the native Direct3D 12 back end, 0 the Vulkan back end over Mesa's Dozen)
