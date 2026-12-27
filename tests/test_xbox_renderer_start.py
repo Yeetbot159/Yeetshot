@@ -1,0 +1,74 @@
+"""The Xbox: the renderer starts and its picture reaches the swapchain, run for real with no game file. The package's own
+longshot_d3d12.dll is loaded by the app's loader with the settings the launcher gives the game, started on the console's window
+bridge and given a made-up game's frames; every buffer it presents is read back (xbox/app/test/test_renderer.cpp).
+
+    python -I -B tests/test_xbox_renderer_start.py --renderer <longshot_d3d12.dll> --directx <DirectX-Headers> [--mingw <llvm-mingw>]
+
+Built with Visual Studio's cl as the launcher is (its own C runtime inside, which is what decides whether a setting reaches the
+modules), or with --mingw. --compile-only stops there. --wine <command>: run by it, with a swapchain of the test's own (Wine has
+none for composition); d3d12.dll and d3d12core.dll (vkd3d-proton) are then taken from --d3d12 <folder>.
+"""
+import argparse
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import tempfile
+
+RUN_ALL_SKIP = {"linux": "runs Windows' software Direct3D 12 device with a built longshot_d3d12.dll",
+                "windows": "needs a built longshot_d3d12.dll and the DirectX headers: the Xbox release workflow runs it"}
+ROOT = Path(__file__).resolve().parents[1]
+CPP = [ROOT / "xbox/app/test/test_renderer.cpp", ROOT / "xbox/app/modules.cpp", ROOT / "xbox/app/dcomp_shim.cpp"]
+C = [ROOT / "host/nvn_layout.c", ROOT / "xbox/loader/pe_loader.c"]
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--renderer", type=Path)
+p.add_argument("--directx", required=True, type=Path)
+p.add_argument("--mingw", type=Path)
+p.add_argument("--compile-only", action="store_true")
+p.add_argument("--wine")
+p.add_argument("--d3d12", type=Path)
+a = p.parse_args()
+
+
+def run(cmd, cwd):
+    r = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise SystemExit("%s\n%s%s" % (" ".join(str(c) for c in cmd), r.stdout, r.stderr))
+
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    d = Path(d)
+    include = [a.directx / "include", ROOT / "gpu/render"]
+    if a.mingw:
+        cc, cxx = (shutil.which(n, path=str(a.mingw / "bin")) for n in ("clang", "clang++"))
+        target = ["--target=x86_64-w64-mingw32", "-D_WIN32_WINNT=0x0A00", "-O1"]
+        for f in C:
+            run([cc, *target, "-c", f, "-o", d / (f.stem + ".o")], d)
+        run([cxx, *target, "-std=c++20", "-static", "-fms-extensions", "-DLONGSHOT_UWP", *("-I%s" % i for i in include), *CPP,
+             *(d / (f.stem + ".o") for f in C), "-o", d / "t.exe", "-ld3d12", "-ldxgi", "-ldxguid"], d)
+    else:
+        flags = ["/nologo", "/O2", "/MT", "/W3", "/utf-8", "/DLONGSHOT_UWP", "/DWIN32_LEAN_AND_MEAN", "/DNOMINMAX",
+                 *("/I%s" % i for i in include)]
+        run(["cl", *flags, "/std:c11", "/c", *C], d)
+        run(["cl", *flags, "/std:c++20", "/EHsc", *CPP, *(f.stem + ".obj" for f in C), "/Fet.exe", "/link", "d3d12.lib",
+             "dxgi.lib", "dxguid.lib"], d)
+    if a.compile_only:
+        print("compiled, not run")
+        raise SystemExit(0)
+    if not a.renderer or not a.renderer.is_file():
+        raise SystemExit("no renderer: --renderer <longshot_d3d12.dll>")
+    package = d / "package"
+    package.mkdir()
+    shutil.copy(a.renderer, package / "longshot_d3d12.dll")
+    shutil.copy(ROOT / "third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll", package)
+    for f in ("d3d12.dll", "d3d12core.dll") if a.d3d12 else ():
+        shutil.copy(a.d3d12 / f, d)
+    # (in a folder of its own: Wine takes no path of this side)
+    cmd = shlex.split(a.wine or "") + ["t.exe" if a.wine else str(d / "t.exe"), "package"] + (["--own-swapchain"] if a.wine else [])
+    r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, errors="replace", timeout=400)
+    print(r.stdout.strip())
+    if r.returncode or not r.stdout.strip().endswith("ok"):
+        raise SystemExit("the renderer does not start and present as on the console (exit code %#x) %s" %
+                         (r.returncode & 0xFFFFFFFF, r.stderr.strip()[-2000:]))
+print("the renderer starts by the app's loader with the launcher's settings, and each frame reaches the swapchain")

@@ -125,6 +125,10 @@ void add_virtual(const char* dll, Lookup lookup);
 // The game module's stand-ins for the desktop's functions (its longshot_uwp_win32 export)
 void set_win32(Lookup lookup);
 
+// A setting for the game and its renderer, which read the environment (value nullptr: taken out). Before load(): both read some
+// of them once
+void set_env(const wchar_t* name, const wchar_t* value);
+
 // Loads a module by hand with this resolver; NULL and the reason in err
 pel_module* load(const std::wstring& path, char* err, size_t errlen);
 

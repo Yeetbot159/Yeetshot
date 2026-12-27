@@ -1,0 +1,459 @@
+// The renderer the package carries (longshot_d3d12.dll), started and presenting the way the app and the game module do it on a
+// console, with no game file: mapped by the app's own loader (xbox/loader, modules.cpp), its imports answered by it, given the
+// console's settings (modules.h renderer_memory_env) and its window bridge (gpu/vk/vk_api.h MkwVkWindow, as
+// host/uwp/display_uwp.c fills it), its swapchain handed over through dcomp_shim.cpp. A made-up game then clears a picture to
+// a colour a frame and presents it. Each buffer that reaches IDXGISwapChain::Present is read back: the frame's colour is in it.
+//
+//     test_renderer.exe <folder with longshot_d3d12.dll and spirv_to_dxil.dll> [--own-swapchain]
+//
+// On Windows it runs on the software device (WARP). The renderer takes no software adapter: here it is shown as a card.
+// --own-swapchain: a swapchain of this file's own in place of DXGI's, where there is none for composition (Wine).
+// tests/test_xbox_renderer_start.py builds and runs it.
+#include <windows.h>
+#include <directx/d3d12.h>
+#include <dxgi1_6.h>
+#include <dxguids/dxguids.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "../../../gpu/vk/vk_api.h"
+#include "../dcomp_shim.h"
+#include "../modules.h"
+
+namespace lx = longshot_xbox;
+
+namespace {
+
+int failures = 0;
+std::mutex said_mu;
+std::vector<std::string> said;   // (the renderer's log)
+
+void out(const char* s) { printf("%s\n", s), fflush(stdout); }
+[[noreturn]] void stop(int code) {
+    fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), UINT(code));
+    for (;;) Sleep(1000);
+}
+#define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); failures++; } } while (0)
+#define NEED(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); stop(1); } } while (0)
+
+// ---- the made-up game's memory: a 4 GB window with one pool committed ----
+constexpr uint64_t kWindow = 1ull << 32, kPool = 0x10000000, kPoolSize = 64ull << 20;
+uint8_t* guest;
+uint8_t* guest_base() { return guest; }
+uint64_t guest_size() { return kWindow; }
+uint8_t* gpu_ptr(uint64_t at, uint64_t* avail) {
+    const bool in = at >= kPool && at < kPool + kPoolSize;
+    if (avail) *avail = in ? kPool + kPoolSize - at : 0;
+    return in ? guest + at : nullptr;
+}
+uint64_t gpu_guest(uint64_t at) { return at < kWindow ? at : 0; }
+int gpu_read(uint64_t at, void* to, uint64_t n) {
+    uint64_t avail;
+    const uint8_t* p = gpu_ptr(at, &avail);
+    if (!p || avail < n) return memset(to, 0, size_t(n)), 0;
+    return memcpy(to, p, size_t(n)), 1;
+}
+int gpu_write(uint64_t at, const void* from, uint64_t n) {
+    uint64_t avail;
+    uint8_t* p = gpu_ptr(at, &avail);
+    if (!p || avail < n) return 0;
+    return memcpy(p, from, size_t(n)), 1;
+}
+int64_t collect_written(uint32_t** pages) { return *pages = nullptr, 0; }
+int64_t collect_written_in(const uint64_t (*)[2], int, uint32_t** pages) { return *pages = nullptr, 0; }
+int gpu_pools(uint64_t (*to)[2], int max) {
+    if (max > 0) to[0][0] = kPool, to[0][1] = kPoolSize;
+    return 1;
+}
+int64_t now_ns() {
+    LARGE_INTEGER a, f;
+    QueryPerformanceCounter(&a), QueryPerformanceFrequency(&f);
+    return int64_t(double(a.QuadPart) / double(f.QuadPart) * 1e9);
+}
+
+MkwVkHost make_host() {
+    MkwVkHost h{};   // (what is not here is null: the renderer asks before it calls)
+    h.version = MKWVK_API_VERSION;
+    h.log = [](const char* s) {
+        std::lock_guard g(said_mu);
+        said.push_back(s), printf("| %s\n", s), fflush(stdout);
+    };
+    h.guest_base = guest_base, h.guest_size = guest_size, h.gpu_ptr = gpu_ptr, h.gpu_guest = gpu_guest;
+    h.gpu_read = gpu_read, h.gpu_write = gpu_write;
+    h.collect_written = collect_written, h.collect_written_in = collect_written_in;
+    h.free_pages = [](uint32_t* p) { free(p); };
+    h.mark_written = [](const void*, uint64_t) {};
+    h.ticks = [] { return uint64_t(now_ns() / 32); };
+    h.now_ns = now_ns;
+    h.tex_level_offset = nvn_tex_level_offset, h.fmt_bpb = nvn_fmt_bpb, h.tex_level_tiles = nvn_tex_level_tiles;
+    h.tex_linear_stride = nvn_tex_linear_stride;
+    h.depth_minus_w = [] { return 0; };
+    h.gpu_pools = gpu_pools;
+    h.maps_generation = h.vmap_generation = [] { return uint32_t(1); };
+    h.options_path = [] { return ""; };
+    return h;
+}
+
+// ---- DXGI: the software adapter shown as a card, and each present's buffer read ----
+bool own_swapchain = false;
+ID3D12CommandQueue* queue;       // (the renderer's, as it makes its swapchain with it)
+std::atomic<int> presents{0}, handed{0};
+uint32_t last_pixel[2];          // (the last present's: at its middle and in its last corner)
+D3D12_RESOURCE_DESC last_desc;
+
+template <class F>
+void patch(void* object, int slot, F now, F* was) {
+    void** vtable = *static_cast<void***>(object);
+    if (vtable[slot] == reinterpret_cast<void*>(now)) return;
+    DWORD old;
+    NEED(VirtualProtect(vtable + slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &old));
+    *was = reinterpret_cast<F>(vtable[slot]);
+    vtable[slot] = reinterpret_cast<void*>(now);
+    VirtualProtect(vtable + slot, sizeof(void*), old, &old);
+}
+
+void buffer_read(IDXGISwapChain3* s) {
+    static ID3D12Device* d;
+    static ID3D12CommandAllocator* alloc;
+    static ID3D12GraphicsCommandList* list;
+    static ID3D12Fence* fence;
+    static uint64_t value;
+    ID3D12Resource* b = nullptr;
+    NEED(SUCCEEDED(s->GetBuffer(s->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&b))));
+#ifdef _MSC_VER
+    const D3D12_RESOURCE_DESC bd = b->GetDesc();
+#else   // (the headers' other way of the same call, for MinGW)
+    D3D12_RESOURCE_DESC bd;
+    b->GetDesc(&bd);
+#endif
+    if (!d) {
+        NEED(queue && SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&d))));
+        NEED(SUCCEEDED(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))));
+        NEED(SUCCEEDED(d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, IID_PPV_ARGS(&list))));
+        NEED(SUCCEEDED(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))));
+        list->Close();
+    }
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT foot{};
+    UINT64 bytes = 0;
+    d->GetCopyableFootprints(&bd, 0, 1, 0, &foot, nullptr, nullptr, &bytes);
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, rd.Width = bytes, rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1, rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* rb = nullptr;
+    NEED(SUCCEEDED(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb))));
+    alloc->Reset(), list->Reset(alloc, nullptr);
+    D3D12_RESOURCE_BARRIER br{};
+    br.Transition = {b, 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    list->ResourceBarrier(1, &br);
+    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+    to.pResource = rb, to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, to.PlacedFootprint = foot;
+    from.pResource = b, from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    std::swap(br.Transition.StateBefore, br.Transition.StateAfter);
+    list->ResourceBarrier(1, &br);
+    NEED(SUCCEEDED(list->Close()));
+    ID3D12CommandList* l = list;
+    queue->ExecuteCommandLists(1, &l);
+    queue->Signal(fence, ++value);
+    for (int i = 0; fence->GetCompletedValue() < value; i++) {
+        Sleep(1);
+        NEED(i < 20000);
+    }
+    const uint8_t* p = nullptr;
+    NEED(SUCCEEDED(rb->Map(0, nullptr, (void**)&p)));
+    memcpy(&last_pixel[0], p + (bd.Height / 2) * foot.Footprint.RowPitch + bd.Width / 2 * 4, 4);
+    memcpy(&last_pixel[1], p + (bd.Height - 1) * foot.Footprint.RowPitch + (bd.Width - 1) * 4, 4);
+    last_desc = bd;
+    rb->Unmap(0, nullptr), rb->Release(), b->Release();
+}
+
+HRESULT(STDMETHODCALLTYPE* real_present)(IDXGISwapChain3*, UINT, UINT);
+HRESULT STDMETHODCALLTYPE my_present(IDXGISwapChain3* s, UINT sync, UINT flags) {
+    buffer_read(s);
+    const HRESULT hr = real_present(s, sync, flags);
+    if (FAILED(hr)) printf("Present(%u, %#x) failed: %#lx\n", sync, flags, (unsigned long)hr), failures++;
+    else presents++;
+    return hr;
+}
+
+// (--own-swapchain: what the renderer asks of a composition swapchain and nothing else; the buffers are textures)
+struct OwnSwapchain final : IDXGISwapChain3 {
+    LONG refs = 1;
+    ID3D12Device* d = nullptr;
+    std::vector<ID3D12Resource*> buffers;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    UINT at = 0;
+    HRESULT make() {
+        for (auto*& b : buffers) {
+            D3D12_HEAP_PROPERTIES hp{};
+            hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, rd.Width = desc.Width, rd.Height = desc.Height;
+            rd.DepthOrArraySize = rd.MipLevels = 1, rd.Format = desc.Format, rd.SampleDesc.Count = 1;
+            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            if (const HRESULT hr = d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PRESENT, nullptr,
+                                                              IID_PPV_ARGS(&b)); FAILED(hr))
+                return hr;
+        }
+        at = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** p) override { return AddRef(), *p = this, S_OK; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ULONG(InterlockedIncrement(&refs)); }
+    ULONG STDMETHODCALLTYPE Release() override { return ULONG(InterlockedDecrement(&refs)); }
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID, UINT, const void*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID, UINT*, void*) override { return DXGI_ERROR_NOT_FOUND; }
+    HRESULT STDMETHODCALLTYPE GetParent(REFIID, void**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID i, void** p) override { return d->QueryInterface(i, p); }
+    HRESULT STDMETHODCALLTYPE Present(UINT, UINT flags) override {
+        if (flags & DXGI_PRESENT_ALLOW_TEARING) return DXGI_ERROR_INVALID_CALL;   // (it was made without tearing, as DXGI's)
+        return at = (at + 1) % UINT(buffers.size()), S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetBuffer(UINT i, REFIID id, void** p) override { return buffers[i]->QueryInterface(id, p); }
+    HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL, IDXGIOutput*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL*, IDXGIOutput**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) override {
+        if (flags != desc.Flags) return DXGI_ERROR_INVALID_CALL;
+        for (auto* b : buffers) {
+            b->AddRef();
+            if (b->Release() != 1) return DXGI_ERROR_INVALID_CALL;   // (one the renderer still holds, as DXGI's)
+            b->Release();
+        }
+        buffers.assign(n ? n : buffers.size(), nullptr);
+        desc.Width = w, desc.Height = h, desc.Format = f;
+        return make();
+    }
+    HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* p) override { return *p = desc, S_OK; }
+    HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetHwnd(HWND*) override { return DXGI_ERROR_INVALID_CALL; }
+    HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void**) override { return DXGI_ERROR_INVALID_CALL; }
+    HRESULT STDMETHODCALLTYPE Present1(UINT s, UINT f, const DXGI_PRESENT_PARAMETERS*) override { return Present(s, f); }
+    BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return FALSE; }
+    HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetSourceSize(UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetSourceSize(UINT*, UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT) override { return DXGI_ERROR_INVALID_CALL; }   // (no waitable object)
+    HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT*) override { return DXGI_ERROR_INVALID_CALL; }
+    HANDLE STDMETHODCALLTYPE GetFrameLatencyWaitableObject() override { return nullptr; }
+    HRESULT STDMETHODCALLTYPE SetMatrixTransform(const DXGI_MATRIX_3X2_F*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetMatrixTransform(DXGI_MATRIX_3X2_F*) override { return E_NOTIMPL; }
+    UINT STDMETHODCALLTYPE GetCurrentBackBufferIndex() override { return at; }
+    HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE, UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*) override { return E_NOTIMPL; }
+};
+
+HRESULT(STDMETHODCALLTYPE* real_composition)(IDXGIFactory6*, IUnknown*, const DXGI_SWAP_CHAIN_DESC1*, IDXGIOutput*, IDXGISwapChain1**);
+HRESULT STDMETHODCALLTYPE my_composition(IDXGIFactory6* f, IUnknown* q, const DXGI_SWAP_CHAIN_DESC1* d, IDXGIOutput* o, IDXGISwapChain1** to) {
+    NEED(SUCCEEDED(q->QueryInterface(IID_PPV_ARGS(&queue))));
+    HRESULT hr;
+    if (own_swapchain) {
+        auto* s = new OwnSwapchain;
+        s->desc = *d, s->buffers.resize(d->BufferCount);
+        NEED(SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&s->d))));
+        hr = s->make(), *to = s;
+    } else {
+        hr = real_composition(f, q, d, o, to);
+    }
+    printf("CreateSwapChainForComposition: %ux%u, format %d, %u buffers, flags %#x: %#lx\n", d->Width, d->Height, int(d->Format),
+           d->BufferCount, d->Flags, (unsigned long)hr);
+    if (SUCCEEDED(hr)) {
+        IDXGISwapChain3* s3 = nullptr;
+        NEED(SUCCEEDED((*to)->QueryInterface(IID_PPV_ARGS(&s3))));
+        patch(s3, 8, my_present, &real_present);
+        s3->Release();
+    }
+    return hr;
+}
+HRESULT(STDMETHODCALLTYPE* real_by_preference)(IDXGIFactory6*, UINT, DXGI_GPU_PREFERENCE, REFIID, void**);
+HRESULT STDMETHODCALLTYPE my_by_preference(IDXGIFactory6* f, UINT i, DXGI_GPU_PREFERENCE p, REFIID id, void** to) {
+    if (own_swapchain) return real_by_preference(f, i, p, id, to);
+    return i ? DXGI_ERROR_NOT_FOUND : f->EnumWarpAdapter(id, to);
+}
+HRESULT(STDMETHODCALLTYPE* real_desc1)(IDXGIAdapter1*, DXGI_ADAPTER_DESC1*);
+HRESULT STDMETHODCALLTYPE my_desc1(IDXGIAdapter1* a, DXGI_ADAPTER_DESC1* d) {
+    const HRESULT hr = real_desc1(a, d);
+    if (SUCCEEDED(hr)) d->Flags &= ~UINT(DXGI_ADAPTER_FLAG_SOFTWARE);
+    return hr;
+}
+
+void dxgi_hook() {
+    IDXGIFactory6* f = nullptr;
+    NEED(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&f))));
+    patch(f, 24, my_composition, &real_composition);
+    patch(f, 29, my_by_preference, &real_by_preference);
+    IDXGIAdapter1* a = nullptr;
+    NEED(SUCCEEDED(f->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a))));
+    patch(a, 10, my_desc1, &real_desc1);
+}
+
+// ---- the made-up game's frame ----
+nvn_tex texture(uint64_t at, uint32_t w, uint32_t h, int format, uint64_t serial) {
+    nvn_tex t{};
+    t.magic = 1, t.serial = serial, t.gpu = at;
+    t.d.target = NVN_TEXTURE_TARGET_2D, t.d.format = format, t.d.width = w, t.d.height = h, t.d.depth = t.d.levels = 1;
+    t.d.swizzle_r = NVN_TEXTURE_SWIZZLE_R, t.d.swizzle_g = NVN_TEXTURE_SWIZZLE_G, t.d.swizzle_b = NVN_TEXTURE_SWIZZLE_B,
+    t.d.swizzle_a = NVN_TEXTURE_SWIZZLE_A;
+    nvn_tex_layout(&t.d, &t.L);
+    NEED(at + t.L.size <= kPool + kPoolSize);
+    return t;
+}
+struct Commands {
+    std::vector<uint8_t> bytes;
+    template <class P>
+    void add(uint32_t op, const P& p) {
+        const nvn_op_hdr h{op, uint32_t((sizeof(nvn_op_hdr) + sizeof p + 7) & ~size_t(7))};
+        const size_t at = bytes.size();
+        bytes.resize(at + h.size);
+        memcpy(&bytes[at], &h, sizeof h), memcpy(&bytes[at + sizeof h], &p, sizeof p);
+    }
+    void end() {
+        const nvn_op_hdr h{NOP_END, sizeof(nvn_op_hdr)};
+        const size_t at = bytes.size();
+        bytes.resize(at + sizeof h), memcpy(&bytes[at], &h, sizeof h);
+    }
+};
+
+void show(IUnknown* swapchain) {   // (present.cpp's: the picture put in the window)
+    if (swapchain) handed++;
+}
+void* no_desktop(const char* name) {   // (host/uwp/win32_uwp.c's: no window is a desktop's)
+    if (!strcmp(name, "IsWindow")) return reinterpret_cast<void*>(+[](HWND) -> BOOL { return FALSE; });
+    return nullptr;
+}
+
+int window_w = 1920, window_h = 1080;
+MkwVkWindow window{MKWVK_WINDOW_VERSION, [](void*, void*, void*) { return 0; },
+                   [](void*, int* w, int* h) { *w = window_w, *h = window_h; }, nullptr, [](void*) { return 60000; },
+                   [](void*, int* w, int* h) { *w = window_w, *h = window_h; }};
+
+void set_env(const char* name, const char* value) {
+    lx::modules::set_env(std::wstring(name, name + strlen(name)).c_str(), std::wstring(value, value + strlen(value)).c_str());
+}
+
+struct Start {
+    const MkwVkRenderer* r = nullptr;
+    int up = 0;
+    HANDLE done = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+};
+DWORD WINAPI display_main(void* p) {   // (host/uwp/display_uwp.c's thread: host/rx_backend.c rx_start)
+    static MkwVkHost host = make_host();
+    auto* s = static_cast<Start*>(p);
+    void* m = lx::modules::load_library("longshot_d3d12.dll");
+    auto init = m ? reinterpret_cast<mkwvk_init_fn>(lx::modules::proc_address(m, "mkwvk_init")) : nullptr;
+    s->r = init ? init(&host) : nullptr;
+    s->up = s->r && s->r->version == MKWVK_API_VERSION && s->r->start(&window);
+    SetEvent(s->done);
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) return out("the folder with the renderer?"), 2;
+    own_swapchain = argc > 2 && !strcmp(argv[2], "--own-swapchain");
+    guest = static_cast<uint8_t*>(VirtualAlloc(nullptr, kWindow, MEM_RESERVE, PAGE_READWRITE));
+    NEED(guest && VirtualAlloc(guest + kPool, kPoolSize, MEM_COMMIT, PAGE_READWRITE));
+
+    // what the launcher's play() sets, then the console's limits: shader model 6.4, no GPU upload heap, copies of the pools
+    for (const auto& [name, value] : lx::modules::renderer_memory_env(lx::modules::Renderer::d3d12))
+        set_env(name.c_str(), value.c_str());
+    for (const auto& [name, value] : {std::pair{"RX_D3D12", "1"}, {"RX_D3D12_FAKE_SHADER_MODEL", "4"}, {"RX_D3D12_NO_GPU_UPLOAD", "1"},
+                                      {"RX_D3D12_COPY_POOLS", "1"}, {"RX_D3D12_FAKE_WAVES", "32"}})
+        set_env(name, value);
+    dxgi_hook();
+    lx::modules::Config cfg;
+    wchar_t folder[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, argv[1], -1, folder, MAX_PATH);
+    cfg.folder = folder, cfg.renderer = lx::modules::Renderer::d3d12;
+    cfg.log = [](const std::string& s) { out(s.c_str()); };
+    lx::modules::configure(cfg);
+    lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
+    lx::modules::set_win32(no_desktop);
+    lx::dcomp::set_show(show);
+
+    Start s;
+    CloseHandle(CreateThread(nullptr, 0, display_main, &s, 0, nullptr));
+    if (WaitForSingleObject(s.done, 120000) != WAIT_OBJECT_0) return out("FAILED: the renderer is still starting after 2 minutes"), stop(1), 1;
+    {   // (the console's settings: the renderer names each switch it was given that is not at its default)
+        std::lock_guard g(said_mu);
+        bool lean = false;
+        for (const std::string& l : said) lean |= l.find("lean memory (RX_D3D12_LEAN_MEMORY)") != std::string::npos;
+        if (!lean) out("FAILED: the launcher's settings do not reach the renderer: it runs with a desktop card's budgets"), failures++;
+    }
+    NEED(s.up);
+    CHECK(handed == 1);
+
+    // the pictures: the game's 1280x720 (the Series S's Output res), then others it is given, a format of 10 bits among them
+    struct Look {
+        uint32_t w, h;
+        int format;
+        const char* what;
+    };
+    uint64_t serial = 0;
+    for (const Look& k : {Look{1280, 720, NVN_FORMAT_RGBA8, "1280x720"}, Look{1920, 1080, NVN_FORMAT_RGBA8_SRGB, "1920x1080 sRGB"},
+                          Look{1280, 720, NVN_FORMAT_RGB10A2, "1280x720 10 bits"}}) {
+        nvn_tex pictures[3];
+        for (int i = 0; i < 3; i++) pictures[i] = texture(kPool + uint64_t(i) * (16u << 20), k.w, k.h, k.format, ++serial);
+        const int before = presents;
+        for (int frame = 0; frame < 20; frame++) {
+            const nvn_tex& t = pictures[frame % 3];
+            Commands c;   // (kept until the fence passed: the renderer reads it in place)
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &t;
+            c.add(NOP_SET_RT, rt);
+            nvn_p_clear_color cc{0, 15, {frame % 2 ? 1.0f : 0.0f, frame % 4 / 2 ? 1.0f : 0.0f, 1.0f, 1.0f}};
+            c.add(NOP_CLEAR_COLOR, cc);
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            const int crop[4] = {0, 0, int(k.w), int(k.h)};
+            s.r->nvn_present(&t, crop);
+            if (!s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull)) return printf("FAILED: %s: frame %d's fence\n", k.what, frame), stop(1), 1;
+            const bool ten = k.format == NVN_FORMAT_RGB10A2;
+            const uint32_t r = frame % 2 ? 1 : 0, g = frame % 4 / 2 ? 1 : 0;
+            const uint32_t want = ten ? r * 1023u | g * 1023u << 10 | 1023u << 20 | 3u << 30 : r * 255u | g * 255u << 8 | 255u << 16 | 255u << 24;
+            if (last_pixel[0] != want || last_pixel[1] != want || last_desc.Width != k.w || last_desc.Height != k.h) {
+                printf("FAILED: %s: frame %d shows %08x and %08x in %llux%u, not %08x\n", k.what, frame, last_pixel[0], last_pixel[1],
+                       (unsigned long long)last_desc.Width, last_desc.Height, want);
+                failures++;
+                break;
+            }
+        }
+        printf("%s: %d frames presented\n", k.what, presents - before);
+        CHECK(presents - before == 20);
+    }
+    int64_t shown = 0, draws = 0;
+    int w = 0, h = 0;
+    s.r->frame_info(&shown, &draws, &w, &h);
+    CHECK(shown == 60 && w == 1280 && h == 720);
+    {
+        std::lock_guard g(said_mu);
+        for (const std::string& l : said)
+            if (l.find(" failed (0x") != std::string::npos || l.find("device lost") != std::string::npos)
+                printf("FAILED: the renderer said: %s\n", l.c_str()), failures++;
+    }
+    out(failures ? "FAILED" : "ok");
+    stop(failures ? 1 : 0);
+}

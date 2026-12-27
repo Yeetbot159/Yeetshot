@@ -927,38 +927,38 @@ void play() {
     }
     const lx::Profile& profile = active_profile(mode, model, memory_limit);
     for (const auto& [name, value] : profile.env)
-        SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
+        lx::modules::set_env(widen(name).c_str(), widen(value).c_str());
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
-    SetEnvironmentVariableW(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
+    lx::modules::set_env(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
-    SetEnvironmentVariableW(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
+    lx::modules::set_env(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
     // (the console's memory: the D3D12 back end's budgets sized for a desktop card would take more than this app is given.
     // Apply the verified <5 GB Series S defaults first, then layer the player's Graphics & Advanced tab overrides on top.)
     if (lx::modules::renderer_lean_memory(renderer)) {
         for (const auto& [name, value] : lx::modules::renderer_memory_env(renderer))
-            SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
-        SetEnvironmentVariableW(L"RX_D3D12_MAX_RT_DIM", widen(std::to_string(tuning.max_rt_dim)).c_str());
-        SetEnvironmentVariableW(L"RX_D3D12_MAX_VOL_DIM", widen(std::to_string(tuning.max_vol_dim)).c_str());
-        SetEnvironmentVariableW(L"RX_D3D12_MAX_VOL_DEPTH", widen(std::to_string(tuning.max_vol_depth)).c_str());
-        SetEnvironmentVariableW(L"RX_D3D12_VRAM_BUDGET_MB", widen(std::to_string(tuning.vram_budget_mb)).c_str());
-        SetEnvironmentVariableW(L"RX_D3D12_TEXTURE_BUDGET_MB", widen(std::to_string(tuning.tex_budget_mb)).c_str());
-        SetEnvironmentVariableW(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
-        SetEnvironmentVariableW(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
-        SetEnvironmentVariableW(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
+            lx::modules::set_env(widen(name).c_str(), widen(value).c_str());
+        lx::modules::set_env(L"RX_D3D12_MAX_RT_DIM", widen(std::to_string(tuning.max_rt_dim)).c_str());
+        lx::modules::set_env(L"RX_D3D12_MAX_VOL_DIM", widen(std::to_string(tuning.max_vol_dim)).c_str());
+        lx::modules::set_env(L"RX_D3D12_MAX_VOL_DEPTH", widen(std::to_string(tuning.max_vol_depth)).c_str());
+        lx::modules::set_env(L"RX_D3D12_VRAM_BUDGET_MB", widen(std::to_string(tuning.vram_budget_mb)).c_str());
+        lx::modules::set_env(L"RX_D3D12_TEXTURE_BUDGET_MB", widen(std::to_string(tuning.tex_budget_mb)).c_str());
+        lx::modules::set_env(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
+        lx::modules::set_env(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
+        lx::modules::set_env(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
         // (HOS_RT_POOL_MB: Auto leaves it unset so the host scales the render-target pool with the output;
         //  a chosen value is passed as it is. RX_D3D12_HARD_LIMIT_MB: the governor's 5 GB ceiling)
-        SetEnvironmentVariableW(L"HOS_RT_POOL_MB",
-                                tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
-        SetEnvironmentVariableW(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(tuning.hard_limit_mb)).c_str());
+        lx::modules::set_env(L"HOS_RT_POOL_MB",
+                              tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
+        lx::modules::set_env(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(tuning.hard_limit_mb)).c_str());
         S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
                (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
                ", vol " + std::to_string(tuning.max_vol_dim) + "x" + std::to_string(tuning.max_vol_depth) + ".");
     }
-    SetEnvironmentVariableW(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
-    SetEnvironmentVariableW(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
-    SetEnvironmentVariableW(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
-    if (!tuning.skip_movies) SetEnvironmentVariableW(L"HOS_SKIP_THREAD_NAMES", nullptr);
+    lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
+    lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
+    lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
+    if (!tuning.skip_movies) lx::modules::set_env(L"HOS_SKIP_THREAD_NAMES", nullptr);
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;

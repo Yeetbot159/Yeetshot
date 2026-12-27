@@ -439,6 +439,8 @@ void set_win32(Lookup lookup) {
     g_win32 = lookup;
 }
 
+void set_env(const wchar_t* name, const wchar_t* value) { SetEnvironmentVariableW(name, value); }
+
 pel_module* load(const std::wstring& path, char* err, size_t errlen) {
     std::lock_guard lk(g_mu);
     pel_options opt{};
