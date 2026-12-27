@@ -441,6 +441,10 @@ static void hos_vlog(int level, const char *fmt, va_list ap) {
         void hos_control_log(const char *line);
         hos_control_log(line);
     }
+#ifdef LONGSHOT_UWP
+    void hos_uwp_log_line(const char *line);   /* (host/uwp/display_uwp.c: what the launcher's log gets too) */
+    hos_uwp_log_line(buf);
+#endif
     if (log_queue(line)) return;
     fputs(line, stderr);
     fflush(stderr);
@@ -476,6 +480,11 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     fn += snprintf(fatal + fn, sizeof fatal - fn, "\n");
     fputs(fatal, stderr);
     fflush(stderr);
+#ifdef LONGSHOT_UWP
+    void hos_uwp_log_line(const char *line);
+    const char *why = strstr(fatal, "FATAL: ");
+    if (why) hos_uwp_log_line(why);
+#endif
     void hos_backtrace(void), hos_hostcall_stats(void);
     hos_backtrace();
     hos_hostcall_stats();

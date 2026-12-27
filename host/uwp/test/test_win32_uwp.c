@@ -130,6 +130,30 @@ int main(void) {
     CHECK(longshot_uwp_set_platform(&platform), "the table is taken");
     CHECK(longshot_uwp_main(3, args) == 7 && game_argc == 3, "the game's main gets the command line");
 
+    /* the game's log: a file beside the work folder, the run before it kept, for the C runtime and for the handle */
+    char here_dir[MAX_PATH], work[MAX_PATH + 32], line[64] = "";
+    GetTempPathA(sizeof here_dir, here_dir);
+    snprintf(work, sizeof work, "%slongshot-uwp-test", here_dir);
+    CreateDirectoryA(work, NULL);
+    strcat(work, "\\work");
+    platform.work_folder = work;
+    for (int run = 1; run <= 2; run++) {
+        CHECK(longshot_uwp_main(3, args) == 7 && strstr(said_text, "longshot_log.txt"), "the app is told where the game's log is");
+        fprintf(stderr, "run %d\n", run);
+        fflush(stderr);
+        DWORD put = 0;
+        CHECK(WriteFile(GetStdHandle(STD_ERROR_HANDLE), "raw\n", 4, &put, NULL) && put == 4, "the error handle is the log too");
+    }
+    static const struct { const char *name, *first; } logs[] = {{"longshot_log.txt", "run 2"}, {"longshot_log_previous.txt", "run 1"}};
+    for (int i = 0; i < 2; i++) {
+        snprintf(work, sizeof work, "%slongshot-uwp-test\\%s", here_dir, logs[i].name);
+        FILE *f = fopen(work, "r");   /* (while the game has it open) */
+        CHECK(f && fgets(line, sizeof line, f) && !strncmp(line, logs[i].first, 5) && fgets(line, sizeof line, f) && !strncmp(line, "raw", 3),
+              logs[i].name);
+        if (f) fclose(f);
+    }
+    platform.work_folder = "";
+
     CHECK(MessageBoxA(NULL, "the text", "the title", MB_OK | MB_ICONERROR) == IDOK && !strcmp(said_title, "the title") &&
               !strcmp(said_text, "the text"),
           "MessageBoxA is shown by the app, IDOK");

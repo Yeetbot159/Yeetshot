@@ -7,12 +7,14 @@
    (host/nn_hid.c). A USB keyboard works, through the app's key table (host/uwp/win32_uwp.c GetAsyncKeyState). */
 #include "../hos.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 
 #include "../../gpu/vk/compat/longshot_env.h"
 #include "../../gpu/vk/vk_api.h"
+#include "uwp_log.h"
 #include "uwp_platform.h"
 
 int rx_start(void *window);
@@ -115,6 +117,41 @@ void hos_renderer_wait(void) {
     if (renderer_up) WaitForSingleObject(renderer_up, INFINITE);
 }
 
+/* A line of the game's log (host/hos_thread.c): the ones that say what became of the picture go into the launcher's log too */
+void hos_uwp_log_line(const char *line) {
+    if (hos_uwp && hos_uwp->message && uwp_log_notice(line)) hos_uwp->message(NULL, line);
+}
+
+/* No picture a while after the start, said in the launcher's log with how far it got: the player sees the launcher's page and hears
+   the music, and nothing else tells a renderer still starting from a game that shows nothing. On a thread of its own, as the one
+   that starts the renderer may be what is stuck. Read only: it changes nothing */
+int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *height);
+void hos_process_memory(uint64_t *private_bytes, uint64_t *working_set);
+static DWORD WINAPI picture_watch(void *p) {
+    (void)p;
+    static const int at[] = {60, 180, 600};   /* (seconds: the first start prepares the shaders and can take minutes) */
+    int s = 0;
+    for (size_t i = 0; i < sizeof at / sizeof *at; i++) {
+        for (; s < at[i]; s++) Sleep(1000);
+        int64_t shown = 0, draws = 0;
+        int w = 0, h = 0;
+        uint64_t memory = 0, working_set = 0;
+        const int up = rx_control_frame_info(&shown, &draws, &w, &h);
+        if (up && shown > 0) return 0;
+        hos_process_memory(&memory, &working_set);
+        char said[400];
+        snprintf(said, sizeof said,
+                 "No picture after %d seconds: the renderer %s, the game asked for %lld frames, %lld were shown, %lld draws; "
+                 "%llu MB of memory in use, the console gives %llu MB.",
+                 s, up ? "runs" : renderer_up && WaitForSingleObject(renderer_up, 0) == WAIT_OBJECT_0 ? "did not start" : "is still starting",
+                 (long long)hos_present_count, (long long)shown, (long long)draws, (unsigned long long)(memory >> 20),
+                 (unsigned long long)(hos_uwp->memory_limit >> 20));
+        hos_log("display: %s", said);
+        if (hos_uwp->message) hos_uwp->message(NULL, said);
+    }
+    return 0;
+}
+
 static DWORD WINAPI display_main(void *p) {
     (void)p;
     renderer = rx_start(&vk_window);
@@ -161,4 +198,6 @@ void hos_display_start(void) {
     }
     renderer_up = CreateEventA(NULL, TRUE, FALSE, NULL);
     CloseHandle(CreateThread(NULL, 0, display_main, NULL, 0, NULL));
+    HANDLE watch = CreateThread(NULL, 0, picture_watch, NULL, 0, NULL);
+    if (watch) CloseHandle(watch);
 }

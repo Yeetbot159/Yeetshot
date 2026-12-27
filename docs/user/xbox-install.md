@@ -31,6 +31,18 @@ You need:
    game's code on the console (this is what needs the memory fix in `xbox-lift-fix/`).
 3. When the build finishes the game launches. Your saves stay on the console.
 
+### If something goes wrong
+
+The app keeps its logs in the `Longshot` folder of the drive the game is on:
+
+- `launcher.log`: the app's own, with the lines that say why there is no picture;
+- `longshot_log.txt`: the game's, from its last start (`longshot_log_previous.txt`: the start before);
+- `build.log`: the build's.
+
+With **Build storage** on internal, the game's log is in the `Longshot` folder of the app's own storage instead. When the game has
+sound and no picture, leave it running for a minute before you close it: `launcher.log` then says how far it got. None of the three
+holds game files.
+
 > If the build stops with `MemoryError` in `lift.py`, the app package is missing the
 > `xbox-lift-fix/a64_lift.py` patch — see that folder's README.
 

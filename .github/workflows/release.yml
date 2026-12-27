@@ -48,6 +48,19 @@ jobs:
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
+      # (what the game asks Windows for and the console answers: which window is in front, the log's file, the controller, sound)
+      - name: Test the console's stand-ins
+        if: matrix.part == 'renderer'
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File host\uwp\test\run.ps1
+          if ($LASTEXITCODE) { throw "the console's stand-ins fail their test ($LASTEXITCODE)" }
+          python -I -B tests\test_xbox_input_focus.py
+          if ($LASTEXITCODE) { throw "the game drops the controller on the console ($LASTEXITCODE)" }
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          CC: ${{ env.TOOLS }}\llvm-mingw\bin\clang.exe
+
       # (feature level 11_0, shader model 6.4 and no GPU upload heap, on Windows' software device: the nearest to a console here)
       - name: Run the renderer's console path on WARP
         if: matrix.part == 'renderer'

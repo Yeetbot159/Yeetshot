@@ -129,9 +129,10 @@ drive. The reported console access-denied error requires a fresh on-console buil
 
 ## Graphics: Direct3D 12
 
-What the package draws with (`gpu/d3d12`). Not run on a console yet. The probe's reports are old, and more may work than they say:
+What the package draws with (`gpu/d3d12`). On a Series S 4.0.39 plays its music and shows no picture, for a cause not known yet
+(issue 15). The probe's reports are old, and more may work than they say:
 the renderer asks the console for each of these as it starts, uses what it is given, and falls back only where it is refused. The
-game's log says which.
+game's log says which: `longshot_log.txt` beside `launcher.log`, which gets the lines about a missing picture too (`host/uwp/uwp_log.h`).
 
 | Where the console gives only | The renderer |
 |---|---|
