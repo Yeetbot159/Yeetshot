@@ -415,23 +415,32 @@ mod tests {
 /// tree and the work folder, so every path a compile sees is the plain drive-letter form.
 pub(crate) fn plain_path(p: std::path::PathBuf) -> std::path::PathBuf {
     #[cfg(windows)]
-    if let Some(rest) = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        let rest = rest.trim_start_matches("UNC\\");
-        return std::path::PathBuf::from(rest);
+    if let Some(plain) = p.to_str().and_then(plain_text) {
+        return plain.into();
     }
     p
 }
 
+/// The path without its extended-length prefix: `\\?\D:\x` as `D:\x`, and a network share's `\\?\UNC\server\share` as
+/// `\\server\share` (without its two backslashes it would be a folder beside the current one). `None`: it has no prefix.
+#[cfg(any(windows, test))]
+fn plain_text(p: &str) -> Option<String> {
+    let rest = p.strip_prefix(r"\\?\")?;
+    Some(match rest.strip_prefix(r"UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => rest.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod plain_path_tests {
-    /// A plain path is left as it is; the extended-length form of a drive path loses the prefix.
+    use super::plain_text;
+
     #[test]
     fn the_extended_length_prefix_is_dropped() {
-        let plain = std::path::PathBuf::from(r"D:\Longshot-Xbox\host");
-        assert_eq!(super::plain_path(plain.clone()), plain);
-        assert_eq!(
-            super::plain_path(std::path::PathBuf::from(r"\\?\D:\Longshot-Xbox\host")),
-            plain
-        );
+        assert_eq!(plain_text(r"D:\Longshot-Xbox\host"), None);
+        assert_eq!(plain_text(r"\\server\share\host"), None);
+        assert_eq!(plain_text(r"\\?\D:\Longshot-Xbox\host").as_deref(), Some(r"D:\Longshot-Xbox\host"));
+        assert_eq!(plain_text(r"\\?\UNC\server\share\host").as_deref(), Some(r"\\server\share\host"));
     }
 }

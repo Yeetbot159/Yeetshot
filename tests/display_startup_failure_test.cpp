@@ -17,6 +17,7 @@ static const char* hos_game_title(const char* fallback) { return fallback; } // 
 using HANDLE = void*;
 using DWORD = unsigned;
 #define WINAPI
+#define STACK_SIZE_PARAM_IS_A_RESERVATION 0x00010000
 constexpr int TRUE = 1, FALSE = 0;
 constexpr unsigned INFINITE = ~0u, WAIT_OBJECT_0 = 0;
 constexpr unsigned HOS_SDL_VIDEO = 1, HOS_SDL_EVENTS = 2;

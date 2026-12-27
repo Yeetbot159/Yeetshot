@@ -38,6 +38,10 @@ optimised copy.
 - The renderer keeps each compiled shader once, not a copy for every place that uses it.
 - After a first start that prepares shaders, up to 80 MB less stays in use for the rest of the run.
 
+## Building on a PC
+
+- A build folder on a network share works: its path lost the two backslashes at its start.
+
 ## The launcher
 - `launcher.log` says the app's version, the console, its memory and the time. A long one is begun again, the old one kept.
 - Writing it to a slow USB drive no longer holds up the screen and the bar.

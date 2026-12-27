@@ -81,7 +81,7 @@ class Build(unittest.TestCase):
                 mock.patch.object(lb.rust_toolchain, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
                 mock.patch.object(lb, "offline_cargo_home", lambda cache, work: os.path.join(work, "cargo-home")), \
                 mock.patch.object(lb, "shaderc_lib", lambda target, cache: os.path.join(cache, "shaderc", target)), \
-                mock.patch.object(lb, "problems", lambda data, target, this_pc=False: []), \
+                mock.patch.object(lb, "problems", lambda data, target, **kinds: []), \
                 mock.patch.object(lb.subprocess, "run", run), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = lb.main(["build", "--target", target, "--llvm-mingw", mingw, "--linker", clang, "--sysroot", sysroot,
