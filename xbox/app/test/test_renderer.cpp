@@ -5,7 +5,8 @@
 // a colour a frame and presents it. Each buffer that reaches IDXGISwapChain::Present is read back: the frame's colour is in it.
 //
 //     test_renderer.exe <folder with longshot_d3d12.dll and spirv_to_dxil.dll> [--own-swapchain]
-//     test_renderer.exe --settings      (needs no renderer: whether a setting reaches what a module's getenv answers)
+//     test_renderer.exe --settings      (needs no renderer: whether a setting reaches what a module's getenv answers,
+//                                        and a controller the app reads what a module's XInput does)
 //
 // On Windows it runs on the software device (WARP). The renderer takes no software adapter: here it is shown as a card.
 // --own-swapchain: a swapchain of this file's own in place of DXGI's, where there is none for composition (Wine).
@@ -343,6 +344,11 @@ void show(IUnknown* swapchain) {   // (present.cpp's: the picture put in the win
 }
 void* no_desktop(const char* name) {   // (host/uwp/win32_uwp.c's: no window is a desktop's)
     if (!strcmp(name, "IsWindow")) return reinterpret_cast<void*>(+[](HWND) -> BOOL { return FALSE; });
+    if (!strcmp(name, "XInputGetState"))   // (the app's reader: a controller with A held)
+        return reinterpret_cast<void*>(+[](DWORD i, uint16_t* state) -> DWORD {
+            if (i) return ERROR_DEVICE_NOT_CONNECTED;
+            return memset(state, 0, 16), state[2] = 0x1000, ERROR_SUCCESS;
+        });
     return nullptr;
 }
 
@@ -371,6 +377,17 @@ DWORD WINAPI display_main(void* p) {   // (host/uwp/display_uwp.c's thread: host
     return 0;
 }
 
+// The controller, as host/nn_hid.c xinput_poll asks for it: the console's own XInput may not be there, the app's reader is
+void controller() {
+    lx::modules::set_win32(no_desktop);
+    void* dll = lx::modules::load_library("xinput1_4.dll");
+    auto get = dll ? reinterpret_cast<DWORD(WINAPI*)(DWORD, uint16_t*)>(lx::modules::proc_address(dll, "XInputGetState")) : nullptr;
+    uint16_t state[8]{};
+    const bool a = get && get(0, state) == ERROR_SUCCESS && state[2] == 0x1000;
+    if (!a) out("FAILED: the game does not get the controller the app reads"), failures++;
+    if (get) CHECK(get(3, state) != ERROR_SUCCESS);
+}
+
 // The modules' getenv is ucrtbase.dll's: what it answers for a setting put in the process's environment alone (said, not checked:
 // the reason set_env does more), and for one set_env put there, changed and took out
 int settings() {
@@ -390,6 +407,7 @@ int settings() {
     lx::modules::set_env(L"LONGSHOT_TEST_B", nullptr);
     CHECK(is("LONGSHOT_TEST_B", nullptr) && !GetEnvironmentVariableA("LONGSHOT_TEST_B", nullptr, 0));
     CHECK(get("PATH") != nullptr);   // (what the process has is there still)
+    controller();
     out(failures ? "FAILED" : "ok");
     return failures;
 }
