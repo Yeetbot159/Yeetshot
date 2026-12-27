@@ -96,6 +96,7 @@ if (-not $Renderer -and -not $RendererD3D12) {
     Write-Warning 'no -Renderer or -RendererD3D12: this is a launcher-only package; it cannot render the game'
 }
 
+# (nothing is fetched on the console, so a tool that is missing here stops the package, test/package.ps1 checks each)
 # (the on-console build tools go in every package unless -NoTools: the app's Build row runs them from the package, so a
 # player needs no second copy on their USB drive, and a release without them cannot build the game module at all)
 if ($NoTools) {
@@ -152,7 +153,7 @@ if ($NoTools) {
             }
             Write-Host "bundled numpy from $numpySource into tools/python/Lib/site-packages"
         } else {
-            Write-Warning 'numpy is not installed for the build Python; the UI/RBake downscale stage will be skipped'
+            throw 'numpy is not installed for the build Python (pip install numpy): the console cannot fetch it (or pass -NoTools)'
         }
     }
     # The console's AppContainer refuses numpy's delvewheel os.add_dll_directory call on the packaged numpy.libs
@@ -184,6 +185,19 @@ if ($NoTools) {
         $p = Join-Path $Mingw $sub
         if (Test-Path $p) { Copy-Item -Recurse $p (Join-Path $m $sub) }
     }
+    # (a toolchain unpacked from an .msix with a zip tool has %2B for every '+' in its names, and makeappx encodes the '%'
+    # again: the console then has no c++/v1 headers and no libc++.dll.a. The real names, deepest first)
+    $encoded = @(Get-ChildItem $m -Recurse -Force | Where-Object { $_.Name -match '%2B' } |
+        Sort-Object { $_.FullName.Length } -Descending)
+    foreach ($item in $encoded) {
+        $name = $item.Name -replace '%2B', '+'
+        if (Test-Path -LiteralPath (Join-Path (Split-Path $item.FullName) $name)) {
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force
+        } else {
+            Rename-Item -LiteralPath $item.FullName -NewName $name
+        }
+    }
+    if ($encoded.Count) { Write-Host "llvm-mingw: $($encoded.Count) names had %2B for '+', put right" }
     if (-not (Test-Path (Join-Path $m 'bin\clang++.exe'))) { throw "no clang++.exe in $Mingw (pass -Mingw, or -NoTools)" }
 
     # 3. The sources the build compiles and the lift's patch
@@ -198,13 +212,13 @@ if ($NoTools) {
         Copy-Item -Recurse $Ffmpeg (Join-Path $tools 'ffmpeg')
         Write-Host 'bundled the FFmpeg headers and libraries (tools/ffmpeg)'
     } else {
-        Write-Warning "no FFmpeg at '$Ffmpeg': the Build row will fail on host/nn_video.c (pass -Ffmpeg or set LONGSHOT_FFMPEG)"
+        throw "no FFmpeg at '$Ffmpeg': the console build needs it for host/nn_video.c (pass -Ffmpeg, set LONGSHOT_FFMPEG, or -NoTools)"
     }
     if ($Headers -and (Test-Path $Headers)) {
         Copy-Item -Recurse $Headers (Join-Path $tools 'headers')
         Write-Host 'bundled the Vulkan/SPIR-V/VMA headers (tools/headers)'
     } else {
-        Write-Warning "no headers at '$Headers': the Build row will fail to find the Vulkan headers (pass -Headers or set LONGSHOT_HEADERS)"
+        throw "no headers at '$Headers': the console build needs the Vulkan, SPIR-V and VMA headers (pass -Headers, set LONGSHOT_HEADERS, or -NoTools)"
     }
     # (the ROMFS optimiser's scripts, run by the Optimise ROMFS row with the bundled Python, which has zstandard)
     $romfs_opt = Join-Path $RepoRoot 'scripts\romfs-optimise'
@@ -229,7 +243,7 @@ if ($NoTools) {
     if ($LASTEXITCODE) { throw "the builder is not a headless console builder (it imports a desktop-only UI or C++ runtime DLL a console lacks)" }
     Write-Host 'bundled longshot-builder.exe (headless console builder: no desktop UI or C++ runtime DLL imports)'
     } else {
-        Write-Warning 'no -Builder given: this package has no longshot-builder.exe, so its Build row can only measure this console'
+        throw 'no -Builder given: without longshot-builder.exe the console cannot build the game (or pass -NoTools)'
     }
     Write-Host 'Tool bundling completed.'
 }

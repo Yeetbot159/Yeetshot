@@ -25,7 +25,24 @@ try {
 $required = @('appxmanifest.xml', 'longshot.exe', 'longshot_tls.dll', 'libc++.dll', 'libunwind.dll')
 if (-not $NoTools) {
     # (the on-console build the Build row runs: a standalone CPython, llvm-mingw, and the sources it compiles)
-    $required += 'tools/python/python.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/host/hos.h', 'tools/longshot-builder.exe', 'tools/romfs-optimise/bntx_downscale.py'
+    # Everything the builder and the optimisers open or start: the console has no other copy and downloads none
+    $required += 'tools/python/python.exe', 'tools/python/lib/os.py', 'tools/python/lib/site-packages/numpy/__init__.py',
+        'tools/llvm-mingw/bin/clang.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/llvm-mingw/bin/ld.lld.exe',
+        'tools/llvm-mingw/bin/llvm-ar.exe', 'tools/llvm-mingw/bin/libclang-cpp.dll', 'tools/llvm-mingw/bin/libc++.dll',
+        'tools/llvm-mingw/bin/libunwind.dll', 'tools/llvm-mingw/include/c++/v1/vector', 'tools/llvm-mingw/include/windows.h',
+        'tools/llvm-mingw/x86_64-w64-mingw32/lib/libc++.a', 'tools/llvm-mingw/x86_64-w64-mingw32/lib/libc++.dll.a',
+        'tools/ffmpeg/include/libavcodec/avcodec.h', 'tools/ffmpeg/lib/libavcodec.a', 'tools/ffmpeg/lib/libswscale.a',
+        'tools/ffmpeg/lib/libswresample.a', 'tools/ffmpeg/lib/libavutil.a',
+        'tools/host/hos.h', 'tools/longshot-builder.exe', 'tools/romfs-optimise/bntx_downscale.py'
+}
+# (names that hold a version or a hash: one of each)
+$patterns = @()
+if (-not $NoTools) {
+    $patterns += 'tools/python/python3??.dll', 'tools/python/vcruntime140*.dll', 'tools/python/lib/site-packages/zstandard*',
+        'tools/llvm-mingw/bin/libllvm-*.dll', 'tools/llvm-mingw/lib/clang/*/include/stddef.h',
+        'tools/llvm-mingw/lib/clang/*/lib/windows/libclang_rt.builtins-x86_64.a',
+        'tools/headers/vulkanheaders/*/include/vulkan/vulkan.h', 'tools/headers/spirv-headers/*/include/spirv/unified1/spirv.h',
+        'tools/headers/vulkanmemoryallocator/*/include/vk_mem_alloc.h'
 }
 if ($D3D12) {
     # (the renderer, Mesa's SPIR-V to DXIL compiler it loads, its licence, and Windows' DXIL signer)
@@ -35,7 +52,11 @@ if ($Vulkan) {
     # (the renderer, Mesa's Dozen as vulkan-1.dll, and the DXIL signer Dozen's shaders need)
     $required += 'longshot_vk.dll', 'vulkan_dzn.dll', 'dxil.dll'
 }
-$missing = @($required | Where-Object { -not $entries.ContainsKey($_) })
+# (a '%2B' left after one decoding was encoded twice: the console would have the file under the wrong name)
+$twice = @($entries.Keys | Where-Object { $_ -match '%2b' })
+if ($twice.Count) { throw "$($twice.Count) names are encoded twice ($($twice[0])): the toolchain packed was unpacked from an .msix" }
+$missing = @($required | Where-Object { -not $entries.ContainsKey($_.ToLower()) })
+$missing += @($patterns | Where-Object { $p = $_; -not ($entries.Keys | Where-Object { $_ -like $p } | Select-Object -First 1) })
 if ($missing.Count) {
     throw "the package lacks $($missing -join ', ')"
 }
