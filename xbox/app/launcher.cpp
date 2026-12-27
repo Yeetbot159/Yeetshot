@@ -38,6 +38,7 @@
 #include "../loader/pe_loader.h"
 #include "../probe/bench.h"
 #include "build_progress.h"
+#include "optimise_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
 #include "modules.h"
@@ -118,6 +119,8 @@ std::string mb(uint64_t bytes) {
 
 fs::path local_folder;
 
+enum class Work { none, optimise, build, play };   // (what the console is busy with: one at a time)
+
 struct State {
     std::mutex m;
     lx::Model model = lx::Model::unknown;
@@ -129,8 +132,10 @@ struct State {
     std::vector<fs::path> drives;
     std::vector<lx::DataFolder> romfs_folders, exefs_folders;
     int romfs = -1, exefs = -1;
-    bool scanning = false, busy = false;
+    bool scanning = false;
+    Work work = Work::none;
     lx::BuildProgress build;   // (of the build that runs; empty while none does)
+    lx::OptimiseProgress optimise;   // (of Optimise ROMFS, the same)
     std::vector<std::string> notes;   // (the panel under the rows)
 
     void note(const std::string& s) {
@@ -154,9 +159,21 @@ struct State {
 };
 
 State S;
+
+// The end of the work S.work was set for, however its function is left: an exception kept every row refused as busy until the app was
+// started again
+struct Working {
+    Working() = default;
+    Working(const Working&) = delete;
+    ~Working() {
+        std::lock_guard lk(S.m);
+        S.work = Work::none, S.build = {}, S.optimise = {};
+    }
+};
 fs::path package_folder;
 bool g_has_vulkan = true, g_has_d3d12 = false;   // (what the installed package carries; detect_package_renderers sets them)
-std::atomic<bool> g_playing{false};
+std::atomic<bool> g_playing{false}, g_start_failed{false};   // (failed: it runs, and said no picture will come)
+std::atomic<uint64_t> g_play_since{0};   // (GetTickCount64 as the game was started)
 
 // (the package the app runs from: the renderer row's choices and its default follow what is actually in it, so a package
 // built for the Direct3D 12 back end alone starts on D3D12 and offers no Vulkan the console has no Dozen for)
@@ -330,17 +347,6 @@ void start_background(F&& fn) {
     }).detach();
 }
 
-// A JSON Lines value from the builder (`--output json`): the string after `"<key>":"`. Empty when it is not there.
-static std::string json_str(const std::string& line, const char* key) {
-    std::string want = std::string("\"") + key + "\":\"";
-    size_t at = line.find(want);
-    if (at == std::string::npos) return {};
-    at += want.size();
-    size_t end = line.find('"', at);
-    if (end == std::string::npos) return {};
-    return line.substr(at, end - at);
-}
-
 // Run a packaged Python optimiser and pass its output to the launcher's notes. BFRES prints one "skipped:" line
 // per model it cannot handle (thousands on a retail RomFS); those are left out of the UI, while the final summary
 // still shows the counts. Returns the process's exit code, or DWORD(-1) when it could not be started.
@@ -371,7 +377,12 @@ static DWORD run_python_tool(const fs::path& py_exe, const fs::path& script, con
     char buf[256];
     DWORD read_bytes = 0;
     auto note_line = [&] {
-        if (!line_buf.empty() &&
+        bool progress = false;
+        {
+            std::lock_guard lk(S.m);
+            progress = S.optimise.line(line_buf);
+        }
+        if (!progress && !line_buf.empty() &&
             (!hide_skipped || line_buf.find("skipped:") == std::string::npos))
             S.note(line_buf);
         line_buf.clear();
@@ -400,21 +411,22 @@ void run_romfs_optimise() {
     std::uintmax_t romfs_bytes = 0;
     {
         std::lock_guard lk(S.m);
-        if (S.busy || g_playing) return;
+        if (S.work != Work::none || g_playing) return;
         no_romfs = S.romfs < 0 || S.romfs >= int(S.romfs_folders.size());
         if (!no_romfs) {
             romfs_folder = S.romfs_folders[S.romfs].folder;
             romfs_bytes = S.romfs_folders[S.romfs].bytes;
-            S.busy = true;
+            S.work = Work::optimise;
         }
     }
     if (no_romfs) {
         S.note("Select a ROMFS folder before optimising.");
         return;
     }
-    auto finish = [] {
+    Working working;
+    auto begin = [](lx::OptimiseProgress::Step step) {
         std::lock_guard lk(S.m);
-        S.busy = false;
+        S.optimise.begin(step);
     };
     // (a ROMFS optimised on a PC (the PC optimiser writes YeetShot-romfs-optimised.txt) or an earlier optimised copy
     // named romfs-optimised*: use it directly, no new copy)
@@ -424,7 +436,7 @@ void run_romfs_optimise() {
         if (fs::exists(romfs_folder / "YeetShot-romfs-optimised.txt", mc) || folder_name.rfind("romfs-optimised", 0) == 0) {
             S.note("This ROMFS is already optimised (a PC-made or earlier optimised copy): using it directly, no new copy. "
                    "Select it in the ROMFS row and press Build.");
-            return finish();
+            return;
         }
     }
 
@@ -446,7 +458,7 @@ void run_romfs_optimise() {
     }
     if (py_exe.empty() || !fs::exists(py_exe, ec) || script.empty() || !fs::exists(script, ec)) {
         S.note("The ROMFS optimiser (Python and scripts/romfs-optimise) is not in the app or USB drive.");
-        return finish();
+        return;
     }
     if (fs::exists(tools_pkg / "romfs-optimise" / "bntx_downscale.py", ec))
         downscale_script = tools_pkg / "romfs-optimise" / "bntx_downscale.py";
@@ -470,6 +482,19 @@ void run_romfs_optimise() {
     // result is a complete game folder the ROMFS row can select and build. A new name each run keeps a previous
     // optimised copy, which the player may be using as the source, intact.)
     fs::path game = lx::game_out(drive);
+    // (a copy the app was closed in the middle of, or that failed: it is no game folder, and only takes the room of the new one)
+    {
+        std::vector<fs::path> unfinished;
+        std::error_code ce;
+        for (fs::directory_iterator it(game, fs::directory_options::skip_permission_denied, ce), end; !ce && it != end; it.increment(ce))
+            if (narrow(it->path().filename().wstring()).rfind("romfs-optimised", 0) == 0 && lx::unfinished_copy(it->path()))
+                unfinished.push_back(it->path());
+        for (const fs::path& p : unfinished) {
+            S.note("Removing the unfinished copy " + narrow(p.wstring()) + "...");
+            std::error_code rm_ec;
+            fs::remove_all(p, rm_ec);
+        }
+    }
     fs::path out = game / "romfs-optimised";
     std::error_code output_ec;
     for (int n = 2; fs::exists(out, output_ec); ++n) out = game / ("romfs-optimised-" + std::to_string(n));
@@ -521,7 +546,7 @@ void run_romfs_optimise() {
                    std::to_string(si.available >> 20) + " MB free. The launcher keeps each earlier copy under " +
                    narrow(game.wstring()) + (copies.empty() ? std::string() : " (" + copies + ")") +
                    ": delete the old ones (keep the one you play) or free space and try again.");
-            return finish();
+            return;
         }
     }
     {
@@ -532,8 +557,12 @@ void run_romfs_optimise() {
         if (ec) {
             S.note("Could not make " + narrow(out.wstring()) + " on the ROMFS drive: " + ec.message() +
                    ". Is the drive writable?");
-            return finish();
+            return;
         }
+        // (first in and last out: a copy that still has it is not offered as a game's ROMFS)
+        write_file(lx::unfinished_mark(out), "Longshot is making this copy. If the app was closed meanwhile, it is not whole: delete it.\n");
+        begin(lx::OptimiseProgress::copy);
+        std::uintmax_t copied = 0;
         for (fs::recursive_directory_iterator it(romfs_folder, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
             const fs::path destination = out / it->path().lexically_relative(romfs_folder);
@@ -546,56 +575,47 @@ void run_romfs_optimise() {
             }
             if (entry_ec) {
                 S.note("Could not copy " + narrow(it->path().wstring()) + ": " + entry_ec.message());
-                return finish();
+                return;
             }
+            if (it->is_regular_file(entry_ec)) copied += it->file_size(entry_ec);
+            std::lock_guard lk(S.m);
+            S.optimise.bytes(copied, romfs_bytes);
         }
         if (ec) {
             S.note("Could not read the selected ROMFS: " + ec.message());
-            return finish();
+            return;
         }
     }
-    S.note("Dropping the top five mips of every texture, downscaling UI/RBake, and reducing BFRES models to 1 LOD...");
-
     // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
     SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
 
-    const std::wstring optimize_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
-    DWORD exit_code = run_python_tool(py_exe, script, optimize_args, false);
-    if (exit_code == DWORD(-1)) return finish();
-    if (exit_code != 0) {
-        S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
-        return finish();
-    }
-    // (four more mips: 5 total removes the oversized top levels across all world textures for <5 GB Series S RAM+VRAM)
-    for (int pass = 2; pass <= 5; ++pass) {
-        S.note("Dropping texture mip " + std::to_string(pass) + " of 5...");
-        const std::wstring again_args = L"\"" + out.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
-        exit_code = run_python_tool(py_exe, script, again_args, false);
-        if (exit_code == DWORD(-1)) return finish();
-        if (exit_code != 0) {
-            S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
-            return finish();
-        }
-    }
+    // (in the copy, before its mips are dropped: a file can hold textures for both steps, and each writes the whole file)
+    const std::wstring in_copy = L"\"" + out.wstring() + L"\" \"" + out.wstring() + L"\"";
+    DWORD exit_code = 0;
     if (!downscale_script.empty()) {
-        fs::path downscale_source;
-        if (fs::exists(out / "data" / "longshot_romfs.idx", ec)) downscale_source = out / "data" / "longshot_romfs.idx";
-        else if (fs::is_directory(romfs_folder, ec)) downscale_source = romfs_folder;
-        if (!downscale_source.empty()) {
-            S.note("Downscaling single-mip UI atlases and baked lightmaps (RBake)...");
-            const std::wstring ds_args = L"\"" + downscale_source.wstring() + L"\" \"" + out.wstring() + L"\" --jobs 1";
-            exit_code = run_python_tool(py_exe, downscale_script, ds_args, false);
-            if (exit_code == 0) {
-                S.note("UI atlases and baked lightmaps downscaled.");
-            } else {
-                S.note("The single-mip BNTX downscaler finished with exit code " + std::to_string(exit_code) +
-                       "; continuing.");
-            }
+        S.note("Downscaling the single-mip UI atlases...");
+        begin(lx::OptimiseProgress::downscale);
+        exit_code = run_python_tool(py_exe, downscale_script, in_copy + L" --jobs 1", false);
+        if (exit_code == 0) {
+            S.note("UI atlases downscaled.");
+        } else {
+            S.note("The single-mip BNTX downscaler finished with exit code " + std::to_string(exit_code) + "; continuing.");
         }
+    }
+    // (up to 5 of each texture's top mips: the oversized levels across all world textures, for <5 GB Series S RAM+VRAM. In one go:
+    // each file is read, unpacked and packed once)
+    S.note("Dropping the top five mips of every texture...");
+    begin(lx::OptimiseProgress::mips);
+    exit_code = run_python_tool(py_exe, script, in_copy + L" --passes 5 --jobs 1", false);
+    if (exit_code != 0) {
+        if (exit_code != DWORD(-1)) S.note("The texture optimiser finished with exit code " + std::to_string(exit_code) + ".");
+        S.note("The unfinished copy cannot be played; the next Optimise ROMFS removes it.");
+        return;
     }
     if (!rbake_script.empty()) {
         S.note("Keeping the RBake lightmaps full size: the current game stops loading a save when they are downscaled.");
     }
+    begin(lx::OptimiseProgress::heaps);
     if (!heap_script.empty()) {
         S.note("Trimming the game's own heap definitions (TextureHeap and other large pools)...");
         const std::wstring heap_args = L"\"" + out.wstring() + L"\"";
@@ -609,24 +629,38 @@ void run_romfs_optimise() {
     } else {
         S.note("The heap definition patch is not in the app's tools; the ROMFS keeps its original heap sizes.");
     }
+    // (the copy is whole: the ROMFS row offers it, and has it selected)
+    auto whole = [&] {
+        std::error_code mark_ec;
+        if (!fs::remove(lx::unfinished_mark(out), mark_ec) && mark_ec)
+            S.note("Could not remove " + narrow(lx::unfinished_mark(out).wstring()) + ": delete it to play this copy.");
+        std::string exefs;
+        {
+            std::lock_guard lk(S.m);
+            if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
+        }
+        scan_drives(narrow(out.wstring()), exefs);
+    };
     if (model_script.empty()) {
+        whole();
         S.note("The BFRES model optimiser (scripts/model-optimise) is not in the app or USB drive; the texture-only "
-               "result is in " + narrow(out.wstring()) + ".");
-        return finish();
+               "result is in " + narrow(out.wstring()) + ", now selected in the ROMFS row.");
+        return;
     }
 
     S.note("Dropping the BFRES models' lower LODs (keep 1; no vertex welding)...");
+    begin(lx::OptimiseProgress::models);
     const std::wstring model_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() +
                                     L"\" --keep-lods 1 --cell 0 --jobs 1";
     exit_code = run_python_tool(py_exe, model_script, model_args, true);
+    whole();
     if (exit_code == 0) {
         S.note("Optimised romfs written to " + narrow(out.wstring()) +
-               " (textures, BFRES models and the game's heap definitions): point the ROMFS row at it and build.");
+               " (textures, BFRES models and the game's heap definitions). It is selected in the ROMFS row: press Build.");
     } else {
         S.note("The BFRES model optimiser finished with exit code " + std::to_string(exit_code) +
-               "; the texture-optimised romfs is in " + narrow(out.wstring()) + ".");
+               "; the texture-optimised romfs is in " + narrow(out.wstring()) + ", now selected in the ROMFS row.");
     }
-    finish();
 }
 
 void run_or_measure_build() {
@@ -637,18 +671,14 @@ void run_or_measure_build() {
     std::string build_storage;
     {
         std::lock_guard lk(S.m);
-        if (S.busy || g_playing) return;
+        if (S.work != Work::none || g_playing) return;
         if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) romfs_folder = S.romfs_folders[S.romfs].folder;
         if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) exefs_folder = S.exefs_folders[S.exefs].folder;
         mode = S.mode, model = S.model, memory_limit = S.memory_limit;
         build_storage = S.tuning.build_storage;
-        S.busy = true;
+        S.work = Work::build;
     }
-    auto finish = [] {
-        std::lock_guard lk(S.m);
-        S.busy = false;
-        S.build = {};
-    };
+    Working working;
     const lx::Profile& p = active_profile(mode, model, memory_limit);
 
     // Look for the packaged builder, then the optional copy on the ROMFS drive.
@@ -685,7 +715,7 @@ void run_or_measure_build() {
             if (ec2) {
                 S.note("Could not make " + narrow((out).wstring()) + " or " + narrow(work.wstring()) +
                        " in the build storage: " + ec2.message() + ". Is the storage writable?");
-                return finish();
+                return;
             }
         }
 
@@ -758,7 +788,7 @@ void run_or_measure_build() {
             SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
             if (!CreatePipe(&r_pipe, &w_pipe, &sa, 0)) {
                 S.note("Could not create pipe for build output.");
-                return finish();
+                return;
             }
             SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
 
@@ -774,7 +804,7 @@ void run_or_measure_build() {
                 S.note("CreateProcessW failed (" + std::to_string(err) + ").");
                 CloseHandle(r_pipe);
                 CloseHandle(w_pipe);
-                return finish();
+                return;
             }
             CloseHandle(w_pipe);
 
@@ -790,17 +820,19 @@ void run_or_measure_build() {
                                 std::lock_guard lk(S.m);
                                 S.build.line(line_buf);
                             }
-                            const std::string type = json_str(line_buf, "type");
+                            const std::string type = lx::json_text(line_buf, "type");
                             if (type == "stage") {
-                                const std::string text = json_str(line_buf, "text");
-                                const std::string stage = json_str(line_buf, "stage");
+                                const std::string text = lx::json_text(line_buf, "text");
+                                const std::string stage = lx::json_text(line_buf, "stage");
                                 S.note(text.empty() ? stage : text);
                             } else if (type == "log") {
-                                const std::string text = json_str(line_buf, "text");
+                                const std::string text = lx::json_text(line_buf, "text");
                                 S.note(text);
                                 if (attempt == 1 && text.find("not for its objects' sake") != std::string::npos) link_retry = true;
                             } else if (type == "error") {
-                                S.note("Error: " + json_str(line_buf, "text"));
+                                S.note("Error: " + lx::json_text(line_buf, "text"));
+                            } else if (type == "warning") {
+                                S.note("Warning: " + lx::json_text(line_buf, "text"));
                             } else if (type == "done") {
                                 S.note("Build complete! YeetShot's game module is ready. Press A on Play to start.");
                             }
@@ -831,14 +863,14 @@ void run_or_measure_build() {
             else
                 S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
         }
-        return finish();
+        return;
     }
 
     if (romfs_folder.empty() || exefs_folder.empty()) {
         S.note("Select both a ROMFS folder and an ExeFS folder before building. The ExeFS folder is the game dump's "
                "exefs folder (it holds the main file); the launcher scans the USB drives - press A on the ExeFS row to "
                "rescan.");
-        return finish();
+        return;
     }
     // (measure and provide the estimate: the builder is not in the package or on the drive)
     S.note("Measuring this console's CPU (about ten seconds)...");
@@ -853,7 +885,6 @@ void run_or_measure_build() {
     } else {
         S.note("Build tools (longshot-builder.exe and llvm-mingw) were not found in the app or USB drive.");
     }
-    finish();
 }
 
 // ---- the game: the module built on the drive, its main on a thread of its own ----
@@ -883,7 +914,7 @@ void play() {
     std::string build_storage;
     {
         std::lock_guard lk(S.m);
-        if (S.busy || g_playing) return;
+        if (S.work != Work::none || g_playing) return;
         if (S.romfs < 0 || S.romfs >= int(S.romfs_folders.size())) {
             S.notes.push_back("Select a ROMFS folder first.");
             return;
@@ -892,12 +923,9 @@ void play() {
         drive = S.romfs_folders[S.romfs].drive_root;
         model = S.model, memory_limit = S.memory_limit, expected_memory_limit = S.expected_memory_limit;
         build_storage = S.tuning.build_storage;
-        S.busy = true;
+        S.work = Work::play;
     }
-    auto done = [] {
-        std::lock_guard lk(S.m);
-        S.busy = false;
-    };
+    Working working;
     if (drive.empty()) drive = romfs_folder.root_path();
     // (the module lives where Build put it: the chosen storage)
     const fs::path base = build_storage == "internal" ? local_folder : drive;
@@ -906,7 +934,7 @@ void play() {
     if (!fs::exists(module, ec)) {
         S.note("No game module yet at " + narrow(module.wstring()) +
                ": press Build on the Play tab to compile it on this console from the selected ROMFS and ExeFS folders.");
-        return done();
+        return;
     }
     S.note("Loading " + narrow(module.wstring()) + "...");
     // (the mode's renderer settings: in the environment the modules read (set_env), before they load and read it)
@@ -983,7 +1011,7 @@ void play() {
     pel_module* m = lx::modules::load(module.wstring(), err, sizeof err);
     if (!m) {
         S.note(std::string("The game module did not load: ") + err);
-        return done();
+        return;
     }
     // (the desktop functions the renderer and Dozen import, answered by the game's stand-ins: host/uwp/win32_uwp.c)
     if (auto win32 = reinterpret_cast<lx::modules::Lookup>(pel_symbol(m, "longshot_uwp_win32"))) lx::modules::set_win32(win32);
@@ -992,17 +1020,20 @@ void play() {
     if (!set_platform || !game_main) {
         S.note("That module is not a game built for the Xbox (no longshot_uwp_main): build it again.");
         pel_unload(m);
-        return done();
+        return;
     }
     const fs::path work = lx::work_folder(base);
     const fs::path game_folder = romfs_folder.parent_path();
     lx::PlatformPaths paths{narrow(local_folder.wstring()), narrow(game_folder.wstring()), narrow(work.wstring())};
     const LongshotUwpPlatform* table =
-        lx::platform_init(g_window, paths, uint32_t(model), memory_limit, [](const std::string& s) { S.note(s); });
+        lx::platform_init(g_window, paths, uint32_t(model), memory_limit, [](const std::string& s) {
+            if (lx::start_failed(s)) g_start_failed = true;
+            S.note(s);
+        });
     if (!set_platform(table)) {
         S.note("The game module was built for another version of this app: build it again.");
         pel_unload(m);
-        return done();
+        return;
     }
     char line[200];
     snprintf(line, sizeof line, "The game module loads: %s at %p, %s of it code read as it runs. Starting...",
@@ -1015,6 +1046,8 @@ void play() {
     const fs::path image = module.parent_path() / "image.bin";
     if (fs::exists(image, ec)) start->args.push_back(narrow(image.wstring()));
     start->args.insert(start->args.end(), {"--romfs", narrow(romfs_folder.wstring()), "--user", narrow(local_folder.wstring())});
+    g_start_failed = false;
+    g_play_since = GetTickCount64();
     g_playing = true;
     // (the game's main thread: a PC's has 8 MB reserved by the build's link; more here, as reserving costs nothing)
     HANDLE t = CreateThread(nullptr, 64u << 20, game_thread, start, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
@@ -1025,7 +1058,7 @@ void play() {
     } else {
         CloseHandle(t);
     }
-    done();   // (the module stays loaded: the game runs in it until the app ends)
+    // (the module stays loaded: the game runs in it until the app ends)
 }
 
 // ---- the window ----
@@ -1270,9 +1303,9 @@ private:
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
                 {"Build storage", std::string("<  ") + (S.tuning.build_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
-                {"Optimise ROMFS", S.busy ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
-                {"Build", S.busy ? "Building on console..." : "Compile on this console", false, false, false, true},
-                {"Play", g_playing ? "Game running" : "Launch Longshot", false, false, true, true},
+                {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
+                {"Build", S.work == Work::build ? "Building on console..." : "Compile on this console", false, false, false, true},
+                {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch Longshot", false, false, true, true},
             };
         }
         const auto& t = S.tuning;
@@ -1402,11 +1435,6 @@ private:
             }
         }
         return {"Ready", "Use LB / RB to switch tabs, D-PAD to move, L / R to change, and A to select."};
-    }
-
-    bool busy() {
-        std::lock_guard lk(S.m);
-        return S.busy;
     }
 
     std::string console_badge() {
@@ -1700,7 +1728,6 @@ private:
             std::error_code ec;
             has_module = fs::exists(module_check, ec);
         }
-        const bool building = busy();
         ctx_->BeginDraw();
         if (bg_grad_) ctx_->FillRectangle(D2D1_RECT_F{0, 0, width_, height_}, bg_grad_.get());
         else ctx_->Clear(kBackground);
@@ -1746,25 +1773,31 @@ private:
             }
         }
         const float rows_end = y - row_gap;
-        // (under them, the status line: the newest activity message and, while the console builds, its progress)
+        // (under them, the status line: the newest activity message and, while the console works, its progress)
         const float status_y = (std::min)(rows_end + 14 * scale, footer_y - 108 * scale);
         const float status_h = footer_y - 14 * scale - status_y;
         if (status_h >= 70 * scale) {
             panel(left_x, status_y, left_w, status_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
             section_label("STATUS", left_x + 22 * scale, status_y + 12 * scale, left_w - 44 * scale);
-            lx::BuildProgress build;
+            // (the game's start too, until its first picture: minutes with only sound, the first time)
+            const bool starting = g_playing && !g_start_failed;
+            bool moving = starting;
+            double fraction = -1;
+            std::string words = starting ? lx::start_words((GetTickCount64() - g_play_since) / 1000) : std::string();
             {
                 std::lock_guard lk(S.m);
-                build = S.build;
+                moving |= S.work != Work::none;
+                if (S.work == Work::build) fraction = S.build.fraction, words = S.build.words();
+                if (S.work == Work::optimise) fraction = S.optimise.fraction, words = S.optimise.words();
             }
-            if (const std::string words = building ? build.words() : std::string(); !words.empty()) {
+            if (!words.empty()) {
                 const float words_w = measure(words, section_.get()) + 8 * scale;
                 text(words, section_.get(), fg_.get(), left_x + left_w - 24 * scale - words_w, status_y + 12 * scale, words_w, 22 * scale);
             }
             text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 38 * scale,
                  left_w - 48 * scale, status_h - 60 * scale);
-            progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 8 * scale, building,
-                     build.fraction);
+            progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 8 * scale, moving,
+                     fraction);
         }
         // (the guide on the right: what the focused row is, and the figures its row has no room for)
         const float guide_h = 286 * scale;
@@ -1800,7 +1833,7 @@ private:
         const float activity_h = footer_y - 14 * scale - activity_y;
         panel(right_x, activity_y, right_w, activity_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
         if (notes.empty()) {
-            text("A build's progress and the game's messages are listed here.", small_.get(), quiet_.get(),
+            text("The optimiser's, the build's and the game's messages are listed here.", small_.get(), quiet_.get(),
                  right_x + 24 * scale, activity_y + 16 * scale, right_w - 48 * scale, 46 * scale);
         } else {
             const size_t shown = std::min<size_t>(notes.size(), 6);

@@ -9,6 +9,7 @@
 #include "../build_progress.h"
 #include "../game_files.h"
 #include "../modules.h"
+#include "../optimise_progress.h"
 #include "../profiles.h"
 #include "../settings.h"
 
@@ -78,6 +79,33 @@ int main() {
         b.line(R"({"v":1,"type":"done","folder":"x","seconds":812.0})");
         CHECK(b.fraction == 1 && b.words() == "100%  |  2 of 3 files", "full when it is done");
     }
+
+    CHECK(lx::json_text(R"({"v":1,"type":"error","text":"clang: \"a.o\" in E:\\Longshot\\work\nis not for \u001bit"})", "text") ==
+              R"(clang: "a.o" in E:\Longshot\work is not for  it)" &&
+              lx::json_text(R"({"type":"log"})", "text").empty() && lx::json_text(R"({"text":"cut short\)", "text") == "cut short\\",
+          "a builder's message is whole past a quoted name, its paths as they are");
+    {   // (Optimise ROMFS: one bar over its steps)
+        lx::OptimiseProgress o;
+        CHECK(o.fraction < 0 && o.words().empty(), "no bar before the optimiser starts");
+        o.begin(lx::OptimiseProgress::copy);
+        o.bytes(4ull << 30, 16ull << 30);
+        CHECK(o.words() == "5%  |  step 1 of 5  |  4.0 of 16.0 GB", "the copy's share and its bytes");
+        o.begin(lx::OptimiseProgress::mips);   // (the downscaler was not in the package)
+        CHECK(o.words() == "30%  |  step 3 of 5", "a step left out is behind it");
+        CHECK(o.line("progress: 100/200") && o.words() == "47%  |  step 3 of 5  |  100 of 200 files", "an optimiser's own line moves it");
+        CHECK(!o.line("  500 mip-dropped, 0 skipped") && !o.line("progress: soon") && !o.line(""), "its other lines are messages");
+        o.begin(lx::OptimiseProgress::models);
+        CHECK(o.line("progress: 0/0") && o.line("progress: 9/3") && o.fraction == 1, "never past the end");
+        const double at = o.fraction;
+        o.begin(lx::OptimiseProgress::copy);
+        CHECK(o.fraction == at, "nor back");
+    }
+    CHECK(lx::start_words(7) == "Starting the game  |  7 s" && lx::start_words(125) == "Starting the game  |  2 min 05 s",
+          "how long the game's start has taken");
+    CHECK(lx::start_failed("The Direct3D 12 renderer did not start, so the game has sound and no picture.") &&
+              !lx::start_failed("No picture after 60 seconds: the renderer is still starting") &&
+              !lx::start_failed("rx: the Direct3D 12 back end did not start: Vulkan instead"),
+          "the start's bar stops once no picture will come, not before");
 
     // (the Renderer row: what launcher.ini saves, what it reads back, and RX_D3D12, the switch play() gives the game
     // module before it loads it: 1 the native Direct3D 12 back end, 0 the Vulkan back end over Mesa's Dozen)

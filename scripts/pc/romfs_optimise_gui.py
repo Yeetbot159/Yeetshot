@@ -165,6 +165,7 @@ class App:
             messagebox.showerror("YeetShot ROMFS Optimiser", "The output folder must differ from the source.")
             return
         self.stop.clear()
+        self.stage = None
         self.started = True
         self.out_dir = out
         self.start_btn.config(state="disabled")
@@ -187,9 +188,10 @@ class App:
         if getattr(sys, "frozen", False):
             cmd = [sys.executable, "--cli", *args]
         else:
-            cmd = [sys.executable, os.path.join(_here(), "romfs_optimise.py"), *args]
+            cmd = [sys.executable, os.path.abspath(__file__), "--cli", *args]
         try:
-            self.proc = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.proc = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                         env={**os.environ, "LONGSHOT_PROGRESS": "1"})
         except OSError as e:
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
@@ -220,43 +222,25 @@ class App:
         self.log.see("end")
         self.log.config(state="disabled")
 
-    # (the progress line + the percentage, read from the console output of the optimiser)
+    # (the progress line + the percentage, read from the console output of the optimiser: a stage's first line, then how far
+    # it is, romfs-optimise/console_progress.py's lines)
+    STAGES = (("copying the ROMFS", 2, 20, "Copying the ROMFS..."), ("single-mip UI", 20, 30, "UI downscale..."),
+              ("texture mip drop", 30, 75, "Texture mip drop..."), ("HeapDef trim", 75, 76, "HeapDef trim..."),
+              ("BFRES models", 76, 99, "BFRES models to 1 LOD..."), ("Done in ", 100, 100, "Done."))
+
     def update_progress(self, text):
         val = None
         for line in text.splitlines():
             t = line.strip()
-            if not t:
-                continue
-            m = re.match(r"texture mip drop pass (\d+)/(\d+)", t)
-            if m:
-                p, n = int(m.group(1)), max(1, int(m.group(2)))
-                val = 10 + int(60 * (p - 1) / n)
-                self.status.config(text=f"Pass {p}/{n}: texture mip drop...")
-            elif t.startswith("copying the ROMFS"):
-                val = 2; self.status.config(text="Copying the ROMFS...")
-            elif t.startswith("  copied "):
-                val = 10; self.status.config(text="Copy done; texture mip drops...")
-            elif t.startswith("single-mip UI"):
-                val = 70; self.status.config(text="UI / RBake downscale...")
-            elif t.startswith("[") and "/" in t and "ok=" in t:
-                m = re.match(r"\[(\d+)/(\d+)\]", t)
-                if m:
-                    a, b = int(m.group(1)), max(1, int(m.group(2)))
-                    val = 70 + int(10 * a / b)
-            elif t.startswith("RBake lightmap"):
-                val = 81; self.status.config(text="RBake lightmap pass...")
-            elif t.startswith("rbake:"):
-                val = 86
-            elif t.startswith("HeapDef trim"):
-                val = 87; self.status.config(text="HeapDef trim...")
-            elif t.startswith("heapdef:"):
-                val = 91
-            elif t.startswith("BFRES models"):
-                val = 92; self.status.config(text="BFRES models to 1 LOD...")
-            elif t.startswith("done in ") or t.startswith("models:"):
-                val = 98
-            elif t.startswith("Done in "):
-                val = 100
+            for start, lo, hi, words in self.STAGES:
+                if t.startswith(start):
+                    self.stage, val = (lo, hi, words), lo
+                    self.status.config(text=words)
+            m = re.match(r"progress: (\d+)/(\d+)$", t)
+            if m and self.stage:
+                lo, hi, words = self.stage
+                val = lo + (hi - lo) * int(m.group(1)) / max(1, int(m.group(2)))
+                self.status.config(text=f"{words} {m.group(1)} of {m.group(2)} files")
         if val is not None:
             self.bar.config(value=val)
 
@@ -270,7 +254,9 @@ class App:
                     self.log_pos = f.tell()
                 if data:
                     self.update_progress(data)
-                    self.write_log(data.rstrip("\n"))
+                    shown = "\n".join(l for l in data.splitlines() if not l.startswith("progress: "))
+                    if shown:
+                        self.write_log(shown)
             except OSError:
                 pass
         if self.proc is not None and self.proc.poll() is not None:

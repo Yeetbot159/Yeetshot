@@ -11,8 +11,8 @@ full playable copy in <out> (default: <parent>\\romfs-optimised or <parent>\\rom
 
 Pipeline (same as the Xbox app's Optimise ROMFS row):
   * copy the selected ROMFS to the output folder (a complete playable copy);
-  * N passes (default 5) of the texture mip-drop;
-  * single-mip UI downscale (bntx_downscale, directory mode - no .nup needed); RBake lightmaps stay full;
+  * single-mip UI downscale in the copy (bntx_downscale, directory mode - no .nup needed); RBake lightmaps stay full;
+  * the texture mip-drop, N (default 5) of each texture's top mips at once;
   * the game's HeapDef trim (heapdef_patch);
   * 1-LOD BFRES model reduction (model-optimise/optimise_romfs.py, keep-lods 1, no vertex welding).
 """
@@ -51,9 +51,10 @@ def _run(name, fn, *args):
         sys.argv = old
 
 
-def _mp_batch(src, out, jobs):
+def _mp_batch(src, out, passes, jobs):
     import bntx_mipdrop_batch
-    return _run("bntx_mipdrop_batch.py", bntx_mipdrop_batch.main, src, out, "--jobs", str(jobs))
+    return _run("bntx_mipdrop_batch.py", bntx_mipdrop_batch.main, src, out, "--passes", str(passes),
+                "--jobs", str(jobs))
 
 
 def _downscale(src, out, jobs):
@@ -148,29 +149,23 @@ def run_pipeline(src, out, passes=5, jobs=8, models=True, stop=None, log=print):
     # (the launcher's Optimise ROMFS: the dictionaries come from the player's own source romfs, Pack\ZsDic.pack.zs)
     os.environ["ROMFS_ROOT"] = src
 
-    for p in range(1, max(1, int(passes)) + 1):
-        if stop is not None and stop.is_set():
-            return False, f"stopped before mip-drop pass {p}"
-        log(f"texture mip drop pass {p}/{passes}...")
-        # (the first pass reads the source romfs into the copy; the rest work inside the copy - as the launcher does)
-        rc = _mp_batch(src, out, jobs) if p == 1 else _mp_batch(out, out, jobs)
-        if rc not in (0, None):
-            return False, f"texture mip-drop pass {p} failed (exit {rc})"
-        log(f"  pass {p} done")
+    # (in the copy, before its mips are dropped: a file can hold textures for both, and each step writes the whole file)
+    if stop is not None and stop.is_set():
+        return False, "stopped before the UI downscale"
+    log("single-mip UI downscale (RBake stays full)...")
+    rc = _downscale(out, out, jobs)
+    if rc not in (0, None):
+        return False, f"UI downscale failed (exit {rc})"
+    log("  done")
 
     if stop is not None and stop.is_set():
-        return False, "stopped before the UI/RBake downscale"
-    # (the launcher runs the single-mip downscaler on the copy's data\longshot_romfs.idx when it is there; the
-    # PC extracted romfs has the index in its data folder too when it came from a Longshot game folder)
-    idx = os.path.join(out, "data", "longshot_romfs.idx")
-    if os.path.exists(idx):
-        log("single-mip UI downscale (RBake stays full)...")
-        rc = _downscale(idx, out, jobs)
-        if rc not in (0, None):
-            return False, f"UI downscale failed (exit {rc})"
-        log("  done")
-    else:
-        log(f"no {idx}: UI downscale skipped (the launcher skips it too).")
+        return False, "stopped before the mip drop"
+    passes = max(1, int(passes))
+    log(f"texture mip drop, up to {passes} of each texture...")
+    rc = _mp_batch(out, out, passes, jobs)
+    if rc not in (0, None):
+        return False, f"texture mip drop failed (exit {rc})"
+    log("  done")
 
     # (the extra RBake lightmap downscale is skipped: with the current game, a save stops loading
     # right after the save list; the UI downscale above stays)

@@ -38,6 +38,14 @@ jobs:
 
       - uses: ./.github/actions/xbox-setup
 
+      # (the package's Python is this one: the same zstd and numpy the console runs them with)
+      - name: Test the ROMFS optimiser
+        if: matrix.part == 'renderer'
+        shell: pwsh
+        run: |
+          python -I -B tests\test_romfs_optimise.py
+          if ($LASTEXITCODE) { throw "the ROMFS optimiser fails its test ($LASTEXITCODE)" }
+
       # (what maps the game's module and reads its code as it runs: the one part of the launcher that needs llvm-mingw's DLLs)
       - name: Test the module loader
         if: matrix.part == 'renderer'

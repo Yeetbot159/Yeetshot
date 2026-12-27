@@ -7,6 +7,28 @@
 
 namespace longshot_xbox {
 
+/// The text of `key` in one of the builder's lines, its JSON escapes undone (a path's \\, a quoted name); empty when it is not there
+inline std::string json_text(const std::string& line, const char* key) {
+    const std::string want = std::string("\"") + key + "\":\"";
+    size_t at = line.find(want);
+    if (at == std::string::npos) return {};
+    std::string out;
+    for (at += want.size(); at < line.size() && line[at] != '"'; ++at) {
+        if (line[at] != '\\' || at + 1 >= line.size()) {
+            out += line[at];
+            continue;
+        }
+        const char c = line[++at];
+        if (c != 'u') {
+            out += c == 'n' || c == 'r' || c == 't' ? ' ' : c;   // (shown on one line)
+            continue;
+        }
+        out += ' ';   // (\u: serde writes one for a control character alone, all else as UTF-8)
+        at += 4;
+    }
+    return out;
+}
+
 struct BuildProgress {
     double fraction = -1;       // of the whole build, 0 to 1; under 0: nothing said yet
     unsigned seconds_left = 0;  // the builder's estimate; 0: none yet
@@ -14,7 +36,7 @@ struct BuildProgress {
 
     /// A line of the builder's. The bar never goes back: the builder's estimate does when a step takes longer than it thought
     void line(const std::string& s) {
-        const std::string type = text(s, "type");
+        const std::string type = json_text(s, "type");
         double v = 0;
         if (type == "build_progress") {
             forecast_ = true;
@@ -23,7 +45,7 @@ struct BuildProgress {
         } else if (type == "progress") {
             if (!forecast_ && number(s, "overall", v)) reach(v);   // (the shares of an usual build: until the forecast)
         } else if (type == "unit") {
-            if (text(s, "result") != "failed") files_done++;
+            if (json_text(s, "result") != "failed") files_done++;
         } else if (type == "compile_plan") {
             if (number(s, "total", v) && v > 0 && v < 1e6) files = unsigned(v);
         } else if (type == "done") {
@@ -49,13 +71,6 @@ private:
 
     void reach(double v) {
         if (v >= 0 && v <= 1) fraction = (std::max)(fraction, (std::min)(v, 0.99));   // (all of it: the builder's "done" alone)
-    }
-    static std::string text(const std::string& s, const char* key) {
-        const std::string want = std::string("\"") + key + "\":\"";
-        const size_t at = s.find(want);
-        if (at == std::string::npos) return {};
-        const size_t end = s.find('"', at + want.size());
-        return end == std::string::npos ? std::string() : s.substr(at + want.size(), end - at - want.size());
     }
     static bool number(const std::string& s, const char* key, double& out) {
         const std::string want = std::string("\"") + key + "\":";

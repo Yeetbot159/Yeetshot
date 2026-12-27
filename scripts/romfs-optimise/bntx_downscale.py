@@ -15,11 +15,12 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-import zstandard as zstd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import console_progress
+import zstandard as zstd
 from compress_extra_assets import parse_index, read_entry
 from hookymod.zs import frame_info
 
@@ -182,13 +183,15 @@ def downscale_bntx(src: bytes, is_ui: bool):
 
         if not did_scale:
             payload.extend(raw_data)
-        new_mips[brti] = new_mip0
+        new_mips[brti] = (mips, new_mip0 - mip0)
 
     if changed == 0:
         return None, 0
 
-    for brti, new_mip0 in new_mips.items():
-        struct.pack_into("<Q", out_head, brti + 0x2A0, new_mip0)
+    # (every mip of a texture moves with its first: a smaller texture before it moves the whole chain)
+    for brti, (mips, moved) in new_mips.items():
+        for at in range(brti + 0x2A0, brti + 0x2A0 + 8 * max(1, mips), 8):
+            struct.pack_into("<Q", out_head, at, struct.unpack_from("<Q", src, at)[0] + moved)
 
     new_brtd_end = brtd_data_start + len(payload)
     # Align _RLT start to 0x10 (same as original if aligned)
@@ -323,6 +326,7 @@ def main():
                 print(f"  ERR {rel}: {info}", flush=True)
         else:
             skipped += 1
+        console_progress.say(i, len(todo))
         if i % 100 == 0 or i == len(todo):
             print(
                 f"  [{i}/{len(todo)}] ok={ok} skip={skipped} err={errs} "

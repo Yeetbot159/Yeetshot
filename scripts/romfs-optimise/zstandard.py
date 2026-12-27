@@ -1,7 +1,22 @@
 """Pure-Python compatibility shim exposing the `zstandard` subset used by Longshot's
 ROMFS/model optimisers on top of Python 3.14+'s standard-library `compression.zstd`.
+
+An older Python has no such module: `pip install zstandard`'s own package takes this file's place there.
 """
-import compression.zstd as _cz
+try:
+    import compression.zstd as _cz
+except ImportError:
+    import importlib.machinery as _machinery
+    import importlib.util as _util
+    import os as _os
+    import sys as _sys
+    _here = _os.path.dirname(_os.path.abspath(__file__))
+    _spec = _machinery.PathFinder.find_spec('zstandard', [p for p in _sys.path if _os.path.abspath(p or '.') != _here])
+    if not _spec:
+        raise ImportError('Python before 3.14 needs: pip install zstandard') from None
+    _cz = _util.module_from_spec(_spec)
+    _sys.modules[__name__] = _cz   # (what the import gives, once this file has run)
+    _spec.loader.exec_module(_cz)
 
 DICT_TYPE_AUTO = 0
 DICT_TYPE_RAWCONTENT = 1

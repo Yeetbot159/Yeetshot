@@ -36,7 +36,7 @@ bool prefixed(const fs::path& p, const wchar_t* prefix) {
 bool is_data_folder(const fs::path& p, Kind kind) {
     std::error_code ec;
     // (romfs-optimised, romfs-optimised-2, ... are complete copies the Optimise ROMFS row made)
-    if (kind == Kind::romfs) return (named(p, L"romfs") || prefixed(p, L"romfs-")) && fs::is_directory(p, ec);
+    if (kind == Kind::romfs) return (named(p, L"romfs") || prefixed(p, L"romfs-")) && fs::is_directory(p, ec) && !unfinished_copy(p);
     return named(p, L"exefs") && fs::is_directory(p, ec) && fs::is_regular_file(p / "main", ec);
 }
 
@@ -85,6 +85,12 @@ std::vector<DataFolder> find_folders(const std::vector<fs::path>& roots, int dep
 std::vector<DataFolder> find_romfs_folders(const std::vector<fs::path>& roots, int depth) { return find_folders(roots, depth, Kind::romfs); }
 
 std::vector<DataFolder> find_exefs_folders(const std::vector<fs::path>& roots, int depth) { return find_folders(roots, depth, Kind::exefs); }
+
+fs::path unfinished_mark(const fs::path& copy) { return copy / "Longshot-optimising.txt"; }
+bool unfinished_copy(const fs::path& copy) {
+    std::error_code ec;
+    return fs::exists(unfinished_mark(copy), ec);
+}
 
 fs::path work_folder(const fs::path& drive) { return drive / "Longshot" / "work"; }
 fs::path game_out(const fs::path& drive) { return drive / "Longshot" / "game"; }

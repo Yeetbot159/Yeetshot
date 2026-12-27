@@ -109,6 +109,15 @@ with tempfile.TemporaryDirectory() as tmp:
           "a file with both kinds of texture is downscaled and has its mips dropped: %s" % textures(done))
     check(before == {p: p.read_bytes() for p in romfs.rglob("*") if p.is_file()}, "the player's own ROMFS is not touched")
 
+    def drop(src, dst, passes):
+        subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "bntx_mipdrop_batch.py"), str(src), str(dst), "--passes", str(passes),
+                        "--jobs", "1"], check=True, capture_output=True, timeout=120, env={**os.environ, "ROMFS_ROOT": str(romfs)})
+        return {p.name: p.read_bytes() for p in (dst / "Tex").iterdir()}
+
+    drop(romfs, Path(tmp) / "one", 1)
+    twice = drop(Path(tmp) / "one", Path(tmp) / "two", 1)
+    check(len(twice) == 4 and drop(romfs, Path(tmp) / "at-once", 2) == twice, "two mips dropped at once are the files two runs leave")
+
     # (each script's own worker in place of the real one: what it has said by the time it takes the last file)
     os.environ["ROMFS_ROOT"] = str(romfs)
     os.environ["LONGSHOT_CONSOLE"] = "1"

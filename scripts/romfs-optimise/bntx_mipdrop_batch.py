@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Batch mip-drop (full byte removal) every .bntx.zs in an extracted romfs tree and re-compress.
 
-    python3 tools/bntx_mipdrop_batch.py <romfs-dir> <out-dir> [--only SUBSTR] [--limit N] [--jobs N]
+    python3 tools/bntx_mipdrop_batch.py <romfs-dir> <out-dir> [--passes N] [--only SUBSTR] [--limit N] [--jobs N]
 
 Walks every `*.bntx.zs` under `<romfs-dir>`, decompresses (zstd with the game's dictionaries from
 `ROMFS_ROOT`, default `ns2-assets/dictdir`), drops its top mip AND removes the bytes
 (tools/bntx_mipdrop2.drop_bytes), re-compresses with the same dictionary id as the original (a fast
 level: the game only decodes, so the level only affects disk size, not the decoded memory), and
 writes the result to `<out-dir>` with the same relative path. Workers run in parallel (`--jobs`).
+`--passes N` drops up to N mips of each texture in one go: the files N runs would leave, read and
+compressed once.
 """
 import os
 import sys
@@ -17,17 +19,20 @@ sys.path.insert(0, HERE)
 # (the dictionaries come from the player's own romfs, via ROMFS_ROOT)
 
 import bntx_mipdrop2
+import console_progress
 from hookymod.zs import ZstdDicts, frame_info
 
 _DICTS = None
 _LEVEL = 6
+_PASSES = 1
 
 
-def _init_worker(dict_root, level):
-    global _DICTS, _LEVEL
+def _init_worker(dict_root, level, passes=1):
+    global _DICTS, _LEVEL, _PASSES
     _DICTS = ZstdDicts()
     _DICTS.load_romfs(dict_root)
     _LEVEL = level
+    _PASSES = passes
 
 
 def _process_one(job):
@@ -40,6 +45,11 @@ def _process_one(job):
     dropped = bntx_mipdrop2.drop_bytes(dec)
     if dropped is None:
         return 'skip'
+    for _ in range(_PASSES - 1):
+        less = bntx_mipdrop2.drop_bytes(dropped)
+        if less is None:
+            break
+        dropped = less
     did, _ = frame_info(raw)
     try:
         zs = _DICTS.compress(dropped, dict_id=did, level=_LEVEL)
@@ -59,6 +69,7 @@ def main():
     only = argv[argv.index('--only') + 1] if '--only' in argv else ''
     limit = int(argv[argv.index('--limit') + 1]) if '--limit' in argv else 0
     jobs = int(argv[argv.index('--jobs') + 1]) if '--jobs' in argv else 8
+    passes = max(1, int(argv[argv.index('--passes') + 1])) if '--passes' in argv else 1
     dict_root = os.environ.get('ROMFS_ROOT', r'D:\Longshot_xbox1\ns2-assets\dictdir')
     d = ZstdDicts()
     n, _ = d.load_romfs(dict_root)
@@ -83,12 +94,12 @@ def main():
     done = skipped = 0
     if jobs <= 1:
         # (one at a time: a UWP app's sandbox refuses a multiprocessing pool's pipes, WinError 5)
-        _init_worker(dict_root, 6)
+        _init_worker(dict_root, 6, passes)
         pool = None
-        statuses = [_process_one(job) for job in work]
+        statuses = (_process_one(job) for job in work)
     else:
         from multiprocessing import Pool
-        pool = Pool(jobs, initializer=_init_worker, initargs=(dict_root, 6))
+        pool = Pool(jobs, initializer=_init_worker, initargs=(dict_root, 6, passes))
         statuses = pool.imap_unordered(_process_one, work, chunksize=16)
     try:
         for status in statuses:
@@ -96,6 +107,7 @@ def main():
                 done += 1
             else:
                 skipped += 1
+            console_progress.say(done + skipped, len(work))
             if (done + skipped) % 500 == 0:
                 print('  %d mip-dropped, %d skipped' % (done, skipped), flush=True)
     finally:

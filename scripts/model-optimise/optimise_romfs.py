@@ -37,6 +37,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'romfs-optimise'))
 
 import bfres_model  # noqa: E402
+import console_progress  # noqa: E402
 
 _DICTS = None
 _OPTIONS = None
@@ -179,6 +180,7 @@ def main(argv=None):
             after += b
             if status in ('skipped', 'refused') and detail:
                 print('  %s: %s' % (status, detail))
+            console_progress.say(i + 1, len(jobs))
             if (i + 1) % 100 == 0:
                 print('  %d/%d' % (i + 1, len(jobs)), flush=True)
     finally:
