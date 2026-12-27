@@ -12,8 +12,9 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $bin = Join-Path $Mingw 'bin'
 if (-not (Test-Path (Join-Path $bin 'clang++.exe'))) { throw "no llvm-mingw at $Mingw (pass -Mingw or set LONGSHOT_MINGW)" }
 
-& (Join-Path $bin 'llvm-dlltool.exe') -m i386:x86-64 -d (Join-Path $here 'host.def') -l (Join-Path $out 'libhost.a')
-if ($LASTEXITCODE) { throw 'llvm-dlltool failed' }
+# (Visual Studio's lib: the release's llvm-mingw, trimmed, has no llvm-dlltool)
+lib /nologo /def:"$(Join-Path $here 'host.def')" /machine:x64 /out:"$(Join-Path $out 'libhost.a')"
+if ($LASTEXITCODE) { throw 'lib made no import library' }
 # (not -static: libc++abi keeps its exception state in real thread-locals, which a module loaded by hand cannot have; the
 # toolchain's runtime DLLs go in the package beside the host, and Windows loads those)
 & (Join-Path $bin 'clang++.exe') --target=x86_64-w64-mingw32 -O2 -shared -femulated-tls `
