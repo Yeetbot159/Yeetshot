@@ -172,7 +172,7 @@ fn defaults_known(d: &SettingDecl) -> bool {
 }
 
 /// Whether `text` is the setting's default as the game reads it.
-fn is_default(line: &str, d: &SettingDecl, text: &str) -> bool {
+pub(crate) fn is_default(line: &str, d: &SettingDecl, text: &str) -> bool {
     // (a mod's theme that is not there reads as the default, but its line is kept)
     if d.native.codec == Codec::Theme {
         return text.trim() == "0";
@@ -351,7 +351,8 @@ pub fn write(doc: &OptionsDoc, schema: &Schema, owners: &BTreeMap<String, String
         }
         let (table, value) = match schema.owner(key) {
             Some(Owner { mod_id, decl: Some(d) }) => {
-                if is_default(key, d, text) {
+                // (not one the preset sets to another value: with no line it would be the preset's at the next start)
+                if is_default(key, d, text) && !fill.contains_key(key) {
                     continue;
                 }
                 (mod_id.clone(), encode(d, text))

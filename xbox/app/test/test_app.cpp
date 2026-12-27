@@ -6,12 +6,14 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
 
 #include "../build_progress.h"
 #include "../game_files.h"
+#include "../launcher_log.h"
 #include "../modules.h"
 #include "../optimise_progress.h"
 #include "../profiles.h"
@@ -197,23 +199,59 @@ int main() {
               profile_env(lx::series_x(), "RX_VK_MIRROR_MB") == "512",
           "the Series X profile scales its renderer cap to the expected app limit");
 
-    const std::string before = "pad_a=0\r\nquality_preset=5\nsharpness=40\nquality_preset=4\nkey_b=66\n";
-    const std::string after = lx::apply_options(before, lx::series_s());
-    CHECK(after.find("quality_preset=1\n") != std::string::npos && after.find("quality_preset=5") == std::string::npos &&
-              after.find("quality_preset=4") == std::string::npos,
-          "the preset is replaced, a doubled key kept once");
-    CHECK(after.find("pad_a=0\n") == 0 && after.find("sharpness=40\n") != std::string::npos && after.find("key_b=66\n") != std::string::npos,
-          "the player's other lines are kept, in order");
-    CHECK(after.find("output_res=1280x720\n") != std::string::npos && after.find("frame_rate_cap=0\n") != std::string::npos,
-          "missing keys are added");
-    CHECK(lx::apply_options(after, lx::series_s()) == after, "applying twice changes nothing");
-    CHECK(lx::apply_options(after, lx::series_x()).find("output_res=2560x1440\n") != std::string::npos, "switching modes rewrites");
-    CHECK(lx::apply_options("", lx::series_s()) ==
-              "quality_preset=1\noutput_res=1280x720\nframe_rate_cap=0\nhandheld_profile=0\n",
-          "an empty options file gets every profile line, in its order");
-    const std::string kept = lx::apply_options("; the player's settings\n\nquality_preset=5\n", lx::series_x());
-    CHECK(kept.rfind("; the player's settings\n", 0) == 0 && kept.find("\n\nquality_preset=2\n") != std::string::npos,
-          "comments and blank lines stay where they were");
+    // (settings/launcher.ini, which the game reads over its own settings: longshot-game settings_now.rs tests that side of it)
+    CHECK(lx::game_settings(lx::series_s(), "1920x1080") ==
+              "quality_preset=1\nresolution=4\nupscaling=0\nsharpness=0\nframe_pacing=1\ngame_speed=1\nmemory_budget=1\n"
+              "frame_rate_cap=0\nhandheld_profile=0\noutput_res=1920x1080\n",
+          "the game gets the mode's settings and the Output resolution row's");
+    CHECK(lx::game_settings(lx::series_x(), "1280x720").find("quality_preset=2\n") == 0, "another mode, another preset");
+    CHECK(profile_env(lx::series_s(), "RX_VK_AUTO_PRESET") == "0" && profile_env(lx::series_x(), "RX_VK_AUTO_PRESET") == "0",
+          "a first start's Auto does not take the mode's place");
+    {
+        const std::string toml = "[graphics]\nsharpness = 40\n\n[lines]\nlauncher_read = \"quality_preset=1;output_res=1280x720\"\n"
+                                 "launcher_reads = 2\nkey_b = 66\n";
+        CHECK(lx::forget_game_settings(toml) == "[graphics]\nsharpness = 40\n\n[lines]\nlauncher_reads = 2\nkey_b = 66\n",
+              "Reset defaults makes the game take them again, and leaves the player's other settings");
+        CHECK(lx::forget_game_settings("").empty() && lx::forget_game_settings("a = 1\n") == "a = 1\n", "nothing to forget, nothing changed");
+    }
+
+    // (launcher.log)
+    {
+        const fs::path dir = fs::temp_directory_path() / "longshot-launcher-log";
+        fs::remove_all(dir);
+        const fs::path file = dir / "Longshot" / "launcher.log", old = dir / "Longshot" / "launcher_previous.log";
+        const auto read = [](const fs::path& p) {
+            std::ifstream f(p, std::ios::binary);
+            std::string s((std::istreambuf_iterator<char>(f)), {});
+            std::erase(s, '\r');
+            return s;
+        };
+        std::tm t{};
+        t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 27, t.tm_hour = 22, t.tm_min = 5, t.tm_sec = 9;
+        {
+            lx::LauncherLog log;
+            log.add(file, "one", "Longshot v1, Xbox Series S", t);
+            log.add(file, "two", "Longshot v1, Xbox Series S", t);
+        }
+        const std::string first = "\n==== Longshot v1, Xbox Series S, 2026-12-27 22:05:09 ====\n22:05:09  one\n22:05:09  two\n";
+        CHECK(read(file) == first, "launcher.log says which app, console and time it is once, and each line's time");
+        lx::LauncherLog().add(file, "three", "b", t);
+        CHECK(read(file) == first + "\n==== b, 2026-12-27 22:05:09 ====\n22:05:09  three\n" && !fs::exists(old), "the next start is added to it");
+        std::ofstream(file, std::ios::app) << std::string(lx::LauncherLog::kMost, 'x');
+        for (int i = 0; i < 2; ++i) {   // (twice: over the previous one there is)
+            std::ofstream(file, std::ios::app) << std::string(lx::LauncherLog::kMost, 'x');
+            lx::LauncherLog().add(file, "four", "c", t);
+            CHECK(read(file) == "\n==== c, 2026-12-27 22:05:09 ====\n22:05:09  four\n" && fs::file_size(old) > lx::LauncherLog::kMost,
+                  "a long one is kept once, and begun again");
+        }
+        lx::LauncherLog lost;   // (a drive that is not there: nothing thrown; there again, its first line says it all)
+        std::ofstream(dir / "file") << "x";
+        lost.add(dir / "file" / "launcher.log", "x", "d", t);
+        fs::remove(dir / "file");
+        lost.add(dir / "file" / "launcher.log", "y", "d", t);
+        CHECK(read(dir / "file" / "launcher.log").find("==== d,") == 1, "a drive that comes back gets the line about the app too");
+        fs::remove_all(dir);
+    }
 
     // (launcher.ini: what the launcher saves and reads back -- the mode, the renderer and the two chosen folders)
     {

@@ -36,7 +36,10 @@ Mode mode_from_key(const std::string& key) {
     return Mode::automatic;
 }
 
-// (quality_preset: 1 Minimum (4GB), 2 Low (6GB), gpu/vk/vk_menu.cpp tx_preset; frame_rate_cap 0 is 60, the safe one;
+// (quality_preset: 1 Minimum (4GB), 2 Low (6GB), and the rows such a preset sets when it is chosen in the menu (longshot-game
+// engine_rules::PRESETS), as the game sets the lines alone: but not Minimum's handheld size (the Output resolution row says it), nor
+// its filter and sharpening (Auto's plain window scale, the lightest). frame_rate_cap 0 is 60, the safe one;
+// RX_VK_AUTO_PRESET=0: a first start's own choice for "this PC" would take the preset's place;
 // RX_VK_MEMORY_MB limits VMA allocations across all heaps, leaving room for the game and host; RX_VK_VRAM_MB is the texture
 // budget; RX_VK_MIRROR_MB caps imported-pool mirrors separately against the app's shared-memory limit;
 // RX_VK_IMAGE_PREALLOC=0 drops the start-up's image pool, which on a PC took GPU memory the console does not have,
@@ -45,12 +48,14 @@ const Profile& series_s() {
     static const Profile p{
         "series_s",
         "Series S",
-        "720p, Minimum preset, 60 fps, <5 GB Series S shared RAM+VRAM target; one build job",
+        "Minimum preset, 60 fps, <5 GB Series S shared RAM+VRAM target; one build job",
         5120,
         2048,
         1,
-        {{"quality_preset", "1"}, {"output_res", "1280x720"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
+        {{"quality_preset", "1"}, {"resolution", "4"}, {"upscaling", "0"}, {"sharpness", "0"}, {"frame_pacing", "1"},
+         {"game_speed", "1"}, {"memory_budget", "1"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
         {{"RX_VK_VRAM_MB", "768"}, {"RX_VK_MIRROR_MB", "256"}, {"RX_VK_IMAGE_PREALLOC", "0"},
+         {"RX_VK_AUTO_PRESET", "0"},
          {"RX_VK_WORKERS", "1"}, {"RX_VK_LOAD_WORKERS", "1"}},
     };
     return p;
@@ -60,12 +65,14 @@ const Profile& series_x() {
     static const Profile p{
         "series_x",
         "Series X",
-        "1440p (the game's own), Low preset, 60 fps, up to 4 GB renderer cap, 1.5 GB textures, 512 MB mirrors; two build jobs",
+        "Low preset, 60 fps, up to 4 GB renderer cap, 1.5 GB textures, 512 MB mirrors; two build jobs",
         8192,
         4096,
         2,
-        {{"quality_preset", "2"}, {"output_res", "2560x1440"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
+        {{"quality_preset", "2"}, {"resolution", "2"}, {"upscaling", "2"}, {"sharpness", "30"}, {"frame_pacing", "1"},
+         {"game_speed", "1"}, {"memory_budget", "2"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
         {{"RX_VK_VRAM_MB", "1536"}, {"RX_VK_MIRROR_MB", "512"}, {"RX_VK_IMAGE_PREALLOC", "0"},
+         {"RX_VK_AUTO_PRESET", "0"},
          {"RX_VK_WORKERS", "2"}, {"RX_VK_LOAD_WORKERS", "2"}},
     };
     return p;
@@ -85,28 +92,23 @@ uint32_t renderer_memory_cap_mb(const Profile& profile, uint64_t expected_limit_
     return static_cast<uint32_t>(std::min<uint64_t>(profile.renderer_memory_mb, half_expected_mb));
 }
 
-std::string apply_options(const std::string& ini, const Profile& p) {
-    std::vector<bool> done(p.options.size(), false);
+std::string game_settings(const Profile& p, const std::string& output_res) {
     std::string out;
-    std::istringstream in(ini);
-    std::string line;
+    for (const auto& [key, value] : p.options) out += key + "=" + value + "\n";
+    return out + "output_res=" + output_res + "\n";
+}
+
+std::string forget_game_settings(const std::string& toml) {
+    std::string out, line;
+    std::istringstream in(toml);
     while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const size_t eq = line.find('=');
-        bool replaced = false;
-        if (eq != std::string::npos) {
-            const std::string key = line.substr(0, eq);
-            for (size_t i = 0; i < p.options.size(); ++i) {
-                if (p.options[i].first != key) continue;
-                if (!done[i]) out += key + "=" + p.options[i].second + "\n";   // (a key twice in the file: kept once)
-                done[i] = replaced = true;
-                break;
-            }
+        const size_t key = line.find_first_not_of(" \t");
+        if (key != std::string::npos && line.compare(key, 13, "launcher_read") == 0) {
+            const size_t next = line.find_first_not_of(" \t", key + 13);
+            if (next != std::string::npos && line[next] == '=') continue;
         }
-        if (!replaced) out += line + "\n";
+        out += line + "\n";
     }
-    for (size_t i = 0; i < p.options.size(); ++i)
-        if (!done[i]) out += p.options[i].first + "=" + p.options[i].second + "\n";
     return out;
 }
 

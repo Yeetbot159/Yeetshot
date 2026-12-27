@@ -196,7 +196,8 @@ and exits 0, and the builder builds and starts it again ([using mods](../../user
 ## The settings file
 
 `settings/settings.toml` holds the player's settings, written by the game alone
-(`game/crates/longshot-game/src/settings_file.rs`), one table per mod and only what differs from the defaults:
+(`game/crates/longshot-game/src/settings_file.rs`), one table per mod and only what differs from the defaults
+(and from what the chosen Quality preset sets):
 
 ```toml
 ["system/graphics"]

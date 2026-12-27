@@ -1829,6 +1829,47 @@ fog_sky_scattering_percent = 150
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The Xbox app's file (xbox/app/profiles.cpp, each mode's lines): every line is a setting's and is taken as it is, in a
+    /// start with no settings yet; with the preset's own rows, as nothing works them out from the preset's line alone.
+    #[test]
+    fn the_xbox_apps_lines_are_the_games_settings() {
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../xbox/app/profiles.cpp");
+        let source = std::fs::read_to_string(source).expect("xbox/app/profiles.cpp");
+        let mut modes = 0;
+        for part in source.split("{{\"quality_preset\", ").skip(1) {
+            modes += 1;
+            let part = format!("{{{{\"quality_preset\", {}", part.split("}},").next().unwrap_or_default());
+            let words: Vec<&str> = part.split('"').skip(1).step_by(2).collect();
+            let lines: Vec<(&str, &str)> = words.chunks(2).map(|w| (w[0], w[1])).collect();
+            let dir = scratch(&format!("xbox-{modes}"));
+            let text: String = lines.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+            std::fs::write(dir.join(settings_file::LAUNCHER_FILE), text).expect("written");
+            let file = dir.join("settings.toml");
+            for start in ["the first start", "the next"] {
+                let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+                for (k, v) in &lines {
+                    let decl = d.decl(k).unwrap_or_else(|| panic!("{k} is no setting"));
+                    match d.line(k) {
+                        Some(line) => assert_eq!(line, *v, "{k} at {start}"),
+                        None => assert!(settings_file::is_default(k, decl, v), "{k} at {start}: its default, not {v}"),
+                    }
+                }
+                assert_eq!(d.flush(), start == "the first start", "{start}: written once");
+            }
+            assert!(
+                std::fs::read_to_string(&file).expect("the file").contains("launcher_read = "),
+                "Reset defaults' line"
+            );
+            let keys = crate::engine_rules::PRESET_KEYS;
+            assert!(
+                keys.iter().chain(&["memory_budget"]).all(|k| lines.iter().any(|l| l.0 == *k)),
+                "a preset's row missing"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert_eq!(modes, 2);
+    }
+
     /// A record an older Longshot made of the launcher's file holds the preset by its number: the same choice, so the
     /// one made in the game since stays.
     #[test]

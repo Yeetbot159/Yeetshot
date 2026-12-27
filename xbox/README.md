@@ -36,7 +36,7 @@ with the controller (D-pad, A):
 | Row | What it does |
 | --- | --- |
 | Console | The model, from `GetGamingDeviceModelInformation`, and the memory the console gives the app |
-| Mode | **Auto** (the console's own), **Series S** or **Series X**; written into `longshot_options.ini` in the app's LocalState at once |
+| Mode | **Auto** (the console's own), **Series S** or **Series X**; written at each start of the game to `settings\launcher.ini` in the app's LocalState, which the game reads over its own `settings\settings.toml` when it changed. So what you change in the game's menu is kept until you change the mode; **Reset defaults** makes the game take the mode's settings again |
 | Renderer | **Vulkan + Dozen** or **D3D12**; a package carrying only one renderer starts on it, and the row stays on what the package has |
 | ROMFS folder | Cycle through detected `romfs\` folders on removable storage, including `Longshot\game\romfs`; press A to rescan |
 | ExeFS folder | Independently cycle through detected `exefs\` folders containing `main`, including `Longshot\game\ExeFS` |

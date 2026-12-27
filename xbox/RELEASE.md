@@ -1,4 +1,4 @@
-# Longshot Xbox Series S D3D12 (v4.0.42.0) - Optimise ROMFS and the progress bar
+# Longshot Xbox Series S D3D12 (v4.0.42.0) - the game's settings, Optimise ROMFS, the progress bar
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.41 is in it. The optimiser's fixes have tests that failed
 before them and pass now, on a PC, with made-up files. The bar's have tests too.
@@ -6,9 +6,16 @@ before them and pass now, on a PC, with made-up files. The bar's have tests too.
 **New certificate:** install this release's `LongshotXbox.cer` before `Longshot.msix`, even if you installed an older one. If the
 update is refused, do not uninstall the old version before backing up: that can delete your saves and the built game.
 
-You don't need to press **Build** again if you did with 4.0.41, unless the app asks for it. **Optimise ROMFS** is worth pressing
+**Press Build again after installing it:** the settings' fix is in the built game. **Optimise ROMFS** is worth pressing
 again if some textures look wrong or are another texture's: choose your original folder in the **ROMFS folder** row first, not the
 optimised copy.
+
+## The game's settings
+- The game had no settings file on the console. The mode's graphics settings never reached it, and nothing you changed in its menu
+  was kept after you closed it: controls, sound, language, graphics. All of it is saved now.
+- The mode's settings are set at the first start, and again when you change the mode or press **Reset defaults**. What you choose
+  in the game's menu stays in between. The **Output resolution** row still decides over the game's own.
+- A setting put back to its default could change to the Quality preset's at the next start. This one was on a PC too.
 
 ## The progress bar
 - It covers every long wait now: the optimiser's five steps, with the files or GB done, the build, and the game's start until its
@@ -22,7 +29,12 @@ optimised copy.
 - A copy that was interrupted is no longer offered as a game folder, and the next run removes it. A finished one is selected for
   you. Copies interrupted with an older version can't be told apart: delete those yourself.
 
+- Dropping five mips in one go leaves the same files as five runs, byte for byte: the game uses the same memory.
+
 ## The launcher
+- `launcher.log` says the app's version, the console, its memory and the time. A long one is begun again, the old one kept.
+- Writing it to a slow USB drive no longer holds up the screen and the bar.
+- A on the **Build storage** row changes it.
 - After an error in the optimiser, the build or Play, the rows no longer stay busy until you start the app again.
 - The builder's messages are shown whole, not cut at the first quotation mark, and its warnings are shown too.
 - **Skip movies** never skipped a movie: it turned the controller's rumble off. The row is called **Rumble** now.

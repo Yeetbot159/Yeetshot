@@ -6,7 +6,7 @@
 //   Build       uses the package's Python and llvm-mingw toolchain to build the game from them on the console
 //   Play        loads the game module the build left on the drive (xbox/loader), and will start the game
 //
-// The mode is applied to longshot_options.ini in LocalState, the file the game reads, whenever it changes.
+// The mode's settings go to settings\launcher.ini in LocalState at each start of the game, which reads them over its own.
 #include <windows.h>
 #include <d2d1_3.h>
 #include <d3d11_3.h>
@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -42,6 +43,7 @@
 #include "optimise_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
+#include "launcher_log.h"
 #include "modules.h"
 #include "platform.h"
 #include "present.h"
@@ -138,24 +140,30 @@ struct State {
     lx::BuildProgress build;   // (of the build that runs; empty while none does)
     lx::OptimiseProgress optimise;   // (of Optimise ROMFS, the same)
     std::vector<std::string> notes;   // (the panel under the rows)
+    std::string version = "?";        // (the package's, "v4.0.42.0")
+    lx::LauncherLog file;
 
     void note(const std::string& s) {
-        std::lock_guard lk(m);
-        notes.push_back(s);
-        if (notes.size() > 14) notes.erase(notes.begin());
         // (the Activity's own log: on the ROMFS drive's Longshot\launcher.log while a ROMFS is selected, else in the
-        // LocalState; a tester can copy it off the console)
+        // LocalState; a tester can copy it off the console. Written past the lock: the window takes it for every frame it draws)
         fs::path log;
-        if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
-            log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
-        else if (!local_folder.empty())
-            log = local_folder / "launcher.log";
-        if (!log.empty()) {
-            std::error_code ec;
-            fs::create_directories(log.parent_path(), ec);
-            std::ofstream out(log, std::ios::app);
-            if (out) out << s << "\n";
+        std::string about;
+        {
+            std::lock_guard lk(m);
+            notes.push_back(s);
+            if (notes.size() > 14) notes.erase(notes.begin());
+            about = "Longshot " + version + ", " + lx::model_name(model) + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
+                    lx::modules::renderer_display_name(renderer) + ", " + lx::mode_key(mode);
+            if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
+                log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
+            else if (!local_folder.empty())
+                log = local_folder / "launcher.log";
         }
+        if (log.empty()) return;
+        const std::time_t t = std::time(nullptr);
+        std::tm now{};
+        localtime_s(&now, &t);
+        file.add(log, s, about, now);
     }
 };
 
@@ -220,19 +228,8 @@ const lx::Profile& active_profile(lx::Mode mode, lx::Model model, uint64_t memor
     return lx::profile_for(mode, model);
 }
 
-void apply_mode() {
-    lx::Mode mode;
-    lx::Model model;
-    uint64_t memory_limit;
-    {
-        std::lock_guard lk(S.m);
-        mode = S.mode, model = S.model, memory_limit = S.memory_limit;
-    }
-    const lx::Profile& p = active_profile(mode, model, memory_limit);
-    const fs::path ini = local_folder / "longshot_options.ini";
-    write_file(ini, lx::apply_options(read_file(ini), p));
-    save_settings();
-}
+// (settings/ in LocalState: the game's own settings.toml, and beside it the launcher.ini its start reads, host/options_path.c)
+fs::path game_settings_folder() { return local_folder / "settings"; }
 
 void load_settings(std::string& romfs, std::string& exefs) {
     const lx::AppSettings settings = lx::parse_settings(read_file(local_folder / "launcher.ini"));
@@ -983,6 +980,8 @@ void play() {
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
                ", vol " + std::to_string(tuning.max_vol_dim) + "x" + std::to_string(tuning.max_vol_depth) + ".");
     }
+    fs::create_directories(game_settings_folder(), ec);
+    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res));
     lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
     lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
     lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
@@ -1149,6 +1148,8 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             snprintf(text, sizeof text, "v%u.%u.%u.%u", unsigned(v.Major), unsigned(v.Minor), unsigned(v.Build),
                      unsigned(v.Revision));
             version_ = text;
+            std::lock_guard lk(S.m);
+            S.version = text;
         } catch (...) {}
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
@@ -1168,7 +1169,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         S.model = read_model();
         try { S.memory_limit = winrt::Windows::System::MemoryManager::AppMemoryUsageLimit(); } catch (...) {}
         try { S.expected_memory_limit = winrt::Windows::System::MemoryManager::ExpectedAppMemoryUsageLimit(); } catch (...) {}
-        apply_mode();
+        save_settings();
         start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
         init_graphics();
         while (true) {
@@ -1208,7 +1209,11 @@ private:
             lx::reset_tuning_defaults(S.tuning);
         }
         save_settings();
-        S.note("Settings reset to verified <5 GB Series S defaults.");
+        // (the mode's settings over the game's own again at its next start; what the mode does not set, as the controls, stays)
+        const fs::path game = game_settings_folder() / "settings.toml";
+        const std::string text = read_file(game), less = lx::forget_game_settings(text);
+        if (less.size() < text.size()) write_file(game, less);
+        S.note("Settings reset to the <5 GB Series S defaults, and the game's graphics settings to the mode's at its next start.");
     }
 
     void change(int dir) {
@@ -1218,7 +1223,7 @@ private:
                     std::lock_guard lk(S.m);
                     S.mode = lx::Mode((int(S.mode) + 3 + dir) % 3);
                 }
-                apply_mode();
+                save_settings();
             } else if (row_ == kRenderer) {
                 {
                     std::lock_guard lk(S.m);
@@ -1276,7 +1281,7 @@ private:
 
     void activate() {
         if (tab_ == kTabPlay) {
-            if (row_ == kMode || row_ == kRenderer) change(1);
+            if (row_ == kMode || row_ == kRenderer || row_ == kBuildStorage) change(1);
             if (row_ == kRomfs || row_ == kExefs) {
                 std::string wanted_romfs, wanted_exefs;
                 {

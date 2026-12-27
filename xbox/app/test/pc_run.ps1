@@ -40,8 +40,8 @@ if ($LASTEXITCODE) { throw 'pc_run.exe did not build' }
 $run = Join-Path $Runs $Tag
 Remove-Item -Recurse -Force $run -ErrorAction SilentlyContinue
 $user = Join-Path $run 'user'
-New-Item -ItemType Directory -Force $user, (Join-Path $run 'shots') | Out-Null
-"quality_preset=$Preset`noutput_res=$Size`n" | Set-Content -Encoding ascii (Join-Path $user 'longshot_options.ini')
+New-Item -ItemType Directory -Force (Join-Path $user 'settings'), (Join-Path $run 'shots') | Out-Null
+"quality_preset=$Preset`noutput_res=$Size`n" | Set-Content -Encoding ascii (Join-Path $user 'settings\launcher.ini')   # (as the app does)
 if (-not $Presses) {   # (A every 1.5 s: past the title, New Game, through the intro's text)
     $Presses = ((4..($Seconds - 5) | Where-Object { ($_ * 2) % 3 -eq 0 }) | ForEach-Object { "$($_):A" }) -join ','
 }

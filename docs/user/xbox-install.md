@@ -35,7 +35,8 @@ You need:
 
 The app keeps its logs in the `Longshot` folder of the drive the game is on:
 
-- `launcher.log`: the app's own, with the lines that say why there is no picture;
+- `launcher.log`: the app's own, with its version, the console, the time, and the lines that say why there is no picture
+  (`launcher_previous.log`: an older, long one);
 - `longshot_log.txt`: the game's, from its last start (`longshot_log_previous.txt`: the start before);
 - `build.log`: the build's.
 
