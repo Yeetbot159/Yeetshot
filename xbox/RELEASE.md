@@ -15,6 +15,11 @@ An experimental test build. Not run on a console yet: checked on a PC as each pa
 - `build.ps1` stops when FFmpeg, the headers, numpy or the builder is missing (it warned), and `test/package.ps1` looks for each
   tool the builder and the optimisers use. It refuses 4.0.38's package.
 
+- The builder carried the build machine's own Rust compiler and crates, 262 MB nothing on the console reads: they are out, so
+  the package is about half its size and the first build no longer unpacks them on the USB drive.
+- The release workflow packs the console's builder. It packed the PC's without windows, which needs controller and USB DLLs a
+  console lacks.
+
 ## Sound and no picture
 - The swapchain was resized with flags it was not made with. That fails, and nothing was ever presented.
 - The renderer asked for feature level 12_0 and heap indexing (shader model 6.6). The console gives an app 11_0 and 6.4: it

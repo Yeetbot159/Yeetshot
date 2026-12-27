@@ -1,0 +1,70 @@
+# What every job of the Xbox release sets up: Python, the build tools (tools.lock's archives and DirectX-Headers, in the folder
+# TOOLS names) and the shaders nothing compiled is checked in for.
+name: Xbox build tools
+description: Python, llvm-mingw, the headers, FFmpeg, DirectX-Headers and the generated shaders
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.14'
+
+    - name: Fetch the build tools (llvm-mingw + the CPM headers) and DirectX-Headers
+      shell: pwsh
+      run: |
+        # (same archives tools.lock names; installed by "longshot-builder dev tools install" locally)
+        $ErrorActionPreference = 'Stop'
+        $tools = "$env:RUNNER_TEMP\tools"
+        New-Item -ItemType Directory -Force $tools | Out-Null
+        $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
+        $cpm = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/cpm-linux-x64/v1.4.345-vulkan-sdk-1.4.341.0-v3.3.0/5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb-cpm.tar.zst"
+        # (FFmpeg 9.0.2 + dav1d 1.5.4, static: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile
+        # links the four libs from LONGSHOT_FFMPEG's prefix)
+        $ffmpeg = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-windows-x64/9.0.2-dav1d-1.5.4/d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092-ffmpeg.tar.zst"
+        Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
+        Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
+        Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst"
+        # (numpy goes in the package too: the console's texture downscaler imports it, build.ps1)
+        pip install zstandard numpy
+        if ($LASTEXITCODE) { throw "pip install failed ($LASTEXITCODE)" }
+        # (the folder reaches Python through the environment: written into a '-c' string, its backslashes are escapes
+        # ('\t' a tab, '\a' a bell), so Python could not open the archives and neither tar nor the build ever had a
+        # compiler. A failing command here stops the step: PowerShell does not by itself)
+        $env:LONGSHOT_TOOLS = $tools
+        python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; [zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,i),'rb'),open(os.path.join(d,o),'wb')) for i,o in [('llvm-mingw.tar.zst','llvm-mingw.tar'),('cpm.tar.zst','cpm.tar'),('ffmpeg.tar.zst','ffmpeg.tar')]]"
+        if ($LASTEXITCODE) { throw "decompressing the tools failed ($LASTEXITCODE)" }
+        # (each archive holds bin/, include/, ... or spirv-headers/, not a folder of its own: unless each unpacks into its
+        # own folder, llvm-mingw's clang++ lands in $tools itself and the build name below finds nothing)
+        New-Item -ItemType Directory -Force "$tools\llvm-mingw", "$tools\cpm", "$tools\ffmpeg" | Out-Null
+        tar -xf "$tools\llvm-mingw.tar" -C "$tools\llvm-mingw"
+        if ($LASTEXITCODE) { throw "llvm-mingw did not unpack ($LASTEXITCODE)" }
+        tar -xf "$tools\cpm.tar" -C "$tools\cpm"
+        if ($LASTEXITCODE) { throw "the CPM packages did not unpack ($LASTEXITCODE)" }
+        tar -xf "$tools\ffmpeg.tar" -C "$tools\ffmpeg"
+        if ($LASTEXITCODE) { throw "FFmpeg did not unpack ($LASTEXITCODE)" }
+        if (-not (Test-Path "$tools\ffmpeg\lib\libavcodec.a")) { throw "no libavcodec.a under $tools\ffmpeg" }
+        # (Microsoft's DirectX-Headers, not in tools.lock)
+        git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
+        if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
+        git -C "$tools\directx-headers" sparse-checkout set include
+        if ($LASTEXITCODE) { throw "DirectX-Headers did not check out its include folder ($LASTEXITCODE)" }
+        if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe under $tools\llvm-mingw" }
+        "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+    - name: Generate the shaders the renderer embeds (gen-shaders, tools.lock's glslang)
+      shell: pwsh
+      run: |
+        # (nothing compiled is checked in: gpu/vk/shaders/*_spv.h and gen/shaders/ are outputs of gen-shaders, and
+        # the renderer's build reads the first of them. glslang is tools.lock's, whose archive is checked here)
+        $ErrorActionPreference = 'Stop'
+        $glslang = "$env:RUNNER_TEMP\glslang"
+        $zip = "$env:RUNNER_TEMP\glslang.zip"
+        Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $zip
+        $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($sha -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') { throw "glslang.zip: sha256 $sha is not tools.lock's" }
+        Expand-Archive $zip -DestinationPath $glslang -Force
+        $env:LONGSHOT_GLSLANG = (Get-ChildItem $glslang -Recurse -Filter glslang.exe | Select-Object -First 1).FullName
+        if (-not $env:LONGSHOT_GLSLANG) { throw "no glslang.exe in $glslang" }
+        cargo run -q --locked -p gen-shaders -- all --pinned
+        if ($LASTEXITCODE) { throw "gen-shaders failed ($LASTEXITCODE)" }

@@ -3,87 +3,38 @@ name: Xbox Release
 on:
   push:
     tags: ["xbox-v*"]
+  # (a test package: the same build and checks, no release. The msix is the run's artifact)
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  # (the four long compiles side by side: one after another they took 54 of the 57 minutes. Each is made in this run and
+  # handed to the package below; nothing compiled is ever taken from a cache)
+  parts:
+    strategy:
+      fail-fast: true
+      matrix:
+        part: [renderer, builder, packager, game-rust]
+    name: ${{ matrix.part }}
     runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
       # (first, so a broken launcher fails before the minutes the builds take; it needs only Visual Studio's cl)
       - name: Test the launcher's portable parts
+        if: matrix.part == 'renderer'
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File xbox\app\test\run.ps1
 
-      - name: Fetch the build tools (llvm-mingw + the CPM headers) and DirectX-Headers
-        shell: pwsh
-        run: |
-          # (same archives tools.lock names; installed by "longshot-builder dev tools install" locally)
-          $ErrorActionPreference = 'Stop'
-          $tools = "$env:RUNNER_TEMP\tools"
-          New-Item -ItemType Directory -Force $tools | Out-Null
-          $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
-          $cpm = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/cpm-linux-x64/v1.4.345-vulkan-sdk-1.4.341.0-v3.3.0/5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb-cpm.tar.zst"
-          # (FFmpeg 9.0.2 + dav1d 1.5.4, static: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile
-          # links the four libs from LONGSHOT_FFMPEG's prefix)
-          $ffmpeg = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-windows-x64/9.0.2-dav1d-1.5.4/d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092-ffmpeg.tar.zst"
-          Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
-          Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
-          Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst"
-          # (numpy goes in the package too: the console's texture downscaler imports it, build.ps1)
-          pip install zstandard numpy
-          if ($LASTEXITCODE) { throw "pip install failed ($LASTEXITCODE)" }
-          # (the folder reaches Python through the environment: written into a '-c' string, its backslashes are escapes
-          # ('\t' a tab, '\a' a bell), so Python could not open the archives and neither tar nor the build ever had a
-          # compiler. A failing command here stops the step: PowerShell does not by itself)
-          $env:LONGSHOT_TOOLS = $tools
-          python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; [zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,i),'rb'),open(os.path.join(d,o),'wb')) for i,o in [('llvm-mingw.tar.zst','llvm-mingw.tar'),('cpm.tar.zst','cpm.tar'),('ffmpeg.tar.zst','ffmpeg.tar')]]"
-          if ($LASTEXITCODE) { throw "decompressing the tools failed ($LASTEXITCODE)" }
-          # (each archive holds bin/, include/, ... or spirv-headers/, not a folder of its own: unless each unpacks into its
-          # own folder, llvm-mingw's clang++ lands in $tools itself and the build name below finds nothing)
-          New-Item -ItemType Directory -Force "$tools\llvm-mingw", "$tools\cpm", "$tools\ffmpeg" | Out-Null
-          tar -xf "$tools\llvm-mingw.tar" -C "$tools\llvm-mingw"
-          if ($LASTEXITCODE) { throw "llvm-mingw did not unpack ($LASTEXITCODE)" }
-          tar -xf "$tools\cpm.tar" -C "$tools\cpm"
-          if ($LASTEXITCODE) { throw "the CPM packages did not unpack ($LASTEXITCODE)" }
-          tar -xf "$tools\ffmpeg.tar" -C "$tools\ffmpeg"
-          if ($LASTEXITCODE) { throw "FFmpeg did not unpack ($LASTEXITCODE)" }
-          if (-not (Test-Path "$tools\ffmpeg\lib\libavcodec.a")) { throw "no libavcodec.a under $tools\ffmpeg" }
-          # (Microsoft's DirectX-Headers, not in tools.lock)
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
-          if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
-          git -C "$tools\directx-headers" sparse-checkout set include
-          if ($LASTEXITCODE) { throw "DirectX-Headers did not check out its include folder ($LASTEXITCODE)" }
-          if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe under $tools\llvm-mingw" }
-          "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Generate the shaders the renderer embeds (gen-shaders, tools.lock's glslang)
-        shell: pwsh
-        run: |
-          # (nothing compiled is checked in: gpu/vk/shaders/*_spv.h and gen/shaders/ are outputs of gen-shaders, and
-          # the renderer's build reads the first of them. glslang is tools.lock's, whose archive is checked here)
-          $ErrorActionPreference = 'Stop'
-          $glslang = "$env:RUNNER_TEMP\glslang"
-          $zip = "$env:RUNNER_TEMP\glslang.zip"
-          Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $zip
-          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          if ($sha -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') { throw "glslang.zip: sha256 $sha is not tools.lock's" }
-          Expand-Archive $zip -DestinationPath $glslang -Force
-          $env:LONGSHOT_GLSLANG = (Get-ChildItem $glslang -Recurse -Filter glslang.exe | Select-Object -First 1).FullName
-          if (-not $env:LONGSHOT_GLSLANG) { throw "no glslang.exe in $glslang" }
-          cargo run -q --locked -p gen-shaders -- all --pinned
-          if ($LASTEXITCODE) { throw "gen-shaders failed ($LASTEXITCODE)" }
+      - uses: ./.github/actions/xbox-setup
 
       - name: Fetch Intel's XeSS D3D12 and XeLL headers (MIT, not carried in the repository)
+        if: matrix.part == 'renderer'
         shell: pwsh
         run: |
           # (third_party/xess carries the Vulkan path's MIT headers only; the Direct3D 12 back end's d3d_xess.cpp and
@@ -105,52 +56,90 @@ jobs:
           }
 
       - name: Build the D3D12 renderer (longshot_d3d12.dll)
+        if: matrix.part == 'renderer'
         shell: pwsh
-        run: python -I gpu/d3d12/build.py --out xbox\out\renderer-d3d12
+        run: |
+          python -I gpu/d3d12/build.py --out renderer-d3d12
+          if ($LASTEXITCODE) { throw "the renderer did not build ($LASTEXITCODE)" }
+          New-Item -ItemType Directory -Force release-parts | Out-Null
+          Copy-Item renderer-d3d12\longshot_d3d12.dll release-parts
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
           RX_CPM: ${{ env.TOOLS }}\cpm
           LONGSHOT_DIRECTX_HEADERS: ${{ env.TOOLS }}\directx-headers
 
-      # (the app's Build row runs this, so it goes in the package: the release builder carries the tree's sources and
-      # the game's Rust, so the console builds with no checkout and no cargo. -NoUi: headless, no desktop windows, so
-      # it imports no desktop-only DLL the console lacks)
-      - name: Build the on-console builder (longshot-builder.exe, carrying the tree)
+      # (builder: what the app's Build row runs. -XboxConsole: no desktop windows and no controller or USB modules, whose
+      # DLLs (hid, setupapi, winusb) a console has not: with them it would not start there)
+      - name: Build the ${{ matrix.part }}
+        if: matrix.part != 'renderer'
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts\ci\pack-builder.ps1 "${{ github.ref_name }}" -NoUi
+        run: powershell -ExecutionPolicy Bypass -File scripts\ci\pack-builder.ps1 "${{ github.ref_name }}" -XboxConsole -Only ${{ matrix.part }}
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
-          LONGSHOT_FFMPEG: ${{ env.TOOLS }}\ffmpeg
           CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: ${{ env.TOOLS }}\llvm-mingw\bin\x86_64-w64-mingw32-clang.exe
           CC_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\clang.exe
           CXX_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\clang++.exe
           AR_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\llvm-ar.exe
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: release-parts/
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: parts
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # (the package version is the release notes' own, so a test package installs over the last release; a tag that names
+      # another one stops here)
+      - name: Read the version
+        shell: pwsh
+        run: |
+          $first = Get-Content xbox\RELEASE.md -TotalCount 1
+          if ($first -notmatch '\(v(\d+\.\d+\.\d+\.\d+)\)') { throw "xbox/RELEASE.md's first line names no version: $first" }
+          $version = $Matches[1]
+          if ("${{ github.ref_type }}" -eq 'tag' -and "${{ github.ref_name }}.0" -ne "xbox-v$version") {
+            throw "the tag is ${{ github.ref_name }}, xbox/RELEASE.md is about $version"
+          }
+          "PACKAGE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "package version $version"
+
+      - uses: ./.github/actions/xbox-setup
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: release-parts
+          merge-multiple: true
+
+      # (the builder carries the tree's sources and the game's Rust, so the console builds with no checkout and no cargo)
+      - name: Pack the on-console builder (longshot-builder.exe, carrying the tree)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts\ci\pack-builder.ps1 "${{ github.ref_name }}" -XboxConsole -Parts release-parts
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          LONGSHOT_FFMPEG: ${{ env.TOOLS }}\ffmpeg
+
       - name: Build the launcher + pack + sign (Longshot.msix + cert)
         shell: pwsh
         run: |
-          # The package version follows the tag: an `xbox-vX.Y.Z` tag makes version X.Y.Z.0,
-          # so a new tag is an installable update over the last one. (A branch or dispatch
-          # run has no tag and makes a test package.)
-          $tag = "${{ github.ref_name }}"
-          $version = "0.0.1.0"
-          if ($tag -match '^xbox-v(\d+)\.(\d+)\.(\d+)$') {
-            $version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
-          }
-          Write-Host "package version $version (tag $tag)"
           # (-PythonHome: the setup-python install the package's on-console build tools are bundled from; the package
           # always carries them (build.ps1 bundles unless -NoTools); -Builder: the Rust builder the Build row runs)
-          powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version $version -PythonHome "$env:pythonLocation" -Builder "$env:BUILDER"
+          powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 release-parts\longshot_d3d12.dll -Version "$env:PACKAGE_VERSION" -PythonHome "$env:pythonLocation" -Builder "$env:BUILDER"
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
           LONGSHOT_FFMPEG: ${{ env.TOOLS }}\ffmpeg
           LONGSHOT_HEADERS: ${{ env.TOOLS }}\cpm
 
-      # (a package that would start with nothing to draw with fails here, not on a console: the renderer, Mesa's
-      # spirv_to_dxil.dll it loads, its licence and Windows' dxil.dll signer are all in it, and the manifest is YeetShot's)
+      # (every tool and DLL a console needs, and a manifest that is YeetShot's: a package without one fails here)
       - name: Check the package carries what the console needs
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File xbox\app\test\package.ps1 -Msix xbox\out\Longshot.msix -D3D12
+        run: powershell -ExecutionPolicy Bypass -File xbox\app\test\package.ps1 -Msix xbox\out\Longshot.msix -D3D12 -Version "$env:PACKAGE_VERSION"
 
       # (the launcher authorizes a file only through these: SHA256SUMS, one `sha256  name` line per file, and
       # SHA256SUMS.sig, the base64 DER P-256 signature over SHA256SUMS's exact bytes, made with the sealed key)
@@ -181,6 +170,17 @@ jobs:
           Write-Host "signed $sums ($($files.Count) files)"
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+
+      - name: Keep the test package
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Longshot-xbox-test
+          path: |
+            xbox/out/Longshot.msix
+            xbox/out/LongshotXbox.cer
+          compression-level: 0
+          retention-days: 7
 
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/')

@@ -2,13 +2,16 @@
 # pack (build-driver's sources format, longshot-packager's `sources` + `attach`), so the program carries what it builds
 # from and a player needs no checkout. The zstd the pack's members are compressed with is the pin (builder/tools/pins.sh).
 #
-#     powershell -File scripts\ci\pack-builder.ps1 <tag> [-NoUi] [-XboxConsole]
+#     powershell -File scripts\ci\pack-builder.ps1 <tag> [-NoUi] [-XboxConsole] [-Only <part> | -Parts <folder>]
 #
 # Leaves the release's longshot-builder.exe under release-builder\, and writes BUILDER=<its path> into GITHUB_ENV.
 # -NoUi: a console/headless builder without the desktop windows (no ui feature), so it imports no desktop-only DLL a
 # console lacks (dwmapi, comctl32, uxtheme, shell32, hid, ...).
 # -XboxConsole: the Xbox app's builder: no UI and the console modules (no desktop controller/USB imports).
-param([Parameter(Mandatory = $true)][string]$Tag, [switch]$NoUi, [switch]$XboxConsole)
+# -Only builder|packager|game-rust: that one of the three compiles alone, into release-parts\ (a CI job each, side by side).
+# -Parts: a folder with all three made so: no compile, only the pack.
+param([Parameter(Mandatory = $true)][string]$Tag, [switch]$NoUi, [switch]$XboxConsole,
+    [ValidateSet('', 'builder', 'packager', 'game-rust')][string]$Only = '', [string]$Parts = '')
 $ErrorActionPreference = 'Stop'
 $headless = $NoUi -or $XboxConsole
 $mingw = $env:LONGSHOT_MINGW
@@ -32,7 +35,12 @@ if ($LASTEXITCODE) { throw "rustup target add failed ($LASTEXITCODE)" }
 $out = 'release-builder'
 New-Item -ItemType Directory -Force $out | Out-Null
 $builder = "target\$triple\release\longshot-builder.exe"
+$packager = "target\$triple\release\longshot-packager.exe"
+$game_rust = "target\$triple\game\liblongshot_rs.a"
 
+if (-not $Parts) {
+
+if (-not $Only -or $Only -eq 'builder') {
 # (the builder exactly as forgejo's release makes it: scripts/longshot_builder.py, which links the C and C++ runtimes
 # static from tools.lock's own toolchain. A `cargo build` with hand-set flags took the shaderc's -lc++ DLL import and
 # linked a builder that needs libc++.dll, which a player's PC does not have.)
@@ -44,21 +52,40 @@ python -I scripts/longshot_builder.py @buildArgs
 if ($LASTEXITCODE) { throw "longshot_builder.py build failed ($LASTEXITCODE)" }
 if (-not (Test-Path $builder)) { throw "no $builder after longshot_builder.py build" }
 
+}
+if (-not $Only -or $Only -eq 'packager') {
+# (a tool this run alone uses: no debug info, which only slows its compile)
+$env:CARGO_PROFILE_RELEASE_DEBUG = 'false'
 cargo build -p longshot-packager --release --target $triple
 if ($LASTEXITCODE) { throw "longshot-packager did not build ($LASTEXITCODE)" }
+Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG
+}
+if (-not $Only -or $Only -eq 'game-rust') {
 # (the game's Rust, if the pack has it the player's build links it and needs no cargo)
 cargo build -p longshot-rs --profile game --target $triple
 if ($LASTEXITCODE) { throw "the game's Rust did not build ($LASTEXITCODE)" }
-
-$packager = "target\$triple\release\longshot-packager.exe"
-$game_rust = "target\$triple\game\liblongshot_rs.a"
-if (-not (Test-Path $game_rust)) { throw "no $game_rust" }
+}
+if ($Only) {
+    New-Item -ItemType Directory -Force release-parts | Out-Null
+    Copy-Item @{ builder = $builder; packager = $packager; 'game-rust' = $game_rust }[$Only] release-parts
+    Write-Host "release-parts: the $Only alone"
+    exit 0
+}
+} else {
+    $builder, $packager, $game_rust = 'longshot-builder.exe', 'longshot-packager.exe', 'liblongshot_rs.a' |
+        ForEach-Object { Join-Path $Parts $_ }
+}
+foreach ($p in $builder, $packager, $game_rust) { if (-not (Test-Path $p)) { throw "no $p" } }
 
 # (a console package already carries tools/llvm-mingw (xbox/app/build.ps1), whose files execute in the package dir; the
 # builder's own copy, unpacked into the AppContainer's cache, does not — clang-23: Permission denied. The console builder
 # carries none and takes LONGSHOT_MINGW, which the launcher points at the package's executable tools. A PC builder has no
 # package, so it carries llvm-mingw itself.)
 $llvmTool = if ($headless) { @() } else { @('--tool', "llvm-mingw=$mingw") }
+# (the folders longshot_builder.py keeps its downloads in: the Rust compiler and the crates, 262 MB compressed. The game's Rust
+# is in the pack already made and the console's tools are the package's, so a console builder would only unpack them, on
+# the player's USB drive, for nothing)
+$cacheTools = if ($headless) { @() } else { @('--tools', 'build\longshot-builder-rust') }
 $headersTool = if ($headless) { @() } else { @('--tool', "headers=$env:LONGSHOT_HEADERS") }
 # (the pre-built Direct3D 12 back end, gpu/d3d12/build.py's longshot_d3d12.dll, carried in the pack at the tree's root;
 # the game build places it beside the game. Only when LONGSHOT_D3D12 names it: the console package carries it separately.)
@@ -68,7 +95,7 @@ if (-not $headless -and (-not $env:LONGSHOT_D3D12 -or -not $env:LONGSHOT_DXIL -o
     throw 'The PC builder needs LONGSHOT_D3D12, LONGSHOT_DXIL and LONGSHOT_HEADERS for its renderers'
 }
 & $packager release sources --out "$out\pack.lspak" --version $Tag --root . `
-    --tools "build\longshot-builder-rust" `
+    @cacheTools `
     @llvmTool `
     @headersTool `
     --tool "ffmpeg=$env:LONGSHOT_FFMPEG" `

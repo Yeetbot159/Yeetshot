@@ -75,7 +75,7 @@ if (-not $NoTools) {
         } finally {
             $z.Dispose()
         }
-        python -I (Join-Path $RepoRoot 'scripts\longshot_builder.py') check $tmp
+        python -I (Join-Path $RepoRoot 'scripts\longshot_builder.py') check $tmp --xbox-console
         if ($LASTEXITCODE) { throw 'the package builder is not self-contained (it imports a C++ runtime DLL a console lacks)' }
     } finally {
         Remove-Item $tmp -ErrorAction SilentlyContinue
