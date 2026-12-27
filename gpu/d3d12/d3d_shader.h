@@ -15,6 +15,7 @@
 #include "shader_recompiler/runtime_info.h"
 #include "shader_recompiler/shader_info.h"
 
+#include "d3d_code.h"
 #include "d3d_internal.h"
 
 namespace d3d {
@@ -31,7 +32,7 @@ struct Stage {
     int nvn_stage = 0;           // 0 vertex, 1 fragment, 5 compute, 6 task, 7 mesh: what its banks are read for
     Shader::Info info;
     std::vector<uint8_t> c1;     // its own constants (the code area's tail)
-    std::vector<uint8_t> dxil;   // the DXIL container, its hash the BYPASS value
+    SharedCode dxil;             // the DXIL container, its hash the BYPASS value (kept once for the stages it is the same in)
     // each of Eden's descriptors' first register, in its lists' order (an array's elements follow it); kNoReg: Eden
     // declared nothing for it
     static constexpr uint16_t kNoReg = 0xFFFF;

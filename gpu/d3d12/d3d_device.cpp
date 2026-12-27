@@ -69,6 +69,7 @@ constexpr LeanBudget kLeanBudgets[] = {
     {"RX_D3D12_MIRROR_MB", 128},            // (GPU-visible copies of guest pools: 1,536 by default, ~600 MB at Market)
     {"RX_D3D12_TARGET_POOL_MB", 64},        // (render targets kept: 256 by default)
     {"RX_D3D12_PIPELINE_STORE_MB", 512},    // (the pipeline store: 4,096 by default)
+    {"RX_D3D12_DXIL_MEMO_MB", 16},          // (the shaders converted this run, kept for the ones that are the same: 96 by default)
     {"RX_D3D12_WS_TRIM_MB", 4000},          // (the working set kept under a ceiling: off by default; d3d_texture.cpp ws_trim_present)
 };
 /// The lean mode's value for `name`, or -1 when the mode is off or the name has no lean budget.

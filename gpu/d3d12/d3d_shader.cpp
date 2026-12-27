@@ -869,7 +869,7 @@ bool dxil_binds_given(Stage& st, std::string& why);
 struct DxilMemo {
     std::vector<uint32_t> spirv;
     dxil_spirv_shader_stage stage = DXIL_SPIRV_SHADER_COMPUTE;
-    std::vector<uint8_t> dxil;       // (the BYPASS hash set)
+    SharedCode dxil;                 // (the BYPASS hash set)
     bool runtime_data = false;       // (Mesa's metadata's)
     bool done = false, ok = false;   // (memo_mu; dxil and runtime_data are written before done, and not after)
 };
@@ -877,7 +877,12 @@ std::mutex memo_mu;
 std::condition_variable memo_cv;
 std::unordered_multimap<uint64_t, std::shared_ptr<DxilMemo>> memo;   // (memo_mu; by the SPIR-V's hash)
 size_t memo_bytes = 0;                                                // (memo_mu: its SPIR-V's and DXIL's)
-constexpr size_t kMemoBytes = (size_t)96 << 20;                       // (past it the memo starts again: a load's stages fit)
+/// Past it the memo starts again: a load's stages fit in 96 MB. RX_D3D12_DXIL_MEMO_MB; 16 with RX_D3D12_LEAN_MEMORY, where a few
+/// stages converted twice at a first start cost less than the memory, which nothing uses once the programs are made
+size_t memo_most() {
+    static const size_t n = (size_t)std::clamp(env_int("RX_D3D12_DXIL_MEMO_MB", 96), 1, 1024) << 20;
+    return n;
+}
 
 /// (to_dxil) The memo's entry for this SPIR-V and stage once it is made (one being made waited for: *waited its time). Null
 /// when there is none: *mine is then a new entry this thread converts for, which the others with this SPIR-V wait for. Null
@@ -895,7 +900,7 @@ std::shared_ptr<DxilMemo> memo_find(const std::vector<uint32_t>& spirv, dxil_spi
         }
         return e->ok ? e : nullptr;
     }
-    if (memo_bytes > kMemoBytes) memo.clear(), memo_bytes = 0;
+    if (memo_bytes > memo_most()) memo.clear(), memo_bytes = 0;
     *mine = std::make_shared<DxilMemo>();
     (*mine)->spirv = spirv;
     (*mine)->stage = stage;
@@ -922,15 +927,14 @@ struct MemoFill {
             std::lock_guard<std::mutex> g(memo_mu);
             e->done = true;
             e->ok = kept;
-            if (kept)
-                memo_bytes += e->dxil.size();
-            else
-                for (auto [i, end] = memo.equal_range(h); i != end; ++i)
-                    if (i->second == e) {
-                        memo.erase(i);
-                        memo_bytes -= e->spirv.size() * 4;
-                        break;
-                    }
+            for (auto [i, end] = memo.equal_range(h); i != end; ++i)   // (not there: the memo started again meanwhile)
+                if (i->second == e) {
+                    if (kept)
+                        memo_bytes += e->dxil.size();
+                    else
+                        memo.erase(i), memo_bytes -= e->spirv.size() * 4;
+                    break;
+                }
         }
         memo_cv.notify_all();
     }
@@ -979,12 +983,13 @@ bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, 
         why = "spirv_to_dxil: " + (log.empty() ? std::string("failed") : log.substr(0, 400));
         return false;
     }
-    st.dxil.assign((const uint8_t*)obj.binary.buffer, (const uint8_t*)obj.binary.buffer + obj.binary.size);
+    std::vector<uint8_t> dxil((const uint8_t*)obj.binary.buffer, (const uint8_t*)obj.binary.buffer + obj.binary.size);
     st.runtime_data = obj.metadata.requires_runtime_data;
     m.release(&obj);
-    if (st.dxil.size() < 32 || memcmp(st.dxil.data(), "DXBC", 4)) return why = "spirv_to_dxil made no DXIL container", false;
-    std::memset(st.dxil.data() + 4, 1, 16);   // (the BYPASS hash: docs/d3d12.md section 3.5)
-    if (!dev.caps.heap_indexed) dxil_hash(st.dxil.data(), st.dxil.size());   // (a runtime older than it: the real one)
+    if (dxil.size() < 32 || memcmp(dxil.data(), "DXBC", 4)) return why = "spirv_to_dxil made no DXIL container", false;
+    std::memset(dxil.data() + 4, 1, 16);   // (the BYPASS hash: docs/d3d12.md section 3.5)
+    if (!dev.caps.heap_indexed) dxil_hash(dxil.data(), dxil.size());   // (a runtime older than it: the real one)
+    st.dxil.set(std::move(dxil));
     fill.keep(st);
     return dxil_binds_given(st, why);
 }

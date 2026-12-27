@@ -66,7 +66,7 @@ need(len(calls) == 4 and all(c.count(",") >= 3 for c in calls),
 shader = read("gpu/d3d12/d3d_shader.cpp")
 to_dxil = block(shader, "bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, Stage& st, std::string& why) {")
 need(to_dxil.index("pointers_to_table(") < to_dxil.index("m.convert("), "d3d_shader.cpp: pointers reach Mesa below shader model 6.6")
-need(to_dxil.index("st.dxil.data() + 4, 1, 16") < to_dxil.index("dxil_hash("), "d3d_shader.cpp: the BYPASS hash is kept below 6.6")
+need(to_dxil.index("dxil.data() + 4, 1, 16") < to_dxil.index("dxil_hash("), "d3d_shader.cpp: the BYPASS hash is kept below 6.6")
 stamped = re.search(r"^STAMPED = \((.*?)\)", read("gpu/d3d12/build.py"), re.M | re.S).group(1)
 for name in ("d3d_pointer_table.h", "d3d_dxil_hash.h"):
     need(name in stamped, "build.py: %s is not stamped: the program cache would keep shaders made without it" % name)

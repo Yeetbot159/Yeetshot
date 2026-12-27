@@ -31,6 +31,13 @@ optimised copy.
 
 - Dropping five mips in one go leaves the same files as five runs, byte for byte: the game uses the same memory.
 
+## Memory
+
+- Small textures share memory now. Each used to take 64 KB, however small it was, and after Optimise ROMFS many are far smaller. In a
+  test of the bookkeeping, 2,000 textures of up to 20 KB took 28 MB, not 125 MB. What it saves in the game has not been measured.
+- The renderer keeps each compiled shader once, not a copy for every place that uses it.
+- After a first start that prepares shaders, up to 80 MB less stays in use for the rest of the run.
+
 ## The launcher
 - `launcher.log` says the app's version, the console, its memory and the time. A long one is begun again, the old one kept.
 - Writing it to a slow USB drive no longer holds up the screen and the bar.

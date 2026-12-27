@@ -55,7 +55,7 @@ static_assert(std::is_same_v<decltype(Program::workgroup), uint32_t[3]> && std::
                   std::is_same_v<decltype(Program::mesh_payload_words), uint32_t> && std::is_same_v<decltype(Program::mesh_prim), int>,
               "program_of reads a record's head words as these types");
 static_assert(std::is_same_v<decltype(Stage::count), uint16_t[kClasses]> && kClasses == 4 &&
-                  std::is_same_v<decltype(Stage::nvn_stage), int> && std::is_same_v<decltype(Stage::dxil), std::vector<uint8_t>> &&
+                  std::is_same_v<decltype(Stage::nvn_stage), int> && std::is_same_v<decltype(Stage::dxil), SharedCode> &&
                   std::is_same_v<decltype(Stage::c1), std::vector<uint8_t>> &&
                   std::is_same_v<decltype(Stage::cbuf_reg), std::vector<uint16_t>>,
               "get_stage reads a stage's words as these types");
@@ -197,7 +197,9 @@ void get_stage(Reader& r, Stage& st) {   // (st as constructed)
     const auto count = r.get<std::array<uint16_t, kClasses>>();
     std::memcpy(st.count, count.data(), sizeof st.count);
     r.list(st.c1);
-    r.list(st.dxil);
+    std::vector<uint8_t> dxil;
+    r.list(dxil);
+    st.dxil.set(std::move(dxil));
     for (std::vector<uint16_t>* regs : {&st.cbuf_reg, &st.ssbo_reg, &st.texbuf_reg, &st.imgbuf_reg, &st.tex_reg, &st.img_reg})
         r.list(*regs);
     get_info(r, st.info);

@@ -82,7 +82,9 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_LEAN_MEMORY", "1"},
         {"RX_D3D12_KEEP_RETIRED", "0"},
         {"RX_D3D12_LAZY_POOLS", "3"},
-        {"RX_D3D12_TEX_HEAPS", "0"},
+        // (2: the textures of 64 KB or less share heaps of 4 MB, 4 KB aligned; each took 64 KB of its own with 0, and the
+        //  optimised game's are mostly smaller. The larger ones stay as they were)
+        {"RX_D3D12_TEX_HEAPS", "2"},
         {"RX_D3D12_MAX_RT_DIM", "1024"},
         {"RX_D3D12_MAX_RT_DIM_ALL", "0"},
         {"RX_D3D12_MAX_VOL_DIM", "128"},

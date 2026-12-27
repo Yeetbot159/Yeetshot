@@ -105,7 +105,8 @@ jobs:
           foreach ($file in $files) {
             $dst = Join-Path 'third_party\xess' $file[0].Replace('/', '\')
             New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
-            Invoke-WebRequest "https://raw.githubusercontent.com/intel/xess/$commit/$($file[0])" -OutFile $dst
+            Invoke-WebRequest "https://raw.githubusercontent.com/intel/xess/$commit/$($file[0])" -OutFile $dst `
+              -MaximumRetryCount 6 -RetryIntervalSec 10   # (a 503 of GitHub's file server failed a build)
             $sha = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
             if ($sha -ne $file[1]) { throw "$($file[0]): sha256 $sha is not the pinned commit's" }
           }

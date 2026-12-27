@@ -968,12 +968,21 @@ struct KeyHash {
 // VMA). A texture takes the first free range that fits, in the first heap that has one, 4 KB aligned where the device grants it
 // (64 KB else); one let go gives its range back once the GPU passed the timeline's next value, and a heap left empty goes, but
 // for one. What the textures let go leave free inside the heaps the driver still counts: tex_compact gives it back, moving the
-// textures of the emptiest heap into the others. RX_D3D12_TEX_HEAPS=0: a committed resource each, as before
+// textures of the emptiest heap into the others. RX_D3D12_TEX_HEAPS=0: a committed resource each, as before; 2: only the small
+// ones placed (those the device takes 4 KB aligned: a committed resource takes 64 KB however small its texture is), in heaps of
+// 4 MB compacted sooner, for a console: what its heaps leave free is a few MB, where the larger textures' would be hundreds
 // (tests/test_d3d12_tex_heaps.py)
-constexpr uint64_t kTexHeapBytes = 16ull << 20, kTexPlacedMax = 8ull << 20;   // (heap halved again: 32 -> 16 MB; <=8 MB textures still fit)
+/// RX_D3D12_TEX_HEAPS as the run began with it (tex_heaps_on: whether HOS_AB has it on now)
+int tex_heaps_mode() {
+    static const int mode = env_int("RX_D3D12_TEX_HEAPS", 1);
+    return mode;
+}
+bool tex_heaps_small() { return tex_heaps_mode() == 2; }
+constexpr uint64_t kTexHeapBytesLarge = 16ull << 20, kTexHeapBytesSmall = 4ull << 20, kTexPlacedMax = 8ull << 20;   // (heap halved again: 32 -> 16 MB; <=8 MB textures still fit)
+uint64_t tex_heap_bytes() { return tex_heaps_small() ? kTexHeapBytesSmall : kTexHeapBytesLarge; }
 struct TexRanges {                       // (a heap's books)
     std::map<uint64_t, uint64_t> free;   // (offset: bytes; none touches another)
-    uint64_t used = 0;                   // (kTexHeapBytes less the free: the textures' ranges, and those let go not back yet)
+    uint64_t used = 0;                   // (tex_heap_bytes less the free: the textures' ranges, and those let go not back yet)
 };
 struct TexHeap : TexRanges {
     Ref<ID3D12Heap> heap;   // (null: it went, and its slot is the next new heap's)
@@ -1027,7 +1036,7 @@ void tex_reclaim() {
 
 /// `bytes` at a multiple of `align` taken of a heap: the first free range that holds them. false: none does
 bool heap_take(TexRanges& h, uint64_t bytes, uint64_t align, uint64_t* at) {
-    if (kTexHeapBytes - h.used < bytes) return false;
+    if (tex_heap_bytes() - h.used < bytes) return false;
     for (auto it = h.free.begin(); it != h.free.end(); ++it) {
         const uint64_t from = it->first, end = from + it->second, start = (from + align - 1) & ~(align - 1);
         if (start + bytes > end) continue;
@@ -1041,12 +1050,12 @@ bool heap_take(TexRanges& h, uint64_t bytes, uint64_t align, uint64_t* at) {
     return false;
 }
 
-/// A heap of kTexHeapBytes for sampled textures, not zeroed where the runtime takes that (each texture placed is written whole
+/// A heap of tex_heap_bytes for sampled textures, not zeroed where the runtime takes that (each texture placed is written whole
 /// before a draw reads it: tex_refresh uploads it, a copy writes all of it (held_for), or it is a moved one's copy)
 bool tex_heap_create(Ref<ID3D12Heap>& out) {
     static bool not_zeroed = true;   // (CREATE_NOT_ZEROED: refused by runtimes before Windows 10 2004's)
     D3D12_HEAP_DESC hd{};
-    hd.SizeInBytes = kTexHeapBytes;
+    hd.SizeInBytes = tex_heap_bytes();
     hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
     hd.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
     hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
@@ -1064,7 +1073,7 @@ bool tex_heap_create(Ref<ID3D12Heap>& out) {
 /// that has one (not the one being emptied), else in a new heap (in the slot of one that went, if any). false: no heap could
 /// be made
 bool tex_place(uint64_t bytes, uint64_t align, uint32_t* heap, uint64_t* at) {
-    if (!bytes || bytes > kTexHeapBytes || !align || (align & (align - 1)) || align > D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
+    if (!bytes || bytes > tex_heap_bytes() || !align || (align & (align - 1)) || align > D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
         return false;
     tex_reclaim();
     for (uint32_t i = 0; i < (uint32_t)tex_heaps.size(); i++)
@@ -1075,7 +1084,7 @@ bool tex_place(uint64_t bytes, uint64_t align, uint32_t* heap, uint64_t* at) {
     TexHeap& h = tex_heaps[i];
     if (!tex_heap_create(h.heap)) return false;
     h.free.clear();
-    h.free.emplace(0, kTexHeapBytes);
+    h.free.emplace(0, tex_heap_bytes());
     h.used = 0;
     st_tex_heaps_made++;
     name_object(h.heap.get(), "sampled textures' heap %u", i);
@@ -1108,7 +1117,7 @@ void tex_heaps_trim() {
 uint64_t tex_heaps_free() {
     uint64_t n = 0;
     for (const TexHeap& h : tex_heaps)
-        if (h.heap) n += kTexHeapBytes - h.used;
+        if (h.heap) n += tex_heap_bytes() - h.used;
     return n;
 }
 
@@ -1117,8 +1126,8 @@ uint64_t tex_heaps_free() {
 uint64_t tex_heaps_returnable() {
     uint64_t n = 0;
     for (const TexHeap& h : tex_heaps)
-        if (h.heap && h.used) n += kTexHeapBytes - h.used;
-    return n > kTexHeapBytes ? n - kTexHeapBytes : 0;
+        if (h.heap && h.used) n += tex_heap_bytes() - h.used;
+    return n > tex_heap_bytes() ? n - tex_heap_bytes() : 0;
 }
 
 /// (tex_compact) Whether textures of these bytes and alignments (`need`, sorted here largest first) all fit in the free ranges
@@ -1154,7 +1163,7 @@ bool tex_place_moved(uint64_t bytes, uint64_t align, uint32_t* heap, uint64_t* a
 /// Whether a sampled texture made now is placed in a heap (RX_D3D12_TEX_HEAPS, on unless =0): read at each one made, so HOS_AB
 /// may flip it; one placed stays where it is until it goes
 bool tex_heaps_on() {
-    static const bool env = env_int("RX_D3D12_TEX_HEAPS", 1) != 0;
+    const bool env = tex_heaps_mode() != 0;
     const bool ab = host && host->ab_value;
     return ab ? host->ab_value("RX_D3D12_TEX_HEAPS", env) != 0 : env;
 }
@@ -1179,6 +1188,7 @@ bool tex_place_res(const D3D12_RESOURCE_DESC& rd, Ref<ID3D12Resource>& res, uint
     pd.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
     D3D12_RESOURCE_ALLOCATION_INFO ai = allocation_of(pd);
     if (ai.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT || ai.SizeInBytes == ~0ull) {
+        if (tex_heaps_small()) return false;   // (as much in a heap as committed)
         pd.Alignment = 0;
         ai = allocation_of(pd);
     }
@@ -1271,7 +1281,7 @@ int unaligned_blocks = -1;   // (D3D12_OPTIONS8: a block-compressed texture's si
 // present, into the free ranges of the fullest heaps (a copy on the GPU each, their views made again), and once empty it goes
 // (tex_heaps_trim). Only a heap whose textures all fit there, tried on copies of the heaps' books first (the Vulkan back end
 // compacts its textures' blocks the same way: VMA's defragmentation, vram_compact.h) (tests/test_d3d12_tex_heaps.py)
-constexpr uint64_t kCompactFrom = 256ull << 20, kCompactPressedFrom = 128ull << 20, kMoveBytesAPresent = 16ull << 20;
+constexpr uint64_t kCompactFrom = 256ull << 20, kCompactPressedFrom = 128ull << 20, kCompactSmallFrom = 12ull << 20, kMoveBytesAPresent = 16ull << 20;
 constexpr size_t kMovesAPresent = 16, kCompactTried = 4;
 constexpr uint64_t kStuckPresents = 100;   // (a look that found no heap to empty: the next one that many presents later)
 
@@ -1338,7 +1348,7 @@ void tex_compact(bool look, bool pressed) {
     }
     static uint64_t stuck_at = 0;
     if (!look || (tex_compact_stuck && tex_now < stuck_at + kStuckPresents)) return;
-    if (tex_heaps_returnable() < (pressed ? kCompactPressedFrom : kCompactFrom)) {
+    if (tex_heaps_returnable() < (tex_heaps_small() ? kCompactSmallFrom : pressed ? kCompactPressedFrom : kCompactFrom)) {
         tex_compact_stuck = false;
         return;
     }
@@ -2718,7 +2728,7 @@ std::string textures_line() {
              "%lld moved (%lld MB), %lld heaps emptied",
              sampled.size(), (unsigned long long)(tex_bytes >> 20), (long long)st_evicted, (long long)(st_evicted_bytes >> 20),
              (long long)st_remade, (long long)st_upload_other, (long long)st_tex_placed, heaps,
-             (unsigned long long)(kTexHeapBytes >> 20),
+             (unsigned long long)(tex_heap_bytes() >> 20),
              (unsigned long long)(tex_heaps_free() >> 20), (long long)st_tex_heaps_made, (long long)st_tex_heaps_gone,
              (long long)st_tex_moved, (long long)(st_tex_moved_bytes >> 20), (long long)st_tex_drained);
     return b;
@@ -2762,7 +2772,7 @@ uint64_t targets_vram_census() {
     uint64_t heaps_total = 0;
     uint32_t heaps_live = 0;
     for (const TexHeap& h : tex_heaps)
-        if (h.heap) heaps_total += kTexHeapBytes, heaps_live++;
+        if (h.heap) heaps_total += tex_heap_bytes(), heaps_live++;
     uint64_t tex_committed = 0;
     for (const auto& [_, t] : sampled)
         if (t && t->heap < 0) tex_committed += t->bytes;

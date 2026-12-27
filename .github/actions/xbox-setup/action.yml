@@ -22,9 +22,9 @@ runs:
         # (FFmpeg 9.0.2 + dav1d 1.5.4, static: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile
         # links the four libs from LONGSHOT_FFMPEG's prefix)
         $ffmpeg = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-windows-x64/9.0.2-dav1d-1.5.4/d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092-ffmpeg.tar.zst"
-        Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
-        Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
-        Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst"
+        Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
+        Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
+        Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
         # (numpy goes in the package too: the console's texture downscaler imports it, build.ps1)
         pip install zstandard numpy
         if ($LASTEXITCODE) { throw "pip install failed ($LASTEXITCODE)" }
@@ -45,7 +45,12 @@ runs:
         if ($LASTEXITCODE) { throw "FFmpeg did not unpack ($LASTEXITCODE)" }
         if (-not (Test-Path "$tools\ffmpeg\lib\libavcodec.a")) { throw "no libavcodec.a under $tools\ffmpeg" }
         # (Microsoft's DirectX-Headers, not in tools.lock)
-        git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
+        foreach ($try in 1..5) {   # (GitHub's servers turn a request away now and then)
+          if (Test-Path "$tools\directx-headers") { Remove-Item -Recurse -Force "$tools\directx-headers" }
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
+          if (-not $LASTEXITCODE) { break }
+          Start-Sleep -Seconds 10
+        }
         if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
         git -C "$tools\directx-headers" sparse-checkout set include
         if ($LASTEXITCODE) { throw "DirectX-Headers did not check out its include folder ($LASTEXITCODE)" }
@@ -60,7 +65,7 @@ runs:
         $ErrorActionPreference = 'Stop'
         $glslang = "$env:RUNNER_TEMP\glslang"
         $zip = "$env:RUNNER_TEMP\glslang.zip"
-        Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $zip
+        Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $zip -MaximumRetryCount 6 -RetryIntervalSec 10
         $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
         if ($sha -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') { throw "glslang.zip: sha256 $sha is not tools.lock's" }
         Expand-Archive $zip -DestinationPath $glslang -Force
