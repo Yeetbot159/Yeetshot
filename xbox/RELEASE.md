@@ -28,6 +28,8 @@ An experimental test build. Not run on a console yet: checked on a PC as each pa
 - The console refuses to let the GPU use the game's memory in place (the probe's `0x80070057`). Everything a shader wrote was
   lost, and every indirect dispatch and mesh draw left out. The pools now have copies for the GPU, kept in step both ways, word
   by word where both sides write a page. The log says `it gets copies of the pools`.
+- Two pools that share a 64 KB block each keep their copy in step, and what a shader writes every frame still reaches the game
+  after its pool was copied again.
 - A pool the GPU looked at before the game had filled it stayed empty for it. It is now opened further as the game uses more.
 - Shaders carry their real hash there, not the BYPASS value an older runtime may refuse.
 - A renderer that does not start says so on the screen, not only in the log.
