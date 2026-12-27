@@ -33,6 +33,16 @@ jobs:
 
       - uses: ./.github/actions/xbox-setup
 
+      # (what maps the game's module and reads its code as it runs: the one part of the launcher that needs llvm-mingw's DLLs)
+      - name: Test the module loader
+        if: matrix.part == 'renderer'
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File xbox\loader\test\run.ps1
+          if ($LASTEXITCODE) { throw "the module loader's test failed ($LASTEXITCODE)" }
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+
       - name: Fetch Intel's XeSS D3D12 and XeLL headers (MIT, not carried in the repository)
         if: matrix.part == 'renderer'
         shell: pwsh
