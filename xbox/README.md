@@ -129,8 +129,10 @@ drive. The reported console access-denied error requires a fresh on-console buil
 
 ## Graphics: Direct3D 12
 
-What the package draws with (`gpu/d3d12`). On a Series S 4.0.39 plays its music and shows no picture, for a cause not known yet
-(issue 15). The probe's reports are old, and more may work than they say:
+What the package draws with (`gpu/d3d12`). On a Series S 4.0.39 played its music and showed no picture (issue 15). None of the
+launcher's settings reached the game or the renderer there: they read `ucrtbase.dll`'s copy of the environment, which `play()`
+did not change, so the game ran with a desktop's sizes and budgets in the console's 5 GB. `modules::set_env` puts them in both.
+Whether that was all that kept the picture away, only a console can tell. The probe's reports are old, and more may work than they say:
 the renderer asks the console for each of these as it starts, uses what it is given, and falls back only where it is refused. The
 game's log says which: `longshot_log.txt` beside `launcher.log`, which gets the lines about a missing picture too (`host/uwp/uwp_log.h`).
 
@@ -141,7 +143,9 @@ game's log says which: `longshot_log.txt` beside `launcher.log`, which gets the 
 | `OpenExistingHeapFromAddress1` returns `0x80070057` | The game's pools get copies for the GPU, kept in step both ways (`d3d_copy_pools.h`). Tried once at the start; `RX_D3D12_COPY_POOLS=1` always, `0` never |
 | Signed shaders | The real hash, not the BYPASS value (`d3d_dxil_hash.h`) |
 
-`tests/test_d3d12_warp.py` runs that path on Windows' software device in the release workflow. The same limits on a PC: `RX_D3D12_FAKE_SHADER_MODEL=4`, `RX_D3D12_NO_GPU_UPLOAD=1` and `RX_D3D12_COPY_POOLS=1`. The tests with
+`tests/test_d3d12_warp.py` runs that path on Windows' software device in the release workflow. `tests/test_xbox_renderer_start.py`
+starts the built DLL there as the app does, by its loader, with Play's settings and its swapchain hand-over, and reads back each
+picture presented. The same limits on a PC: `RX_D3D12_FAKE_SHADER_MODEL=4`, `RX_D3D12_NO_GPU_UPLOAD=1` and `RX_D3D12_COPY_POOLS=1`. The tests with
 no GPU or game: `tests/test_d3d12_xbox.py`, `test_d3d12_pointer_table.py`, `test_d3d12_copy_pools.py`, `test_d3d12_dxil_hash.py`.
 
 The release workflow (`.github/workflows/release.yml`) builds the renderer, the builder, the packager and the game's Rust side
