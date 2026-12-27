@@ -13,6 +13,8 @@
 #include <vector>
 
 namespace d3d {
+
+bool env_on(const char* name);   // (d3d_internal.h's: set, and not "0")
 namespace {
 
 using Ins = std::vector<uint32_t>;
@@ -771,7 +773,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why, bool al
             why = "subgroup operation outside the fragment entry";
             return false;
     }
-    const bool allow_divergent_group = allow_divergent || std::getenv("RX_D3D12_ALLOW_DIVERGENT_GROUP") != nullptr;
+    const bool allow_divergent_group = allow_divergent || env_on("RX_D3D12_ALLOW_DIVERGENT_GROUP");
     for (size_t i = fn_start; i < fn_end; ++i) {
         const uint16_t o = op_of(insts[i]);
         if (o == OpGroupNonUniformBallot || o == OpGroupNonUniformShuffle || o == OpGroupNonUniformBroadcast ||
@@ -1067,7 +1069,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why, bool al
            insts[lane_insert].size() > 3 && insts[lane_insert][3] == StorageFunction)
         ++lane_insert;
 
-    const bool no_group_barrier = std::getenv("RX_D3D12_WRAP_GROUP_NO_BARRIER") != nullptr;
+    const bool no_group_barrier = env_on("RX_D3D12_WRAP_GROUP_NO_BARRIER");
     const auto group_barrier = [&](std::vector<Ins>& out) {
         if (!no_group_barrier)
             out.push_back(mk(OpControlBarrier, {uint_consts[2], uint_consts[2], uint_sem}));
@@ -1166,7 +1168,7 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why, bool al
             else
                 out.push_back(mk(OpImageSampleExplicitLod, {res_type, res_id, image, coord, ImageOperandGrad, gx, gy}));
         };
-        if (std::getenv("RX_D3D12_WRAP_LOD0")) {
+        if (env_on("RX_D3D12_WRAP_LOD0")) {
             out.push_back(mk(OpFSub, {cs.type, dx, coord, coord}));
             out.push_back(mk(OpFSub, {cs.type, dy, coord, coord}));
         } else {
@@ -1200,8 +1202,8 @@ bool wrap_fragment_compute(std::vector<uint32_t>& spv, std::string& why, bool al
     };
 
     std::vector<Ins> lowered;
-    const bool zero_group = std::getenv("RX_D3D12_WRAP_ZERO_GROUP") != nullptr;
-    const bool identity_group = std::getenv("RX_D3D12_WRAP_GROUP_IDENTITY") != nullptr;
+    const bool zero_group = env_on("RX_D3D12_WRAP_ZERO_GROUP");
+    const bool identity_group = env_on("RX_D3D12_WRAP_GROUP_IDENTITY");
     for (size_t idx = 0; idx < insts.size(); ++idx) {
         if (need_barrier && idx == lane_insert)
             lowered.push_back(mk(OpLoad, {uint_id, lane_id, local_index}));

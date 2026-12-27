@@ -522,7 +522,7 @@ bool present_start(void* hwnd) {
     // XeSS-FG makes)
     xefg_start();
     // (RX_D3D12_XELL over the Intel XeLL row: 1 latency reduction, 2 its markers alone, 0 none; XeSS-FG started it already)
-    const int xell = getenv("RX_D3D12_XELL") ? env_int("RX_D3D12_XELL", 0) : options_xell() ? 1 : 0;
+    const int xell = env_int("RX_D3D12_XELL", options_xell() ? 1 : 0);
     xell_start(xell == 1 ? XellMode::kReduce : xell == 2 ? XellMode::kMarkers : XellMode::kOff);
     RECT rc{};
     GetClientRect(window, &rc);

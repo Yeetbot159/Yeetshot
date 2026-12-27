@@ -437,7 +437,7 @@ NV(nvnMemoryPoolInitialize) {
     }
     if (!b->mem) die("memory pool without storage (flags %#x size %#llx)", o->flags, (unsigned long long)o->size);
     gw(b->mem, o->size);   /* (longshot: the storage lies in guest memory) */
-    if (getenv("HOS_SCAN_980") && orig_size == 0x98000000ull) {
+    if (env_on("HOS_SCAN_980") && orig_size == 0x98000000ull) {
         // (diagnostic: locate the game's memory-budget object field that holds 2,432 MB; scan the image and heap)
         extern uint64_t hos_heap_size;
         static int done;
