@@ -1,0 +1,268 @@
+"""What the Direct3D 12 back end does where a console gives it less than a PC, run for real on Windows' own software device (WARP:
+no GPU, game file or window). The renderer's code is cut from its sources: the root signatures (d3d_draw.cpp make_root), the memory
+the CPU and the GPU share (shared_heap, without a GPU upload heap; d3d_memory.cpp copy_buffer), the guest pointers' table
+(d3d_pointer_table.h), the shaders' hash (d3d_dxil_hash.h), Mesa's converter held to shader model 6.4, and the composition
+swapchain's flags (d3d_present.cpp swap_flags). A compute shader follows guest pointers into three buffers; each word it wrote is
+looked at. The device is asked for at feature level 11_0.
+
+python -I -B tests/test_d3d12_warp.py --mingw <llvm-mingw> --directx <DirectX-Headers> --glslang <glslang.exe>   (Windows;
+--compile-only elsewhere)
+"""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from srccut import block  # noqa: E402
+
+RUN_ALL_SKIP = {"linux": "runs Windows' software Direct3D 12 device", "windows": "needs llvm-mingw, the DirectX headers and "
+                "glslang: the Xbox release workflow runs it"}
+ROOT = Path(__file__).resolve().parents[1]
+MESA = ROOT / "third_party" / "mesa-spirv-to-dxil"
+
+SHADER = """#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Word { uint v; };
+layout(push_constant) uniform Push { uint64_t from, to, count; };
+layout(set = 2, binding = 0, std430) buffer Bound { uint bound[]; };
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    const uint x = Word(from + i * 4).v;
+    Word(to + i * 4).v = x * 3 + bound[i];
+    bound[i] = x ^ 0xFFFFu;
+    atomicAdd(Word(count).v, 1);
+}
+"""
+
+PROGRAM = r"""
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#define NOMINMAX
+#include <windows.h>
+#include <directx/d3d12.h>
+#include <dxgi1_6.h>
+#include <dxguids/dxguids.h>   // (the interfaces' IDs for MinGW)
+#include "d3d_pointer_table.h"
+#include "d3d_dxil_hash.h"
+#include "spirv_to_dxil.h"
+using namespace d3d;
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+#define OK(x) do { const HRESULT hr_ = (x); if (FAILED(hr_)) { printf("line %d: %s: %#lx\n", __LINE__, #x, (unsigned long)hr_); exit(1); } } while (0)
+template <class T> struct Ref {
+    T* p = nullptr;
+    T** put() { return &p; }
+    T* get() const { return p; }
+    T* operator->() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+};
+struct Caps { bool heap_indexed = false; };
+struct { Ref<ID3D12Device> dev; Caps caps; bool tearing = true; } dev;
+bool uwp = true;
+uint64_t root_hashes[2];
+void logf(const char* f, ...) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); putchar('\n'); }
+bool env_on(const char* n) { const char* e = getenv(n); return e && *e && strcmp(e, "0"); }
+bool device_ok(HRESULT hr, const char* what) { if (FAILED(hr)) logf("%s: %#lx", what, (unsigned long)hr); return SUCCEEDED(hr); }
+void name_object(ID3D12Object*, const char*, ...) {}
+uint64_t hash_bytes(const void*, size_t) { return 0; }
+@CONSTANTS@
+@CUT@
+static std::vector<uint32_t> file(const char* path) {
+    FILE* f = fopen(path, "rb");
+    CHECK(f);
+    std::vector<uint32_t> w(1 << 18);
+    w.resize(fread(w.data(), 4, w.size(), f));
+    fclose(f);
+    return w;
+}
+static void said(void*, const char* m) { printf("mesa: %s\n", m); }
+int main(int c, char** v) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    CHECK(c == 3);
+    _putenv("RX_D3D12_NO_GPU_UPLOAD=1");
+    IDXGIFactory4* factory;
+    IDXGIAdapter1* warp;
+    OK(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
+    OK(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+    OK(D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(dev.dev.put())));
+    ID3D12Device* const d = dev.dev.get();
+    D3D12_FEATURE_DATA_D3D12_OPTIONS o{};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 o1{};
+    OK(d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &o, sizeof o));
+    OK(d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &o1, sizeof o1));
+    printf("WARP: binding tier %d, waves of %u to %u lanes\n", (int)o.ResourceBindingTier, o1.WaveLaneCountMin, o1.WaveLaneCountMax);
+    CHECK(o.ResourceBindingTier == D3D12_RESOURCE_BINDING_TIER_3);
+
+    ID3D12RootSignature *root = make_root(true), *graphics = make_root(false);
+    CHECK(root && graphics);
+
+    // the shader, as d3d_shader.cpp to_dxil makes it below shader model 6.6
+    std::vector<uint32_t> spirv = file(v[1]);
+    const size_t before = spirv.size();
+    std::string why;
+    if (!pointers_to_table(spirv, why)) { printf("pointers_to_table: %s\n", why.c_str()); return 1; }
+    CHECK(spirv.size() > before);
+    const HMODULE mesa = LoadLibraryA(v[2]);
+    CHECK(mesa);
+    const auto convert = (decltype(&spirv_to_dxil))(void*)GetProcAddress(mesa, "spirv_to_dxil");
+    CHECK(convert);
+    dxil_spirv_runtime_conf conf{};
+    conf.runtime_data_cbv = {kRuntimeSpace, 0};
+    conf.push_constant_cbv = {kPushSpace, 0};
+    conf.first_vertex_and_base_instance_mode = DXIL_SPIRV_SYSVAL_TYPE_RUNTIME_DATA;
+    conf.workgroup_id_mode = DXIL_SPIRV_SYSVAL_TYPE_NATIVE;
+    conf.shader_model_max = SHADER_MODEL_6_4;
+    dxil_spirv_logger logger{nullptr, said};
+    dxil_spirv_debug_options dbg{};
+    dxil_spirv_object obj{};
+    CHECK(convert(spirv.data(), spirv.size(), nullptr, 0, DXIL_SPIRV_SHADER_COMPUTE, "main", NO_DXIL_VALIDATION, &dbg, &conf, &logger, &obj));
+    std::vector<uint8_t> dxil((uint8_t*)obj.binary.buffer, (uint8_t*)obj.binary.buffer + obj.binary.size);
+    CHECK(dxil_hash(dxil.data(), dxil.size()));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = root;
+    pd.CS = {dxil.data(), dxil.size()};
+    ID3D12PipelineState* pso = nullptr;
+    OK(d->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pso)));
+    dxil[4] ^= 1;   // (does this runtime look at the hash at all)
+    ID3D12PipelineState* wrong = nullptr;
+    const HRESULT refused = d->CreateComputePipelineState(&pd, IID_PPV_ARGS(&wrong));
+    printf("a shader with a wrong hash: %s\n", FAILED(refused) ? "refused, so the right one was checked" : "taken too");
+
+    // the memory: the pools' copies (written back by the CPU), and the storage ring's kind without a GPU upload heap
+    constexpr uint32_t N = 1024;
+    ID3D12Resource *from, *to, *ring;
+    uint8_t *from_cpu = nullptr, *to_cpu = nullptr, *ring_cpu = nullptr;
+    OK(copy_buffer(65536, &from, &from_cpu));
+    OK(copy_buffer(65536, &to, &to_cpu));
+    const D3D12_HEAP_PROPERTIES hp = shared_heap();
+    CHECK(hp.Type == D3D12_HEAP_TYPE_CUSTOM);
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, rd.Width = 65536, rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1, rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR, rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    OK(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&ring)));
+    OK(ring->Map(0, nullptr, (void**)&ring_cpu));
+    memset(to_cpu, 0, 65536);
+    for (uint32_t i = 0; i < N; i++) ((uint32_t*)(from_cpu + 256))[i] = i * 7 + 1, ((uint32_t*)ring_cpu)[i] = i;
+
+    // the views: the whole heap is the pointers' table; the bound buffer's own table starts at its slot
+    constexpr UINT kFrom = 70001, kTo = 999999, kBound = 5;
+    D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPointerViews, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+    ID3D12DescriptorHeap* heap;
+    OK(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)));
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu;
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu;
+    heap->GetCPUDescriptorHandleForHeapStart(&cpu), heap->GetGPUDescriptorHandleForHeapStart(&gpu);
+    const UINT step = d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const auto view = [&](ID3D12Resource* r, UINT slot) {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = DXGI_FORMAT_R32_TYPELESS, u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        u.Buffer.NumElements = 65536 / 4, u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        d->CreateUnorderedAccessView(r, nullptr, &u, {cpu.ptr + (SIZE_T)slot * step});
+    };
+    view(from, kFrom), view(to, kTo), view(ring, kBound);
+
+    ID3D12CommandQueue* queue;
+    D3D12_COMMAND_QUEUE_DESC qd{};
+    OK(d->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)));
+    ID3D12CommandAllocator* alloc;
+    ID3D12GraphicsCommandList* l;
+    ID3D12Fence* fence;
+    OK(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)));
+    OK(d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, pso, IID_PPV_ARGS(&l)));
+    OK(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+    l->SetDescriptorHeaps(1, &heap);
+    l->SetComputeRootSignature(root);
+    const uint64_t push[3] = {(uint64_t)kFrom << 32 | 256, (uint64_t)kTo << 32 | 512, (uint64_t)kTo << 32 | 0};
+    l->SetComputeRoot32BitConstants(0, 6, push, 0);
+    l->SetComputeRootDescriptorTable(2 + 2, {gpu.ptr + (UINT64)kBound * step});   // (the stage's third table: its storage buffers)
+    l->SetComputeRootDescriptorTable(2 + kTables, gpu);
+    l->Dispatch(N / 64, 1, 1);
+    OK(l->Close());
+    ID3D12CommandList* lists[] = {l};
+    queue->ExecuteCommandLists(1, lists);
+    OK(queue->Signal(fence, 1));
+    const HANDLE done = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    OK(fence->SetEventOnCompletion(1, done));
+    CHECK(WaitForSingleObject(done, 60000) == WAIT_OBJECT_0);
+    OK(d->GetDeviceRemovedReason());
+    CHECK(*(uint32_t*)to_cpu == N);
+    for (uint32_t i = 0; i < N; i++) {
+        const uint32_t x = i * 7 + 1;
+        CHECK(((uint32_t*)(to_cpu + 512))[i] == x * 3 + i);
+        CHECK(((uint32_t*)ring_cpu)[i] == (x ^ 0xFFFF));
+    }
+
+    // the picture's swapchain, resized with the flags it was made with
+    DXGI_SWAP_CHAIN_DESC1 sd{};
+    sd.Width = 1280, sd.Height = 720, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc.Count = 1, sd.BufferCount = 3;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.Scaling = DXGI_SCALING_STRETCH, sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE, sd.Flags = swap_flags(true);
+    IDXGISwapChain1* swap;
+    OK(factory->CreateSwapChainForComposition(queue, &sd, nullptr, &swap));
+    OK(swap->Present(0, 0));
+    OK(queue->Signal(fence, 2));
+    OK(fence->SetEventOnCompletion(2, done));
+    CHECK(WaitForSingleObject(done, 60000) == WAIT_OBJECT_0);
+    OK(swap->ResizeBuffers(3, 1920, 1080, DXGI_FORMAT_R10G10B10A2_UNORM, swap_flags(false)));
+    OK(swap->Present(0, 0));
+    puts("ok");
+    fflush(stdout);
+    _exit(0);
+}
+"""
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--mingw", required=True, type=Path)
+p.add_argument("--directx", required=True, type=Path)
+p.add_argument("--glslang", required=True)
+p.add_argument("--compile-only", action="store_true")
+a = p.parse_args()
+
+
+def read(name):
+    return (ROOT / "gpu" / "d3d12" / name).read_text(encoding="utf-8")
+
+
+def line(text, start):
+    found = [x for x in text.splitlines() if x.startswith(start)]
+    if len(found) != 1:
+        raise SystemExit("%s: %d lines start so" % (start, len(found)))
+    return found[0]
+
+
+draw, shader, memory, present = read("d3d_draw.cpp"), read("d3d_shader.h"), read("d3d_memory.cpp"), read("d3d_present.cpp")
+constants = [line(shader, s) for s in ("constexpr uint32_t kPushSpace", "enum RegClass", "constexpr uint32_t kClassSpace[",
+                                       "constexpr uint32_t kPushWords")]
+constants += [line(draw, s) for s in ("constexpr uint32_t kRuntimeWords", "constexpr UINT kTables")]
+cut = [block(draw, "ID3D12RootSignature* make_root(bool compute) {"), block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {"),
+       block(memory, "HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {"),
+       block(present, "UINT swap_flags(bool proxy) {")]
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    d = Path(d)
+    (d / "t.cpp").write_text(PROGRAM.replace("@CONSTANTS@", "\n".join(constants)).replace("@CUT@", "\n".join(cut)), encoding="utf-8")
+    (d / "t.comp").write_text(SHADER, encoding="utf-8")
+    subprocess.run([a.glslang, "-V", "--target-env", "vulkan1.2", "-o", str(d / "t.spv"), str(d / "t.comp")], check=True)
+    cxx = shutil.which("clang++", path=str(a.mingw / "bin"))
+    if not cxx:
+        raise SystemExit("no clang++ in %s" % (a.mingw / "bin"))
+    subprocess.run([cxx, "--target=x86_64-w64-mingw32", "-std=c++20", "-O1", "-static", "-fms-extensions", "-isystem", str(a.directx / "include"),
+                    "-I", str(ROOT / "gpu/d3d12"), "-I", str(MESA / "include"), str(d / "t.cpp"), "-o", str(d / "t.exe"), "-ld3d12",
+                    "-ldxgi", "-ldxguid"], check=True)
+    if a.compile_only:
+        print("compiled, not run")
+        raise SystemExit(0)
+    r = subprocess.run([str(d / "t.exe"), str(d / "t.spv"), str(MESA / "bin" / "spirv_to_dxil.dll")], capture_output=True, text=True,
+                       timeout=300)
+    print(r.stdout.strip())
+    if r.returncode or not r.stdout.strip().endswith("ok"):
+        raise SystemExit("the console's path does not run on WARP (exit code %#x) %s" % (r.returncode & 0xFFFFFFFF, r.stderr.strip()))
+print("the Direct3D 12 back end's console path runs: feature level 11_0, shader model 6.4, no GPU upload heap")

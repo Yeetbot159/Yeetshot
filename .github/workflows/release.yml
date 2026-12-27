@@ -48,6 +48,15 @@ jobs:
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
+      # (feature level 11_0, shader model 6.4 and no GPU upload heap, on Windows' software device: the nearest to a console here)
+      - name: Run the renderer's console path on WARP
+        if: matrix.part == 'renderer'
+        shell: pwsh
+        run: |
+          $glslang = (Get-ChildItem "$env:RUNNER_TEMP\glslang" -Recurse -Filter glslang.exe | Select-Object -First 1).FullName
+          python -I -B tests\test_d3d12_warp.py --mingw "$env:TOOLS\llvm-mingw" --directx "$env:TOOLS\directx-headers" --glslang $glslang
+          if ($LASTEXITCODE) { throw "the console's path does not run ($LASTEXITCODE)" }
+
       - name: Fetch Intel's XeSS D3D12 and XeLL headers (MIT, not carried in the repository)
         if: matrix.part == 'renderer'
         shell: pwsh

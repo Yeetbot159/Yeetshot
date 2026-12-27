@@ -26,12 +26,14 @@ the package is about half its size.
 
 ## Sound and no picture
 - The swapchain was resized with flags it was not made with. That fails, and nothing was ever presented.
-- The renderer asked for feature level 12_0 and heap indexing (shader model 6.6). The console gives an app 11_0 and 6.4: it
-  now takes them, and reaches guest pointers through a descriptor table.
-- Storage buffers and the page table needed a GPU upload heap, which the console lacks: system memory takes its place.
-- The console refuses to let the GPU use the game's memory in place (the probe's `0x80070057`). Everything a shader wrote was
-  lost, and every indirect dispatch and mesh draw left out. The pools now have copies for the GPU, kept in step both ways, word
-  by word where both sides write a page. The log says `it gets copies of the pools`.
+- What the console gives an app is asked for as the renderer starts, and used where it is there. The probe's report, an old one,
+  is only why each of these has a way round:
+- The renderer needed feature level 12_0 and heap indexing (shader model 6.6). It now takes 11_0 and 6.4 too, and then reaches
+  guest pointers through a descriptor table.
+- Storage buffers and the page table needed a GPU upload heap. Without one, system memory takes its place.
+- Where the GPU may not use the game's memory in place (the probe's `0x80070057`), everything a shader wrote was lost, and every
+  indirect dispatch and mesh draw left out. The pools then have copies for the GPU, kept in step both ways, word by word where
+  both sides write a page. The log says `it gets copies of the pools`.
 - Two pools that share a 64 KB block each keep their copy in step, and what a shader writes every frame still reaches the game
   after its pool was copied again.
 - A large buffer a shader writes once is no longer lost to the game.

@@ -129,16 +129,18 @@ drive. The reported console access-denied error requires a fresh on-console buil
 
 ## Graphics: Direct3D 12
 
-What the package draws with (`gpu/d3d12`). Not run on a console yet; what the console gives an app is from the probe's reports.
+What the package draws with (`gpu/d3d12`). Not run on a console yet. The probe's reports are old, and more may work than they say:
+the renderer asks the console for each of these as it starts, uses what it is given, and falls back only where it is refused. The
+game's log says which.
 
-| The console | The renderer |
+| Where the console gives only | The renderer |
 |---|---|
 | Feature level 11.0, shader model 6.4 | Takes both. Guest pointers go through a table of raw views (`d3d_pointer_table.h`) where shader model 6.6 would index the heap |
 | No GPU upload heap | Custom heaps in the one system memory, which the CPU and the GPU both write |
 | `OpenExistingHeapFromAddress1` returns `0x80070057` | The game's pools get copies for the GPU, kept in step both ways (`d3d_copy_pools.h`). Tried once at the start; `RX_D3D12_COPY_POOLS=1` always, `0` never |
 | Signed shaders | The real hash, not the BYPASS value (`d3d_dxil_hash.h`) |
 
-The same limits on a PC: `RX_D3D12_FAKE_SHADER_MODEL=4`, `RX_D3D12_NO_GPU_UPLOAD=1` and `RX_D3D12_COPY_POOLS=1`. The tests with
+`tests/test_d3d12_warp.py` runs that path on Windows' software device in the release workflow. The same limits on a PC: `RX_D3D12_FAKE_SHADER_MODEL=4`, `RX_D3D12_NO_GPU_UPLOAD=1` and `RX_D3D12_COPY_POOLS=1`. The tests with
 no GPU or game: `tests/test_d3d12_xbox.py`, `test_d3d12_pointer_table.py`, `test_d3d12_copy_pools.py`, `test_d3d12_dxil_hash.py`.
 
 The release workflow (`.github/workflows/release.yml`) builds the renderer, the builder, the packager and the game's Rust side
