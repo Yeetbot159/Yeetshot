@@ -1,3 +1,16 @@
+# Longshot Xbox Series S D3D12 (v4.0.41.0) - a game built on a PC
+
+An experimental test build. **Not run on a console yet.** Everything in 4.0.40 is in it.
+
+**New certificate:** install this release's `LongshotXbox.cer` before `Longshot.msix`, even if you installed an older one. If the
+update is refused, do not uninstall the old version before backing up: that can delete your saves and the built game.
+
+- The app built the game for the CPU it ran on. Built on a PC with a newer processor and then played on the console from the same
+  drive, it could end as soon as it started. A game built on a PC is now made for both. The first build on such a PC compiles
+  everything once more.
+- If the game on your drive was last built on a PC with an older version, press **Build** again, on either.
+- Nothing changes for a game built on the console.
+
 # Longshot Xbox Series S D3D12 (v4.0.40.0) - the console's settings, the controller, a log
 
 An experimental test build, for issue 15: on a Series S 4.0.39 played its music, showed no picture and did not answer the
@@ -23,11 +36,6 @@ and the optimised copy stay as they are.
 ## The controller
 - The game thought another window was in front and dropped every button. It takes the controller now.
 - It asked for a Windows controller file a console may not have. It is given the app's own controller reader now.
-
-## A game built on a PC
-- The app built the game for the CPU it ran on. Built on a PC with a newer processor and then played on the console from the same
-  drive, it could end as soon as it started. A game built on a PC now runs on both. On the console, press Build once if the game on
-  your drive was last built on a PC with an older version.
 
 ## If something still goes wrong
 - The game keeps a log on the console: `longshot_log.txt`, in the `Longshot` folder of the storage you build to (on the USB drive,

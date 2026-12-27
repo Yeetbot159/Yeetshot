@@ -467,7 +467,9 @@ fn choose(
     }
     // (the Xbox app's module made on a PC: for the console it is played on, whose Zen 2 has all of x86-64-v3 and no more than
     // the PC may have. What clang calls a Zen 1 or 2 has nothing the console lacks: native, as the console's own build)
-    if let Some(c) = probed.as_ref().filter(|c| xbox && !c.name.starts_with("znver1_") && !c.name.starts_with("znver2_")) {
+    if let Some(c) =
+        probed.as_ref().filter(|c| xbox && !c.name.starts_with("znver1_") && !c.name.starts_with("znver2_"))
+    {
         log(&format!("the game is built for the console and this PC alike (x86-64-v3; this PC's CPU: {})", c.name));
         return Ok((with("x86-64-v3"), with("x86-64-v3"), None));
     }
@@ -580,7 +582,11 @@ mod tests {
         };
         for pc in ["tigerlake_tigerlake_005d9e78f8", "znver4_znver4_0123456789", "znver3_znver3_0123456789"] {
             let (game, native) = on(pc, None);
-            assert_eq!((game, native), (vec!["-march=x86-64-v3".to_string(), "-ffp-contract=off".into()], None), "{pc}");
+            assert_eq!(
+                (game, native),
+                (vec!["-march=x86-64-v3".to_string(), "-ffp-contract=off".into()], None),
+                "{pc}"
+            );
         }
         // (on the console, which clang takes for a Zen 1 or 2: as before, so the objects it has are kept)
         for console in ["znver1_znver1_ec571a0c3d", "znver2_znver2_0123456789"] {
