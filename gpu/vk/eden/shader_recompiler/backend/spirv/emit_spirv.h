@@ -62,10 +62,11 @@ constexpr u32 MESH_FALLBACK_ALLOC_WORD = 4;       // (records taken, past the en
 // a count from the GPU (DrawMeshTasksIndirect, the floor grass) the host knew none, and dispatched no mesh workgroup)
 constexpr u32 MESH_FALLBACK_DISPATCH_WORD = 5;
 constexpr u32 MESH_FALLBACK_HEADER_WORDS = 8;
-// (128 MB. Every program takes records from it, so a program with longer records fits fewer: MeshFallbackFit. At 16M words
+// (32 MB, for a console's memory; it was 128. rt_scene_mesh.comp, rt_scene_omm.comp and rt_hit_uvhash.comp write the size out
+// too. At the Grass distance's 4x the blades past the fit, 381300 of 22 words, are drawn white. Every program takes records from it, so a program with longer records fits fewer: MeshFallbackFit. At 16M words
 // the floor grass at the Grass distance's 4x (#1877) lost its blades: their program's records are 22 words and fit 762600,
 // its partner's 7 words, and each drew ~1.02M records a frame, so the blades past the fit were left out and drawn white.
-// 32M words fit 1.52M of 22 words)
+// 32M words, 128 MB, fit 1.52M of 22 words)
 constexpr u32 MESH_FALLBACK_RECORD_WORDS = 8u << 20;
 // (emit_spirv_mesh.cpp BufferWordAt makes a word's byte offset in 32 bits)
 static_assert((u64{MESH_FALLBACK_HEADER_WORDS} + MESH_FALLBACK_RECORD_WORDS) * 4 < (u64{1} << 32));

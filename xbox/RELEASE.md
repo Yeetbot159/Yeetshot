@@ -30,6 +30,8 @@ An experimental test build. Not run on a console yet: checked on a PC as each pa
   by word where both sides write a page. The log says `it gets copies of the pools`.
 - Two pools that share a 64 KB block each keep their copy in step, and what a shader writes every frame still reaches the game
   after its pool was copied again.
+- With ray tracing on, grass, foliage and the cascades' meshes were read at the wrong places since the mesh records' memory was
+  cut to 32 MB: the shaders now know its size.
 - A pool the GPU looked at before the game had filled it stayed empty for it. It is now opened further as the game uses more.
 - Shaders carry their real hash there, not the BYPASS value an older runtime may refuse.
 - A renderer that does not start says so on the screen, not only in the log.

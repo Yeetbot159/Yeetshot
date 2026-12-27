@@ -33,10 +33,10 @@ layout(push_constant) uniform P {
 } pc;
 // (the compute fallback's records: record after record, word l of record k at H + k * W + l; or, with the top bit of
 // pc.words set, line after line (upstream #906's soa, the default since): word l of record k at H + l * fit + k, the area
-// cut into W lines of fit = (32 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
+// cut into W lines of fit = (8 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
 uint record_word(uint h, uint k, uint l) {
     const uint w = pc.words & 0xffffu;
-    return (pc.words & 0x80000000u) != 0u ? h + l * ((32u << 20) / max(w, 1u)) + k : h + k * w + l;
+    return (pc.words & 0x80000000u) != 0u ? h + l * ((8u << 20) / max(w, 1u)) + k : h + k * w + l;
 }
 
 uint extract_even_bits(uint x) {
@@ -75,7 +75,7 @@ void main() {
     const uint t = gl_GlobalInvocationID.x;
     if (t >= pc.count) return;
     Words r = Words(pc.records);
-    const uint n = min(r.w[0], (32u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
+    const uint n = min(r.w[0], (8u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
     // (the header's words in the low half of pc.header, the subdivision level in the high: 3 (64 micro-triangles) to 5)
     const uint header = pc.header & 0xffu, level = pc.header >> 16, words = (1u << (2u * level)) / 32u;
     uint64_t data = pc.data, triangles = pc.triangles;

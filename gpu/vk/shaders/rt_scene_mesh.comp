@@ -34,10 +34,10 @@ layout(push_constant) uniform P {
 } pc;
 // (the compute fallback's records: record after record, word l of record k at H + k * W + l; or, with the top bit of
 // pc.words set, line after line (upstream #906's soa, the default since): word l of record k at H + l * fit + k, the area
-// cut into W lines of fit = (32 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
+// cut into W lines of fit = (8 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
 uint record_word(uint h, uint k, uint l) {
     const uint w = pc.words & 0xffffu;
-    return (pc.words & 0x80000000u) != 0u ? h + l * ((32u << 20) / max(w, 1u)) + k : h + k * w + l;
+    return (pc.words & 0x80000000u) != 0u ? h + l * ((8u << 20) / max(w, 1u)) + k : h + k * w + l;
 }
 
 void main() {
@@ -47,7 +47,7 @@ void main() {
     Words r = Words(pc.records);
     const uint header = pc.header & 0xffffu;
     const bool captured = (pc.header & 0x80000000u) != 0u;
-    const uint n = min(r.w[0], (32u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
+    const uint n = min(r.w[0], (8u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
     const bool pooled = (pc.header & 0x40000000u) != 0u;
     if (pooled && (pc.header & 0x20000000u) != 0u) {   // (the reservation: one invocation)
         if (v != 0u) return;
