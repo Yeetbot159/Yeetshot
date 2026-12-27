@@ -7,6 +7,10 @@ is built and checked by the release workflow on Windows.
 In short: the on-console build should link, the game should show a picture on a Series S, shaders' results are no longer lost, and
 the package is about half its size.
 
+**New certificate:** this package is signed with a different certificate from 4.0.38 and earlier. Install this release's
+`LongshotXbox.cer` before `Longshot.msix`, even if you installed an older one. Updating over an older version has not been tried on a
+console. If it is refused, do not uninstall the old version before backing up: that can delete your saves and the built game.
+
 ## The build: missing symbols and linker `0x20474343`
 - `0x20474343` is a C++ exception nobody caught: lld could not start a thread. It starts one for each object it opens, some
   640. The console's own failure was not reproduced on a PC. The objects now go to lld in one archive: 30 thread starts, not
