@@ -1,6 +1,6 @@
-# Longshot Xbox Series S D3D12 (next version) - the link, the picture, the package
+# Longshot Xbox Series S D3D12 (v4.0.39.0) - the link, the picture, the package
 
-Not run on a console yet: checked on a PC as each part says.
+An experimental test build. Not run on a console yet: checked on a PC as each part says.
 
 ## The build: missing symbols and linker `0x20474343`
 - `0x20474343` is a C++ exception nobody caught: lld could not start a thread. It starts one for each object it opens, some
