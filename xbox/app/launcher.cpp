@@ -435,7 +435,7 @@ void run_romfs_optimise() {
         const std::string folder_name = narrow(romfs_folder.filename().wstring());
         if (fs::exists(romfs_folder / "YeetShot-romfs-optimised.txt", mc) || folder_name.rfind("romfs-optimised", 0) == 0) {
             S.note("This ROMFS is already optimised (a PC-made or earlier optimised copy): using it directly, no new copy. "
-                   "Select it in the ROMFS row and press Build.");
+                   "For a new copy, choose the original folder in the ROMFS row first.");
             return;
         }
     }

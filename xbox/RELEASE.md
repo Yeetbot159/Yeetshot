@@ -1,3 +1,33 @@
+# Longshot Xbox Series S D3D12 (v4.0.42.0) - Optimise ROMFS and the progress bar
+
+An experimental test build. **Not run on a console yet.** Everything in 4.0.41 is in it. The optimiser's fixes have tests that failed
+before them and pass now, on a PC, with made-up files. The bar's have tests too.
+
+**New certificate:** install this release's `LongshotXbox.cer` before `Longshot.msix`, even if you installed an older one. If the
+update is refused, do not uninstall the old version before backing up: that can delete your saves and the built game.
+
+You don't need to press **Build** again if you did with 4.0.41, unless the app asks for it. **Optimise ROMFS** is worth pressing
+again if some textures look wrong or are another texture's: choose your original folder in the **ROMFS folder** row first, not the
+optimised copy.
+
+## The progress bar
+- It covers every long wait now: the optimiser's five steps, with the files or GB done, the build, and the game's start until its
+  first picture, with the time it has taken. The optimiser showed nothing for minutes at a time.
+- The start's bar shows time passing, not how much is left: nobody knows that yet. It stops if the renderer did not start.
+
+## Optimise ROMFS
+- In a file with several textures, making one smaller left the far-away versions of the ones after it pointing at the wrong place.
+- Files with both kinds of texture got back what the step before had removed, and used more memory than they should.
+- It should be quicker: the five texture steps read, unpack and pack each file once, not five times, for the same result.
+- A copy that was interrupted is no longer offered as a game folder, and the next run removes it. A finished one is selected for
+  you. Copies interrupted with an older version can't be told apart: delete those yourself.
+
+## The launcher
+- After an error in the optimiser, the build or Play, the rows no longer stay busy until you start the app again.
+- The builder's messages are shown whole, not cut at the first quotation mark, and its warnings are shown too.
+- **Skip movies** never skipped a movie: it turned the controller's rumble off. The row is called **Rumble** now.
+- A late clipboard or browser call could crash the app.
+
 # Longshot Xbox Series S D3D12 (v4.0.41.0) - a game built on a PC
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.40 is in it.

@@ -11,25 +11,27 @@ the largest mip of every texture, which is about **70 % of that texture's bytes*
 
 - Your **own** extracted romfs, e.g. `longshot-builder extract-romfs --game <your.nup> --out <dir>`
 - That romfs's own dictionary: `<romfs>\Pack\ZsDic.pack.zs` (it ships with your dump)
-- Python 3 with `zstandard`: `pip install zstandard`
+- Python 3.14, or an older Python 3 with `zstandard`: `pip install zstandard`
 
 ## Run it
 
-```
-Optimise.bat "D:\path\to\your\romfs"
-```
-
-or directly:
+The Xbox app's **Optimise ROMFS** row and the PC program (`scripts/pc/romfs_optimise_gui.py`, or `romfs_optimise.py` without a
+window) do every step, in this order, on a copy: the textures of one mip made smaller, the mip drops, the heap sizes, the
+models. The mip drops alone:
 
 ```
 set ROMFS_ROOT=D:\path\to\your\romfs
-python tools\romfs-optimise\bntx_mipdrop_batch.py "D:\path\to\your\romfs" "<out dir>" --jobs 8
+python scripts\romfs-optimise\bntx_mipdrop_batch.py "D:\path\to\your\romfs" "<out dir>" --jobs 8 --passes 2
 ```
 
 Re-compresses with the same dictionary id as the original, so the game reads it exactly as before.
 
-**Run it as many times as you like** — each pass drops another mip. Two passes is a good balance
-(one pass is subtle, three is visibly softer). Point the launcher/game at the output folder.
+`--passes N` drops N mips in one run, and leaves the same files as N runs do. Two is a good balance (one is subtle, three is
+visibly softer; the Xbox app drops five). Point the launcher/game at the output folder. With `LONGSHOT_PROGRESS=1` each
+optimiser prints how far it is (`progress: 120/5600`), which the programs' bars read.
+
+`bntx_downscale.py` goes before the mip drops, not after: it takes its files from the romfs it is given, and would bring the
+mips of a file with both kinds of texture back. `tests/test_romfs_optimise.py` checks these on made-up files.
 
 ## Provenance and licence
 
