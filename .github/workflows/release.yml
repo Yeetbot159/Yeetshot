@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# (a newer test package of the same branch takes the place of the one being built; a tag's release always finishes)
+concurrency:
+  group: xbox-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   # (the four long compiles side by side: one after another they took 54 of the 57 minutes. Each is made in this run and
   # handed to the package below; nothing compiled is ever taken from a cache)
