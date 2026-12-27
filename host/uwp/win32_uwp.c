@@ -10,7 +10,7 @@
    - the keyboard (GetAsyncKeyState, GetKeyState): the app's key table;
    - the screen (EnumDisplaySettingsW, GetMonitorInfoA, MonitorFromWindow): the app's window, which fills it;
    - the desktop's windows, cursor, raw input and timers: nothing, as there are none (host/uwp/display_uwp.c is the
-     window); creating a window fails;
+     window), but the app's is the one in front; creating a window fails;
    - processor groups: one; a crash dump: not written (no dbghelp in the app container); a pipe's security descriptor:
      refused, so the control bridge keeps the default one.
 
@@ -193,9 +193,17 @@ LONG WINAPI GetWindowLongA(HWND w, int i) { (void)w, (void)i; return 0; }
 LONG WINAPI SetWindowLongA(HWND w, int i, LONG v) { (void)w, (void)i, (void)v; return 0; }
 LONG_PTR WINAPI GetWindowLongPtrA(HWND w, int i) { (void)w, (void)i; return 0; }
 int WINAPI GetClassNameA(HWND w, LPSTR out, int n) { (void)w; if (out && n > 0) out[0] = 0; return 0; }
-DWORD WINAPI GetWindowThreadProcessId(HWND w, LPDWORD pid) { (void)w; if (pid) *pid = 0; return 0; }
+/* (the app's window is the one in front, and this process's: the game takes the controller, the keyboard and, with Mute in
+   background on, its sound only then (host/nn_hid.c game_in_front, host/game_host.c, host/nn_audio.c). With none in front the
+   controller did nothing on the console. The value is only a name for it: no other function here knows a window by it) */
+#define UWP_APP_WINDOW ((HWND)(INT_PTR)0x4C53) /* "LS" */
+HWND WINAPI GetForegroundWindow(void) { return UWP_APP_WINDOW; }
+DWORD WINAPI GetWindowThreadProcessId(HWND w, LPDWORD pid) {
+    const int app = w == UWP_APP_WINDOW;
+    if (pid) *pid = app ? GetCurrentProcessId() : 0;
+    return app ? GetCurrentThreadId() : 0;
+}
 HWND WINAPI GetDesktopWindow(void) { return NULL; }
-HWND WINAPI GetForegroundWindow(void) { return NULL; }
 BOOL WINAPI AllowSetForegroundWindow(DWORD pid) { (void)pid; return FALSE; }
 HWND WINAPI WindowFromPoint(POINT p) { (void)p; return NULL; }
 /* (the Rust std's canonicalize asks a volume for its DOS name; nothing in the package names one) */

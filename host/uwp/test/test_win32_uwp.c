@@ -172,6 +172,9 @@ int main(void) {
     CHECK(GetClientRect(NULL, &rc) && rc.right == 2560 && rc.bottom == 1440, "the client area too");
     CHECK(CreateWindowExA(0, "c", "w", 0, 0, 0, 1, 1, NULL, NULL, NULL, NULL) == NULL && GetLastError() == ERROR_NOT_SUPPORTED,
           "no desktop windows");
+    DWORD front = 0;
+    CHECK(GetWindowThreadProcessId(GetForegroundWindow(), &front) && front == GetCurrentProcessId(),
+          "the window in front is the app's (else the game drops the controller)");
     CHECK(GetActiveProcessorCount(0) > 0 && GetActiveProcessorGroupCount() == 1, "processors, one group");
     int here = 1;
     CHECK(!IsBadReadPtr(&here, sizeof here) && IsBadReadPtr(NULL, 4), "IsBadReadPtr");
