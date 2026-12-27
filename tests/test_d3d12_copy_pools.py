@@ -4,6 +4,8 @@ copies of them the same. Compiles the header and plays the CPU and the GPU on pl
   the other's, whichever is brought over first;
 - a read sees the GPU's words before they went back, and a write of the back end's own reaches both sides;
 - a pool copied again larger keeps what the GPU still writes into the older copy, and a freed one's writes go nowhere;
+- a pool made beside another, in the 64 KB block both start or end in, leaves the other's copy in step;
+- a range written every frame still reaches guest memory once its pool was copied again;
 - a random run of all of it ends with both sides holding every last write. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_copy_pools.py [--cxx g++]
@@ -101,6 +103,32 @@ int main() {
         CHECK(s.base_bytes() == P && !s.shared(LO + P, LO + 2 * P));
         wr(G, P, 5), s.collected(LO + P, LO + P + 1);
         CHECK(rd(C, P) == 5);
+    }
+    {   // a copy over the end, then one over the middle, of another's range: what is left of that one stays in step
+        CopyPools s(64 << 20);
+        std::vector<uint8_t> g(N), c(N), e(N), m(N);
+        s.add(LO, LO + 24 * P, g.data(), c.data(), 1);
+        s.mark(LO + 2 * P, LO + 2 * P + 4, 1);
+        s.add(LO + 16 * P, LO + 48 * P, &g[16 * P], e.data(), 1);
+        wr(g, P, 5), wr(c, 2 * P, 6), wr(g, 20 * P, 7);
+        s.collected(LO, LO + 48 * P), s.retired(1);
+        CHECK(rd(c, P) == 5 && rd(g, 2 * P) == 6 && rd(e, 4 * P) == 7);
+        s.add(LO + 4 * P, LO + 6 * P, &g[4 * P], m.data(), 2);
+        wr(g, 3 * P, 8), wr(g, 5 * P, 9), wr(g, 7 * P, 10);
+        s.collected(LO, LO + 48 * P);
+        CHECK(rd(c, 3 * P) == 8 && rd(m, P) == 9 && rd(c, 7 * P) == 10);
+    }
+    {   // small and large ranges marked at every value, the pool copied again between: the new copy's words go back too
+        CopyPools s(64 << 20);
+        std::vector<uint8_t> g(N), c(N), d(N);
+        s.add(LO, LO + 200 * P, g.data(), c.data(), 1);
+        s.mark(LO, LO + 4, 1), s.mark(LO + 100 * P, LO + 180 * P, 1);
+        s.add(LO, LO + N, g.data(), d.data(), 1);
+        s.mark(LO, LO + 4, 2), s.mark(LO + 100 * P, LO + 180 * P, 2);
+        CHECK(s.shared(LO, LO + 4) && s.shared(LO + 150 * P, LO + 151 * P));
+        wr(d, 0, 11), wr(d, 150 * P, 12);
+        s.retired(2), s.step(N);
+        CHECK(rd(g, 0) == 11 && rd(g, 150 * P) == 12);
     }
     std::mt19937 rng(7);
     for (int round = 0; round < 20; round++) {
