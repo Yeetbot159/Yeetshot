@@ -61,6 +61,56 @@ static void exercise(pel_module *m, const char *label) {
     CHECK(a == 1 && b == 2 && c == 1, "%s: emulated thread-locals, this thread %d %d, another thread %d", label, a, b, c);
 }
 
+static size_t committed(pel_module *m) {
+    size_t sum = 0;
+    MEMORY_BASIC_INFORMATION i;
+    for (char *p = (char *)pel_base(m), *end = p + pel_size(m); p < end; p = (char *)i.BaseAddress + i.RegionSize) {
+        if (!VirtualQuery(p, &i, sizeof i)) break;
+        if (i.State == MEM_COMMIT) sum += i.RegionSize;
+    }
+    return sum;
+}
+
+static HANDLE go;
+static DWORD WINAPI far_thread(LPVOID f) {
+    WaitForSingleObject(go, INFINITE);
+    return (DWORD)((int0_t)f)();
+}
+
+/* The code read as it is used: the same module, its 4 MB that never runs never held. */
+static void on_demand(const wchar_t *path, int avoid) {
+    char err[512];
+    pel_options opt = {resolve, NULL, avoid, NULL, 1 << 20};
+    pel_module *m = pel_load_file(path, &opt, err, sizeof err);
+    CHECK(m != NULL, "on demand: loads%s%s", m ? "" : ": ", m ? "" : err);
+    if (!m) return;
+    CHECK(pel_demand_size(m) > 4 << 20 && committed(m) < 2 << 20, "on demand: %zu KB of %zu KB held", committed(m) >> 10,
+          pel_size(m) >> 10);
+    const int handled = ((int0_t)pel_symbol(m, "mod_handler"))();
+    CHECK(handled == 1, "on demand: the module's own exception handler, with code not read yet, called %d time(s)", handled);
+    exercise(m, "on demand");
+    const size_t before = pel_demand_read(m);
+    HANDLE t[16];
+    go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    for (int i = 0; i < 16; ++i) t[i] = CreateThread(NULL, 0, far_thread, pel_symbol(m, i & 1 ? "mod_far2" : "mod_farther"), 0, NULL);
+    SetEvent(go);
+    int right = 0;
+    for (int i = 0; i < 16; ++i) {
+        DWORD code = 0;
+        WaitForSingleObject(t[i], INFINITE);
+        GetExitCodeThread(t[i], &code);
+        CloseHandle(t[i]);
+        right += code == (i & 1 ? 79u : 78u);
+    }
+    CloseHandle(go);
+    const size_t more = pel_demand_read(m) - before;
+    CHECK(right == 16 && more && more <= 0x20000, "on demand: 16 threads at two new places, %d right, %zu KB read", right, more >> 10);
+    pel_module *second = pel_load_file(path, &opt, err, sizeof err);
+    CHECK(second && !pel_demand_size(second) && ((int0_t)pel_symbol(second, "mod_far"))() == 77, "on demand: a second module is loaded whole");
+    pel_unload(second);
+    pel_unload(m);
+}
+
 static IMAGE_NT_HEADERS64 *headers_of(void *base) {
     return (IMAGE_NT_HEADERS64 *)((char *)base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
 }
@@ -101,6 +151,8 @@ int main(int argc, char **argv) {
         pel_unload(m2);
     }
     pel_unload(m1);
+    on_demand(mod, 0);
+    on_demand(mod, 1);
 
     pel_module *bad = pel_load_file(tls, &opt, err, sizeof err);
     CHECK(bad == NULL && strstr(err, "thread-local"), "a module with thread-local data is refused (%s)", bad ? "loaded" : err);

@@ -15,6 +15,8 @@ typedef BOOL(WINAPI *VirtualProtectFromApp_t)(PVOID, SIZE_T, ULONG, PULONG);
 typedef LPVOID(WINAPI *VirtualAlloc_t)(LPVOID, SIZE_T, DWORD, DWORD);
 typedef BOOL(WINAPI *VirtualProtect_t)(LPVOID, SIZE_T, DWORD, PDWORD);
 typedef BOOL(WINAPI *VirtualFree_t)(LPVOID, SIZE_T, DWORD);
+typedef PVOID(WINAPI *AddVeh_t)(ULONG, PVECTORED_EXCEPTION_HANDLER);
+typedef ULONG(WINAPI *RemoveVeh_t)(PVOID);
 typedef BOOLEAN(WINAPI *RtlAddFunctionTable_t)(PRUNTIME_FUNCTION, DWORD, DWORD64);
 typedef BOOLEAN(WINAPI *RtlDeleteFunctionTable_t)(PRUNTIME_FUNCTION);
 typedef HMODULE(WINAPI *LoadPackagedLibrary_t)(LPCWSTR, DWORD);
@@ -30,6 +32,8 @@ static struct {
     VirtualAlloc_t alloc;
     VirtualProtect_t protect;
     VirtualFree_t free_;
+    AddVeh_t add_veh;
+    RemoveVeh_t remove_veh;
     RtlAddFunctionTable_t add_table;
     RtlDeleteFunctionTable_t delete_table;
     LoadPackagedLibrary_t load_packaged;
@@ -55,6 +59,8 @@ static void sys_init(void) {
     sys.alloc = (VirtualAlloc_t)find_sys("VirtualAlloc");
     sys.protect = (VirtualProtect_t)find_sys("VirtualProtect");
     sys.free_ = (VirtualFree_t)find_sys("VirtualFree");
+    sys.add_veh = (AddVeh_t)find_sys("AddVectoredExceptionHandler");
+    sys.remove_veh = (RemoveVeh_t)find_sys("RemoveVectoredExceptionHandler");
     sys.add_table = (RtlAddFunctionTable_t)find_sys("RtlAddFunctionTable");
     sys.delete_table = (RtlDeleteFunctionTable_t)find_sys("RtlDeleteFunctionTable");
     sys.load_packaged = (LoadPackagedLibrary_t)find_sys("LoadPackagedLibrary");
@@ -64,9 +70,9 @@ static void sys_init(void) {
     sys.ready = 1;
 }
 
-static void *mem_alloc(void *at, size_t size) {
-    if (sys.alloc_app) return sys.alloc_app(at, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    return sys.alloc ? sys.alloc(at, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
+static void *mem_alloc(void *at, size_t size, DWORD how) {
+    if (sys.alloc_app) return sys.alloc_app(at, size, how, PAGE_READWRITE);
+    return sys.alloc ? sys.alloc(at, size, how, PAGE_READWRITE) : NULL;
 }
 
 static int mem_protect(void *at, size_t size, DWORD prot) {
@@ -80,6 +86,20 @@ static int mem_protect(void *at, size_t size, DWORD prot) {
 /* ---- the module ---- */
 
 #define PEL_MAX_DLLS 64
+#define PEL_CHUNK 0x10000u
+
+/* Code read from the module's file as it is used (pel_options.demand_code): one section's address range, in chunks of
+ * 64 KB by address. */
+typedef struct {
+    HANDLE file;
+    uint8_t *lo, *hi;     /* the section, whole pages; NULL when the module was loaded whole */
+    uint64_t file_at;     /* its bytes in the file: of lo, and how many (zeros after them) */
+    size_t file_size;
+    uint8_t *have;        /* a byte a chunk: read */
+    size_t read;          /* bytes read so far */
+    DWORD protect;        /* what a chunk is once read: writable during the load, for the relocations */
+    PVOID handler;
+} demand;
 
 struct pel_module {
     uint8_t *base;
@@ -90,12 +110,14 @@ struct pel_module {
     HMODULE dlls[PEL_MAX_DLLS];
     int ndlls;
     pel_tls_slot *tls;
+    demand code;
 };
 
 typedef struct {
     int (*read)(void *src, uint64_t offset, void *dst, size_t size);
     void *src;
     uint64_t size;
+    HANDLE file;   /* (NULL: from memory) */
 } reader;
 
 static void fail(char *err, size_t errlen, const char *f, ...) {
@@ -105,6 +127,167 @@ static void fail(char *err, size_t errlen, const char *f, ...) {
     vsnprintf(err, errlen, f, ap);
     va_end(ap);
 }
+
+/* ---- code read as it is used ---- */
+
+static pel_module *volatile g_demand;   /* the one module whose code is */
+static SRWLOCK g_demand_lock = SRWLOCK_INIT;
+static uint8_t g_demand_chunk[PEL_CHUNK];   /* (under the lock: a chunk is whole before anyone can see it) */
+
+static uint8_t *chunk_start(uint8_t *p) { return (uint8_t *)((uintptr_t)p & ~(uintptr_t)(PEL_CHUNK - 1)); }
+static size_t chunk_index(const demand *d, uint8_t *p) { return (size_t)(chunk_start(p) - chunk_start(d->lo)) / PEL_CHUNK; }
+
+/* The chunk holding p, read if it was not (under the lock). */
+static int demand_chunk(demand *d, uint8_t *p) {
+    const size_t i = chunk_index(d, p);
+    if (d->have[i]) return 1;
+    uint8_t *lo = chunk_start(p), *hi = lo + PEL_CHUNK;
+    if (lo < d->lo) lo = d->lo;
+    if (hi > d->hi) hi = d->hi;
+    const size_t size = (size_t)(hi - lo), at = (size_t)(lo - d->lo);
+    size_t want = at < d->file_size ? d->file_size - at : 0;
+    if (want > size) want = size;
+    memset(g_demand_chunk, 0, size);
+    for (size_t done = 0; done < want;) {
+        OVERLAPPED o = {0};   /* (only the offset: the handle is a synchronous one) */
+        const uint64_t from = d->file_at + at + done;
+        o.Offset = (DWORD)from;
+        o.OffsetHigh = (DWORD)(from >> 32);
+        DWORD got = 0;
+        if (!ReadFile(d->file, g_demand_chunk + done, (DWORD)(want - done), &got, &o) || !got) return 0;
+        done += got;
+    }
+    /* (at the app's memory limit the renderer gives some back within a few frames: wait for it, five seconds at most) */
+    for (int tries = 0; !mem_alloc(lo, size, MEM_COMMIT); ++tries) {
+        if (tries == 500) return 0;
+        Sleep(10);
+    }
+    memcpy(lo, g_demand_chunk, size);
+    if (d->protect != PAGE_READWRITE && !mem_protect(lo, size, d->protect)) return 0;
+    if (sys.flush_icache) sys.flush_icache(GetCurrentProcess(), lo, size);
+    d->read += size;
+    d->have[i] = 1;
+    return 1;
+}
+
+/* The module's own handlers it asked Windows to call first, called from demand_fault instead: ahead of it, one whose code
+ * is not read yet would fault, be called for that fault, and so on until the stack ends. Newest at the highest index. */
+#define PEL_MAX_HANDLERS 32
+static PVECTORED_EXCEPTION_HANDLER volatile g_handlers[PEL_MAX_HANDLERS];
+static volatile LONG g_nhandlers;
+
+static LONG module_handlers(EXCEPTION_POINTERS *info) {
+    for (LONG i = g_nhandlers; i-- > 0;) {
+        const PVECTORED_EXCEPTION_HANDLER h = g_handlers[i];
+        if (h && h(info) == EXCEPTION_CONTINUE_EXECUTION) return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static PVOID WINAPI module_add_handler(ULONG first, PVECTORED_EXCEPTION_HANDLER h) {
+    pel_module *m = g_demand;
+    uint8_t *p = (uint8_t *)(uintptr_t)h;
+    if (!m || p < m->code.lo || p >= m->code.hi) return sys.add_veh(first, h);
+    PVOID out = NULL;
+    AcquireSRWLockExclusive(&g_demand_lock);
+    /* (its code read now: it may run on the last page of a stack, with no room for a fault of its own) */
+    demand_chunk(&m->code, p);
+    if (p + PEL_CHUNK < m->code.hi) demand_chunk(&m->code, p + PEL_CHUNK);
+    if (first && g_nhandlers < PEL_MAX_HANDLERS) {
+        g_handlers[g_nhandlers] = h;
+        out = (PVOID)&g_handlers[g_nhandlers];
+        InterlockedIncrement(&g_nhandlers);
+    }
+    ReleaseSRWLockExclusive(&g_demand_lock);
+    return first ? out : sys.add_veh(0, h);
+}
+
+static ULONG WINAPI module_remove_handler(PVOID which) {
+    const uintptr_t at = (uintptr_t)which - (uintptr_t)g_handlers;
+    if (at >= sizeof g_handlers) return sys.remove_veh(which);
+    AcquireSRWLockExclusive(&g_demand_lock);
+    g_handlers[at / sizeof *g_handlers] = NULL;
+    while (g_nhandlers && !g_handlers[g_nhandlers - 1]) InterlockedDecrement(&g_nhandlers);
+    ReleaseSRWLockExclusive(&g_demand_lock);
+    return 1;
+}
+
+static LONG CALLBACK demand_fault(EXCEPTION_POINTERS *info) {
+    const EXCEPTION_RECORD *e = info->ExceptionRecord;
+    if (e->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->NumberParameters < 2) return module_handlers(info);
+    pel_module *m = g_demand;
+    uint8_t *p = (uint8_t *)e->ExceptionInformation[1];
+    if (!m || p < m->code.lo || p >= m->code.hi) return module_handlers(info);
+    const DWORD error = GetLastError();   /* (the code that faulted may be about to ask for it) */
+    int ok;
+    AcquireSRWLockExclusive(&g_demand_lock);
+    if (!m->code.have[chunk_index(&m->code, p)]) {
+        ok = demand_chunk(&m->code, p);
+    } else if (e->ExceptionInformation[0] == 1) {
+        /* (a write to code: the C runtime's own relocations, in DllMain; after it, a fault like any other) */
+        ok = !m->attached && mem_protect((uint8_t *)((uintptr_t)p & ~(uintptr_t)4095), 4096, PAGE_EXECUTE_READWRITE);
+    } else {
+        ok = 1;   /* (another thread read it meanwhile) */
+    }
+    ReleaseSRWLockExclusive(&g_demand_lock);
+    SetLastError(error);
+    return ok ? EXCEPTION_CONTINUE_EXECUTION : module_handlers(info);
+}
+
+/* The chunks read so far, given the protection every later one gets. */
+static int demand_protect(demand *d, DWORD prot) {
+    int ok = 1;
+    AcquireSRWLockExclusive(&g_demand_lock);
+    d->protect = prot;
+    for (uint8_t *p = chunk_start(d->lo); p < d->hi && ok; p += PEL_CHUNK) {
+        if (!d->have[chunk_index(d, p)]) continue;
+        uint8_t *lo = p < d->lo ? d->lo : p, *hi = p + PEL_CHUNK > d->hi ? d->hi : p + PEL_CHUNK;
+        ok = mem_protect(lo, (size_t)(hi - lo), prot);
+    }
+    ReleaseSRWLockExclusive(&g_demand_lock);
+    return ok;
+}
+
+/* The section demand_code is for, set up in m->code: 0 when there is none, or the module must be loaded whole. */
+static int demand_begin(pel_module *m, const reader *r, const pel_options *opt, const IMAGE_SECTION_HEADER *s, WORD count) {
+    if (!opt || !opt->demand_code || !r->file || !sys.add_veh || !sys.remove_veh) return 0;
+    for (WORD i = 0; i < count; ++i, ++s) {
+        const DWORD c = s->Characteristics;
+        if (!(c & IMAGE_SCN_MEM_EXECUTE) || (c & IMAGE_SCN_MEM_WRITE) || s->Misc.VirtualSize < opt->demand_code) continue;
+        const uint64_t n = ((uint64_t)s->Misc.VirtualSize + 4095) & ~4095ull;
+        size_t raw = s->SizeOfRawData < s->Misc.VirtualSize ? s->SizeOfRawData : s->Misc.VirtualSize;
+        if ((s->VirtualAddress & 4095) || s->VirtualAddress + n > m->size || (uint64_t)s->PointerToRawData + raw > r->size) return 0;
+        demand *d = &m->code;
+        d->have = (uint8_t *)calloc((size_t)(n / PEL_CHUNK) + 2, 1);
+        if (!d->have) return 0;
+        if (!DuplicateHandle(GetCurrentProcess(), r->file, GetCurrentProcess(), &d->file, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            free(d->have);
+            memset(d, 0, sizeof *d);
+            return 0;
+        }
+        d->lo = (uint8_t *)(uintptr_t)s->VirtualAddress;   /* (from the image's start until it has a base) */
+        d->hi = d->lo + n;
+        d->file_at = s->PointerToRawData;
+        d->file_size = raw;
+        d->protect = PAGE_READWRITE;
+        return 1;
+    }
+    return 0;
+}
+
+static void demand_end(pel_module *m) {
+    if (g_demand == m) {
+        g_demand = NULL;
+        g_nhandlers = 0;
+        memset((void *)g_handlers, 0, sizeof g_handlers);
+    }
+    if (m->code.handler) sys.remove_veh(m->code.handler);
+    if (m->code.file) CloseHandle(m->code.file);
+    free(m->code.have);
+    memset(&m->code, 0, sizeof m->code);
+}
+
+/* ---- the load ---- */
 
 static int in_image(const pel_module *m, uint64_t rva, uint64_t size) {
     return rva <= m->size && size <= m->size - rva;
@@ -152,14 +335,32 @@ static int map_image(pel_module *m, const reader *r, const pel_options *opt, cha
     if (oh->SizeOfHeaders > oh->SizeOfImage || oh->SizeOfHeaders > r->size) return fail(err, errlen, "bad header size"), 0;
 
     m->size = oh->SizeOfImage;
-    if (!opt || !opt->avoid_preferred_base) m->base = (uint8_t *)mem_alloc((void *)(uintptr_t)oh->ImageBase, m->size);
-    if (!m->base) m->base = (uint8_t *)mem_alloc(NULL, m->size);
+    /* (the section table, before there is an image to read it in) */
+    IMAGE_SECTION_HEADER table[96];
+    const WORD sections = nt.FileHeader.NumberOfSections;
+    const uint64_t table_at = (uint64_t)dos.e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader;
+    const int on_demand = !g_demand && sections <= sizeof table / sizeof *table &&
+                          table_at + sections * sizeof *table <= r->size &&
+                          r->read(r->src, table_at, table, sections * sizeof *table) && demand_begin(m, r, opt, table, sections);
+    const DWORD how = on_demand ? MEM_RESERVE : MEM_RESERVE | MEM_COMMIT;
+    if (!opt || !opt->avoid_preferred_base) m->base = (uint8_t *)mem_alloc((void *)(uintptr_t)oh->ImageBase, m->size, how);
+    if (!m->base) m->base = (uint8_t *)mem_alloc(NULL, m->size, how);
     if (opt && opt->avoid_preferred_base && m->base == (uint8_t *)(uintptr_t)oh->ImageBase) {
-        uint8_t *other = (uint8_t *)mem_alloc(NULL, m->size);
+        uint8_t *other = (uint8_t *)mem_alloc(NULL, m->size, how);
         sys.free_(m->base, 0, MEM_RELEASE);
         m->base = other;
     }
     if (!m->base) return fail(err, errlen, "cannot allocate %zu MB for the image (%lu)", m->size >> 20, GetLastError()), 0;
+    if (on_demand) {
+        const size_t lo = (size_t)(uintptr_t)m->code.lo, hi = (size_t)(uintptr_t)m->code.hi;
+        m->code.lo = m->base + lo;
+        m->code.hi = m->base + hi;
+        if (!mem_alloc(m->base, lo, MEM_COMMIT) || (hi < m->size && !mem_alloc(m->base + hi, m->size - hi, MEM_COMMIT)))
+            return fail(err, errlen, "cannot commit %zu MB for the image (%lu)", (m->size - (hi - lo)) >> 20, GetLastError()), 0;
+        g_demand = m;
+        m->code.handler = sys.add_veh(1, demand_fault);
+        if (!m->code.handler) return fail(err, errlen, "cannot watch for the code's first use (%lu)", GetLastError()), 0;
+    }
 
     if (!r->read(r->src, 0, m->base, oh->SizeOfHeaders)) return fail(err, errlen, "cannot read the headers"), 0;
     m->nt = (IMAGE_NT_HEADERS64 *)(m->base + dos.e_lfanew);
@@ -169,7 +370,7 @@ static int map_image(pel_module *m, const reader *r, const pel_options *opt, cha
     for (WORD i = 0; i < m->nt->FileHeader.NumberOfSections; ++i, ++s) {
         uint64_t n = s->SizeOfRawData;
         if (s->Misc.VirtualSize && s->Misc.VirtualSize < n) n = s->Misc.VirtualSize;
-        if (!n) continue;
+        if (!n || (m->code.lo && m->base + s->VirtualAddress == m->code.lo)) continue;
         if (!in_image(m, s->VirtualAddress, n) || (uint64_t)s->PointerToRawData + n > r->size)
             return fail(err, errlen, "section %.8s lies outside the file or image", (const char *)s->Name), 0;
         if (!r->read(r->src, s->PointerToRawData, m->base + s->VirtualAddress, (size_t)n))
@@ -242,7 +443,10 @@ static int bind_imports(pel_module *m, const pel_options *opt, char *err, size_t
                 name = str_at(m, (DWORD)t + 2);   /* (IMAGE_IMPORT_BY_NAME: a 2-byte hint, then the name) */
                 if (!name) return fail(err, errlen, "bad import entry of %s", dll), 0;
             }
-            void *fn = opt && opt->resolve ? opt->resolve(opt->user, dll, name, ordinal) : NULL;
+            void *fn = NULL;
+            if (m->code.lo && name && !strcmp(name, "AddVectoredExceptionHandler")) fn = (void *)module_add_handler;
+            if (m->code.lo && name && !strcmp(name, "RemoveVectoredExceptionHandler")) fn = (void *)module_remove_handler;
+            if (!fn) fn = opt && opt->resolve ? opt->resolve(opt->user, dll, name, ordinal) : NULL;
             if (!fn) fn = default_import(m, dll, name, ordinal);
             if (!fn) {
                 if (name) return fail(err, errlen, "unresolved import %s!%s", dll, name), 0;
@@ -328,10 +532,18 @@ static int protect_sections(pel_module *m, char *err, size_t errlen) {
         n = (n + align - 1) & ~(uint64_t)(align - 1);
         if (!n) continue;
         if (n > m->size - s->VirtualAddress) n = m->size - s->VirtualAddress;
+        if ((s->Characteristics & IMAGE_SCN_MEM_DISCARDABLE) && !(s->Characteristics & IMAGE_SCN_MEM_EXECUTE)) {
+            /* (read while loading only: the relocations, debugging information; the memory given back) */
+            sys.free_(m->base + s->VirtualAddress, (size_t)n, MEM_DECOMMIT);
+            continue;
+        }
         DWORD c = s->Characteristics, prot;
         int x = (c & IMAGE_SCN_MEM_EXECUTE) != 0, w = (c & IMAGE_SCN_MEM_WRITE) != 0;
         prot = x ? (w ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ) : (w ? PAGE_READWRITE : PAGE_READONLY);
-        if (!mem_protect(m->base + s->VirtualAddress, (size_t)n, prot))
+        /* (the C runtime looks at a section's first page before it writes to one: read by then) */
+        const int on_demand = m->code.lo && m->base + s->VirtualAddress == m->code.lo;
+        if (on_demand) (void)*(volatile uint8_t *)m->code.lo;
+        if (on_demand ? !demand_protect(&m->code, prot) : !mem_protect(m->base + s->VirtualAddress, (size_t)n, prot))
             return fail(err, errlen, "cannot make section %.8s %s (%lu)%s", (const char *)s->Name, x ? "executable" : "read-only",
                         GetLastError(), x ? ": the app needs the codeGeneration capability" : ""), 0;
     }
@@ -361,6 +573,7 @@ static pel_module *load(const reader *r, const pel_options *opt, char *err, size
         DWORD entry = m->nt->OptionalHeader.AddressOfEntryPoint;
         if (!entry || ((DllMain_t)(void *)(m->base + entry))((HINSTANCE)m->base, DLL_PROCESS_ATTACH, NULL)) {
             m->attached = 1;
+            if (m->code.lo) demand_protect(&m->code, m->code.protect);
             return m;
         }
         fail(err, errlen, "the module's DllMain failed");
@@ -390,7 +603,7 @@ static int read_file(void *src, uint64_t offset, void *dst, size_t size) {
 }
 
 pel_module *pel_load_memory(const void *image, size_t size, const pel_options *opt, char *err, size_t errlen) {
-    reader r = {read_memory, (void *)image, size};
+    reader r = {read_memory, (void *)image, size, NULL};
     return load(&r, opt, err, errlen);
 }
 
@@ -402,7 +615,7 @@ pel_module *pel_load_file(const wchar_t *path, const pel_options *opt, char *err
         CloseHandle(h);
         return fail(err, errlen, "cannot size the module (%lu)", GetLastError()), NULL;
     }
-    reader r = {read_file, h, (uint64_t)size.QuadPart};
+    reader r = {read_file, h, (uint64_t)size.QuadPart, h};
     pel_module *m = load(&r, opt, err, errlen);
     CloseHandle(h);
     return m;
@@ -448,6 +661,8 @@ static void *export_of(pel_module *m, const char *name, unsigned ordinal) {
 void *pel_symbol(pel_module *m, const char *name) { return m && name ? export_of(m, name, 0) : NULL; }
 void *pel_base(pel_module *m) { return m ? m->base : NULL; }
 size_t pel_size(pel_module *m) { return m ? m->size : 0; }
+size_t pel_demand_size(pel_module *m) { return m ? (size_t)(m->code.hi - m->code.lo) : 0; }
+size_t pel_demand_read(pel_module *m) { return m ? m->code.read : 0; }
 
 void pel_unload(pel_module *m) {
     if (!m) return;
@@ -460,6 +675,7 @@ void pel_unload(pel_module *m) {
     if (m->tls) m->tls->taken = 0;
     for (int i = 0; i < m->ndlls; ++i)
         if (sys.free_library) sys.free_library(m->dlls[i]);
+    demand_end(m);
     if (m->base && sys.free_) sys.free_(m->base, 0, MEM_RELEASE);
     free(m);
 }

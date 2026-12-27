@@ -42,6 +42,11 @@ typedef struct pel_options {
     void *user;
     int avoid_preferred_base;   /* (tests: load away from the image base, so the relocations are exercised) */
     pel_tls_slot *tls;          /* for a module with thread-local data; NULL refuses one */
+    size_t demand_code;         /* a module loaded from a file with at least this much code in one section: the code is only
+                                   reserved, and each 64 KB of it read from the file the first time it is used, the file kept
+                                   open. 0: all of it at the load. (Memory the app allocates counts against the console's
+                                   5 GB whole, where Windows would map a DLL's code from its file; most of the game's 0.6 GB
+                                   never runs.) One module at a time: a second is loaded whole. */
 } pel_options;
 
 /* NULL on failure, with the reason in err. */
@@ -51,6 +56,9 @@ pel_module *pel_load_memory(const void *image, size_t size, const pel_options *o
 void *pel_symbol(pel_module *m, const char *name);
 void *pel_base(pel_module *m);
 size_t pel_size(pel_module *m);
+/* Its bytes of code read as they are used (demand_code), 0 when it was loaded whole; and how many have been read so far. */
+size_t pel_demand_size(pel_module *m);
+size_t pel_demand_read(pel_module *m);
 void pel_unload(pel_module *m);
 
 #ifdef __cplusplus

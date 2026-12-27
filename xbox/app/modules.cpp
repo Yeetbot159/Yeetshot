@@ -444,6 +444,7 @@ pel_module* load(const std::wstring& path, char* err, size_t errlen) {
     pel_options opt{};
     opt.resolve = resolve;
     opt.tls = tls_slot();   // (the game's Rust keeps real thread-locals, so the module takes the TLS slot as Dozen does)
+    opt.demand_code = 16u << 20;   // (the game's code, 0.6 GB of the console's 5: only what runs is held)
     return pel_load_file(path.c_str(), &opt, err, errlen);
 }
 
