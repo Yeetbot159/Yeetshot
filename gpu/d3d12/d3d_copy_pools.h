@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -46,50 +47,68 @@ public:
     explicit CopyPools(uint64_t base_cap) : cap(base_cap) {}
 
     /// Guest memory [lo, hi) (whole pages, at g) copied into c, which the GPU uses from now on. An older copy of some of it is
-    /// what those bytes come from, and what the GPU still writes there by fence value `value` is brought over when it passed
+    /// what those bytes come from, and what the GPU still writes there by fence value `value` is brought over when it passed.
+    /// What the older copy holds outside [lo, hi) stays its own (a pool beside this one)
     void add(uint64_t lo, uint64_t hi, uint8_t* g, uint8_t* c, uint64_t value) {
+        if (lo >= hi) return;
         std::lock_guard lk(mu);
         std::memcpy(c, g, (size_t)(hi - lo));
+        std::vector<std::unique_ptr<Run>> rest;
         for (auto it = runs.begin(); it != runs.end();) {
             Run& r = *it->second;
             if (r.hi <= lo || r.lo >= hi) {
                 ++it;
                 continue;
             }
-            const uint64_t a = std::max(lo, r.lo), b = std::min(hi, r.hi);
-            for (uint64_t p = a; p < b; p += kPage) {
-                if (!r.base[(p - r.lo) / kPage]) continue;   // (the CPU's alone: guest memory has it)
-                merge(r, p);
-                std::memcpy(c + (p - lo), r.g + (p - r.lo), kPage);
-            }
-            flag(r, false);
-            r.until = value;
-            old.push_back(std::move(it->second));
+            if (r.lo < lo) rest.push_back(part(r, r.lo, lo));
+            if (r.hi > hi) rest.push_back(part(r, hi, r.hi));
+            auto under = part(r, std::max(lo, r.lo), std::min(hi, r.hi));
             it = runs.erase(it);
+            for (uint64_t p = under->lo; p < under->hi; p += kPage) {
+                if (!under->base[(p - under->lo) / kPage]) continue;   // (the CPU's alone: guest memory has it)
+                merge(*under, p);
+                std::memcpy(c + (p - lo), under->g + (p - under->lo), kPage);
+            }
+            flag(*under, false);
+            under->until = value;
+            old.push_back(std::move(under));
+        }
+        for (auto& r : rest) {
+            const uint64_t at_lo = r->lo;
+            runs[at_lo] = std::move(r);
         }
         auto r = std::make_unique<Run>();
         r->lo = lo, r->hi = hi, r->g = g, r->c = c;
         r->base.resize((size_t)((hi - lo) / kPage));
         runs[lo] = std::move(r);
+        // (what shaders were already said to write there: mark passes over a range it knows)
+        for (const auto& [range, last] : written) third(std::max(lo, range.first), std::min(hi, range.second));
+        for (const auto& [a, b] : large) third(std::max(lo, a), std::min(hi, b));
     }
 
-    /// The copy c is going: what the GPU wrote there last brought over (an older copy's), or, with the game's pool freed, dropped
-    void drop(const uint8_t* c) {
+    /// The copy in the n bytes at c is going: what the GPU wrote there last brought over (where another took its place), and the
+    /// rest, with the game's pool freed, dropped
+    void drop(const uint8_t* c, uint64_t n) {
         std::lock_guard lk(mu);
-        for (auto it = old.begin(); it != old.end(); ++it)
-            if ((*it)->c == c) {
-                bring(**it);
-                free_bases(**it);
-                old.erase(it);
-                return;
+        const auto in = [&](const Run& r) { return r.c >= c && r.c < c + n; };
+        for (size_t i = 0; i < old.size();) {
+            if (!in(*old[i])) {
+                i++;
+                continue;
             }
-        for (auto it = runs.begin(); it != runs.end(); ++it)
-            if (it->second->c == c) {
-                flag(*it->second, false);
-                free_bases(*it->second);
-                runs.erase(it);
-                return;
+            bring(*old[i]);
+            free_bases(*old[i]);
+            old.erase(old.begin() + (std::ptrdiff_t)i);
+        }
+        for (auto it = runs.begin(); it != runs.end();) {
+            if (!in(*it->second)) {
+                ++it;
+                continue;
             }
+            flag(*it->second, false);
+            free_bases(*it->second);
+            it = runs.erase(it);
+        }
     }
 
     /// Work recorded for fence value `value` may write [lo, hi)
@@ -109,24 +128,7 @@ public:
                 if (a <= lo && b >= hi) return;
             large.push_back({lo, hi});
         }
-        for (uint64_t p = lo; p < hi;) {
-            Run* const r = run_of(p);
-            if (!r) {
-                const auto next = runs.upper_bound(p);
-                if (next == runs.end()) break;
-                p = next->first;
-                continue;
-            }
-            for (const uint64_t end = std::min(hi, r->hi); p < end; p += kPage) {
-                auto& b = r->base[(p - r->lo) / kPage];
-                if (b || bases + kPage > cap) continue;
-                b = std::make_unique<uint8_t[]>(kPage);
-                // (the copy, not guest memory: a word the CPU wrote since the last collection still has to go across)
-                std::memcpy(b.get(), r->c + (p - r->lo), kPage);
-                bases += kPage;
-                flag(p, true);
-            }
-        }
+        third(lo, hi);
     }
 
     /// The CPU wrote pages of [lo, hi)
@@ -237,6 +239,26 @@ private:
             }
             for (const uint64_t end = std::min(hi, r->hi); p < end; p += kPage) f(*r, p);
         }
+    }
+    /// The pages [lo, hi) of r as a run of their own, with their third copies
+    static std::unique_ptr<Run> part(Run& r, uint64_t lo, uint64_t hi) {
+        auto n = std::make_unique<Run>();
+        n->lo = lo, n->hi = hi, n->until = r.until, n->g = r.g + (lo - r.lo), n->c = r.c + (lo - r.lo);
+        const auto from = r.base.begin() + (std::ptrdiff_t)((lo - r.lo) / kPage);
+        n->base.assign(std::make_move_iterator(from), std::make_move_iterator(from + (std::ptrdiff_t)((hi - lo) / kPage)));
+        return n;
+    }
+    /// Third copies of the pages of [lo, hi) that have none, up to the cap
+    void third(uint64_t lo, uint64_t hi) {
+        each(lo, hi, [&](Run& r, uint64_t p) {
+            auto& b = r.base[(p - r.lo) / kPage];
+            if (b || bases + kPage > cap) return;
+            b = std::make_unique<uint8_t[]>(kPage);
+            // (the copy, not guest memory: a word the CPU wrote since the last collection still has to go across)
+            std::memcpy(b.get(), r.c + (p - r.lo), kPage);
+            bases += kPage;
+            flag(p, true);
+        });
     }
     bool merge(Run& r, uint64_t p) {
         return copy_merge(r.g + (p - r.lo), r.c + (p - r.lo), r.base[(p - r.lo) / kPage].get(), kPage);

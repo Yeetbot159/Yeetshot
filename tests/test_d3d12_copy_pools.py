@@ -90,9 +90,9 @@ int main() {
         wr(C, 4 * P + 4, 42), wr(D, 4 * P + 8, 43);
         t.retired(10);
         CHECK(rd(D, 4 * P + 4) == 42 && rd(G2, 4 * P + 4) == 42 && rd(D, 4 * P + 8) == 43);
-        t.drop(C.data());   // (gone already)
+        t.drop(C.data(), N);   // (gone already)
         t.mark(LO, LO + 4, 11), wr(D, 0, 99);
-        t.drop(D.data());   // (the game freed the pool: its memory is something else's by now)
+        t.drop(D.data(), 2 * N);   // (the game freed the pool: its memory is something else's by now)
         t.retired(12);
         CHECK(rd(G2, 0) != 99 && t.base_bytes() == 0 && !t.shared(LO, LO + 2 * N));
     }
@@ -117,6 +117,10 @@ int main() {
         wr(g, 3 * P, 8), wr(g, 5 * P, 9), wr(g, 7 * P, 10);
         s.collected(LO, LO + 48 * P);
         CHECK(rd(c, 3 * P) == 8 && rd(m, P) == 9 && rd(c, 7 * P) == 10);
+        s.drop(c.data(), 24 * P);   // (every part left of it)
+        wr(g, 3 * P, 1), wr(g, 7 * P, 1), wr(g, 5 * P, 1), wr(g, 40 * P, 1);
+        s.collected(LO, LO + 48 * P);
+        CHECK(rd(c, 3 * P) == 8 && rd(c, 7 * P) == 10 && rd(m, P) == 1 && rd(e, 24 * P) == 1 && s.base_bytes() == 0);
     }
     {   // small and large ranges marked at every value, the pool copied again between: the new copy's words go back too
         CopyPools s(64 << 20);

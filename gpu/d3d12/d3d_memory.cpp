@@ -258,6 +258,7 @@ struct SubRun {
 struct Opened {
     uint64_t lo = 0, hi = 0;      // guest addresses, 64 KB aligned
     uint64_t pool_lo = 0;         // (the start of the game's pool it was opened or taken back for)
+    uint64_t pool_hi = 0;         // (and its end, as it was opened)
     Ref<ID3D12Heap> heap;
     Ref<ID3D12Resource> buf;
     // (split: only the pool's committed 64 KB runs are open, each by itself, more as the game comes to use them: pool_grow. With
@@ -337,6 +338,10 @@ HRESULT place_buffer(uint8_t* p, uint64_t n, ID3D12Heap** heap, ID3D12Resource**
     return dev.dev->CreatePlacedResource(*heap, 0, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(buf));
 }
 
+/// Whether o serves its game pool up to hi. A copy is kept in step to the end of the pool it was made for, not to the end of its
+/// last 64 KB: a pool made again a little larger is copied again
+bool opened_to(const Opened& o, uint64_t hi) { return (copy_pools() ? (o.pool_hi + 0xFFF) & ~0xFFFull : o.hi) >= hi; }
+
 /// (opened_mu) How many of opened_all cover each 64 KB of guest memory (theirs start and end on 64 KB: kOpenAlign), a GB's
 /// counts made as a pool first reaches it. inplace_covers, asked on the game's threads at each of the game's frees, reads those
 /// of the pages freed, however many are opened: it walked opened_all, which keeps the retired pools until they close (with
@@ -381,9 +386,9 @@ retired_give_back::Mode keep_mode() {
 void retire(Opened* o, bool unsettle) {
     o->retired_ms = work_clock() / 1000000, o->retired_at = dev.signaled + 1;
     if (unsettle) {   // (freed: its pages are something else's from now on, and nothing goes back to them)
-        if (o->copy_cpu) copies().drop(o->copy_cpu);
+        if (o->copy_cpu) copies().drop(o->copy_cpu, o->hi - o->lo);
         for (const auto& r : o->subs)
-            if (r->copy_cpu) copies().drop(r->copy_cpu);
+            if (r->copy_cpu) copies().drop(r->copy_cpu, r->hi - r->lo);
     }
     retired.push_back(o);
     if (unsettle) unsettled.push_back(o->pool_lo);
@@ -534,15 +539,22 @@ void pages_unmap(const Opened& o) {
     pages_unmap_span(o.lo, o.hi, o.views);
 }
 
-/// (replay_mu) Guest memory [lo, hi), whole 64 KB blocks, opened for a split pool, in place or as a copy; null: it did not (hr)
-std::unique_ptr<SubRun> run_open(uint64_t lo, uint64_t hi, HRESULT& hr, uint64_t* added) {
+/// The copy c of guest memory [lo, hi), whole 64 KB blocks, kept in step for the pages of it the game's pool [pool_lo, pool_hi) has:
+/// the rest of its first and last block may be another pool's, which has a copy of its own
+void copy_add(uint64_t lo, uint64_t hi, uint8_t* c, uint64_t pool_lo, uint64_t pool_hi) {
+    const uint64_t a = std::max(lo, pool_lo & ~0xFFFull), b = std::min(hi, (pool_hi + 0xFFF) & ~0xFFFull);
+    copies().add(a, b, host->guest_base() + a, c + (a - lo), dev.signaled + 1);
+}
+
+/// (replay_mu) Guest memory [lo, hi), whole 64 KB blocks, opened for split pool o, in place or as a copy; null: it did not (hr)
+std::unique_ptr<SubRun> run_open(const Opened& o, uint64_t lo, uint64_t hi, HRESULT& hr, uint64_t* added) {
     auto r = std::make_unique<SubRun>();
     r->lo = lo, r->hi = hi;
     uint8_t* const p = host->guest_base() + lo;
     if (!commit_reserved(p, hi - lo, added)) return nullptr;
     if (copy_pools()) {
         if (FAILED(hr = copy_buffer(hi - lo, r->buf.put(), &r->copy_cpu)) || !r->copy_cpu) return nullptr;
-        copies().add(lo, hi, p, r->copy_cpu, dev.signaled + 1);
+        copy_add(lo, hi, r->copy_cpu, o.pool_lo, o.pool_hi);
     } else if (FAILED(hr = place_buffer(p, hi - lo, r->heap.put(), r->buf.put()))) {
         return nullptr;
     }
@@ -602,7 +614,7 @@ void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     }
     HRESULT hr = S_OK;
     uint64_t added = 0;
-    std::unique_ptr<SubRun> r = run_open(a, b, hr, &added);
+    std::unique_ptr<SubRun> r = run_open(o, a, b, hr, &added);
     static int told, failed;
     if (!r) {
         o.bare.insert(lo & ~(kOpenAlign - 1));
@@ -621,7 +633,9 @@ void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
             if ((*it)->lo >= a && (*it)->hi <= b) gone->subs.push_back(std::move(*it)), it = o.subs.erase(it);
             else ++it;
         }
-        pages_map_span(r->buf.get(), a, b, r->views, a, b);
+        // (a copy's: the pool's own pages, as the rest of its end blocks may be another pool's)
+        const bool copy = copy_pools();
+        pages_map_span(r->buf.get(), a, b, r->views, copy ? std::max(a, o.pool_lo) : a, copy ? std::min(b, o.pool_hi) : b);
         std::unique_lock lk(opened_mu);
         cover.add(a, b, 1);
         const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
@@ -682,6 +696,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     // opened in place holds them, and the host's MEM_DECOMMIT of those the game frees is refused under it)
     auto o = std::make_unique<Opened>();
     o->lo = olo, o->hi = ohi;
+    o->pool_lo = lo, o->pool_hi = hi;
     {
         const uint64_t pages = (o->hi - o->lo) >> 12;
         o->freed_total = pages;
@@ -724,7 +739,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                 bool ok = true;
                 for (const auto& [r0, r1] : runs) {
                     uint64_t added = 0;
-                    auto sr = run_open(r0, r1, hr, &added);
+                    auto sr = run_open(*o, r0, r1, hr, &added);
                     if (!sr) {
                         ok = false;
                         break;
@@ -742,7 +757,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                              total_added / 1048576.0);
                 } else {
                     for (const auto& r : o->subs)
-                        if (r->copy_cpu) copies().drop(r->copy_cpu);
+                        if (r->copy_cpu) copies().drop(r->copy_cpu, r->hi - r->lo);
                     o->subs.clear();
                 }
             }
@@ -796,7 +811,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     } else if (!why && copy && !split_done) {
         if (!commit_reserved(p, o->hi - o->lo)) why = "its pages did not commit for the copy";
         else if (FAILED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) || !o->copy_cpu) why = "no copy of it could be made";
-        else copies().add(o->lo, o->hi, p, o->copy_cpu, dev.signaled + 1);
+        else copy_add(o->lo, o->hi, o->copy_cpu, lo, hi);
     }
     // (RenderDoc in the process: the buffer stays mapped. Its capture takes what the CPU writes into mapped memory at each submit,
     // and a heap opened in place is not mapped otherwise: a capture at the save took none of the game's writes into its pools,
@@ -825,7 +840,6 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
              copy ? "copied for the GPU" : "opened in place", ms);
     if (o->heap) name_object(o->heap.get(), "guest pool %#llx-%#llx, opened in place", (unsigned long long)o->lo, (unsigned long long)o->hi);
     if (o->buf) name_object(o->buf.get(), "guest pool %#llx-%#llx", (unsigned long long)o->lo, (unsigned long long)o->hi);
-    o->pool_lo = lo;
     pages_map(*o, lo, hi);
     std::unique_lock lk(opened_mu);
     Opened* raw = o.get();
@@ -878,7 +892,7 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
     Opened* o = nullptr;
     {
         std::shared_lock lk(opened_mu);
-        if (const auto it = opened.find(lo); it != opened.end() && it->second->hi >= hi) o = it->second;
+        if (const auto it = opened.find(lo); it != opened.end() && opened_to(*it->second, hi)) o = it->second;
     }
     if (!o) {
         if (const auto it = open_refused.find(lo); it != open_refused.end() && it->second == hi) return nullptr;
@@ -919,7 +933,7 @@ bool inplace_current(ID3D12Resource* buf, uint64_t lo, uint64_t hi) {
     }
     std::shared_lock lk(opened_mu);
     for (const Pool& p : in)   // (as inplace_buffer finds a pool's buffer)
-        if (const auto it = opened.find(p.lo); it != opened.end() && it->second->hi >= p.hi) {
+        if (const auto it = opened.find(p.lo); it != opened.end() && opened_to(*it->second, p.hi)) {
             if (it->second->buf.get() == buf) return true;
             for (const auto& r : it->second->subs)
                 if (r->buf.get() == buf) return true;
@@ -969,7 +983,7 @@ void pools_open_all() {
         Opened* at = nullptr;
         {
             std::shared_lock lk(opened_mu);
-            if (const auto it = opened.find(p.lo); it != opened.end() && it->second->hi >= p.hi) at = it->second;
+            if (const auto it = opened.find(p.lo); it != opened.end() && opened_to(*it->second, p.hi)) at = it->second;
         }
         if (at) {
             pages_map(*at, p.lo, p.hi);
@@ -1074,13 +1088,13 @@ void pools_close(retired_give_back::Mode mode) {
             if (o->split) {
                 for (const auto& sr : o->subs) {
                     if (sr->buf) pool_closed(sr->buf.get());
-                    if (sr->copy_cpu) copies().drop(sr->copy_cpu);
+                    if (sr->copy_cpu) copies().drop(sr->copy_cpu, sr->hi - sr->lo);
                     for (const int64_t v : sr->views)
                         if (v >= 0) page_view_free(v);
                 }
             } else {
                 pool_closed(o->buf.get());
-                if (o->copy_cpu) copies().drop(o->copy_cpu);
+                if (o->copy_cpu) copies().drop(o->copy_cpu, o->hi - o->lo);
                 for (const int64_t v : o->views)
                     if (v >= 0) page_view_free(v);
             }
