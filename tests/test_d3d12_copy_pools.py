@@ -6,6 +6,7 @@ copies of them the same. Compiles the header and plays the CPU and the GPU on pl
 - a pool copied again larger keeps what the GPU still writes into the older copy, and a freed one's writes go nowhere;
 - a pool made beside another, in the 64 KB block both start or end in, leaves the other's copy in step;
 - a range written every frame still reaches guest memory once its pool was copied again;
+- a large range written once goes back although presents came before the GPU ran its work;
 - a random run of all of it ends with both sides holding every last write. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_copy_pools.py [--cxx g++]
@@ -133,6 +134,18 @@ int main() {
         wr(d, 0, 11), wr(d, 150 * P, 12);
         s.retired(2), s.step(N);
         CHECK(rd(g, 0) == 11 && rd(g, 150 * P) == 12);
+    }
+    {   // a large range written once, by work the GPU has not run at the next presents: its words go back all the same
+        CopyPools s(64 << 20);
+        std::vector<uint8_t> g(N), c(N);
+        s.add(LO, LO + N, g.data(), c.data(), 1);
+        s.mark(LO + 100 * P, LO + 300 * P, 3);
+        for (int i = 0; i < 3; i++) s.step(N);
+        wr(c, 200 * P, 21);
+        s.retired(3), s.step(N), s.retired(4), s.step(N), s.step(N);
+        CHECK(rd(g, 200 * P) == 21);
+        wr(c, 201 * P, 22), s.step(N);   // (and once its work has passed it is looked at no more)
+        CHECK(rd(g, 201 * P) != 22);
     }
     std::mt19937 rng(7);
     for (int round = 0; round < 20; round++) {
