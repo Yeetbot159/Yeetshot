@@ -189,6 +189,25 @@ HMODULE open_windows(const std::string& b) {
     return h;
 }
 
+// XInput as the game asks for it (host/nn_hid.c, by LoadLibrary): the app's reader (Windows.Gaming.Input, through the game's
+// stand-in), which a UWP app is given on every console; a slot it has no controller in, the system's, where there is one
+DWORD WINAPI xinput_state(DWORD user, void* state) {
+    using get_t = DWORD(WINAPI*)(DWORD, void*);
+    static const get_t app = g_win32 ? (get_t)g_win32("XInputGetState") : nullptr;
+    static const get_t system = [] {
+        HMODULE h = open_windows("xinput1_4.dll");
+        return h ? (get_t)(void*)GetProcAddress(h, "XInputGetState") : nullptr;
+    }();
+    const DWORD r = app ? app(user, state) : DWORD(ERROR_DEVICE_NOT_CONNECTED);
+    return r && system ? system(user, state) : r;
+}
+void* xinput_lookup(const char* name) {
+    if (name && !strcmp(name, "XInputGetState")) return (void*)xinput_state;
+    if (void* f = g_win32 ? g_win32(name) : nullptr) return f;
+    HMODULE h = open_windows("xinput1_4.dll");
+    return h ? (void*)GetProcAddress(h, name) : nullptr;
+}
+
 pel_tls_slot* tls_slot() {
     if (!g_slot_tried) {
         g_slot_tried = true;
@@ -235,9 +254,10 @@ HMODULE open_module(const char* name) {
     const std::string b = base_name(name);
     if (Virtual* v = virtual_named(b)) return (HMODULE)v;
     if (Mapped* m = mapped_named(b)) return (HMODULE)pel_base(m->m);
-    if (b == "shell32.dll" || b == "version.dll") {
+    const bool xinput = (b == "xinput1_4.dll" || b == "xinput9_1_0.dll") && g_win32 && g_win32("XInputGetState");
+    if (xinput || b == "shell32.dll" || b == "version.dll") {
         auto v = std::make_unique<Virtual>();
-        v->name = b, v->lookup = b == "shell32.dll" ? uwp_shell_lookup : uwp_version_lookup;
+        v->name = b, v->lookup = xinput ? xinput_lookup : b == "shell32.dll" ? uwp_shell_lookup : uwp_version_lookup;
         Virtual* raw = v.get();
         g_virtuals.push_back(std::move(v));
         return (HMODULE)raw;
