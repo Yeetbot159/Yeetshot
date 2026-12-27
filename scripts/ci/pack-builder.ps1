@@ -53,12 +53,18 @@ if ($LASTEXITCODE) { throw "longshot_builder.py build failed ($LASTEXITCODE)" }
 if (-not (Test-Path $builder)) { throw "no $builder after longshot_builder.py build" }
 
 }
+# (shaderc, C++ of many minutes: tools.lock's own library, as longshot_builder.py links the builder and the game's Rust with)
+if ($Only -ne 'builder') {
+    $env:SHADERC_LIB_DIR = python -I -c "import os, sys; sys.path.append('scripts'); import longshot_builder as b; print(b.shaderc_lib('windows', os.path.abspath('build/longshot-builder-rust')))" | Select-Object -Last 1
+    if ($LASTEXITCODE -or -not (Test-Path "$env:SHADERC_LIB_DIR\libshaderc_combined.a")) { throw "no shaderc library ($LASTEXITCODE)" }
+}
 if (-not $Only -or $Only -eq 'packager') {
-# (a tool this run alone uses: no debug info, which only slows its compile)
+# (a tool this run alone uses: no debug info and little optimising, which only slow its compile; zstd compresses the pack)
 $env:CARGO_PROFILE_RELEASE_DEBUG = 'false'
+$env:CARGO_PROFILE_RELEASE_OPT_LEVEL = '1'
 cargo build -p longshot-packager --release --target $triple
 if ($LASTEXITCODE) { throw "longshot-packager did not build ($LASTEXITCODE)" }
-Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG
+Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG, Env:CARGO_PROFILE_RELEASE_OPT_LEVEL
 }
 if (-not $Only -or $Only -eq 'game-rust') {
 # (the game's Rust, if the pack has it the player's build links it and needs no cargo)
