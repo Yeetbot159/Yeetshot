@@ -19,8 +19,10 @@
 #include <deque>
 #include <mutex>
 #include <new>
+#include <optional>
 
 #include "dcomp_shim.h"
+#include "waited_call.h"
 
 namespace longshot_xbox {
 
@@ -60,22 +62,17 @@ std::string narrow(std::wstring_view w) {
     return s;
 }
 
-// (WinRT's window, clipboard and launcher calls belong on the window's thread: run there, waited for)
-template <class F>
-void on_window_thread(F&& f) {
-    if (!g_window) return;
-    auto d = g_window.Dispatcher();
-    if (d.HasThreadAccess()) {
-        f();
-        return;
-    }
-    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    d.RunAsync(CoreDispatcherPriority::Normal, [&] {
-        try { f(); } catch (...) {}
-        SetEvent(done);
-    });
-    WaitForSingleObject(done, 5000);
-    CloseHandle(done);
+// (WinRT's window, clipboard and launcher calls belong on the window's thread: run there, waited for 5 s at most. f captures by
+// value: waited_call.h)
+template <class R>
+std::optional<R> on_window_thread(std::function<R()> f) {
+    if (!g_window) return std::nullopt;
+    try {
+        auto d = g_window.Dispatcher();
+        if (d.HasThreadAccess()) return f();
+        return call_waited<R>([&d](std::function<void()> run) { d.RunAsync(CoreDispatcherPriority::Normal, [run] { run(); }); },
+                              std::move(f), std::chrono::seconds(5));
+    } catch (...) { return std::nullopt; }
 }
 
 // ---- the table's callbacks ----
@@ -92,29 +89,41 @@ int poll_event(LongshotUwpEvent* out) {
 }
 
 int clipboard_get(char* out, size_t size) {
-    std::string text;
-    on_window_thread([&] {
+    using winrt::Windows::Foundation::AsyncStatus;
+    using Text = winrt::Windows::Foundation::IAsyncOperation<winrt::hstring>;
+    // (the text is asked for on the window's thread and waited for here: that thread may have to run for it to come)
+    auto asked = on_window_thread<Text>([]() -> Text {
         auto content = winrt::Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
-        if (content.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::Text()))
-            text = narrow(content.GetTextAsync().get());
+        if (!content.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::Text())) return nullptr;
+        return content.GetTextAsync();
     });
-    if (text.empty() || !size) return 0;
+    if (!size || !asked || !*asked) return 0;
+    std::string text;
+    try {
+        for (int i = 0; i < 100 && asked->Status() == AsyncStatus::Started; ++i) Sleep(20);
+        if (asked->Status() == AsyncStatus::Completed) text = narrow(asked->GetResults());
+    } catch (...) {}
+    if (text.empty()) return 0;
     snprintf(out, size, "%s", text.c_str());
     return 1;
 }
 
 void clipboard_set(const char* utf8) {
     std::wstring w = widen(utf8);
-    on_window_thread([&] {
+    on_window_thread<bool>([w] {
         winrt::Windows::ApplicationModel::DataTransfer::DataPackage p;
         p.SetText(w);
         winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(p);
+        return true;
     });
 }
 
 void open_uri(const char* utf8) {
     std::wstring w = widen(utf8);
-    on_window_thread([&] { winrt::Windows::System::Launcher::LaunchUriAsync(winrt::Windows::Foundation::Uri(w)); });
+    on_window_thread<bool>([w] {
+        winrt::Windows::System::Launcher::LaunchUriAsync(winrt::Windows::Foundation::Uri(w));
+        return true;
+    });
 }
 
 void log_line(const char* utf8) {

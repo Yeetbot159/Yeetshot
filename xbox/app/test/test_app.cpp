@@ -1,10 +1,14 @@
 // The launcher's portable parts on a PC: the console models, the two modes' settings and how they are written into
 // longshot_options.ini, the build estimate, finding game folders on a drive (a temporary folder standing in for it),
 // launcher.ini's settings round trip, and the renderer choice RX_D3D12.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <thread>
 
 #include "../build_progress.h"
 #include "../game_files.h"
@@ -12,6 +16,7 @@
 #include "../optimise_progress.h"
 #include "../profiles.h"
 #include "../settings.h"
+#include "../waited_call.h"
 
 namespace fs = std::filesystem;
 namespace lx = longshot_xbox;
@@ -363,6 +368,27 @@ int main() {
     fs::remove_all(depth_drive);
     fs::remove_all(drive);
     fs::remove_all(other_drive);
+
+    // (a call for the window's thread: its answer comes back; one that thread comes to after the wait is over is not run, and
+    // one still running then finishes on what it owns. With the caller's own variables both wrote to a stack frame that was gone)
+    {
+        using namespace std::chrono_literals;
+        auto now = [](std::function<void()> run) { std::thread(run).join(); };
+        CHECK(lx::call_waited<int>(now, [] { return 7; }, 5s) == 7, "a waited call's answer comes back");
+        CHECK(!lx::call_waited<int>(now, []() -> int { throw 1; }, 5s) &&
+                  !lx::call_waited<int>([](std::function<void()>) { throw 1; }, [] { return 7; }, 5s),
+              "a waited call that throws, or a thread that takes none, gives nothing");
+        std::function<void()> late;
+        auto ran = std::make_shared<std::atomic<int>>(0);
+        const bool nothing = !lx::call_waited<int>([&](std::function<void()> run) { late = std::move(run); }, [ran] { return ++*ran; }, 20ms);
+        late();
+        CHECK(nothing && *ran == 0, "a waited call given up is not run afterwards");
+        std::thread slow;
+        const bool over = !lx::call_waited<int>([&](std::function<void()> run) { slow = std::thread(run); },
+                                                [ran] { std::this_thread::sleep_for(200ms); return ++*ran; }, 20ms);
+        slow.join();
+        CHECK(over && *ran == 1, "a waited call still running when the wait ends finishes by itself");
+    }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;

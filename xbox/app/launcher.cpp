@@ -1326,7 +1326,7 @@ private:
         return {
             {"Split sparse", t.split_sparse ? "ON" : "OFF", true, t.split_sparse},
             {"Zero reclaim", t.reclaim_zero ? "ON" : "OFF", true, t.reclaim_zero},
-            {"Skip movies", t.skip_movies ? "ON" : "OFF", true, t.skip_movies},
+            {"Rumble", t.skip_movies ? "OFF" : "ON", true, !t.skip_movies},
             {"VRAM log", t.vram_log ? "ON" : "OFF", true, t.vram_log},
             {"Reset defaults", "Restore <5 GB Series S profile", false, false, false, true},
         };
@@ -1383,8 +1383,8 @@ private:
                 return {"Output resolution", "Sets HOS_OUTPUT_RES. 1280x720 is recommended for Xbox Series S (best FPS and "
                                              "lowest shared RAM + VRAM). Higher sizes use substantially more memory."};
             case kShadowRes:
-                return {"Shadow resolution", "Sets HOS_SHADOW_RES. 1024 px gives crisp shadows within the <5 GB budget. "
-                                             "Lowering to 512 px saves extra memory and GPU time."};
+                return {"Shadow resolution", "Sets HOS_SHADOW_RES. 512 px, the default, takes the least memory and GPU time. "
+                                             "1024 px gives crisper shadows."};
             case kRtPool:
                 return {"RT pool", "Sets HOS_RT_POOL_MB (the game's render-target GPU pool). Auto leaves it to the host, "
                                    "which scales it with the output: 512 MB at 2560x1440 and more at 4K. 305 MB (the game's "
@@ -1401,10 +1401,10 @@ private:
                                                "64-slice compute volumes causes GPU device-removed hangs (0x887a0005)."};
             case kVramBudget:
                 return {"VRAM eviction budget", "Soft cap for RX_D3D12_VRAM_BUDGET_MB. Auto (0) uses the DXGI budget and "
-                                                "lets RX_D3D12_HARD_LIMIT_MB=5000 trim only when the process nears 5 GB. "
+                                                "lets the 5 GB limit row trim only when the process nears 5 GB. "
                                                 "A low cap below actual VRAM use evicts the whole texture set every frame."};
             case kTexBudget:
-                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 320 MB keeps Market's active textures "
+                return {"Texture cache budget", "Cap for RX_D3D12_TEXTURE_BUDGET_MB. 512 MB, the default, keeps Market's active textures "
                                                 "resident (24 MB caused 2M+ evictions and 2-9 fps); the 5 GB hard limit "
                                                 "trims this cache only when memory gets tight."};
             case kHardLimit:
@@ -1424,8 +1424,8 @@ private:
                 return {"Zero-pool reclamation", "When ON (RX_D3D12_RECLAIM_ZERO=1), decommits 100%-zero large non-opened "
                                                  "GPU-only pools on scene loads (~320 MB saved per load)."};
             case kSkipMovies:
-                return {"Skip movie threads", "When ON, skips background video/vibration threads to save memory and CPU "
-                                              "overhead during gameplay."};
+                return {"Rumble", "OFF does not start the game's vibration thread (HOS_SKIP_THREAD_NAMES), which saves a "
+                                  "little memory and CPU time. The controller does not rumble then."};
             case kVramLog:
                 return {"VRAM census log", "When ON (RX_D3D12_VRAM_LOG=1), writes detailed render-target, pool, and heap "
                                            "breakdowns to the log for debugging."};

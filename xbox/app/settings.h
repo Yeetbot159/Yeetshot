@@ -28,7 +28,7 @@ struct AppSettings {
     int max_vol_depth = 0;
     int hard_limit_mb = 5024;  // RX_D3D12_HARD_LIMIT_MB: the governor trims at limit-400/-150/limit (Xbox dev mode max 5,024 MB)
     bool skip_title = false;
-    bool skip_movies = false;
+    bool skip_movies = false;  // (the Rumble row, OFF: the vibration thread is not started. The key is the older launchers')
     bool reclaim_zero = true;
     bool split_sparse = true;
     bool vram_log = false;
