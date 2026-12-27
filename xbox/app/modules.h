@@ -66,7 +66,10 @@ inline bool renderer_lean_memory(Renderer r) { return r == Renderer::d3d12; }
 inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Renderer r) {
     if (r != Renderer::d3d12) return {};
     return {
-        {"HOS_WS_CAP_MB", "1024"},
+        // (no HOS_WS_CAP_MB, and the renderer's trim off, which RX_D3D12_LEAN_MEMORY turns on: a small working set frees memory
+        //  on a PC, whose pages go to its page file. The console has none and counts what is committed, so each trim would only
+        //  have the game fault all its memory in again)
+        {"RX_D3D12_WS_TRIM_MB", "0"},
         {"HOS_WS_FLOOR_MB", "0"},
         {"HOS_MEMORY_MB", "9809"},
         {"HOS_RESOURCE_BUDGET_MB", "128"},
@@ -105,8 +108,6 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_BOUNCE_HOMES", "0"},
         {"RX_D3D12_BOUNCE_CAP_MB", "2"},
         {"RX_D3D12_WORKERS", "1"},
-        {"RX_D3D12_WS_TRIM_MB", "900"},
-        {"RX_D3D12_WS_TRIM_PRESENTS", "60"},
     };
 }
 

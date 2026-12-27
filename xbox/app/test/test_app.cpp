@@ -113,7 +113,8 @@ int main() {
           "the Renderer row does not move to a renderer the package lacks");
     CHECK(lx::modules::renderer_toggle(vk, true, true) == d3d && lx::modules::renderer_toggle(d3d, true, true) == vk,
           "with both renderers the row switches and switches back");
-    // (the console package's D3D12 memory defaults: low budgets, a 1 GB working-set cap and a 900 MB trim; Vulkan gets none)
+    // (the console package's D3D12 memory defaults: low budgets, no working set capped or trimmed: the console has no
+    // page file for what that puts out; Vulkan gets none)
     CHECK(lx::modules::renderer_lean_memory(d3d) && !lx::modules::renderer_lean_memory(vk),
           "the Direct3D 12 back end is started with RX_D3D12_LEAN_MEMORY on a console; the Vulkan one is not");
     {
@@ -122,7 +123,7 @@ int main() {
                 if (key == name) return value;
             return std::string();
         };
-        CHECK(memory("HOS_WS_CAP_MB") == "1024" && memory("HOS_WS_FLOOR_MB") == "0" &&
+        CHECK(memory("HOS_WS_CAP_MB").empty() && memory("HOS_WS_FLOOR_MB") == "0" &&
                   memory("HOS_MEMORY_MB") == "9809" && memory("RX_D3D12_LEAN_MEMORY") == "1" &&
                   memory("RX_D3D12_TEXTURE_BUDGET_MB") == "512" && memory("RX_D3D12_MIRROR_MB") == "0" &&
                   memory("RX_D3D12_MIRRORS") == "0" && memory("RX_D3D12_MIRROR_PAGES") == "0" &&
@@ -139,7 +140,7 @@ int main() {
                   memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "64" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
                   memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "1" &&
-                  memory("RX_D3D12_WS_TRIM_MB") == "900" && memory("RX_D3D12_WS_TRIM_PRESENTS") == "60",
+                  memory("RX_D3D12_WS_TRIM_MB") == "0",
               "the Direct3D 12 low-memory profile sets the verified <5 GB Series S caps, sparse split, zero reclaim, rings and tight caches");
         CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");
     }

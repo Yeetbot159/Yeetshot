@@ -2,6 +2,7 @@
 #include "dcomp_shim.h"
 
 #include <windows.h>
+#include <dxgi.h>
 
 #include <atomic>
 #include <cstdint>
@@ -161,6 +162,15 @@ HRESULT WINAPI DCompositionCreateDevice(IUnknown*, REFIID, void** out) {
 }  // namespace
 
 void set_show(Show show) { g_show = show; }
+
+bool presented(IUnknown* swapchain) {
+    IDXGISwapChain* s = nullptr;
+    if (!swapchain || FAILED(swapchain->QueryInterface(__uuidof(IDXGISwapChain), (void**)&s))) return false;
+    UINT n = 0;
+    const bool any = SUCCEEDED(s->GetLastPresentCount(&n)) && n;
+    s->Release();
+    return any;
+}
 
 int create_vk_surface(void* instance, void* surface_out) {
     struct Win32SurfaceInfo {   // (VkWin32SurfaceCreateInfoKHR)

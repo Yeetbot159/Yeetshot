@@ -5,6 +5,7 @@
 // a colour a frame and presents it. Each buffer that reaches IDXGISwapChain::Present is read back: the frame's colour is in it.
 //
 //     test_renderer.exe <folder with longshot_d3d12.dll and spirv_to_dxil.dll> [--own-swapchain]
+//     test_renderer.exe --settings      (needs no renderer: whether a setting reaches what a module's getenv answers)
 //
 // On Windows it runs on the software device (WARP). The renderer takes no software adapter: here it is shown as a card.
 // --own-swapchain: a swapchain of this file's own in place of DXGI's, where there is none for composition (Wine).
@@ -193,7 +194,7 @@ struct OwnSwapchain final : IDXGISwapChain3 {
     ID3D12Device* d = nullptr;
     std::vector<ID3D12Resource*> buffers;
     DXGI_SWAP_CHAIN_DESC1 desc{};
-    UINT at = 0;
+    UINT at = 0, shown = 0;
     HRESULT make() {
         for (auto*& b : buffers) {
             D3D12_HEAP_PROPERTIES hp{};
@@ -219,7 +220,7 @@ struct OwnSwapchain final : IDXGISwapChain3 {
     HRESULT STDMETHODCALLTYPE GetDevice(REFIID i, void** p) override { return d->QueryInterface(i, p); }
     HRESULT STDMETHODCALLTYPE Present(UINT, UINT flags) override {
         if (flags & DXGI_PRESENT_ALLOW_TEARING) return DXGI_ERROR_INVALID_CALL;   // (it was made without tearing, as DXGI's)
-        return at = (at + 1) % UINT(buffers.size()), S_OK;
+        return shown++, at = (at + 1) % UINT(buffers.size()), S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT i, REFIID id, void** p) override { return buffers[i]->QueryInterface(id, p); }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL, IDXGIOutput*) override { return E_NOTIMPL; }
@@ -239,7 +240,7 @@ struct OwnSwapchain final : IDXGISwapChain3 {
     HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput**) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* n) override { return *n = shown, S_OK; }
     HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* p) override { return *p = desc, S_OK; }
     HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetHwnd(HWND*) override { return DXGI_ERROR_INVALID_CALL; }
@@ -335,8 +336,10 @@ struct Commands {
     }
 };
 
+IUnknown* shown_chain;
 void show(IUnknown* swapchain) {   // (present.cpp's: the picture put in the window)
     if (swapchain) handed++;
+    shown_chain = swapchain;
 }
 void* no_desktop(const char* name) {   // (host/uwp/win32_uwp.c's: no window is a desktop's)
     if (!strcmp(name, "IsWindow")) return reinterpret_cast<void*>(+[](HWND) -> BOOL { return FALSE; });
@@ -368,9 +371,33 @@ DWORD WINAPI display_main(void* p) {   // (host/uwp/display_uwp.c's thread: host
     return 0;
 }
 
+// The modules' getenv is ucrtbase.dll's: what it answers for a setting put in the process's environment alone (said, not checked:
+// the reason set_env does more), and for one set_env put there, changed and took out
+int settings() {
+    HMODULE crt = LoadLibraryA("ucrtbase.dll");
+    auto get = crt ? reinterpret_cast<char* (*)(const char*)>(reinterpret_cast<void*>(GetProcAddress(crt, "getenv"))) : nullptr;
+    NEED(get);
+    const auto is = [&](const char* name, const char* value) {
+        const char* now = get(name);
+        return value ? now && !strcmp(now, value) : !now;
+    };
+    SetEnvironmentVariableA("LONGSHOT_TEST_A", "1");
+    printf("a setting in the process's environment alone %s the modules\n", is("LONGSHOT_TEST_A", "1") ? "reaches" : "does not reach");
+    set_env("LONGSHOT_TEST_B", "2");
+    CHECK(is("LONGSHOT_TEST_B", "2"));
+    set_env("LONGSHOT_TEST_B", "3");
+    CHECK(is("LONGSHOT_TEST_B", "3"));
+    lx::modules::set_env(L"LONGSHOT_TEST_B", nullptr);
+    CHECK(is("LONGSHOT_TEST_B", nullptr) && !GetEnvironmentVariableA("LONGSHOT_TEST_B", nullptr, 0));
+    CHECK(get("PATH") != nullptr);   // (what the process has is there still)
+    out(failures ? "FAILED" : "ok");
+    return failures;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "--settings")) stop(settings());
     if (argc < 2) return out("the folder with the renderer?"), 2;
     own_swapchain = argc > 2 && !strcmp(argv[2], "--own-swapchain");
     guest = static_cast<uint8_t*>(VirtualAlloc(nullptr, kWindow, MEM_RESERVE, PAGE_READWRITE));
@@ -404,6 +431,7 @@ int main(int argc, char** argv) {
     }
     NEED(s.up);
     CHECK(handed == 1);
+    CHECK(!lx::dcomp::presented(shown_chain));   // (the launcher's page is what the player sees still)
 
     // the pictures: the game's 1280x720 (the Series S's Output res), then others it is given, a format of 10 bits among them
     struct Look {
@@ -441,6 +469,7 @@ int main(int argc, char** argv) {
                 break;
             }
         }
+        CHECK(lx::dcomp::presented(shown_chain));
         printf("%s: %d frames presented\n", k.what, presents - before);
         CHECK(presents - before == 20);
     }

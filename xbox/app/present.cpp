@@ -7,9 +7,10 @@
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.UI.Composition.h>
 
-#include <atomic>
 #include <cstdio>
 #include <memory>
+
+#include "dcomp_shim.h"
 
 namespace longshot_xbox::present {
 
@@ -21,7 +22,8 @@ winrt::Windows::UI::Core::CoreWindow g_window{nullptr};
 wuc::Compositor g_compositor{nullptr};
 wuc::CompositionTarget g_target{nullptr};
 wuc::SpriteVisual g_launcher{nullptr}, g_game{nullptr};
-std::atomic<bool> g_game_shown{false};
+winrt::com_ptr<IUnknown> g_game_swapchain;   // (the window's thread)
+bool g_game_shown = false;
 void (*g_note)(const char*) = nullptr;
 
 wuc::SpriteVisual full_window_visual() {
@@ -71,7 +73,8 @@ static void show_game(IUnknown* swapchain) {
             g_game.IsVisible(false);
             g_game.Brush(nullptr);
         }
-        g_game_shown = swapchain != nullptr;
+        g_game_swapchain.copy_from(swapchain);
+        g_game_shown = false;
     } catch (winrt::hresult_error const& e) {
         char line[96];
         snprintf(line, sizeof line, "The game's picture could not be put in the window (0x%08X).", unsigned(e.code().value));
@@ -99,6 +102,9 @@ void set_game(IUnknown* swapchain) {
         g_note("The window did not take the game's picture within 5 seconds.");
 }
 
-bool game_shown() { return g_game_shown; }
+bool game_shown() {
+    if (!g_game_shown && dcomp::presented(g_game_swapchain.get())) g_game_shown = true;
+    return g_game_shown;
+}
 
 }  // namespace longshot_xbox::present

@@ -19,7 +19,8 @@ void set_launcher(IUnknown* swapchain);
 // The game's, or nullptr to take it away. Any thread: done on the window's, waited for (dcomp::Show)
 void set_game(IUnknown* swapchain);
 
-// Whether the game's picture is up (the launcher stops drawing under it)
+// Whether the game's picture is up: its swap chain in the window and something presented on it (the launcher draws until then,
+// as its page is what shows, and stops under it). On the window's thread
 bool game_shown();
 
 }  // namespace longshot_xbox::present

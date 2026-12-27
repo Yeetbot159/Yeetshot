@@ -26,6 +26,9 @@ int create_vk_surface(void* instance, void* surface_out);
 using Show = void (*)(IUnknown* swapchain);
 void set_show(Show show);
 
+// Whether something was presented on a swap chain that was shown: until then the window shows nothing of it
+bool presented(IUnknown* swapchain);
+
 // The DLL's exports by name (DCompositionCreateDevice), for modules::add_virtual("dcomp.dll", lookup)
 void* lookup(const char* name);
 

@@ -1008,6 +1008,8 @@ void play() {
     snprintf(line, sizeof line, "The game module loads: %s at %p, %s of it code read as it runs. Starting...",
              mb(pel_size(m)).c_str(), pel_base(m), mb(pel_demand_size(m)).c_str());
     S.note(line);
+    S.note("This page stays until the game's first picture. The first start prepares its shaders, which can take several minutes "
+           "with only sound.");
     // (the command line a PC's launcher gives: the built image, the player's romfs, the user folder)
     auto* start = new GameStart{game_main, {"longshot"}};
     const fs::path image = module.parent_path() / "image.bin";
