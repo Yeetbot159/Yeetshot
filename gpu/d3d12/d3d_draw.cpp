@@ -7968,7 +7968,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const uint32_t groups = indirect ? 0u : (uint32_t)std::clamp(m.y, 0, (int)capacity);
     if (!indirect && !groups) return true;   // (nothing to draw)
     uint64_t arg_off = 0, arg_avail = 0;
-    ID3D12Resource* args = indirect ? inplace_buffer(m.indirect, &arg_off, &arg_avail) : nullptr;
+    ID3D12Resource* args = indirect ? inplace_buffer(m.indirect, &arg_off, &arg_avail, 8) : nullptr;
     if (indirect && (!args || arg_avail < 8 || (arg_off & 3))) return left(st_other, "its arguments are not in a pool opened in place");
     if (!indirect_ready()) return left(st_other, "no indirect draws here");
     // the pipelines: the task and mesh stages', and the draw's

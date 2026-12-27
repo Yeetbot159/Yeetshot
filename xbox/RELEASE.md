@@ -40,6 +40,7 @@ the package is about half its size.
 - With ray tracing on, grass, foliage and the cascades' meshes were read at the wrong places since the mesh records' memory was
   cut to 32 MB: the shaders now know its size.
 - A pool the GPU looked at before the game had filled it stayed empty for it. It is now opened further as the game uses more.
+- A mesh draw whose count the GPU writes is no longer left out when that count lies at the end of an opened part of a pool.
 - Shaders carry their real hash there, not the BYPASS value an older runtime may refuse.
 - Seven debug switches set to `0` were on (`RX_D3D12_WARP32=0` and others): they are off now.
 - A renderer that does not start says so on the screen, not only in the log.

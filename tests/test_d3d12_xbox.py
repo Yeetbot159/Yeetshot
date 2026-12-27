@@ -6,6 +6,7 @@ through a composition swapchain:
 - heap indexing is asked of the root signature only from shader model 6.6 on, and below it a table takes its place: in the root
   signatures, set whenever one is, and in the shaders, with the real DXIL hash;
 - the storage ring and the guest page table do not need a GPU upload heap;
+- whoever takes a pool opened in parts says how many bytes it needs in one piece (a mesh draw's arguments among them);
 - a renderer that did not start is said on the screen.
 
 python -I -B tests/test_d3d12_xbox.py
@@ -57,6 +58,10 @@ for kind in ("Graphics", "Compute"):
 heap = block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {")
 need("D3D12_HEAP_TYPE_CUSTOM" in heap and "D3D12_MEMORY_POOL_L0" in heap, "d3d_draw.cpp: shared_heap needs a GPU upload heap")
 need(draw.count("= shared_heap();") == 2, "d3d_draw.cpp: the storage ring or the page table is not in shared_heap's memory")
+
+calls = re.findall(r"= (?:indirect \? )?inplace_buffer\(([^;]*)\)", draw)
+need(len(calls) == 4 and all(c.count(",") >= 3 for c in calls),
+     "d3d_draw.cpp: inplace_buffer is not told how many bytes are needed: a pool opened in parts may end inside them")
 
 shader = read("gpu/d3d12/d3d_shader.cpp")
 to_dxil = block(shader, "bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, Stage& st, std::string& why) {")
