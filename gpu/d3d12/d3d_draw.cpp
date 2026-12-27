@@ -1795,6 +1795,8 @@ void live_back(ID3D12GraphicsCommandList* l, std::vector<LiveRange>& out) {
         if (mirrors_wanted())   // (the VRAM mirrors: what goes back is GPU work's)
             for (const LiveRange& r : out)
                 if (r.dirty) mark_back(r.lo, r.hi);
+        for (const LiveRange& r : out)
+            if (r.dirty) copy_pools_mark(r.lo, r.hi);
         diag_aside("the bounce: copies back to the pools");
         back_diffs(l, out, diffed);
         for (size_t i = 0; i < out.size(); i++)
@@ -1953,6 +1955,9 @@ uint64_t inplace_words(uint64_t bytes, uint64_t avail) {
     return std::max<uint64_t>(std::min<uint64_t>(std::min(n, avail) / 4, 1ull << 27), 1);
 }
 
+/// The bytes of a binding of n that its pool must hold in one piece: a bare pointer's size is a guess far past its buffer
+uint64_t bind_need(uint64_t n, bool bare, bool written) { return !bare ? n : written ? std::min(n, kBareWritten) : 1; }
+
 /// The range of guest memory storage_view binds in place for element k of descriptor d, [lo, hi); false: none in place
 bool inplace_range(const State& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k, uint64_t* lo,
                    uint64_t* hi) {
@@ -1960,7 +1965,7 @@ bool inplace_range(const State& s, const Stage& st, const Shader::StorageBufferD
     bool bare = false;
     if (!storage_bound(s, st, d, k, &addr, &size, &bare)) return false;
     const uint64_t base = addr & ~15ull;
-    if (!inplace_buffer(base, &offset, &avail)) return false;
+    if (!inplace_buffer(base, &offset, &avail, bind_need(size + (addr - base), bare, d.is_written), d.is_written)) return false;
     *lo = base, *hi = base + inplace_words(size + (addr - base), avail) * 4;
     return true;
 }
@@ -2242,7 +2247,6 @@ uint64_t mirror_mark(uint64_t lo, uint64_t hi) {
 /// place in the lists whose switch is on (gpu_wrote). The page table's twin leaves them out (mirror_pages_range). The bytes it
 /// added
 uint64_t pointer_mark(uint64_t lo, uint64_t hi) {
-    if (env_on("RX_D3D12_COPY_POOLS") && env_int("RX_D3D12_COPY_WRITEBACK", 0) != 2) copy_pools_mark(lo, hi);
     if (!mirrors_wanted() || lo >= hi) return 0;
     const uint64_t added = mark_pages(pointer_pages, lo, hi);
     if (added) marks_gen++;
@@ -2253,7 +2257,6 @@ uint64_t pointer_mark(uint64_t lo, uint64_t hi) {
 /// memory, marked apart: a read over one of them stays in place in the lists whose switch is on (gpu_wrote). The page table's
 /// twin keeps them (mirror_pages_range). The bytes it added
 uint64_t store_mark(uint64_t lo, uint64_t hi) {
-    if (env_on("RX_D3D12_COPY_POOLS") && env_int("RX_D3D12_COPY_WRITEBACK", 0) != 2) copy_pools_mark(lo, hi);
     if (!mirrors_wanted() || lo >= hi) return 0;
     const uint64_t added = mark_pages(store_pages, lo, hi);
     if (added) {
@@ -2797,13 +2800,12 @@ bool storage_view(const State& s, const Stage& st, const Shader::StorageBufferDe
     if (!storage_bound(s, st, d, k, &addr, &size, &bare)) return false;
     const uint64_t base = addr & ~15ull;
     uint64_t n = std::max<uint64_t>((size + (addr - base) + 3) & ~3ull, 16);   // (in place: inplace_words)
-    if (env_on("RX_D3D12_COPY_POOLS") && d.is_written && base < (1ull << 40)) copy_pools_mark(base, base + n);
     const bool gp_on = gp_decides() && st.info.uses_global_memory;   // (RX_D3D12_GP_TABLE=3's and 4's rule: gp_rule)
     {
         const bool timed = inplace_timed();
         const int64_t t0 = timed ? work_clock() : 0;
         uint64_t offset = 0, avail = 0;
-        if (ID3D12Resource* in = inplace_buffer(base, &offset, &avail)) {
+        if (ID3D12Resource* in = inplace_buffer(base, &offset, &avail, bind_need(n, bare, d.is_written), d.is_written)) {
             const uint64_t words = inplace_words(size + (addr - base), avail), end = base + words * 4;
             D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
             u.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -2875,6 +2877,7 @@ bool storage_view(const State& s, const Stage& st, const Shader::StorageBufferDe
             bool mirrored = false;
             const bool stored = d.is_written || st.info.stores_global_memory;
             const bool gpu_pool = d.cbuf_index == 0 && d.cbuf_offset == 0x880 && d.count == 3 && !list_switches().pointer_marks;
+            if (stored) copy_pools_mark(base, end);
             if (mirrors_wanted() && stored) mark_view(st, d, k, base, end, 0);
             if (mirrors_wanted() && viewed == in && (!stored || gpu_pool))
                 if (ID3D12Resource* m = mirror_read(in, base - offset, base + avail, base, end, &mst.ssbo); m != in) {
@@ -3961,7 +3964,7 @@ bool geometry_in_place(const State& s, const DrawArgs& a, uint32_t streams, uint
     pools->n = 0;
     const auto where = [&](uint64_t addr, uint64_t bytes, D3D12_GPU_VIRTUAL_ADDRESS* va) {
         uint64_t at = 0, avail = 0;
-        ID3D12Resource* r = inplace_buffer(addr, &at, &avail);
+        ID3D12Resource* r = inplace_buffer(addr, &at, &avail, bytes);
         if (!r || avail < bytes) return false;
         if (live_over(addr, addr + bytes)) return st_geo_live++, false;   // (copied from guest memory: rings_line counts them)
         ID3D12Resource* const pool = r;
@@ -4712,7 +4715,7 @@ void draws_list_closing(ID3D12GraphicsCommandList* l) {
 }
 
 void draws_frame_end() {
-    copy_pools_writeback();   // (RX_D3D12_COPY_POOLS: the GPU writes collected back into guest memory)
+    copy_pools_present();
     mirrors_make();   // (the VRAM mirrors wanted since; the audit)
     home_frame++;
     homes.stale(home_frame, 120);
@@ -4739,7 +4742,7 @@ void pool_closed(ID3D12Resource* buf) { buffer_uses.erase(buf); }
 
 void homes_collected(uint32_t before) {
     mirrors_collected(before);   // (the VRAM mirrors)
-    copy_pools_collected(before);   // (RX_D3D12_COPY_POOLS: the CPU's writes into the copies)
+    copy_pools_collected(before);   // (the pools' copies, and pools opened in parts)
 }
 
 void cbuf_retired_write(uint64_t dst, uint64_t n) { cbuf_retired_note(dst, n); }
@@ -6315,7 +6318,7 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     const uint32_t x = std::min(s.grid[0], 65535u), y = std::min(s.grid[1], 65535u), z = std::min(s.grid[2], 65535u);
     if (!indirect && (!x || !y || !z)) return left(st_other, "an empty grid");
     uint64_t arg_off = 0, arg_avail = 0;
-    ID3D12Resource* args = indirect ? inplace_buffer(indirect, &arg_off, &arg_avail) : nullptr;
+    ID3D12Resource* args = indirect ? inplace_buffer(indirect, &arg_off, &arg_avail, 12) : nullptr;
     if (indirect && (!args || arg_avail < 12)) return left(st_other, "its arguments are not in a pool opened in place");
     if (indirect && !indirect_ready()) return left(st_other, "no indirect dispatches here");
     diag_dispatch("program", p->key);   // (its pass; the bounce's copies are passes of their own: diag_aside)

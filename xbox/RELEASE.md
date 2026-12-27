@@ -25,13 +25,16 @@ An experimental test build. Not run on a console yet: checked on a PC as each pa
 - The renderer asked for feature level 12_0 and heap indexing (shader model 6.6). The console gives an app 11_0 and 6.4: it
   now takes them, and reaches guest pointers through a descriptor table.
 - Storage buffers and the page table needed a GPU upload heap, which the console lacks: system memory takes its place.
+- The console refuses to let the GPU use the game's memory in place (the probe's `0x80070057`). Everything a shader wrote was
+  lost, and every indirect dispatch and mesh draw left out. The pools now have copies for the GPU, kept in step both ways, word
+  by word where both sides write a page. The log says `it gets copies of the pools`.
+- A pool the GPU looked at before the game had filled it stayed empty for it. It is now opened further as the game uses more.
 - Shaders carry their real hash there, not the BYPASS value an older runtime may refuse.
 - A renderer that does not start says so on the screen, not only in the log.
 
 ## What is still open
-- The console refused to open guest memory in place (the probe's `0x80070057`). A buffer a shader writes is then not seen by
-  later passes, and a pointer no bound buffer holds reads 0: parts of the picture can be wrong or missing.
-- The game under the console's 5 GB for CPU and GPU together is not proven. The game's code is now read as it runs, not
+- The game under the console's 5 GB for CPU and GPU together is not proven, and the pools' copies take memory of their own
+  (only for the parts the game uses). The game's code is now read as it runs, not
   committed whole. **App type** must be **Game** in Dev Home: an App gets 1 GB.
 
 ## The builder's progress

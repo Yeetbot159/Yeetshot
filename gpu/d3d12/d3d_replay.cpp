@@ -938,7 +938,7 @@ void apply(const Retire& r) {
         case Deferred::write32: host->gpu_write(d.dst, &d.value, 4); break;
         case Deferred::add32: {
             uint64_t avail = 0;
-            uint8_t* p = host->gpu_ptr ? host->gpu_ptr(d.dst, &avail) : nullptr;
+            uint8_t* p = host->gpu_ptr && !copy_pools_on() ? host->gpu_ptr(d.dst, &avail) : nullptr;   // (a copy's too: written)
             if (p && avail >= 4 && ((uintptr_t)p & 3) == 0) {
                 InterlockedAdd(reinterpret_cast<volatile LONG*>(p), (LONG)d.value);
             } else {
@@ -970,6 +970,7 @@ void retirer() {
             retire_q.pop_front();
         }
         gpu_wait(r->gpu);
+        copy_pools_retired(r->gpu);   // (what shaders wrote, before the timeline's own writes and before the game hears of it)
         apply(*r);
         for (auto& f : r->after) f();
         {

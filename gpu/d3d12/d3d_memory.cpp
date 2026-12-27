@@ -4,6 +4,7 @@
 // draws with from copies (d3d_draw.cpp's upload ring); the pools opened in place (OpenExistingHeapFromAddress1, which dxprobe
 // measured) come with the storage buffers.
 #include "d3d_internal.h"
+#include "d3d_copy_pools.h"
 
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
 #include "../vk/retired_give_back.h"   // (when a retired pool closes: as the Vulkan back end's retired imports go back)
@@ -250,6 +251,7 @@ struct SubRun {
     uint64_t lo = 0, hi = 0;      // guest addresses, 64 KB aligned
     Ref<ID3D12Heap> heap;
     Ref<ID3D12Resource> buf;
+    uint8_t* copy_cpu = nullptr;  // (copy_pools: its buffer, mapped)
     std::vector<int64_t> views;
 };
 
@@ -258,8 +260,13 @@ struct Opened {
     uint64_t pool_lo = 0;         // (the start of the game's pool it was opened or taken back for)
     Ref<ID3D12Heap> heap;
     Ref<ID3D12Resource> buf;
-    std::vector<std::unique_ptr<SubRun>> subs;   // (when RX_D3D12_SPLIT_SPARSE_POOLS=1: only committed 64 KB-aligned runs)
-    uint8_t* copy_cpu = nullptr;  // (RX_D3D12_COPY_POOLS: its mapped buffer, for CPU writes collected later)
+    // (split: only the pool's committed 64 KB runs are open, each by itself, more as the game comes to use them: pool_grow. With
+    // RX_D3D12_SPLIT_SPARSE_POOLS=1, and for the copies of copy_pools. None yet: nothing of it was committed)
+    bool split = false;
+    std::vector<std::unique_ptr<SubRun>> subs;
+    uint32_t bare_gen = 0;        // (split: memory_generation when `bare` was last emptied)
+    std::unordered_set<uint64_t> bare;   // (split: 64 KB blocks found not committed since)
+    uint8_t* copy_cpu = nullptr;  // (copy_pools: its buffer, mapped)
     std::vector<int64_t> views;   // (its page views, one per 512 MB of it, made at its first map: pages_map; -1: none)
     int64_t retired_ms = -1;      // (when the game freed its pool, on work_clock; -1: in use)
     uint64_t retired_at = 0;      // (the open list's timeline value then)
@@ -287,13 +294,47 @@ bool dev13_tried = false;
 constexpr uint64_t kOpenAlign = 64 * 1024;
 uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool opens now, from before its commit to its entry in opened
 
-/// Diagnostic: a copy-backed guest pool instead of OpenExistingHeapFromAddress1. A D3D12 GPU-upload buffer holds the
-/// game's bytes and takes its reads and writes; the page table maps guest pages into that buffer. This is the first
-/// step towards a Series S path where the host refuses to open guest memory in place. It is not yet coherent in both
-/// directions: CPU writes after the copy and GPU writes back to guest memory are not handled.
-bool copy_pools() {
-    static const bool on = env_on("RX_D3D12_COPY_POOLS");
-    return on;
+// Where the GPU cannot use guest memory in place, the pools have copies it uses instead (d3d_copy_pools.h keeps the two the same):
+// on an Xbox Series S, which refuses OpenExistingHeapFromAddress1 (0x80070057), and in a runtime without ID3D12Device13. Without
+// them a shader's writes were lost, and every indirect dispatch and mesh draw left out. Tried once, as the device is made
+// (copy_pools_decide); RX_D3D12_COPY_POOLS=1: always, 0: never
+std::atomic<bool> copies_on{false};
+bool copy_pools() { return copies_on.load(std::memory_order_relaxed); }
+CopyPools& copies() {
+    static CopyPools c((uint64_t)std::max(0, env_int("RX_D3D12_COPY_BASE_MB", 64)) << 20);
+    return c;
+}
+
+/// (copy_pools) A buffer of n bytes both the CPU and the GPU read and write: cached system memory, as the CPU reads what the GPU
+/// wrote (an UPLOAD heap takes no UAV, and reads of a write-combined one take many times as long)
+HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_CUSTOM;
+    hp.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, hp.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = n;
+    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    HRESULT hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                  IID_PPV_ARGS(buf));
+    return FAILED(hr) ? hr : (*buf)->Map(0, nullptr, reinterpret_cast<void**>(cpu));
+}
+
+/// Guest memory at p opened as a heap with one buffer placed over it
+HRESULT place_buffer(uint8_t* p, uint64_t n, ID3D12Heap** heap, ID3D12Resource** buf) {
+    HRESULT hr = dev13->OpenExistingHeapFromAddress1(p, (SIZE_T)n, IID_PPV_ARGS(heap));
+    if (FAILED(hr)) return hr;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = n;
+    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    return dev.dev->CreatePlacedResource(*heap, 0, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(buf));
 }
 
 /// (opened_mu) How many of opened_all cover each 64 KB of guest memory (theirs start and end on 64 KB: kOpenAlign), a GB's
@@ -339,6 +380,11 @@ retired_give_back::Mode keep_mode() {
 /// o retired (replay_mu): the game freed its pool, or made it again larger. unsettle: pools_open_all looks at its start again
 void retire(Opened* o, bool unsettle) {
     o->retired_ms = work_clock() / 1000000, o->retired_at = dev.signaled + 1;
+    if (unsettle) {   // (freed: its pages are something else's from now on, and nothing goes back to them)
+        if (o->copy_cpu) copies().drop(o->copy_cpu);
+        for (const auto& r : o->subs)
+            if (r->copy_cpu) copies().drop(r->copy_cpu);
+    }
     retired.push_back(o);
     if (unsettle) unsettled.push_back(o->pool_lo);
 }
@@ -443,7 +489,7 @@ void pages_map_span(ID3D12Resource* buf, uint64_t olo, uint64_t ohi, std::vector
 }
 
 void pages_map(Opened& o, uint64_t lo, uint64_t hi) {
-    if (!o.subs.empty()) {
+    if (o.split) {
         for (auto& s : o.subs)
             if (s->buf) pages_map_span(s->buf.get(), s->lo, s->hi, s->views, lo, hi);
         return;
@@ -481,11 +527,112 @@ void pages_unmap_span(uint64_t olo, uint64_t ohi, const std::vector<int64_t>& vi
 /// The page table's entries over o that point into its views gone, and its twin's (RX_D3D12_MIRROR_PAGES): those of a pool
 /// opened since over the same pages stay. Found in the table's copy the CPU wrote (the table itself is write-combined)
 void pages_unmap(const Opened& o) {
-    if (!o.subs.empty()) {
+    if (o.split) {
         for (const auto& s : o.subs) pages_unmap_span(s->lo, s->hi, s->views);
         return;
     }
     pages_unmap_span(o.lo, o.hi, o.views);
+}
+
+/// (replay_mu) Guest memory [lo, hi), whole 64 KB blocks, opened for a split pool, in place or as a copy; null: it did not (hr)
+std::unique_ptr<SubRun> run_open(uint64_t lo, uint64_t hi, HRESULT& hr, uint64_t* added) {
+    auto r = std::make_unique<SubRun>();
+    r->lo = lo, r->hi = hi;
+    uint8_t* const p = host->guest_base() + lo;
+    if (!commit_reserved(p, hi - lo, added)) return nullptr;
+    if (copy_pools()) {
+        if (FAILED(hr = copy_buffer(hi - lo, r->buf.put(), &r->copy_cpu)) || !r->copy_cpu) return nullptr;
+        copies().add(lo, hi, p, r->copy_cpu, dev.signaled + 1);
+    } else if (FAILED(hr = place_buffer(p, hi - lo, r->heap.put(), r->buf.put()))) {
+        return nullptr;
+    }
+    name_object(r->buf.get(), "guest pool %#llx-%#llx, a part", (unsigned long long)lo, (unsigned long long)hi);
+    return r;
+}
+
+/// (replay_mu) The committed blocks of [lo, hi) of a split pool: the end of the last one that holds a committed page; lo: none
+uint64_t committed_end(uint64_t lo, uint64_t hi) {
+    uint8_t* const base = host->guest_base();
+    uint64_t last = lo;
+    for (uint64_t a = lo; a < hi;) {
+        MEMORY_BASIC_INFORMATION mi{};
+        if (VirtualQuery(base + a, &mi, sizeof mi) != sizeof mi) break;
+        const uint64_t end = (uint64_t)(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize - base);
+        if (end <= a) break;
+        if (mi.State == MEM_COMMIT) last = std::min(end, hi);
+        a = end;
+    }
+    return last;
+}
+
+/// (replay_mu) A split pool opened further, so that one buffer holds [lo, lo + need): the game came to use pages that were only
+/// reserved when it opened (a pool opened before it was filled read as zeros there for good). What a shader writes is opened
+/// whether it is committed or not, what it reads as far as it is. With the runs that touch it, which close once the GPU passed
+/// them, and some room past it, a quarter of what is there, so that a pool filled bit by bit is not opened again for each
+void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
+    const uint64_t gen = memory_generation();
+    if (o.bare_gen != gen) o.bare.clear(), o.bare_gen = (uint32_t)gen;
+    uint64_t hi = std::min(lo + std::max<uint64_t>(need, 1), o.hi);
+    if (!written) {
+        const uint64_t block = lo & ~(kOpenAlign - 1);
+        if (o.bare.count(block)) return;
+        const uint64_t end = committed_end(lo, hi);
+        bool held = false;
+        for (const auto& r : o.subs) held = held || (r->lo <= lo && r->hi >= end);
+        if (end <= lo || held) {
+            o.bare.insert(block);
+            return;
+        }
+        hi = end;
+    }
+    uint64_t a = lo & ~(kOpenAlign - 1), b = std::min((hi + kOpenAlign - 1) & ~(kOpenAlign - 1), o.hi);
+    const auto hull = [&] {
+        for (bool more = true; more;) {
+            more = false;
+            for (const auto& r : o.subs)
+                if (r->lo <= b && r->hi >= a && (r->lo < a || r->hi > b)) a = std::min(a, r->lo), b = std::max(b, r->hi), more = true;
+        }
+    };
+    hull();
+    b = std::min(o.hi, b + std::max<uint64_t>(1ull << 20, (b - a) / 4 & ~(kOpenAlign - 1)));
+    hull();
+    {
+        std::unique_lock lk(opened_mu);   // (as open_pool's: the pages the game frees meanwhile are zeroed, not decommitted)
+        opening_lo = a, opening_hi = b;
+    }
+    HRESULT hr = S_OK;
+    uint64_t added = 0;
+    std::unique_ptr<SubRun> r = run_open(a, b, hr, &added);
+    static int told, failed;
+    if (!r) {
+        o.bare.insert(lo & ~(kOpenAlign - 1));
+        if (failed++ < 16)
+            logf("d3d12: pool %#llx: %#llx-%#llx of it did not open (%#lx)", (unsigned long long)o.lo, (unsigned long long)a,
+                 (unsigned long long)b, (unsigned long)hr);
+    } else {
+        if (told++ < 32)
+            logf("d3d12: pool %#llx (%llu MB): opened further, %#llx-%#llx (%.1f MB, %.1f MB of it not used yet)", (unsigned long long)o.lo,
+                 (unsigned long long)((o.hi - o.lo) >> 20), (unsigned long long)a, (unsigned long long)b, (double)(b - a) / 1048576.0,
+                 (double)added / 1048576.0);
+        // (the runs it takes the place of, as a pool of their own that the game freed: they close as one does)
+        auto gone = std::make_unique<Opened>();
+        gone->split = true, gone->lo = a, gone->hi = b, gone->pool_lo = ~0ull;
+        for (auto it = o.subs.begin(); it != o.subs.end();) {
+            if ((*it)->lo >= a && (*it)->hi <= b) gone->subs.push_back(std::move(*it)), it = o.subs.erase(it);
+            else ++it;
+        }
+        pages_map_span(r->buf.get(), a, b, r->views, a, b);
+        std::unique_lock lk(opened_mu);
+        cover.add(a, b, 1);
+        const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
+        o.subs.insert(at, std::move(r));
+        if (!gone->subs.empty()) {
+            retire(gone.get(), false);
+            opened_all.push_back(std::move(gone));
+        }
+    }
+    std::unique_lock lk(opened_mu);
+    opening_lo = 0, opening_hi = 0;
 }
 
 /// The pool [lo, hi) opened (replay_mu held; null: it did not, and why is logged)
@@ -504,7 +651,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     const uint64_t end = (hi + kOpenAlign - 1) & ~(kOpenAlign - 1);
     for (size_t i = retired.size(); i-- > 0;) {
         Opened* const back = retired[i];
-        if (back->pool_lo != lo || back->hi < end) continue;
+        if (copy || back->pool_lo != lo || back->hi < end) continue;   // (a copy went out of step as the game freed its pool)
         retired.erase(retired.begin() + (std::ptrdiff_t)i);
         if (back->closed_at) closing_bytes -= back->hi - back->lo;
         back->retired_ms = -1, back->retired_at = 0, back->closed_at = 0;
@@ -546,9 +693,9 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     HRESULT hr = S_OK;
     if (!host->guest_base() || o->hi > host->guest_size()) why = "it is not in the guest window";
     bool split_done = false;
-    if (!why && !copy) {
+    if (!why) {
         static const bool split_sparse = env_on("RX_D3D12_SPLIT_SPARSE_POOLS");
-        if (split_sparse) {
+        if (split_sparse || copy) {
             const uint64_t pool_sz = o->hi - o->lo;
             std::vector<std::pair<uint64_t, uint64_t>> runs;
             uint64_t comm_sum = 0;
@@ -571,37 +718,22 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
             static const uint64_t split_max = (uint64_t)std::max(0, env_int("RX_D3D12_SPLIT_MAX_MB", 0)) << 20;
             const bool size_ok = pool_sz >= split_min && (!split_max || pool_sz <= split_max);
             if (runs.empty() && pool_sz >= (1ull << 20)) {
-                why = "empty pool (no committed pages)";
+                o->split = split_done = true;   // (nothing of it used yet: pool_grow opens what comes to be)
             } else if (size_ok && !runs.empty() && runs.size() <= 64 && pool_sz >= (1ull << 20) && pool_sz - comm_sum >= (1ull << 20)) {
                 uint64_t total_added = 0;
                 bool ok = true;
                 for (const auto& [r0, r1] : runs) {
-                    auto sr = std::make_unique<SubRun>();
-                    sr->lo = r0, sr->hi = r1;
-                    uint8_t* rp = host->guest_base() + r0;
                     uint64_t added = 0;
-                    if (!commit_reserved(rp, r1 - r0, &added) ||
-                        FAILED(hr = dev13->OpenExistingHeapFromAddress1(rp, (SIZE_T)(r1 - r0), IID_PPV_ARGS(sr->heap.put())))) {
+                    auto sr = run_open(r0, r1, hr, &added);
+                    if (!sr) {
                         ok = false;
                         break;
                     }
                     total_added += added;
-                    D3D12_RESOURCE_DESC rd{};
-                    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-                    rd.Width = r1 - r0;
-                    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
-                    rd.SampleDesc.Count = 1;
-                    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-                    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-                    if (FAILED(hr = dev.dev->CreatePlacedResource(sr->heap.get(), 0, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                                  IID_PPV_ARGS(sr->buf.put())))) {
-                        ok = false;
-                        break;
-                    }
                     o->subs.push_back(std::move(sr));
                 }
                 if (ok) {
-                    split_done = true;
+                    o->split = split_done = true;
                     static int split_told = 0;
                     if (split_told++ < 40)
                         logf("d3d12: open_pool %#llx (%llu MB): split into %zu committed runs (%llu MB opened, %llu MB holes left uncommitted, %.1f MB pad-commit)",
@@ -609,6 +741,8 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                              (unsigned long long)(comm_sum >> 20), (unsigned long long)((pool_sz - comm_sum) >> 20),
                              total_added / 1048576.0);
                 } else {
+                    for (const auto& r : o->subs)
+                        if (r->copy_cpu) copies().drop(r->copy_cpu);
                     o->subs.clear();
                 }
             }
@@ -659,44 +793,10 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                 logf("d3d12: open_pool %#llx (%llu MB) eagerly committed %llu MB of untouched MEM_RESERVE pages",
                      (unsigned long long)o->lo, (unsigned long long)((o->hi - o->lo) >> 20), (unsigned long long)(pool_added >> 20));
         }
-    } else if (!why && copy) {
+    } else if (!why && copy && !split_done) {
         if (!commit_reserved(p, o->hi - o->lo)) why = "its pages did not commit for the copy";
-        D3D12_RESOURCE_DESC rd{};
-        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = o->hi - o->lo;
-        rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
-        rd.SampleDesc.Count = 1;
-        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (!why) {
-            D3D12_HEAP_PROPERTIES hp{};
-            hp.Type = D3D12_HEAP_TYPE_GPU_UPLOAD;
-            hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                  IID_PPV_ARGS(o->buf.put()));
-            if (FAILED(hr)) {
-                // (system memory the GPU may write, as d3d_draw.cpp's shared_heap: an UPLOAD heap takes no UAV)
-                hp.Type = D3D12_HEAP_TYPE_CUSTOM;
-                hp.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, hp.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
-                hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                      IID_PPV_ARGS(o->buf.put()));
-            }
-            if (FAILED(hr)) {
-                why = "no copy buffer could be made";
-            } else {
-                void* mapped = nullptr;
-                const D3D12_RANGE none{0, 0};
-                if (FAILED(hr = o->buf->Map(0, &none, &mapped))) {
-                    why = "the copy buffer could not be mapped";
-                } else {
-                    std::memcpy(mapped, p, (size_t)(o->hi - o->lo));
-                    o->copy_cpu = static_cast<uint8_t*>(mapped);   // kept mapped: the CPU's later writes are copied in
-                    static int told = 0;
-                    if (told++ < 8)
-                        logf("d3d12: pool %#llx-%#llx (%llu MB): copy-backed for RX_D3D12_COPY_POOLS",
-                             (unsigned long long)o->lo, (unsigned long long)o->hi, (unsigned long long)((o->hi - o->lo) >> 20));
-                }
-            }
-        }
+        else if (FAILED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) || !o->copy_cpu) why = "no copy of it could be made";
+        else copies().add(o->lo, o->hi, p, o->copy_cpu, dev.signaled + 1);
     }
     // (RenderDoc in the process: the buffer stays mapped. Its capture takes what the CPU writes into mapped memory at each submit,
     // and a heap opened in place is not mapped otherwise: a capture at the save took none of the game's writes into its pools,
@@ -721,14 +821,15 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
         return nullptr;
     }
     if (told++ < 32)
-        logf("d3d12: pool %#llx (%.1f MB) opened in place in %.1f ms", (unsigned long long)lo, (double)(hi - lo) / 1048576.0, ms);
+        logf("d3d12: pool %#llx (%.1f MB) %s in %.1f ms", (unsigned long long)lo, (double)(hi - lo) / 1048576.0,
+             copy ? "copied for the GPU" : "opened in place", ms);
     if (o->heap) name_object(o->heap.get(), "guest pool %#llx-%#llx, opened in place", (unsigned long long)o->lo, (unsigned long long)o->hi);
     if (o->buf) name_object(o->buf.get(), "guest pool %#llx-%#llx", (unsigned long long)o->lo, (unsigned long long)o->hi);
     o->pool_lo = lo;
     pages_map(*o, lo, hi);
     std::unique_lock lk(opened_mu);
     Opened* raw = o.get();
-    if (!raw->subs.empty())
+    if (raw->split)
         for (const auto& sr : raw->subs) cover.add(sr->lo, sr->hi, 1);
     else
         cover.add(raw->lo, raw->hi, 1);
@@ -739,7 +840,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
 
 }  // namespace
 
-ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail) {
+ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, uint64_t need, bool written) {
     static const bool off = env_on("RX_D3D12_NO_INPLACE");
     if (off || gpu >= kVirtualBase || dev.lost) return nullptr;
     // (the thread's last pools, while the host's maps and the opened pools stay as they were: a view in one of them takes no
@@ -783,14 +884,18 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail) 
         if (const auto it = open_refused.find(lo); it != open_refused.end() && it->second == hi) return nullptr;
         if (!(o = open_pool(lo, hi))) return nullptr;
     }
-    if (!o->subs.empty()) {
-        for (const auto& sr : o->subs)
-            if (sr->buf && gpu >= sr->lo && gpu < sr->hi) {
-                *offset = gpu - sr->lo;
-                *avail = sr->hi - gpu;
-                return sr->buf.get();
-            }
-        return nullptr;
+    if (o->split) {
+        const auto held = [&]() -> const SubRun* {
+            for (const auto& sr : o->subs)
+                if (gpu >= sr->lo && gpu < sr->hi) return sr.get();
+            return nullptr;
+        };
+        const SubRun* r = held();
+        if (!r || r->hi - gpu < std::min(need, o->hi - gpu)) pool_grow(*o, gpu, need, written), r = held();
+        if (!r) return nullptr;
+        *offset = gpu - r->lo;
+        *avail = r->hi - gpu;
+        return r->buf.get();
     }
     if (kept.maps != maps || kept.opened != opened_then) {   // (the maps or the opened pools changed: none of the kept ones holds)
         kept = Kept{};
@@ -814,8 +919,11 @@ bool inplace_current(ID3D12Resource* buf, uint64_t lo, uint64_t hi) {
     }
     std::shared_lock lk(opened_mu);
     for (const Pool& p : in)   // (as inplace_buffer finds a pool's buffer)
-        if (const auto it = opened.find(p.lo); it != opened.end() && it->second->buf.get() == buf && it->second->hi >= p.hi)
-            return true;
+        if (const auto it = opened.find(p.lo); it != opened.end() && it->second->hi >= p.hi) {
+            if (it->second->buf.get() == buf) return true;
+            for (const auto& r : it->second->subs)
+                if (r->buf.get() == buf) return true;
+        }
     return false;
 }
 
@@ -898,7 +1006,7 @@ void pool_spans(std::vector<VaSpan>& out) {
     std::shared_lock lk(opened_mu);
     char b[96];
     for (const auto& o : opened_all) {
-        if (!o->subs.empty()) {
+        if (o->split) {
             for (const auto& sr : o->subs)
                 if (sr->buf) {
                     snprintf(b, sizeof b, "pool %#llx-%#llx subrun opened in place", (unsigned long long)sr->lo, (unsigned long long)sr->hi);
@@ -963,14 +1071,16 @@ void pools_close(retired_give_back::Mode mode) {
     size_t kept = 0;
     for (Opened* o : retired) {
         if (o->closed_at && o->closed_at <= done) {
-            if (!o->subs.empty()) {
+            if (o->split) {
                 for (const auto& sr : o->subs) {
                     if (sr->buf) pool_closed(sr->buf.get());
+                    if (sr->copy_cpu) copies().drop(sr->copy_cpu);
                     for (const int64_t v : sr->views)
                         if (v >= 0) page_view_free(v);
                 }
             } else {
                 pool_closed(o->buf.get());
+                if (o->copy_cpu) copies().drop(o->copy_cpu);
                 for (const int64_t v : o->views)
                     if (v >= 0) page_view_free(v);
             }
@@ -986,7 +1096,7 @@ void pools_close(retired_give_back::Mode mode) {
         if (!o->closed_at && o->retired_at <= done &&
             retired_give_back::due(mode, (uint64_t)std::max<int64_t>(0, now - o->retired_ms), 30000, 2000, want > 0)) {
             bool can_close = true;
-            if (!o->subs.empty()) {
+            if (o->split) {
                 for (const auto& sr : o->subs)
                     if (sr->buf && !pool_closing(sr->buf.get())) can_close = false;
             } else {
@@ -1012,7 +1122,7 @@ void pools_close(retired_give_back::Mode mode) {
     if (!gone.empty()) {
         std::unique_lock lk(opened_mu);
         for (const std::unique_ptr<Opened>& g : gone) {
-            if (!g->subs.empty())
+            if (g->split)
                 for (const auto& sr : g->subs) cover.add(sr->lo, sr->hi, -1);
             else
                 cover.add(g->lo, g->hi, -1);
@@ -1115,7 +1225,7 @@ void reclaim_zero_sweep(int64_t number, int mode) {
 
 void pools_present(int64_t number) {
     const retired_give_back::Mode mode = keep_mode();
-    if (mode != retired_give_back::Mode::KEEP && dev13 && !dev.lost) {
+    if (mode != retired_give_back::Mode::KEEP && (dev13 || copy_pools()) && !dev.lost) {
         // (the pools the game freed since retired: those of opened whose start is not in the game's table now, the two walked
         // together by start, when the host's maps changed)
         static uint32_t walked = 0;
@@ -1195,150 +1305,110 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data) {
     ub_lo = std::min(ub_lo, dst), ub_hi = std::max(ub_hi, dst + n);
 }
 
-/// (RX_D3D12_COPY_POOLS, replay_mu through homes_collected) The CPU's writes that a collection found, copied into the
-/// copy-backed pools' buffers: guest memory and the copies hold the same bytes for what the CPU changed. GPU writes to
-/// the copies are not brought back to guest memory yet.
+/// (replay_mu, through homes_collected) What the CPU wrote since collection `before`: into the pools' copies, and the split pools
+/// opened further where the game came to use more of them
 void copy_pools_collected(uint32_t before) {
-    if (!copy_pools()) return;
-    std::shared_lock lk(opened_mu);
-    for (const auto& [lo, o] : opened) {
-        (void)lo;
-        if (!o || !o->copy_cpu) continue;
-        std::vector<std::pair<uint64_t, uint64_t>> runs;
+    static std::vector<Opened*> at;
+    static std::vector<std::pair<uint64_t, uint64_t>> runs;
+    at.clear();
+    {
+        std::shared_lock lk(opened_mu);
+        for (const auto& [lo, o] : opened)
+            if (o->split || o->copy_cpu) at.push_back(o);
+    }
+    for (Opened* const o : at) {
+        runs.clear();
         memory_written_runs(o->lo, o->hi - o->lo, before, &runs);
         for (const auto& [a, b] : runs) {
-            const uint64_t from = std::max(a, o->lo), to = std::min(b, o->hi);
-            if (from < to)
-                std::memcpy(o->copy_cpu + (from - o->lo), host->guest_base() + from, (size_t)(to - from));
+            if (copy_pools()) copies().collected(a, b);
+            if (!o->split) continue;
+            // (only a run's end can lie outside every part: what it covers is asked for piece by piece)
+            for (uint64_t p = a; p < b;) {
+                const SubRun* r = nullptr;
+                for (const auto& x : o->subs)
+                    if (p >= x->lo && p < x->hi) r = x.get();
+                if (r) {
+                    p = r->hi;
+                    continue;
+                }
+                const size_t had = o->subs.size();
+                const uint64_t had_to = had ? o->subs.back()->hi : 0;
+                pool_grow(*o, p, b - p, false);
+                if (o->subs.size() == had && (had ? o->subs.back()->hi : 0) == had_to) p = (p | (kOpenAlign - 1)) + 1;
+            }
         }
     }
 }
-
-namespace {
-std::mutex copy_dirty_mu;
-std::map<uint64_t, uint64_t> copy_dirty;
-}  // namespace
 
 void copy_pools_mark(uint64_t lo, uint64_t hi) {
-    if (!copy_pools() || !env_on("RX_D3D12_COPY_WRITEBACK") || lo >= hi) return;
-    lo &= ~0xFFFull;
-    hi = (hi + 0xFFF) & ~0xFFFull;
-    std::lock_guard lk(copy_dirty_mu);
-    auto it = copy_dirty.upper_bound(lo);
-    if (it != copy_dirty.begin()) {
-        const auto before = std::prev(it);
-        if (before->second >= hi) return;
-        if (before->second >= lo) it = before;
-    }
-    while (it != copy_dirty.end() && it->first <= hi) {
-        lo = std::min(lo, it->first);
-        hi = std::max(hi, it->second);
-        it = copy_dirty.erase(it);
-    }
-    copy_dirty.emplace(lo, hi);
+    if (copy_pools()) copies().mark(lo, hi, dev.signaled + 1);
 }
 
-void copy_pools_writeback() {
-    if (!copy_pools()) return;
-    const char* wb_env = getenv("RX_D3D12_COPY_WRITEBACK");
-    const int wb_mode = wb_env ? atoi(wb_env) : 0;
-    if (wb_mode <= 0) return;
-    // (the frame's work must have finished before its copies are read: the back end's timeline is the queue's)
-    if (env_on("RX_D3D12_COPY_WB_WAIT") && dev.fence && dev.signaled)
-        for (int i = 0; i < 2000 && dev.fence->GetCompletedValue() < dev.signaled; i++) Sleep(1);
-    // (what the CPU wrote before this point: guest memory is current for the compare below; a page the CPU wrote
-    // after the last submit is copied into the copies first, so a differing page is GPU work's)
-    if (env_on("RX_D3D12_COPY_WB_COLLECT")) memory_collect_written();
-    std::map<uint64_t, uint64_t> dirty;
-    {
-        std::lock_guard lk(copy_dirty_mu);
-        if (copy_dirty.empty()) return;
-        dirty.swap(copy_dirty);
-    }
-    uint8_t* const g = host->guest_base();
-    if (!g) return;
-    std::shared_lock lk(opened_mu);
-    for (const auto& [lo, hi] : dirty) {
-        uint64_t at = lo;
-        while (at < hi) {
-            auto it = opened.upper_bound(at);
-            const Opened* o = nullptr;
-            if (it != opened.begin()) {
-                --it;
-                if (it->second && it->second->copy_cpu && at >= it->second->lo && at < it->second->hi) o = it->second;
-            }
-            if (!o) {
-                // (not a copy-backed pool: jump to the next 64 KB boundary to find one)
-                const uint64_t next = (at + 0x10000) & ~0xFFFFull;
-                if (next <= at) break;
-                at = std::min(hi, next);
-                continue;
-            }
-            const uint64_t end = std::min(hi, o->hi);
-            if (wb_mode == 2) {
-                for (uint64_t p = at; p < end; p += 4096) {
-                    const uint64_t n = std::min<uint64_t>(4096, end - p);
-                    if (std::memcmp(g + p, o->copy_cpu + (p - o->lo), (size_t)n) != 0)
-                        std::memcpy(g + p, o->copy_cpu + (p - o->lo), (size_t)n);
-                }
-            } else {
-                std::memcpy(g + at, o->copy_cpu + (at - o->lo), (size_t)(end - at));
-            }
-            at = end;
-        }
-    }
+void copy_pools_retired(uint64_t value) {
+    if (copy_pools()) copies().retired(value);
 }
+
+void copy_pools_present() {
+    static const uint64_t most = (uint64_t)std::max(0, env_int("RX_D3D12_COPY_STEP_MB", 4)) << 20;
+    if (copy_pools()) copies().step(most);
+}
+
+bool copy_pools_on() { return copy_pools(); }
 
 namespace {
 const MkwVkHost* copy_orig_host = nullptr;
 
-/// (opened_mu) The copy-backed pool that wholly holds [gpu, gpu + n), or null
-const Opened* copy_pool_at(uint64_t gpu, uint64_t n) {
-    auto it = opened.upper_bound(gpu);
-    if (it == opened.begin()) return nullptr;
-    --it;
-    const Opened* o = it->second;
-    if (!o || !o->copy_cpu || gpu < o->lo || gpu > o->hi || n > o->hi - gpu) return nullptr;
-    return o;
-}
-
 int copy_host_read(uint64_t gpu, void* dst, uint64_t n) {
-    if (gpu < (1ull << 40)) {
-        std::shared_lock lk(opened_mu);
-        if (const Opened* o = copy_pool_at(gpu, n)) {
-            std::memcpy(dst, o->copy_cpu + (gpu - o->lo), (size_t)n);
-            return 1;
-        }
-    }
-    return copy_orig_host ? copy_orig_host->gpu_read(gpu, dst, n) : 0;
+    const int got = copy_orig_host->gpu_read(gpu, dst, n);
+    if (got && n && gpu < kVirtualBase && copies().shared(gpu, gpu + n)) copies().overlay(gpu, static_cast<uint8_t*>(dst), n);
+    return got;
 }
 
 int copy_host_write(uint64_t gpu, const void* src, uint64_t n) {
-    if (gpu < (1ull << 40)) {
-        std::shared_lock lk(opened_mu);
-        if (const Opened* o = copy_pool_at(gpu, n)) {
-            std::memcpy(o->copy_cpu + (gpu - o->lo), src, (size_t)n);
-            // The game's own code reads the guest window; keep it in step for writes the D3D back end makes.
-            return copy_orig_host ? copy_orig_host->gpu_write(gpu, src, n) : 0;
-        }
-    }
-    return copy_orig_host ? copy_orig_host->gpu_write(gpu, src, n) : 0;
+    if (gpu < kVirtualBase) copies().write(gpu, static_cast<const uint8_t*>(src), n);
+    return copy_orig_host->gpu_write(gpu, src, n);
 }
 
+/// As far as guest memory holds what the GPU sees: none where a shader's words may not have gone back (read with gpu_read then)
 uint8_t* copy_host_ptr(uint64_t gpu, uint64_t* avail) {
-    if (gpu < (1ull << 40)) {
-        std::shared_lock lk(opened_mu);
-        if (const Opened* o = copy_pool_at(gpu, 1)) {
-            if (avail) *avail = o->hi - gpu;
-            return o->copy_cpu + (gpu - o->lo);
+    uint64_t n = 0;
+    uint8_t* const p = copy_orig_host->gpu_ptr(gpu, &n);
+    if (p && gpu < kVirtualBase) {
+        uint64_t clear = 0;
+        for (uint64_t at = gpu & ~0xFFFull; clear < n; at += 4096) {
+            if (copies().shared(at, at + 4096)) break;
+            clear = std::min(n, at + 4096 - gpu);
         }
+        n = clear;
     }
-    return copy_orig_host ? copy_orig_host->gpu_ptr(gpu, avail) : nullptr;
+    if (avail) *avail = n;
+    return n ? p : nullptr;
 }
 }  // namespace
 
-const MkwVkHost* copy_host_wrap(const MkwVkHost* h) {
-    if (!copy_pools() || !h) return h;
+const MkwVkHost* copy_pools_decide(const MkwVkHost* h) {
+    const char* const v = getenv("RX_D3D12_COPY_POOLS");
+    bool on = v && *v ? env_on("RX_D3D12_COPY_POOLS") : false;
+    dev13_tried = true;
+    const HRESULT no13 = dev.dev->QueryInterface(IID_PPV_ARGS(dev13.put()));
+    HRESULT hr = no13;
+    if (!(v && *v) && !env_on("RX_D3D12_NO_INPLACE")) {
+        if (SUCCEEDED(no13)) {   // (a block as the guest window's are: reserved, then committed)
+            uint8_t* p = static_cast<uint8_t*>(VirtualAlloc(nullptr, 1u << 20, MEM_RESERVE, PAGE_READWRITE));
+            if (p && VirtualAlloc(p, kOpenAlign, MEM_COMMIT, PAGE_READWRITE)) {
+                Ref<ID3D12Heap> heap;
+                Ref<ID3D12Resource> buf;
+                hr = place_buffer(p, kOpenAlign, heap.put(), buf.put());
+                buf.reset(), heap.reset();
+            }
+            if (p) VirtualFree(p, 0, MEM_RELEASE);
+        }
+        on = FAILED(hr);
+    }
+    if (!on) return h;
+    logf("d3d12: the GPU cannot use the game's memory in place (%#lx): it gets copies of the pools, kept in step both ways",
+         (unsigned long)hr);
+    copies_on = true;
     copy_orig_host = h;
     static MkwVkHost wrapped;
     wrapped = *h;
@@ -1348,24 +1418,15 @@ const MkwVkHost* copy_host_wrap(const MkwVkHost* h) {
     return &wrapped;
 }
 
-// Exported for the game host (host/nvn_native.c): when the copy-backed pools are on, the game's own nvn_gpu_read and
-// nvn_gpu_write see the copies too. Return 1 when the range is in a copy-backed pool; 0 lets the host read guest memory.
-extern "C" __declspec(dllexport) int longshot_d3d12_copy_read(uint64_t gpu, void* dst, uint64_t n) {
-    if (!copy_pools() || gpu >= (1ull << 40)) return 0;
-    std::shared_lock lk(opened_mu);
-    const Opened* o = copy_pool_at(gpu, n);
-    if (!o) return 0;
-    std::memcpy(dst, o->copy_cpu + (gpu - o->lo), (size_t)n);
-    return 1;
+// For the game host (host/nvn_native.c nvn_gpu_read, nvn_gpu_write), by name: what the GPU wrote laid over the n bytes at dst the
+// host read from guest memory at gpu, and what the host writes there written into the copy too
+extern "C" __declspec(dllexport) void longshot_d3d12_gpu_words(uint64_t gpu, void* dst, uint64_t n) {
+    if (!copy_pools() || !n || gpu >= kVirtualBase || !copies().shared(gpu, gpu + n)) return;
+    copies().overlay(gpu, static_cast<uint8_t*>(dst), n);
 }
 
-extern "C" __declspec(dllexport) int longshot_d3d12_copy_write(uint64_t gpu, const void* src, uint64_t n) {
-    if (!copy_pools() || gpu >= (1ull << 40)) return 0;
-    std::shared_lock lk(opened_mu);
-    const Opened* o = copy_pool_at(gpu, n);
-    if (!o) return 0;
-    std::memcpy(o->copy_cpu + (gpu - o->lo), src, (size_t)n);
-    return 1;
+extern "C" __declspec(dllexport) void longshot_d3d12_host_words(uint64_t gpu, const void* src, uint64_t n) {
+    if (copy_pools() && gpu < kVirtualBase) copies().write(gpu, static_cast<const uint8_t*>(src), n);
 }
 
 }  // namespace d3d

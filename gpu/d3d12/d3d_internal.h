@@ -524,8 +524,9 @@ void ub_read(uint64_t gpu, void* out, size_t n);
 /// their own with one buffer placed over them, at the pool's first use. *offset: gpu's in the buffer; *avail: the bytes from gpu to
 /// its end. null: none (an address outside the game's pools or in a virtual pool's, or a pool that did not open). The buffer is
 /// in COMMON between command lists (a buffer's state decays there) and is promoted at its first use in one.
-/// RX_D3D12_NO_INPLACE=1: none
-ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail);
+/// need: the bytes the caller binds from there, written: whether a shader writes them (a pool opened in parts opens what of them
+/// it had left out: pool_grow). RX_D3D12_NO_INPLACE=1: none
+ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, uint64_t need = 1, bool written = false);
 /// (replay_mu) Whether buf, a buffer inplace_buffer gave for guest memory [lo, hi), is still the one of a pool the game has: a
 /// pool freed leaves its buffer until it closes (pools_present), and a pool made again at the same start, no larger, before then
 /// takes it again
@@ -585,14 +586,15 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data);
 /// (replay_mu) The pages the CPU wrote since the last collection (the host's soft write watch) stamped with a new generation: each
 /// submit, before its replay
 void memory_collect_written();
-/// (RX_D3D12_COPY_POOLS, replay_mu) Copy the CPU's collected guest writes into the copy-backed pools' buffers
-void copy_pools_collected(uint32_t before);
-/// (RX_D3D12_COPY_POOLS) Remember a guest range GPU work writes, to copy back to guest memory at the frame's end
-void copy_pools_mark(uint64_t lo, uint64_t hi);
-/// (RX_D3D12_COPY_POOLS, present) Copy the ranges marked since the last call from the copies back to guest memory
-void copy_pools_writeback();
-/// (RX_D3D12_COPY_POOLS) Wrap the host's gpu_read/gpu_write/gpu_ptr so the D3D back end sees the copy-backed pools
-const MkwVkHost* copy_host_wrap(const MkwVkHost* h);
+// ---- the pools' copies, where the GPU cannot use guest memory in place (an Xbox Series S: d3d_copy_pools.h) ----
+/// (mkwvk_init, the device made) Whether they are needed, tried once; the host as the back end uses it from then on: its reads,
+/// writes and pointers know the copies. RX_D3D12_COPY_POOLS=1: always, 0: never
+const MkwVkHost* copy_pools_decide(const MkwVkHost* h);
+bool copy_pools_on();
+void copy_pools_collected(uint32_t before);        // (replay_mu) what the CPU wrote since collection `before`, into the copies
+void copy_pools_mark(uint64_t lo, uint64_t hi);    // (replay_mu) the open list's work may write guest memory [lo, hi)
+void copy_pools_retired(uint64_t value);           // (the retirer) the GPU passed `value`: what it wrote, into guest memory
+void copy_pools_present();                         // (replay_mu, each present) some of the large ranges it writes, the same way
 void homes_collected(uint32_t before);   // (d3d_draw.cpp) its writes copied into the VRAM mirrors
 uint32_t memory_generation();   // (replay_mu) the newest collection's generation
 /// (replay_mu) Whether the CPU wrote a page of [guest, guest + size) in a collection after generation gen

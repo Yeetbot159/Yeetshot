@@ -1,0 +1,135 @@
+"""Guest memory the GPU cannot use in place (an Xbox Series S): gpu/d3d12/d3d_copy_pools.h keeps the game's pools and the GPU's
+copies of them the same. Compiles the header and plays the CPU and the GPU on plain memory:
+- the CPU's writes reach the copy, the GPU's reach guest memory once its work passed, and on a page both write neither undoes
+  the other's, whichever is brought over first;
+- a read sees the GPU's words before they went back, and a write of the back end's own reaches both sides;
+- a pool copied again larger keeps what the GPU still writes into the older copy, and a freed one's writes go nowhere;
+- a random run of all of it ends with both sides holding every last write. No GPU, driver or game file:
+
+python -I -B tests/test_d3d12_copy_pools.py [--cxx g++]
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+ROOT = Path(__file__).resolve().parents[1]
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--cxx", default="g++")
+a = p.parse_args()
+
+PROGRAM = r"""
+#include "d3d_copy_pools.h"
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+using namespace d3d;
+constexpr uint64_t P = 4096, LO = 0x7100000000, N = 512 * P;
+std::vector<uint8_t> G(N), C(N), D(2 * N);
+uint32_t rd(const std::vector<uint8_t>& v, uint64_t at) { uint32_t x; memcpy(&x, &v[at], 4); return x; }
+void wr(std::vector<uint8_t>& v, uint64_t at, uint32_t x) { memcpy(&v[at], &x, 4); }
+int main() {
+    {
+        CopyPools s(64 << 20);
+        for (uint64_t i = 0; i < N; i += 4) wr(G, i, (uint32_t)i);
+        s.add(LO, LO + N, G.data(), C.data(), 1);
+        CHECK(G == C);
+        wr(G, 8, 1000), s.collected(LO, LO + P);
+        CHECK(rd(C, 8) == 1000);
+        // one page, both sides: the GPU's word 16, the CPU's 20 (written before the mark, collected after) and 24
+        wr(G, P + 20, 7);
+        CHECK(!s.shared(LO + P, LO + P + 4));
+        s.mark(LO + P + 16, LO + P + 20, 5);
+        CHECK(s.shared(LO + P, LO + P + 4) && !s.shared(LO, LO + P) && !s.shared(LO + 2 * P, LO + 3 * P));
+        wr(C, P + 16, 55), wr(G, P + 24, 9);
+        uint32_t seen[3];
+        memcpy(seen, &G[P + 16], 12);
+        s.overlay(LO + P + 16, (uint8_t*)seen, 12);
+        CHECK(seen[0] == 55 && seen[1] == 7 && seen[2] == 9);
+        uint8_t odd[3];   // (bytes 1 to 3 of a word)
+        memcpy(odd, &G[P + 17], 3), s.overlay(LO + P + 17, odd, 3);
+        CHECK(odd[0] == 0 && odd[1] == 0 && odd[2] == 0);
+        s.retired(4);
+        CHECK(rd(G, P + 16) == P + 16);   // (its work has not passed)
+        s.collected(LO + P, LO + 2 * P);
+        CHECK(rd(C, P + 16) == 55 && rd(C, P + 20) == 7 && rd(C, P + 24) == 9);
+        s.retired(5);
+        CHECK(rd(G, P + 16) == 55 && rd(G, P + 20) == 7 && rd(G, P + 24) == 9);
+        wr(C, P + 16, 56), s.retired(6);   // (the list after the one that was open)
+        CHECK(rd(G, P + 16) == 56);
+        // the back end's own write, over a word the GPU had written
+        const uint32_t x = 77;
+        s.write(LO + P + 16, (const uint8_t*)&x, 4), wr(G, P + 16, x);
+        CHECK(rd(C, P + 16) == 77);
+        s.mark(LO + P + 16, LO + P + 20, 7), s.retired(7);
+        CHECK(rd(G, P + 16) == 77 && G == C);
+        // a large range goes back a part a present
+        s.mark(LO + 100 * P, LO + 300 * P, 8);
+        wr(C, 100 * P, 1), wr(C, 299 * P, 2);
+        s.retired(9);
+        CHECK(rd(G, 100 * P) != 1);
+        s.step(100 * P);
+        CHECK(rd(G, 100 * P) == 1 && rd(G, 299 * P) != 2);
+        s.step(100 * P);
+        CHECK(rd(G, 299 * P) == 2 && G == C);
+        // copied again as part of a larger one, the GPU still writing the older copy
+        s.mark(LO + 4 * P, LO + 5 * P, 10);
+        std::vector<uint8_t> G2(2 * N);
+        // (guest memory is one piece: the first half moves into G2 for the test)
+        CopyPools t(64 << 20);
+        memcpy(G2.data(), G.data(), N);
+        t.add(LO, LO + N, G2.data(), C.data(), 1);
+        t.mark(LO + 4 * P, LO + 5 * P, 10);
+        wr(C, 4 * P, 41);
+        t.add(LO, LO + 2 * N, G2.data(), D.data(), 10);
+        CHECK(rd(D, 4 * P) == 41 && rd(G2, 4 * P) == 41);
+        wr(C, 4 * P + 4, 42), wr(D, 4 * P + 8, 43);
+        t.retired(10);
+        CHECK(rd(D, 4 * P + 4) == 42 && rd(G2, 4 * P + 4) == 42 && rd(D, 4 * P + 8) == 43);
+        t.drop(C.data());   // (gone already)
+        t.mark(LO, LO + 4, 11), wr(D, 0, 99);
+        t.drop(D.data());   // (the game freed the pool: its memory is something else's by now)
+        t.retired(12);
+        CHECK(rd(G2, 0) != 99 && t.base_bytes() == 0 && !t.shared(LO, LO + 2 * N));
+    }
+    {   // past the cap: the CPU's writes still arrive, whole pages
+        CopyPools s(P);
+        s.add(LO, LO + N, G.data(), C.data(), 1);
+        s.mark(LO, LO + 2 * P, 1);
+        CHECK(s.base_bytes() == P && !s.shared(LO + P, LO + 2 * P));
+        wr(G, P, 5), s.collected(LO + P, LO + P + 1);
+        CHECK(rd(C, P) == 5);
+    }
+    std::mt19937 rng(7);
+    for (int round = 0; round < 20; round++) {
+        CopyPools s(64 << 20);
+        s.add(LO, LO + N, G.data(), C.data(), 0);
+        std::vector<uint8_t> want = G;
+        uint64_t v = 1;
+        // (each word has one writer in a step, as a game that waits for its fences does)
+        for (int i = 0; i < 3000; i++, v++) {
+            const uint64_t pg = rng() % 40, gw = pg * P + rng() % 512 * 4, cw = pg * P + 2048 + rng() % 512 * 4;
+            s.mark(LO + gw, LO + gw + 4, v);
+            wr(C, gw, i), wr(want, gw, i);
+            wr(G, cw, ~i), wr(want, cw, ~i);
+            const auto cpu = [&] { s.collected(LO + cw, LO + cw + 4); };
+            const auto gpu = [&] { s.retired(v); };
+            if (rng() & 1) cpu(), gpu();
+            else gpu(), cpu();
+        }
+        CHECK(G == want && C == want);
+    }
+    puts("ok");
+}
+"""
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    (t / "t.cpp").write_text(PROGRAM)
+    subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-I", str(ROOT / "gpu/d3d12"), str(t / "t.cpp"), "-o", str(t / "t"),
+                    "-pthread"], check=True)
+    r = subprocess.run([str(t / "t")], capture_output=True, text=True)
+    if r.returncode or r.stdout.strip() != "ok":
+        raise SystemExit("d3d_copy_pools.h: " + (r.stdout + r.stderr).strip())
+print("the GPU's copies of the game's pools and guest memory stay the same, whoever writes")

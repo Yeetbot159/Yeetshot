@@ -154,23 +154,18 @@ uint64_t nvn_gpu_contiguous(uint64_t gpu, uint64_t n) {
     const uint64_t have = (uint64_t)m->run[i] * VPAGE - (gpu - m->gpu) % VPAGE;
     return have < n ? have : n;
 }
+/* (longshot) where the GPU cannot use guest memory in place (an Xbox Series S: gpu/d3d12/d3d_copy_pools.h) it has copies of the
+   pools: what it wrote is laid over a read here (gpu_words), and what is written here goes into the copy too (host_words). Set as
+   that renderer starts (rx_backend.c), NULL with any other */
+static void (*volatile gpu_words)(uint64_t, void *, uint64_t);
+static void (*volatile host_words)(uint64_t, const void *, uint64_t);
+void nvn_gpu_copies(void *read, void *write) {
+    gpu_words = (void (*)(uint64_t, void *, uint64_t))read;
+    host_words = (void (*)(uint64_t, const void *, uint64_t))write;
+}
 int nvn_gpu_read(uint64_t gpu, void *dst, uint64_t n) {
-    /* (longshot) RX_D3D12_COPY_POOLS: the renderer's copy-backed guest pools are what the GPU reads and writes; the
-       game's own reads go there too. The back end exports the two hooks; without it (or outside the copies), guest
-       memory is read as before. */
-    static int tried;
-    static int (*copy_read)(uint64_t, void *, uint64_t);
-    static int (*copy_write)(uint64_t, const void *, uint64_t);
-    if (!tried) {
-        tried = 1;
-        HMODULE m = GetModuleHandleW(L"longshot_d3d12.dll");
-        if (!m) m = GetModuleHandleW(L"longshot_vk.dll");
-        if (m) {
-            copy_read = (int (*)(uint64_t, void *, uint64_t))(void *)GetProcAddress(m, "longshot_d3d12_copy_read");
-            copy_write = (int (*)(uint64_t, const void *, uint64_t))(void *)GetProcAddress(m, "longshot_d3d12_copy_write");
-        }
-    }
-    if (copy_read && copy_read(gpu, dst, n)) return 1;
+    void *const out = dst;
+    const uint64_t from = gpu, bytes = n;
     uint8_t *d = (uint8_t *)dst;
     while (n) {
         const uint64_t k = nvn_gpu_contiguous(gpu, n);
@@ -179,20 +174,11 @@ int nvn_gpu_read(uint64_t gpu, void *dst, uint64_t n) {
         memcpy(d, s, k);
         d += k, gpu += k, n -= k;
     }
+    if (gpu_words) gpu_words(from, out, bytes);
     return 1;
 }
 int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n) {
-    static int tried;
-    static int (*copy_write)(uint64_t, const void *, uint64_t);
-    if (!tried) {
-        tried = 1;
-        HMODULE m = GetModuleHandleW(L"longshot_d3d12.dll");
-        if (!m) m = GetModuleHandleW(L"longshot_vk.dll");
-        if (m) {
-            copy_write = (int (*)(uint64_t, const void *, uint64_t))(void *)GetProcAddress(m, "longshot_d3d12_copy_write");
-        }
-    }
-    if (copy_write) copy_write(gpu, src, n);   /* (the guest write below stays: the CPU sees it too) */
+    if (host_words) host_words(gpu, src, n);   /* (guest memory below) */
     const uint8_t *s = (const uint8_t *)src;
     while (n) {
         const uint64_t k = nvn_gpu_contiguous(gpu, n);
@@ -352,6 +338,7 @@ NV(nvnMemoryPoolInitialize) {
                     memcpy(&v, GP(addr), 4);
                     if (v == 2432) {
                         memcpy(GP(addr), &to, 4);
+                        HOS_WRITTEN(GP(addr), 4);
                         done = 1;
                         hos_log("PATCH980ADDR %#llx: 2432 -> %u (at pool %llu MB)", (unsigned long long)addr,
                                 (unsigned)to, (unsigned long long)(b->size >> 20));
@@ -377,6 +364,7 @@ NV(nvnMemoryPoolInitialize) {
                             if (count <= 20)
                                 hos_log("PATCH980 %#llx -> %u", (unsigned long long)(a + i), (unsigned)to);
                             memcpy(p + i, &to, 4);
+                            HOS_WRITTEN(p + i, 4);
                         }
                     }
                 }

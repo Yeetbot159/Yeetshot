@@ -54,6 +54,7 @@ uint64_t hos_guest_size(void);
 uint8_t *hos_gpu_ptr(uint64_t va, uint64_t *avail);
 uint64_t nvn_gpu_guest(uint64_t gpu);
 int nvn_gpu_read(uint64_t gpu, void *dst, uint64_t n);
+void nvn_gpu_copies(void *read, void *write);
 int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n);
 uint32_t *rx_collect_written(int64_t *count);   /* gpu/render/rx_core.cpp: the soft write watch's pages */
 uint64_t nvn_tex_level_offset(const nvn_texdesc *d, unsigned level);
@@ -804,6 +805,8 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
         hos_log("rx: mkwvk_init version mismatch (%u vs %u): nothing is drawn", r->version, MKWVK_API_VERSION);
         return NULL;
     }
+    /* (longshot) the Direct3D 12 back end's copies of the pools, for the host's own reads and writes (NULL: Vulkan, which has none) */
+    nvn_gpu_copies((void *)GetProcAddress(m, "longshot_d3d12_gpu_words"), (void *)GetProcAddress(m, "longshot_d3d12_host_words"));
     return r;
 }
 
