@@ -1,6 +1,11 @@
 # Longshot Xbox Series S D3D12 (v4.0.39.0) - the link, the picture, the package
 
-An experimental test build. Not run on a console yet: checked on a PC as each part says.
+An experimental test build. **Not run on a console yet, and not in the game since these changes.** The renderer's memory
+copies, the shader hash and pointer table, the module loader and the launcher's portable parts have tests that pass; the package
+is built and checked by the release workflow on Windows.
+
+In short: the on-console build should link, the game should show a picture on a Series S, shaders' results are no longer lost, and
+the package is about half its size.
 
 ## The build: missing symbols and linker `0x20474343`
 - `0x20474343` is a C++ exception nobody caught: lld could not start a thread. It starts one for each object it opens, some
@@ -14,7 +19,6 @@ An experimental test build. Not run on a console yet: checked on a PC as each pa
 ## Everything the build needs is in the package
 - `build.ps1` stops when FFmpeg, the headers, numpy or the builder is missing (it warned), and `test/package.ps1` looks for each
   tool the builder and the optimisers use. It refuses 4.0.38's package.
-
 - The builder carried the build machine's own Rust compiler and crates, 262 MB nothing on the console reads: they are out, so
   the package is about half its size and the first build no longer unpacks them on the USB drive.
 - The release workflow packs the console's builder. It packed the PC's without windows, which needs controller and USB DLLs a
@@ -30,20 +34,27 @@ An experimental test build. Not run on a console yet: checked on a PC as each pa
   by word where both sides write a page. The log says `it gets copies of the pools`.
 - Two pools that share a 64 KB block each keep their copy in step, and what a shader writes every frame still reaches the game
   after its pool was copied again.
-- Keeping the copies in step holds the drawing up less, and a large buffer a shader writes once is no longer lost to the game.
+- A large buffer a shader writes once is no longer lost to the game.
+- Keeping the copies in step holds the drawing up less. Measured on a PC's processor, not a console: the longest wait of the
+  drawing thread 4.6 ms -> 0.36 ms, 120 overlapping writes sent back 0.72 ms -> 0.21 ms.
 - With ray tracing on, grass, foliage and the cascades' meshes were read at the wrong places since the mesh records' memory was
   cut to 32 MB: the shaders now know its size.
 - A pool the GPU looked at before the game had filled it stayed empty for it. It is now opened further as the game uses more.
 - Shaders carry their real hash there, not the BYPASS value an older runtime may refuse.
+- Seven debug switches set to `0` were on (`RX_D3D12_WARP32=0` and others): they are off now.
 - A renderer that does not start says so on the screen, not only in the log.
 
 ## What is still open
+- With the Grass distance at 4x some grass is drawn white: the mesh records' memory is 32 MB, for the console.
 - The game under the console's 5 GB for CPU and GPU together is not proven, and the pools' copies take memory of their own
   (only for the parts the game uses). The game's code is now read as it runs, not
   committed whole. **App type** must be **Game** in Dev Home: an App gets 1 GB.
 
 ## The builder's progress
 - The Build screen's bar shows the share done, the files compiled and the time left.
+
+## How the package is made
+- The release workflow builds its four parts side by side: 14 to 18 minutes, not 57. It tests the module loader on Windows first.
 
 # Longshot Xbox Series S D3D12 (v4.0.38.0) — console link runs the linker directly
 
