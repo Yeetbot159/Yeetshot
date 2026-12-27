@@ -22,6 +22,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"   // (the push block's layout)
 
 #include "d3d_shader.h"
+#include "d3d_pointer_table.h"
 
 #include "d3d_draw.h"
 #include "d3d_recorder.h"
@@ -546,10 +547,11 @@ uint8_t* upload_take(uint64_t n, uint64_t align, D3D12_GPU_VIRTUAL_ADDRESS* va) 
 // ---------------------------------------------------------------- setup
 
 /// A root signature: the push block and Mesa's runtime data, then each stage's four tables, as set_stage_tables sets them. The
-/// graphics one's stages: vertex, fragment; the compute one's: its one
+/// graphics one's stages: vertex, fragment; the compute one's: its one. Below shader model 6.6, last, the whole view heap as
+/// one table: what the stages follow guest pointers through (d3d_pointer_table.h)
 ID3D12RootSignature* make_root(bool compute) {
     D3D12_DESCRIPTOR_RANGE1 ranges[2][kTables]{};
-    D3D12_ROOT_PARAMETER1 params[2 + 2 * kTables]{};
+    D3D12_ROOT_PARAMETER1 params[2 + 2 * kTables + 1]{};
     UINT n = 0;
     for (UINT space : {kPushSpace, kRuntimeSpace}) {
         D3D12_ROOT_PARAMETER1& p = params[n++];
@@ -581,15 +583,27 @@ ID3D12RootSignature* make_root(bool compute) {
             p.DescriptorTable.pDescriptorRanges = &r;
             p.ShaderVisibility = vis[st];
         }
+    D3D12_DESCRIPTOR_RANGE1 pointers{};
+    if (!dev.caps.heap_indexed) {
+        pointers.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+        pointers.NumDescriptors = UINT_MAX;
+        pointers.RegisterSpace = kPointerSpace;
+        pointers.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+        D3D12_ROOT_PARAMETER1& p = params[n++];
+        p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        p.DescriptorTable.NumDescriptorRanges = 1;
+        p.DescriptorTable.pDescriptorRanges = &pointers;
+        p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
     D3D12_VERSIONED_ROOT_SIGNATURE_DESC d{};
     d.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
     d.Desc_1_1.NumParameters = n;
     d.Desc_1_1.pParameters = params;
-    // (heap indexing: Mesa's lowered pointers, kReservedViews)
-    d.Desc_1_1.Flags = compute ? D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+    d.Desc_1_1.Flags = compute ? D3D12_ROOT_SIGNATURE_FLAG_NONE
                                : D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
-                                     D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
                                      D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT;
+    // (heap indexing: Mesa's lowered pointers, kReservedViews. Refused by an adapter below shader model 6.6)
+    if (dev.caps.heap_indexed) d.Desc_1_1.Flags |= D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
     const char* kind = compute ? "compute" : "graphics";
     Ref<ID3DBlob> blob, err;
     if (FAILED(D3D12SerializeVersionedRootSignature(&d, blob.put(), err.put()))) {
@@ -603,6 +617,20 @@ ID3D12RootSignature* make_root(bool compute) {
         return nullptr;
     name_object(rs, "the %s root signature", kind);
     return rs;
+}
+
+/// Memory the CPU writes and the shaders read and write: the GPU upload heap, else (no resizable BAR, or the console) system
+/// memory, written past the CPU's caches. RX_D3D12_NO_GPU_UPLOAD=1: as where there is none
+D3D12_HEAP_PROPERTIES shared_heap() {
+    static const bool upload = [] {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS16 o{};
+        return !env_on("RX_D3D12_NO_GPU_UPLOAD") &&
+               SUCCEEDED(dev.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &o, sizeof o)) && o.GPUUploadHeapSupported;
+    }();
+    D3D12_HEAP_PROPERTIES p{};
+    p.Type = upload ? D3D12_HEAP_TYPE_GPU_UPLOAD : D3D12_HEAP_TYPE_CUSTOM;
+    if (!upload) p.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE, p.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+    return p;
 }
 
 /// Whether the host can run a narrower wave than the guest's 32 lanes. RX_D3D12_FAKE_WAVES can exercise this gate on
@@ -672,11 +700,12 @@ bool setup() {
     upload_va = upload_buf->GetGPUVirtualAddress();
     upload.size = upload_bytes;
     {   // (storage buffers: snapshots of the guest memory they name, which the shaders read through raw UAVs. A UAV needs a heap
-        // the GPU may write, and the GPU upload heap (resizable BAR) is one the CPU writes too. Without it they read 0)
+        // the GPU may write, and the GPU upload heap (resizable BAR) is one the CPU writes too; without it, system memory the
+        // GPU may write, which is the console's one memory)
         D3D12_FEATURE_DATA_D3D12_OPTIONS16 o16{};
-        if (SUCCEEDED(dev.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &o16, sizeof o16)) && o16.GPUUploadHeapSupported) {
-            D3D12_HEAP_PROPERTIES gp{};
-            gp.Type = D3D12_HEAP_TYPE_GPU_UPLOAD;
+        dev.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &o16, sizeof o16);
+        {
+            const D3D12_HEAP_PROPERTIES gp = shared_heap();
             D3D12_RESOURCE_DESC sd = rd;
             sd.Width = storage_bytes;
             sd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -687,7 +716,7 @@ bool setup() {
             else
                 storage_buf.reset(), storage_cpu = nullptr;
         }
-        if (!storage.size) logf("d3d12: draws: no GPU upload heap here: the shaders' storage buffers read 0");
+        if (!storage.size) logf("d3d12: draws: no memory the CPU and the GPU both write: the shaders' storage buffers read 0");
         // (RX_D3D12_UPLOAD_VRAM: a second upload ring there, for the lists that take a draw's constants, vertices and indices
         // from VRAM, as the Vulkan back end's streams are where the card has resizable BAR)
         if (upload_vram_wanted()) {
@@ -769,8 +798,7 @@ bool setup() {
     // before. In the GPU upload heap, zeroed as it is made; d3d_memory.cpp writes a pool's entries when it opens, and they go back
     // to 0 when it closes, once the game freed it and nothing in flight reads them (pools_present). RX_D3D12_NO_FOLLOW=1: no table
     if (storage.size && !env_on("RX_D3D12_NO_FOLLOW")) {
-        D3D12_HEAP_PROPERTIES gp{};
-        gp.Type = D3D12_HEAP_TYPE_GPU_UPLOAD;
+        const D3D12_HEAP_PROPERTIES gp = shared_heap();
         D3D12_RESOURCE_DESC pd = rd;
         pd.Width = mkwvk::kPageTableEntries * 8;
         pd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -895,7 +923,8 @@ bool setup() {
     given_up = false;
     ready = true;
     char storage_msg[64];
-    snprintf(storage_msg, sizeof storage_msg, "a %llu MB ring in the GPU upload heap", (unsigned long long)(storage.size >> 20));
+    snprintf(storage_msg, sizeof storage_msg, "a %llu MB ring in %s", (unsigned long long)(storage.size >> 20),
+             shared_heap().Type == D3D12_HEAP_TYPE_GPU_UPLOAD ? "the GPU upload heap" : "system memory");
     logf("d3d12: draws: a %llu MB upload ring, %u views, %u heaps of %u samplers; storage buffers: %s",
          (unsigned long long)(upload.size >> 20), views_cap, kSamplerHeaps, kSamplers,
          storage.size ? storage_msg : "none");
@@ -3182,6 +3211,16 @@ void set_heaps(ID3D12GraphicsCommandList* l) {
     heaps_set_at = flushes;
 }
 
+/// The root signatures, each with the table its stages follow guest pointers through (make_root: below shader model 6.6)
+void graphics_root_use(ID3D12GraphicsCommandList* l) {
+    l->SetGraphicsRootSignature(root_graphics.get());
+    if (!dev.caps.heap_indexed) l->SetGraphicsRootDescriptorTable(2 + 2 * kTables, view_gpu);
+}
+void compute_root_use(ID3D12GraphicsCommandList* l) {
+    l->SetComputeRootSignature(root_compute.get());
+    if (!dev.caps.heap_indexed) l->SetComputeRootDescriptorTable(2 + kTables, view_gpu);
+}
+
 /// The open list's pipeline: set unless the list has it already (since its last send; list_state_lost forgets it)
 void set_pso(ID3D12GraphicsCommandList* l, ID3D12PipelineState* pso) {
     if (pso_at == flushes && pso_set == pso) {
@@ -5249,7 +5288,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (!l) return left(st_other, "no command list");
     set_heaps(l);
     if (graphics_root_at != flushes) {
-        l->SetGraphicsRootSignature(root_graphics.get());
+        graphics_root_use(l);
         graphics_root_at = flushes;
     }
     set_topology(l, topology);
@@ -5723,7 +5762,7 @@ bool upscale_stub(const State& s) {
     diag_dispatch("the upscale stand-in for program", s.prog.serial);
     set_heaps(l);
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     set_pso(l, stub.pso.get());
@@ -5825,7 +5864,7 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
     if (!l) return false;
     set_heaps(l);
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     set_pso(l, b->pso.get());
@@ -5968,7 +6007,7 @@ bool astc_decode(ID3D12Resource* res, ID3D12Resource* buf, uint64_t offset, uint
         buffer_use(l, astc.in.get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         set_heaps(l);
         if (compute_root_at != flushes) {
-            l->SetComputeRootSignature(root_compute.get());
+            compute_root_use(l);
             compute_root_at = flushes;
         }
         set_pso(l, astc.pso.get());
@@ -6092,7 +6131,7 @@ void back_diffs(ID3D12GraphicsCommandList* l, const std::vector<LiveRange>& out,
             l->ResourceBarrier(1, &b);
             set_heaps(l);
             if (compute_root_at != flushes) {
-                l->SetComputeRootSignature(root_compute.get());
+                compute_root_use(l);
                 compute_root_at = flushes;
             }
             set_pso(l, homes_diff.pso.get());
@@ -6306,7 +6345,7 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     if (!l) return left(st_other, "no command list");
     set_heaps(l);
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     set_pso(l, pso);
@@ -7066,7 +7105,7 @@ bool dispatch_wrapped_fragment(ID3D12GraphicsCommandList* l, const Program& p, c
     if (!rp) return false;
     set_heaps(l);
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     PrivateDepth* pd = nullptr;
@@ -7470,7 +7509,7 @@ void dispatch_compute_resolve(ID3D12GraphicsCommandList* l, const Program& p, co
     target_level_state(target, tg.ct_level[0], 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     set_heaps(l);
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     set_pso(l, pe->pso.get());
@@ -7786,7 +7825,7 @@ void mesh_batch_emit() {
     br.send(l);
     diag_mesh_step(l, 0, "1c. the transitions after the copies in");
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     if (tasks) {
@@ -7860,7 +7899,7 @@ void mesh_batch_emit() {
     br.send(l);
     // 6. the draws, in the stream's order: the records taken, a vertex each
     if (graphics_root_at != flushes) {
-        l->SetGraphicsRootSignature(root_graphics.get());
+        graphics_root_use(l);
         graphics_root_at = flushes;
     }
     for (const MeshMember& x : ms) {
@@ -8108,7 +8147,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     buffer_use(l, records, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     buffer_use(l, payloads, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (compute_root_at != flushes) {
-        l->SetComputeRootSignature(root_compute.get());
+        compute_root_use(l);
         compute_root_at = flushes;
     }
     l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
@@ -8168,7 +8207,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     buffer_use(l, records, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (graphics_root_at != flushes) {
-        l->SetGraphicsRootSignature(root_graphics.get());
+        graphics_root_use(l);
         graphics_root_at = flushes;
     }
     set_pso(l, pso);

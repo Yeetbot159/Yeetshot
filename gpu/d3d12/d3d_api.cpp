@@ -94,7 +94,7 @@ int api_start(void* hwnd) {
         // (an adapter that passed device creation but cannot draw, or its resources: the host starts Vulkan on the same
         // window next, as for a swapchain that failed)
         present_stop();
-        logf("d3d12: the draws' checks did not pass (resource binding tier 3, shader model 6.6, its resources): this back "
+        logf("d3d12: the draws' checks did not pass (resource binding tier 3, shader model 6.4, its resources): this back "
              "end does not start");
         return 0;
     }

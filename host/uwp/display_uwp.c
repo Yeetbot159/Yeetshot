@@ -118,7 +118,13 @@ void hos_renderer_wait(void) {
 static DWORD WINAPI display_main(void *p) {
     (void)p;
     renderer = rx_start(&vk_window);
-    if (!renderer) hos_log("display: the renderer did not start: the screen stays black");
+    if (!renderer) {
+        hos_log("display: the renderer did not start: the screen stays black");
+        if (hos_uwp->message)   /* (else the player hears the music over the launcher's page and is told nothing) */
+            hos_uwp->message(NULL, "The Direct3D 12 renderer did not start, so the game has sound and no picture. The lines before "
+                                   "it in the game's log (longshot_log.txt) say why.");
+        hos_log_flush();
+    }
     SetEvent(renderer_up);
     for (;;) {
         LongshotUwpEvent e;

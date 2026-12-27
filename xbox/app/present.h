@@ -10,6 +10,9 @@ namespace longshot_xbox::present {
 // On the window's thread, once, before the others
 void init(winrt::Windows::UI::Core::CoreWindow const& window);
 
+// Where a picture that could not be shown is said (the Activity log), before the first set_game. Any thread calls it
+void set_note(void (*note)(const char* line));
+
 // The launcher's swap chain (IDXGISwapChain1, CreateSwapChainForComposition); on the window's thread
 void set_launcher(IUnknown* swapchain);
 

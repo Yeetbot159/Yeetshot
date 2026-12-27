@@ -190,7 +190,10 @@ FrameTrace frame_trace_open() {
 }
 
 // (XeSS Frame Generation's proxy swapchain without the frame latency waitable object: it paces the frames itself, through XeLL)
+// (the Xbox's composition swapchain: neither. ResizeBuffers takes only the flags the swapchain was made with: with others
+// it fails, the buffers let go for it stay gone, and the game plays to a black screen)
 UINT swap_flags(bool proxy) {
+    if (uwp) return 0;
     return (proxy ? 0 : DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) |
            (dev.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
 }
@@ -241,8 +244,7 @@ bool swap_make(UINT w, UINT h) {
     d.Flags = swap_flags(true);
     if (uwp) {
         // (the Xbox: a composition swapchain; DirectComposition shows it on the CoreWindow)
-        d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-        d.Flags = 0;
+        // (opaque: the copied picture's alpha is whatever the game left there, and the launcher's page is under it)
         Ref<IDXGISwapChain1> s1;
         if (!device_ok(dev.factory->CreateSwapChainForComposition(dev.queue.get(), &d, nullptr, s1.put()),
                        "CreateSwapChainForComposition") ||
@@ -280,8 +282,10 @@ bool swap_make(UINT w, UINT h) {
 bool swap_resize(UINT w, UINT h, DXGI_FORMAT f) {
     gpu_wait(cmd_flush());
     for (auto& b : buffers) b.reset();
-    if (!device_ok(swap->ResizeBuffers(swap_buffers(), w, h, f, swap_flags(xefg_proxy())), "IDXGISwapChain::ResizeBuffers"))
+    if (!device_ok(swap->ResizeBuffers(swap_buffers(), w, h, f, swap_flags(xefg_proxy())), "IDXGISwapChain::ResizeBuffers")) {
+        buffers_get();   // (as they were: the overlays, and the next picture's try, have buffers)
         return false;
+    }
     sw_w = w, sw_h = h, sw_format = f;
     logf("d3d12: the swapchain's buffers are %ux%u now (DXGI format %d)", w, h, (int)f);
     menu_swapchain_made();
@@ -659,7 +663,7 @@ void present(const nvn_tex* t, const int crop[4]) {
             // (the V-Sync row, read at each present: Auto as before, On a refresh's wait, Off tearing where it can)
             unsigned sync = 0;
             bool tear = false;
-            options_vsync_now(dev.tearing && !xefg_proxy(), &sync, &tear);
+            options_vsync_now(dev.tearing && !uwp && !xefg_proxy(), &sync, &tear);
             HRESULT hr;
             {
                 mkwvk::FpsWait fw(mkwvk::fps_stats::kPace);   // (the FPS counter's Breakdown: the present itself)

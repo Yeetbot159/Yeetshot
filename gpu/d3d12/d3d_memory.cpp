@@ -674,7 +674,9 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
             hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                   IID_PPV_ARGS(o->buf.put()));
             if (FAILED(hr)) {
-                hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+                // (system memory the GPU may write, as d3d_draw.cpp's shared_heap: an UPLOAD heap takes no UAV)
+                hp.Type = D3D12_HEAP_TYPE_CUSTOM;
+                hp.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, hp.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
                 hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                       IID_PPV_ARGS(o->buf.put()));
             }

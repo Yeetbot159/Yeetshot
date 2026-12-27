@@ -95,7 +95,7 @@ def own_flags(spirv_headers):
 
 # (what drives the translator here, after nx2/translator_files.py's folders: the program cache's stamp. d3d_progcache.cpp too, which
 # reads and writes the records: a record made by another build's code is not read)
-STAMPED = ("d3d_shader.cpp", "d3d_shader.h", "d3d_bank.cpp", "d3d_progcache.cpp")
+STAMPED = ("d3d_shader.cpp", "d3d_shader.h", "d3d_bank.cpp", "d3d_progcache.cpp", "d3d_pointer_table.h", "d3d_dxil_hash.h")
 
 
 def shader_stamp():

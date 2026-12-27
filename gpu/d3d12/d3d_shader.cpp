@@ -39,6 +39,8 @@
 #include "shader_recompiler/program_header.h"
 
 #include "d3d_shader.h"
+#include "d3d_dxil_hash.h"
+#include "d3d_pointer_table.h"
 
 #include "spirv_to_dxil.h"   // (third_party/mesa-spirv-to-dxil: the DLL's interface)
 #include "d3d_fragment_wrap.h"   // (longshot: the fragment-to-compute wrapper for the compute rasteriser)
@@ -964,8 +966,14 @@ bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, 
     dxil_spirv_logger logger{&log, mesa_log};
     dxil_spirv_debug_options dbg{};
     dxil_spirv_object obj{};
+    std::vector<uint32_t> tabled;   // (below shader model 6.6: guest pointers through a table)
+    if (!dev.caps.heap_indexed) {
+        tabled = spirv;
+        if (!pointers_to_table(tabled, why)) return false;
+    }
+    const std::vector<uint32_t>& in = dev.caps.heap_indexed ? spirv : tabled;
     const int64_t t0 = work_clock();
-    const bool converted = m.convert(spirv.data(), spirv.size(), nullptr, 0, stage, "main", NO_DXIL_VALIDATION, &dbg, &conf, &logger, &obj);
+    const bool converted = m.convert(in.data(), in.size(), nullptr, 0, stage, "main", NO_DXIL_VALIDATION, &dbg, &conf, &logger, &obj);
     work_add(kWorkDxil, work_clock() - t0);
     if (!converted) {
         why = "spirv_to_dxil: " + (log.empty() ? std::string("failed") : log.substr(0, 400));
@@ -976,6 +984,7 @@ bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, 
     m.release(&obj);
     if (st.dxil.size() < 32 || memcmp(st.dxil.data(), "DXBC", 4)) return why = "spirv_to_dxil made no DXIL container", false;
     std::memset(st.dxil.data() + 4, 1, 16);   // (the BYPASS hash: docs/d3d12.md section 3.5)
+    if (!dev.caps.heap_indexed) dxil_hash(st.dxil.data(), st.dxil.size());   // (a runtime older than it: the real one)
     fill.keep(st);
     return dxil_binds_given(st, why);
 }
@@ -994,6 +1003,7 @@ bool dxil_binds_given(Stage& st, std::string& why) {
             st.runtime_data = true;
             continue;
         }
+        if (r.space == kPointerSpace && r.cls == kUav) continue;   // (guest pointers' table: the root signature's own)
         if (r.space != kClassSpace[r.cls] || r.upper >= st.count[r.cls]) {
             char b[160];
             snprintf(b, sizeof b, "the DXIL binds class %u space %u registers %u..%u, past the %u given", r.cls, r.space, r.lower,

@@ -135,6 +135,7 @@ struct Device {
     // What the shaders' translation and the draws may use (device_create, from CheckFeatureSupport)
     struct Caps {
         uint32_t shader_model_minor = 0;   // 6.<this>
+        bool heap_indexed = false;         // shader model 6.6: shaders index the view heap itself (else d3d_pointer_table.h)
         int binding_tier = 0;              // D3D12_RESOURCE_BINDING_TIER
         bool fp64 = false, fp16 = false, int64 = false, int64_atomics = false;
         bool vp_rt_index_any = false;      // SV_ViewportArrayIndex / SV_RenderTargetArrayIndex from any stage

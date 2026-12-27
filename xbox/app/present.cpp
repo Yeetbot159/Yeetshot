@@ -8,6 +8,7 @@
 #include <winrt/Windows.UI.Composition.h>
 
 #include <atomic>
+#include <cstdio>
 #include <memory>
 
 namespace longshot_xbox::present {
@@ -21,6 +22,7 @@ wuc::Compositor g_compositor{nullptr};
 wuc::CompositionTarget g_target{nullptr};
 wuc::SpriteVisual g_launcher{nullptr}, g_game{nullptr};
 std::atomic<bool> g_game_shown{false};
+void (*g_note)(const char*) = nullptr;
 
 wuc::SpriteVisual full_window_visual() {
     auto v = g_compositor.CreateSpriteVisual();
@@ -54,6 +56,8 @@ void init(winrt::Windows::UI::Core::CoreWindow const& window) {
     g_target.Root(root);
 }
 
+void set_note(void (*note)(const char* line)) { g_note = note; }
+
 void set_launcher(IUnknown* swapchain) {
     if (g_compositor && swapchain) g_launcher.Brush(brush_for(swapchain));
 }
@@ -68,7 +72,10 @@ static void show_game(IUnknown* swapchain) {
             g_game.Brush(nullptr);
         }
         g_game_shown = swapchain != nullptr;
-    } catch (...) {
+    } catch (winrt::hresult_error const& e) {
+        char line[96];
+        snprintf(line, sizeof line, "The game's picture could not be put in the window (0x%08X).", unsigned(e.code().value));
+        if (g_note) g_note(line);
     }
 }
 
@@ -88,7 +95,8 @@ void set_game(IUnknown* swapchain) {
         show_game(job->swapchain.get());
         SetEvent(job->done.get());
     });
-    WaitForSingleObject(job->done.get(), 5000);
+    if (WaitForSingleObject(job->done.get(), 5000) != WAIT_OBJECT_0 && g_note)
+        g_note("The window did not take the game's picture within 5 seconds.");
 }
 
 bool game_shown() { return g_game_shown; }

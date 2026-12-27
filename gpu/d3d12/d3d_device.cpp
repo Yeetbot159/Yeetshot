@@ -386,9 +386,14 @@ bool device_create() {
         const std::string name = narrow(desc.Description);
         if (want && *want && name.find(want) == std::string::npos) continue;
         Ref<ID3D12Device> d;
+        // (11_0: what the Xbox gives an app, whatever its GPU has. What the draws need is asked for by itself, d3d_draw.cpp setup)
         if (FAILED(D3D12CreateDevice(a.get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(d.put())))) {
-            logf("d3d12: %s makes no Direct3D 12 device of feature level 12_0", name.c_str());
-            continue;
+            const HRESULT hr = D3D12CreateDevice(a.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d.put()));
+            if (FAILED(hr)) {
+                logf("d3d12: %s makes no Direct3D 12 device (%#lx)", name.c_str(), (unsigned long)hr);
+                continue;
+            }
+            logf("d3d12: %s: feature level 11_0, not 12_0", name.c_str());
         }
         move_ref(dev.adapter, a);
         move_ref(dev.dev, d);
@@ -453,8 +458,7 @@ bool device_create() {
         const int lanes = atoi(fake_waves);
         if (lanes > 0) dev.caps.wave_min = dev.caps.wave_max = (uint32_t)lanes;
     }
-    // (diagnostic: exercise the Series S shader-model-6.4 limit on a wider PC. With RX_D3D12_ALLOW_SM64=1 this
-    // lets the draws run at 6.4; without it the setup gate still refuses.)
+    // (diagnostic: the Series S's shader model on a PC: RX_D3D12_FAKE_SHADER_MODEL=4, its pointers through the table)
     if (const char* fake_sm = getenv("RX_D3D12_FAKE_SHADER_MODEL")) {
         const int minor = atoi(fake_sm);
         if (minor >= 4 && minor <= 8) {
@@ -462,6 +466,7 @@ bool device_create() {
             dev.caps.int64_atomics = dev.caps.int64 && minor >= 6;
         }
     }
+    dev.caps.heap_indexed = dev.caps.shader_model_minor >= 6;
     // (relaxed format casting: a texture also viewed in other formats of its bits per texel, listed when it is made. target_for's
     // R11G11B10F and RGBA8 render targets that take storage: a shader stores 32-bit integers over them. RX_D3D12_NO_CASTING=1: none)
     dev.caps.relaxed_casting = o12.RelaxedFormatCastingSupported != FALSE && !env_on("RX_D3D12_NO_CASTING") &&
