@@ -81,6 +81,7 @@ def textures(b):
 
 single = (256, 256, 3, [b"A" * 65536])   # (64 KB of BC7 in 8-GOB blocks: the least the downscaler takes)
 chain = (64, 64, 0, [b"B" * 4096, b"C" * 1024, b"D" * 512])
+deep = (1024, 1024, 0, [bytes([97 + i]) * max(512, 1048576 >> 2 * i) for i in range(7)])   # (a .. g)
 mixed = bntx([single, chain])
 assert textures(mixed) == [(256, 256, "A"), (64, 64, "BCD")]
 
@@ -117,6 +118,23 @@ with tempfile.TemporaryDirectory() as tmp:
     drop(romfs, Path(tmp) / "one", 1)
     twice = drop(Path(tmp) / "one", Path(tmp) / "two", 1)
     check(len(twice) == 4 and drop(romfs, Path(tmp) / "at-once", 2) == twice, "two mips dropped at once are the files two runs leave")
+    # (what the Xbox app does, five at once, against the five runs of 4.0.39 to 4.0.41: the same bytes, so the game's textures take the
+    # same memory; the deep one has two mips left of its seven, the short ones their last)
+    (romfs / "Tex/deep.bntx.zs").write_bytes(zs.compress(bntx([deep, chain])))
+    last = romfs
+    for n in range(1, 6):
+        five = drop(last, Path(tmp) / ("run%d" % n), 1)
+        for p in (last / "Tex").iterdir():   # (a file with nothing left to drop is not written again: it stays as it was)
+            if last != romfs and p.name not in five:
+                (Path(tmp) / ("run%d" % n) / "Tex" / p.name).write_bytes(p.read_bytes())
+        last = Path(tmp) / ("run%d" % n)
+    five = {p.name: p.read_bytes() for p in (last / "Tex").iterdir()}
+    at_once = drop(romfs, Path(tmp) / "five-at-once", 5)
+    check(at_once == five, "five mips dropped at once are the files five runs leave")
+    size = lambda files: sum(len(zstandard.ZstdDecompressor().decompress(z)) for z in files.values())   # noqa: E731
+    check(size(at_once) < size(drop(romfs, Path(tmp) / "two-at-once", 2)), "and are smaller than two dropped")
+    check(textures(zstandard.ZstdDecompressor().decompress(at_once["deep.bntx.zs"]))[0] == (32, 32, "fg"), "five of seven mips are gone")
+    (romfs / "Tex/deep.bntx.zs").unlink()
 
     # (each script's own worker in place of the real one: what it has said by the time it takes the last file)
     os.environ["ROMFS_ROOT"] = str(romfs)
