@@ -409,7 +409,8 @@ fn place_lld_link(lld: &Path, dir: &Path) -> Result<()> {
 /// (`cpu_too_old`); a build from source builds the third-party code for this CPU too, its name in the flags (so in the
 /// keys) as the game's, and the prebuilt set is not taken ([`Toolchain::takes_prebuilt`]). Where clang cannot name the
 /// CPU, both are built for the level `/proc/cpuinfo` shows (x86-64-v2 or x86-64), never an unnamed native. `RX_MARCH`
-/// chooses instead (a developer's own level, not checked). No contraction: a C expression is rounded as written (the
+/// chooses instead (a developer's own level, not checked). The Xbox app's module (`LONGSHOT_XBOX=1`) made on a PC is for
+/// x86-64-v3 too: the console plays it from the same drive. No contraction: a C expression is rounded as written (the
 /// exact bodies and FPX1's proofs assume it).
 type CpuFlags = (Vec<String>, Vec<String>, Option<String>);
 
@@ -444,7 +445,6 @@ fn choose(
     cpuinfo: impl Fn() -> Vec<&'static str>,
     log: &dyn Fn(&str),
 ) -> Result<CpuFlags> {
-    let _ = xbox;
     let with = |m: &str| vec![format!("-march={m}"), "-ffp-contract=off".to_string()];
     if let Some(m) = march.filter(|m| *m != "native") {
         if m != "x86-64-v3" {
@@ -464,6 +464,12 @@ fn choose(
     };
     if !missing.is_empty() && build == Build::Release {
         return Err(cpu_too_old(&missing));
+    }
+    // (the Xbox app's module made on a PC: for the console it is played on, whose Zen 2 has all of x86-64-v3 and no more than
+    // the PC may have. What clang calls a Zen 1 or 2 has nothing the console lacks: native, as the console's own build)
+    if let Some(c) = probed.as_ref().filter(|c| xbox && !c.name.starts_with("znver1_") && !c.name.starts_with("znver2_")) {
+        log(&format!("the game is built for the console and this PC alike (x86-64-v3; this PC's CPU: {})", c.name));
+        return Ok((with("x86-64-v3"), with("x86-64-v3"), None));
     }
     let named = |n: &str| {
         let mut c = with("native");

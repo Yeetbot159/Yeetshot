@@ -114,7 +114,8 @@ library alone, so a desktop function that isn't replaced fails the link.
 ### Building the module
 
 `LONGSHOT_XBOX=1` makes `nx2/build.py` build `longshot_game.dll` for the app instead of `longshot.exe`, with llvm-mingw:
-the consoles' Zen 2 (`RX_MARCH=znver2` unless given), emulated thread-locals, `LONGSHOT_UWP`, `host/uwp` in place of
+for the CPU of the console it is made on, and for x86-64-v3 on a PC, which the consoles' Zen 2 runs too (`RX_MARCH`
+chooses another), emulated thread-locals, `LONGSHOT_UWP`, `host/uwp` in place of
 `host/display.c`, and a link against `libwindowsapp.a` alone (plus the C and C++ runtimes, whose DLLs the app
 carries). No renderer is built: the app package has it. The launcher passes the selected ROMFS and ExeFS paths to
 `make_game.py`; output is installed at `<ROMFS drive>\Longshot\game` and intermediate files stay in

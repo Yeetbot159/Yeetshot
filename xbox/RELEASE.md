@@ -24,6 +24,11 @@ and the optimised copy stay as they are.
 - The game thought another window was in front and dropped every button. It takes the controller now.
 - It asked for a Windows controller file a console may not have. It is given the app's own controller reader now.
 
+## A game built on a PC
+- The app built the game for the CPU it ran on. Built on a PC with a newer processor and then played on the console from the same
+  drive, it could end as soon as it started. A game built on a PC now runs on both. On the console, press Build once if the game on
+  your drive was last built on a PC with an older version.
+
 ## If something still goes wrong
 - The game keeps a log on the console: `longshot_log.txt`, in the `Longshot` folder of the storage you build to (on the USB drive,
   beside `launcher.log`, unless you chose Internal). The run before is `longshot_log_previous.txt`.
