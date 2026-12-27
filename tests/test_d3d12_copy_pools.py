@@ -27,6 +27,7 @@ PROGRAM = r"""
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <thread>
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 using namespace d3d;
 constexpr uint64_t P = 4096, LO = 0x7100000000, N = 512 * P;
@@ -147,6 +148,33 @@ int main() {
         wr(c, 201 * P, 22), s.step(N);   // (and once its work has passed it is looked at no more)
         CHECK(rd(g, 201 * P) != 22);
     }
+    {   // the draws' thread, the retirer and the game at once, each with words of its own: every last write on both sides
+        CopyPools s(64 << 20);
+        std::vector<uint8_t> g(N), c(N), d(N);
+        s.add(LO, LO + N, g.data(), c.data(), 1);
+        std::atomic<uint64_t> done{0};
+        std::thread retirer([&] {
+            for (uint64_t v = 1; v <= 3000;)
+                if (done.load(std::memory_order_acquire) >= v) s.retired(v++);
+        });
+        uint8_t* gpu = c.data();
+        for (uint64_t v = 1; v <= 3000; v++) {
+            const uint64_t pg = v % 200;
+            s.mark(LO + pg * P, LO + (pg + 8) * P, v), s.mark(LO + pg * P, LO + (pg + 8) * P, v);
+            __atomic_store_n((uint32_t*)(gpu + pg * P + 64), (uint32_t)v, __ATOMIC_RELAXED);
+            __atomic_store_n((uint32_t*)(&g[0] + pg * P + 68), (uint32_t)~v, __ATOMIC_RELAXED);
+            s.collected(LO + pg * P, LO + pg * P + 4);
+            if (v == 1500) s.add(LO, LO + N, g.data(), d.data(), v), gpu = d.data();
+            done.store(v, std::memory_order_release);
+        }
+        retirer.join();
+        s.retired(3001);
+        for (uint64_t pg = 0; pg < 200; pg++) {
+            const uint32_t last = 3000 - (3000 - (uint32_t)pg) % 200;
+            CHECK(rd(g, pg * P + 64) == last && rd(d, pg * P + 64) == last);
+            CHECK(rd(g, pg * P + 68) == ~last && rd(d, pg * P + 68) == ~last);
+        }
+    }
     std::mt19937 rng(7);
     for (int round = 0; round < 20; round++) {
         CopyPools s(64 << 20);
@@ -172,9 +200,12 @@ int main() {
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     (t / "t.cpp").write_text(PROGRAM)
-    subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-I", str(ROOT / "gpu/d3d12"), str(t / "t.cpp"), "-o", str(t / "t"),
-                    "-pthread"], check=True)
-    r = subprocess.run([str(t / "t")], capture_output=True, text=True)
-    if r.returncode or r.stdout.strip() != "ok":
-        raise SystemExit("d3d_copy_pools.h: " + (r.stdout + r.stderr).strip())
+    # (the renderer's build merges with AVX2, -march=x86-64-v3: both ways, where this CPU can run it)
+    cpu = Path("/proc/cpuinfo")
+    for simd in [[]] + ([["-mavx2"]] if cpu.is_file() and " avx2 " in cpu.read_text() else []):
+        subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", *simd, "-I", str(ROOT / "gpu/d3d12"), str(t / "t.cpp"), "-o",
+                        str(t / "t"), "-pthread"], check=True)
+        r = subprocess.run([str(t / "t")], capture_output=True, text=True)
+        if r.returncode or r.stdout.strip() != "ok":
+            raise SystemExit("d3d_copy_pools.h%s: %s" % (" ".join(["", *simd]), (r.stdout + r.stderr).strip()))
 print("the GPU's copies of the game's pools and guest memory stay the same, whoever writes")

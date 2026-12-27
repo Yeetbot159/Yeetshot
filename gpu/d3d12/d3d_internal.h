@@ -594,7 +594,8 @@ bool copy_pools_on();
 void copy_pools_collected(uint32_t before);        // (replay_mu) what the CPU wrote since collection `before`, into the copies
 void copy_pools_mark(uint64_t lo, uint64_t hi);    // (replay_mu) the open list's work may write guest memory [lo, hi)
 void copy_pools_retired(uint64_t value);           // (the retirer) the GPU passed `value`: what it wrote, into guest memory
-void copy_pools_present();                         // (replay_mu, each present) some of the large ranges it writes, the same way
+void copy_pools_present();                         // (replay_mu, each present) the large ranges are due a look
+void copy_pools_idle();                            // (the retirer, the game told) some of the large ranges it writes, the same way
 void homes_collected(uint32_t before);   // (d3d_draw.cpp) its writes copied into the VRAM mirrors
 uint32_t memory_generation();   // (replay_mu) the newest collection's generation
 /// (replay_mu) Whether the CPU wrote a page of [guest, guest + size) in a collection after generation gen

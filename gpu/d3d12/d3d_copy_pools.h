@@ -8,22 +8,50 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 
 namespace d3d {
 
 /// n bytes (whole words) of guest memory g, its copy c and what both last held b, made the same: a word the GPU changed (c is not
-/// b) goes to g, else one the CPU changed to c. The GPU wins a word both changed. Whether g changed
+/// b) goes to g, else one the CPU changed to c. The GPU wins a word both changed. Whether g changed. A word is stored only on the
+/// side it goes to: the CPU, and the GPU, may be writing the words beside it
 inline bool copy_merge(uint8_t* g, uint8_t* c, uint8_t* b, size_t n) {
     bool any = false;
-    for (size_t at = 0; at < n; at += 64) {
+    size_t at = 0;
+#ifdef __AVX2__
+    const auto load = [](const uint8_t* p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)); };
+    for (; at + 128 <= n; at += 128) {
+        __m256i differs = _mm256_setzero_si256();
+        for (size_t i = at; i < at + 128; i += 32) {
+            const __m256i old = load(b + i);
+            differs = _mm256_or_si256(differs, _mm256_or_si256(_mm256_xor_si256(load(c + i), old), _mm256_xor_si256(load(g + i), old)));
+        }
+        if (_mm256_testz_si256(differs, differs)) continue;
+        for (size_t i = at; i < at + 128; i += 32) {
+            const __m256i gw = load(g + i), cw = load(c + i), old = load(b + i), ones = _mm256_set1_epi32(-1);
+            const __m256i gpu = _mm256_xor_si256(_mm256_cmpeq_epi32(cw, old), ones);
+            const __m256i to_g = _mm256_andnot_si256(_mm256_cmpeq_epi32(gw, cw), gpu);
+            const __m256i to_c = _mm256_andnot_si256(_mm256_or_si256(gpu, _mm256_cmpeq_epi32(gw, old)), ones);
+            if (!_mm256_testz_si256(to_g, to_g)) _mm256_maskstore_epi32(reinterpret_cast<int*>(g + i), to_g, cw), any = true;
+            if (!_mm256_testz_si256(to_c, to_c)) _mm256_maskstore_epi32(reinterpret_cast<int*>(c + i), to_c, gw);
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(b + i), _mm256_blendv_epi8(gw, cw, gpu));
+        }
+    }
+#endif
+    for (; at < n; at += 64) {
         const size_t k = std::min<size_t>(64, n - at);
         if (!std::memcmp(c + at, b + at, k) && !std::memcmp(g + at, b + at, k)) continue;
         for (size_t i = at; i < at + k; i += 4) {
@@ -51,7 +79,7 @@ public:
     /// What the older copy holds outside [lo, hi) stays its own (a pool beside this one)
     void add(uint64_t lo, uint64_t hi, uint8_t* g, uint8_t* c, uint64_t value) {
         if (lo >= hi) return;
-        std::lock_guard lk(mu);
+        const Front lk(*this);
         std::memcpy(c, g, (size_t)(hi - lo));
         std::vector<std::unique_ptr<Run>> rest;
         for (auto it = runs.begin(); it != runs.end();) {
@@ -83,13 +111,13 @@ public:
         runs[lo] = std::move(r);
         // (what shaders were already said to write there: mark passes over a range it knows)
         for (const auto& [range, last] : written) third(std::max(lo, range.first), std::min(hi, range.second));
-        for (const auto& [a, b] : large) third(std::max(lo, a), std::min(hi, b));
+        for (const Marked& m : large) third(std::max(lo, m.lo), std::min(hi, m.hi));
     }
 
     /// The copy in the n bytes at c is going: what the GPU wrote there last brought over (where another took its place), and the
     /// rest, with the game's pool freed, dropped
     void drop(const uint8_t* c, uint64_t n) {
-        std::lock_guard lk(mu);
+        const Front lk(*this);
         const auto in = [&](const Run& r) { return r.c >= c && r.c < c + n; };
         for (size_t i = 0; i < old.size();) {
             if (!in(*old[i])) {
@@ -111,29 +139,34 @@ public:
         }
     }
 
-    /// Work recorded for fence value `value` may write [lo, hi)
+    /// Work recorded for fence value `value` may write [lo, hi). One thread at a time (the replay's: a draw's written views, most of
+    /// them marked at this value before, which takes no lock)
     void mark(uint64_t lo, uint64_t hi, uint64_t value) {
         if (lo >= hi) return;
         lo &= ~(kPage - 1), hi = (hi + kPage - 1) & ~(kPage - 1);
-        std::lock_guard lk(mu);
-        const bool small = hi - lo <= kSmall;
-        if (small) {
+        // (what is known of a range is forgotten once its value passed, and never while it is the open list's)
+        Marked& seen = marked[((lo / kPage) * 0x9E3779B97F4A7C15ull ^ (hi / kPage) * 0xC2B2AE3D27D4EB4Full) >> 56];
+        if (seen.lo == lo && seen.hi == hi && seen.value == value) return;
+        const Front lk(*this);
+        seen = {lo, hi, value};
+        if (hi - lo <= kSmall) {
             const auto [it, fresh] = written.try_emplace({lo, hi}, value);
-            if (!fresh) {
-                it->second = value;
-                return;
-            }
+            it->second = value;
+            if (!fresh) return;
         } else {
-            for (auto& [a, b] : large)
-                if (a <= lo && b >= hi) return;
-            large.push_back({lo, hi});
+            for (Marked& m : large)
+                if (m.lo <= lo && m.hi >= hi) {
+                    m.value = std::max(m.value, value);
+                    return;
+                }
+            large.push_back({lo, hi, value});
         }
         third(lo, hi);
     }
 
     /// The CPU wrote pages of [lo, hi)
     void collected(uint64_t lo, uint64_t hi) {
-        std::lock_guard lk(mu);
+        const Front lk(*this);
         each(lo, hi, [&](Run& r, uint64_t p) {
             if (r.base[(p - r.lo) / kPage]) merge(r, p);
             else std::memcpy(r.c + (p - r.lo), r.g + (p - r.lo), kPage);
@@ -141,53 +174,81 @@ public:
     }
 
     /// The GPU passed fence value `value`: what the work up to it wrote goes back to guest memory. A range is looked at once more
-    /// after the next value: the draw that marked it may have gone into the list after the one that was open
+    /// after the next value: the draw that marked it may have gone into the list after the one that was open. One thread at a
+    /// time; the lock is let go between parts of kSlice, so that the draws' thread does not wait for all of it
     void retired(uint64_t value) {
-        std::lock_guard lk(mu);
-        for (size_t i = 0; i < old.size();) {
-            if (old[i]->until > value) {
-                i++;
-                continue;
+        {
+            std::lock_guard lk(mu);
+            passed = std::max(passed, value);
+            for (size_t i = 0; i < old.size();) {
+                if (old[i]->until > value) {
+                    i++;
+                    continue;
+                }
+                bring(*old[i]);
+                free_bases(*old[i]);
+                old.erase(old.begin() + (std::ptrdiff_t)i);
             }
-            bring(*old[i]);
-            free_bases(*old[i]);
-            old.erase(old.begin() + (std::ptrdiff_t)i);
-        }
-        for (auto it = written.begin(); it != written.end();) {
-            if (it->second > value) {
-                ++it;
-                continue;
+            due.clear();
+            for (auto it = written.begin(); it != written.end();) {   // (by start: views that overlap are one range)
+                if (it->second > value) {
+                    ++it;
+                    continue;
+                }
+                const auto [lo, hi] = it->first;
+                if (!due.empty() && lo <= due.back().second) due.back().second = std::max(due.back().second, hi);
+                else due.push_back({lo, hi});
+                it = it->second < value ? written.erase(it) : std::next(it);
             }
-            merge_range(it->first.first, it->first.second);
-            it = it->second < value ? written.erase(it) : std::next(it);
         }
+        for (const auto& [lo, hi] : due)
+            for (uint64_t p = lo; p < hi; p += kSlice) {
+                while (waiting.load(std::memory_order_acquire)) std::this_thread::yield();
+                std::lock_guard lk(mu);
+                merge_range(p, std::min(hi, p + kSlice));
+            }
     }
 
-    /// (each present) The large ranges, `most` bytes of them a call, one after the other: the game is not known to read them
+    /// (after each present, on the retirer's thread) The large ranges, `most` bytes of them a call, one after the other: the game is
+    /// not known to read them. One is forgotten once it was looked at whole after its work had passed, as the small ones are
     void step(uint64_t most) {
-        std::lock_guard lk(mu);
-        while (most && !large.empty()) {
-            auto& [lo, hi] = large.front();
-            const uint64_t n = std::min(most, hi - std::max(lo, at));
-            const uint64_t from = std::max(lo, at);
-            merge_range(from, from + n);
-            most -= n, at = from + n;
-            if (at >= hi) at = 0, large.erase(large.begin());   // (marked again by the next draw that may write it)
+        for (size_t left = ~size_t{0}; most && left;) {
+            while (waiting.load(std::memory_order_acquire)) std::this_thread::yield();
+            std::lock_guard lk(mu);
+            left = std::min(left, large.size());   // (each at most once a call)
+            if (!left) return;
+            const Marked m = large.front();
+            if (!at) at = m.lo, at_passed = passed;
+            const uint64_t n = std::min({most, kSlice, m.hi - at});
+            merge_range(at, at + n);
+            most -= n, at += n;
+            if (at < m.hi) continue;
+            at = 0, left--;
+            large.erase(large.begin());
+            if (m.value >= at_passed) large.push_back(m);
         }
     }
 
-    /// Whether a page of [lo, hi) has a third copy (any thread, no lock)
-    bool shared(uint64_t lo, uint64_t hi) const {
-        for (uint64_t p = lo / kPage; p <= (hi - 1) / kPage; p++) {
+    /// The first byte of [lo, hi) whose page has a third copy; hi: none has (any thread, no lock)
+    uint64_t clear_to(uint64_t lo, uint64_t hi) const {
+        for (uint64_t p = lo / kPage; p * kPage < hi;) {
             const std::atomic<uint64_t>* const f = p / kFlags < kChunks ? flags[p / kFlags].load(std::memory_order_acquire) : nullptr;
-            if (f && f[p % kFlags / 64].load(std::memory_order_acquire) >> (p % 64) & 1) return true;
+            if (!f) {   // (none in this chunk)
+                p = (p / kFlags + 1) * kFlags;
+                continue;
+            }
+            if (const uint64_t w = f[p % kFlags / 64].load(std::memory_order_acquire) >> (p % 64))
+                return std::min(hi, std::max(lo, (p + (uint64_t)std::countr_zero(w)) * kPage));
+            p = (p | 63) + 1;
         }
-        return false;
+        return hi;
     }
+    /// Whether a page of [lo, hi) has a third copy (any thread, no lock)
+    bool shared(uint64_t lo, uint64_t hi) const { return clear_to(lo, hi) < hi; }
 
     /// Guest memory [lo, lo + n), read into dst already, with the GPU's words over it that have not gone back yet
     void overlay(uint64_t lo, uint8_t* dst, uint64_t n) {
-        std::lock_guard lk(mu);
+        const Front lk(*this);
         each(lo, lo + n, [&](Run& r, uint64_t p) {
             const uint8_t* const b = r.base[(p - r.lo) / kPage].get();
             if (!b) return;
@@ -202,7 +263,7 @@ public:
 
     /// The CPU's side of the back end writes n bytes at lo: in the copy too, as both sides' (guest memory is the caller's)
     void write(uint64_t lo, const uint8_t* src, uint64_t n) {
-        std::lock_guard lk(mu);
+        const Front lk(*this);
         each(lo, lo + n, [&](Run& r, uint64_t p) {
             const uint64_t from = std::max(p, lo), to = std::min(p + kPage, lo + n);
             std::memcpy(r.c + (from - r.lo), src + (from - lo), (size_t)(to - from));
@@ -213,6 +274,22 @@ public:
     uint64_t base_bytes() const { return bases; }
 
 private:
+    struct Marked {
+        uint64_t lo = 0, hi = 0, value = 0;
+    };
+    /// The lock, for all but the retirer's merges: they wait for whoever wants it
+    struct Front {
+        CopyPools& p;
+        explicit Front(CopyPools& of) : p(of) {
+            p.waiting.fetch_add(1, std::memory_order_acq_rel);
+            p.mu.lock();
+            p.waiting.fetch_sub(1, std::memory_order_acq_rel);
+        }
+        ~Front() { p.mu.unlock(); }
+        Front(const Front&) = delete;
+        Front& operator=(const Front&) = delete;
+    };
+    static constexpr uint64_t kSlice = 64 << 10;
     struct Run {
         uint64_t lo = 0, hi = 0, until = 0;
         uint8_t* g = nullptr;
@@ -310,8 +387,12 @@ private:
     std::map<uint64_t, std::unique_ptr<Run>> runs;   // (by start; none overlap)
     std::vector<std::unique_ptr<Run>> old;           // (another copy took their place; the GPU may still write them)
     std::map<std::pair<uint64_t, uint64_t>, uint64_t> written;   // (small ranges work writes, and the last value that does)
-    std::vector<std::pair<uint64_t, uint64_t>> large;
-    uint64_t at = 0;                                 // (where step goes on in the first of large)
+    std::vector<Marked> large;                       // (the others, and the last value that does)
+    uint64_t at = 0, at_passed = 0;                  // (where step goes on in the first of large; what had passed as it began it)
+    uint64_t passed = 0;
+    std::vector<std::pair<uint64_t, uint64_t>> due;  // (retired's)
+    std::array<Marked, 256> marked{};                // (mark's: the ranges marked last)
+    std::atomic<int> waiting{0};
     std::atomic<uint64_t> bases{0};
     const uint64_t cap;
     std::atomic<std::atomic<uint64_t>*> flags[kChunks]{};

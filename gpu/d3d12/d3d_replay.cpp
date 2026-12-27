@@ -978,6 +978,7 @@ void retirer() {
             completed.store(r->value);
         }
         done_cv.notify_all();
+        copy_pools_idle();   // (off the draws' thread: up to 4 MB a present compared, about 0.4 ms)
     }
 }
 

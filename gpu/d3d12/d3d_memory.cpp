@@ -1362,9 +1362,17 @@ void copy_pools_retired(uint64_t value) {
     if (copy_pools()) copies().retired(value);
 }
 
+namespace {
+std::atomic<int> copy_steps{0};   // (presents since the retirer last looked at the large ranges)
+}  // namespace
+
 void copy_pools_present() {
+    if (copy_pools()) copy_steps.store(1, std::memory_order_relaxed);
+}
+
+void copy_pools_idle() {
     static const uint64_t most = (uint64_t)std::max(0, env_int("RX_D3D12_COPY_STEP_MB", 4)) << 20;
-    if (copy_pools()) copies().step(most);
+    if (copy_pools() && copy_steps.load(std::memory_order_relaxed) && copy_steps.exchange(0, std::memory_order_relaxed)) copies().step(most);
 }
 
 bool copy_pools_on() { return copy_pools(); }
@@ -1387,14 +1395,7 @@ int copy_host_write(uint64_t gpu, const void* src, uint64_t n) {
 uint8_t* copy_host_ptr(uint64_t gpu, uint64_t* avail) {
     uint64_t n = 0;
     uint8_t* const p = copy_orig_host->gpu_ptr(gpu, &n);
-    if (p && gpu < kVirtualBase) {
-        uint64_t clear = 0;
-        for (uint64_t at = gpu & ~0xFFFull; clear < n; at += 4096) {
-            if (copies().shared(at, at + 4096)) break;
-            clear = std::min(n, at + 4096 - gpu);
-        }
-        n = clear;
-    }
+    if (p && gpu < kVirtualBase) n = copies().clear_to(gpu, gpu + n) - gpu;
     if (avail) *avail = n;
     return n ? p : nullptr;
 }
