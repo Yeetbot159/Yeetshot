@@ -27,6 +27,10 @@ optimised copy.
 - The builder's messages are shown whole, not cut at the first quotation mark, and its warnings are shown too.
 - **Skip movies** never skipped a movie: it turned the controller's rumble off. The row is called **Rumble** now.
 - A late clipboard or browser call could crash the app.
+- With **Build storage** on Internal, the **Module** light and the Play row looked for the game on the USB drive. They look where
+  Play does now. The drive is not asked 60 times a second any more either.
+- The app asks the console to keep its screen on while it optimises or builds, and in the game. For a long build, still set
+  the console not to turn itself off when it is idle, and stay in the app: whether the request is enough is not known.
 
 # Longshot Xbox Series S D3D12 (v4.0.41.0) - a game built on a PC
 

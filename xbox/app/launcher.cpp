@@ -22,6 +22,7 @@
 #include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.System.Display.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 
@@ -1122,6 +1123,23 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         SystemNavigationManager::GetForCurrentView().BackRequested([](auto&&, BackRequestedEventArgs const& e) { e.Handled(true); });   // (B would leave the app)
     }
 
+    // (the console dims its screen, and may turn itself off, when nobody presses anything for a while: not while the optimiser or
+    // the build works, or in the game. Windows lets go of it while the app is not in front. The window's thread)
+    void keep_awake() {
+        bool wanted = g_playing;
+        if (!wanted) {
+            std::lock_guard lk(S.m);
+            wanted = S.work != Work::none;
+        }
+        if (wanted == awake_) return;
+        awake_ = wanted;   // (asked for once a change, whether it was given or not)
+        try {
+            if (!display_) display_ = winrt::Windows::System::Display::DisplayRequest();
+            if (wanted) display_.RequestActive(), display_held_ = true;
+            else if (display_held_) display_.RequestRelease(), display_held_ = false;
+        } catch (...) {}
+    }
+
     void Run() {
         window_.Activate();
         local_folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path().c_str();
@@ -1155,6 +1173,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         init_graphics();
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+            keep_awake();
             draw();
         }
     }
@@ -1710,7 +1729,7 @@ private:
         const float footer_y = height_ - margin - footer_h;
         auto r = rows();
         std::vector<std::string> notes;
-        bool has_romfs = false, has_exefs = false, has_module = false;
+        bool has_romfs = false, has_exefs = false, working = false;
         fs::path module_check;
         {
             std::lock_guard lk(S.m);
@@ -1721,13 +1740,20 @@ private:
                 const fs::path drive = S.romfs_folders[S.romfs].drive_root.empty()
                                            ? S.romfs_folders[S.romfs].folder.root_path()
                                            : S.romfs_folders[S.romfs].drive_root;
-                module_check = lx::module_path(drive);
+                // (where play() takes it from: the Build storage row's)
+                module_check = lx::module_path(S.tuning.build_storage == "internal" ? local_folder : drive);
             }
+            working = S.work != Work::none;
         }
-        if (has_romfs) {
+        // (asked for when the rows name another, and every 2 s; not while the console works: a busy drive's answer would hold
+        // up the page and its bar)
+        if (module_check != module_asked_ || (!working && !g_playing && GetTickCount64() - module_asked_at_ >= 2000)) {
             std::error_code ec;
-            has_module = fs::exists(module_check, ec);
+            has_module_ = !module_check.empty() && fs::exists(module_check, ec);
+            module_asked_ = module_check;
+            module_asked_at_ = GetTickCount64();
         }
+        const bool has_module = has_module_;
         ctx_->BeginDraw();
         if (bg_grad_) ctx_->FillRectangle(D2D1_RECT_F{0, 0, width_, height_}, bg_grad_.get());
         else ctx_->Clear(kBackground);
@@ -1869,6 +1895,11 @@ private:
     int tab_ = kTabPlay;
     int tab_rows_[kTabs] = {kRomfs, 0, 0};
     int row_ = kRomfs;
+    winrt::Windows::System::Display::DisplayRequest display_{nullptr};   // (keep_awake)
+    bool awake_ = false, display_held_ = false;
+    fs::path module_asked_;         // (the game module draw() last looked for, when, and whether it was there)
+    uint64_t module_asked_at_ = 0;
+    bool has_module_ = false;
 };
 
 }  // namespace
