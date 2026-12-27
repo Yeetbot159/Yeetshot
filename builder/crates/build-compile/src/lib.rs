@@ -1096,8 +1096,7 @@ fn links(
     let log = |t: &str| r.log(t);
     let objs = |m: Module| p.units.iter().filter(|u| u.module == m).map(|u| u.object.clone()).collect::<Vec<_>>();
     // (lld's own threads: the link runs alone, after the compile, with the build's workers)
-    // (the console's lld has thrown an uncaught C++ exception (0x20474343) with /threads:1; let lld keep its own
-    // default threading on Windows, and keep the explicit worker count on the Linux link)
+    // (Windows: lld's own default)
     let threads = if linux { tc.linker(&[format!("--threads={jobs}")]) } else { Vec::new() };
     let host_libs: Vec<String> = if linux {
         ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
@@ -1410,7 +1409,10 @@ fn link_uwp_module(
         // hold why the linker stopped)
         let link_log = dll.with_extension("link.log");
         let _ = std::fs::write(&link_log, &res.said);
-        let text = compile::short(&res.said, 3000);
+        let mut text = compile::short(&res.said, 3000);
+        if res.library_left_out() {
+            text = format!("{}\n{}", text.trim_end(), link::LIBRARY_LEFT_OUT);
+        }
         r.log(format!("the Xbox module's link FAILED ({:.0}s)", compile::since(t)));
         r.log(text.as_str());
         r.log(format!("the link's whole output: {}", link_log.display()));
@@ -1841,10 +1843,8 @@ fn linux_cxx_runtime() -> [String; 3] {
     ["-Wl,--push-state,-Bstatic", "-lstdc++", "-Wl,--pop-state"].map(String::from)
 }
 
-/// The C++ runtime an llvm-mingw link uses. The app's packaged toolchain travels in an MSIX, whose makeappx encodes
-/// `+` in file names: its `libc++.dll.a` and `libc++.a` arrive as `libc%2B%2B.dll.a` and `libc%2B%2B.a`. Link the
-/// import library by its actual file name (it imports the same libc++.dll the package carries) so `-lc++` does not
-/// miss it. A developer's toolchain with the plain names still links `-lc++`.
+/// The C++ runtime an llvm-mingw link uses: `-lc++`, or its import library by file name in a toolchain whose names hold
+/// `%2B` for `+` (one unpacked from an MSIX by hand, as the app's packages up to 4.0.38 carried).
 fn mingw_cxx_runtime(tc: &toolchain::Toolchain) -> Vec<String> {
     if let Some(m) = &tc.mingw {
         for dir in [m.join("x86_64-w64-mingw32").join("lib"), m.join("lib")] {

@@ -25,6 +25,9 @@ struct Record {
     inputs: Vec<(PathBuf, Stat)>,
 }
 
+/// What a failed link's text ends with when [`Linked::library_left_out`]: the driver keeps the objects then.
+pub const LIBRARY_LEFT_OUT: &str = "the linker left out a library it was given: the objects are not at fault";
+
 /// What a link said, and whether it ran.
 #[derive(Debug)]
 pub struct Linked {
@@ -37,6 +40,12 @@ pub struct Linked {
 }
 
 impl Linked {
+    /// The C runtime's own start-up object lacks its symbols (issue 13): the linker did not read the toolchain's
+    /// libraries, whatever else it then names.
+    pub fn library_left_out(&self) -> bool {
+        self.said.contains("undefined symbol") && self.said.contains("dllcrt2.o:(")
+    }
+
     /// The undefined symbols it named, each once, sorted.
     pub fn undefined(&self) -> Vec<String> {
         let mut v: Vec<String> =
@@ -138,10 +147,8 @@ fn link_trace(cmd: &[String]) -> Option<Vec<String>> {
     if t.contains("msvc") {
         Some(vec!["-Xlinker".into(), "/verbose".into()])
     } else if t.contains("mingw") || t.contains("windows") {
-        // (no link trace on Windows/MinGW: ld.lld's --verbose output goes through libc++'s Windows console writer,
-        // which throws std::system_error when the child has no console (the builder's CREATE_NO_WINDOW + pipes) - an
-        // unhandled LLVM crash, the console build's "the Xbox module's link FAILED" with the libc++ stack.
-        // Without the trace the link key has no input list and the link runs rather than being skipped as unchanged)
+        // (no link trace on Windows/MinGW, so no input list for the key: the link always runs, never skipped as
+        // unchanged)
         None
     } else if t.contains("linux") {
         Some(vec!["-Wl,--trace".into()])
@@ -215,20 +222,109 @@ fn link_program(cmd: &[String]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The words of one of `-###`'s lines, each in double quotes with `\` before a `\`, a `"` or a `$` of its own.
+fn quoted_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut chars) = (Vec::new(), None::<String>, line.chars());
+    while let Some(c) = chars.next() {
+        match (&mut word, c) {
+            (None, '"') => word = Some(String::new()),
+            (None, _) => {}
+            (Some(_), '"') => words.extend(word.take()),
+            (Some(w), '\\') => w.extend(chars.next()),
+            (Some(w), c) => w.push(c),
+        }
+    }
+    words
+}
+
 /// The linker command the compiler would run, from `-###`'s last quoted line.
 fn direct_link_command(cmd: &[String]) -> Option<Vec<String>> {
     let out = build_core::child::output(crate::toolchain::clang(&cmd[0]).args(&cmd[1..]).arg("-###")).ok()?;
     let err = String::from_utf8_lossy(&out.stderr);
-    let line = err.lines().rev().find(|l| l.trim_start().starts_with('"'))?;
-    let mut args = Vec::new();
-    let mut rest = line.trim_start();
-    while let Some(open) = rest.find('"') {
-        let after = &rest[open + 1..];
-        let close = after.find('"')?;
-        args.push(after[..close].to_string());
-        rest = &after[close + 1..];
-    }
+    let args = quoted_words(err.lines().rev().find(|l| l.trim_start().starts_with('"'))?);
     (args.len() >= 2).then_some(args)
+}
+
+/// An argument as a line of a response file the linker reads by Windows' rules: a `\` is itself, but before a `"`.
+fn response_line(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in arg.chars() {
+        if c == '"' {
+            out.extend(std::iter::repeat_n('\\', slashes + 1));
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n('\\', slashes));
+    out.push('"');
+    out
+}
+
+/// Whether `program` is lld's MinGW driver, which [`bundled`]'s options are for (not lld-link).
+fn is_ld_lld(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    name == "ld.lld" || name == "ld.lld.exe"
+}
+
+/// `args` with its objects (`objects`, in their order) given as one archive taken whole, `archive`.
+///
+/// lld's COFF linker starts a thread for every file on its command line (`std::async` in `createFutureForFile`), each
+/// with a 16 MB stack and its file open. The game is over 600 objects, and an Xbox app has not the room: a thread that
+/// can't start ends the linker (`thread constructor failed`, exception 0x20474343; its stack names libc++'s console
+/// writer only because that is the nearest exported name), and a file whose real path can't be read is known by an
+/// index that others may share, so lld takes it for one it has read and leaves it out without a word (undefined symbols
+/// that the C runtime or an object plainly has). One archive is one file and one thread.
+fn bundled(args: &[String], objects: &[PathBuf], archive: &Path) -> Vec<String> {
+    let set: std::collections::HashSet<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    let mut out = Vec::new();
+    let mut placed = false;
+    for a in args {
+        if !set.contains(Path::new(a)) {
+            out.push(a.clone());
+        } else if !placed {
+            placed = true;
+            out.extend(["--whole-archive".into(), archive.display().to_string(), "--no-whole-archive".into()]);
+        }
+    }
+    out
+}
+
+/// Writes `objects` as an archive (`ar`'s format, GNU's long names, no symbol table: it is taken whole). The objects are
+/// copied through a small buffer, never held in memory: a console's build has 5 GB for everything.
+fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<()> {
+    use std::io::Write;
+    let header = |name: &str, size: u64| format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 644);
+    let mut names = String::new();
+    let mut at = Vec::new();
+    for o in objects {
+        at.push(names.len());
+        names.push_str(&o.file_name().unwrap_or_default().to_string_lossy());
+        names.push_str("/\n");
+    }
+    if names.len() % 2 == 1 {
+        names.push('\n');
+    }
+    let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(archive)?);
+    w.write_all(b"!<arch>\n")?;
+    w.write_all(header("//", names.len() as u64).as_bytes())?;
+    w.write_all(names.as_bytes())?;
+    for (o, at) in objects.iter().zip(at) {
+        let mut f = std::fs::File::open(o)?;
+        let size = f.metadata()?.len();
+        w.write_all(header(&format!("/{at}"), size).as_bytes())?;
+        let copied = std::io::copy(&mut f, &mut w)?;
+        if copied != size {
+            return Err(std::io::Error::other(format!("{}: {copied} of {size} bytes read", o.display())));
+        }
+        if size % 2 == 1 {
+            w.write_all(b"\n")?;
+        }
+    }
+    w.flush()
 }
 
 /// Runs a link, or nothing when everything it reads and writes is as the last successful one left it.
@@ -258,29 +354,28 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let trace = link_trace(cmd);
     let mut full = cmd.to_vec();
     full.extend(trace.iter().flatten().cloned());
-    // (the console's ld.lld throws 0x20474343 while writing its diagnostics to the app's console; give it a file in
-    // the build folder instead, then read that file back into the output the caller logs)
+    // (the linker's output goes to a file in the build folder, read back for the caller's log)
     let link_log = PathBuf::from(format!("{}.link.out", output.display()));
     let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
-    // (on Windows, run the linker itself: the clang driver's spawned ld.lld has been seen to put its diagnostics
-    // back on the console, where libc++ throws 0x20474343; the direct linker keeps the build file)
+    // (on Windows the linker is run itself, so its objects can go to it as one file: `bundled`)
     let direct = if cfg!(windows) { direct_link_command(cmd) } else { None };
     let direct_rsp = PathBuf::from(format!("{}.link.rsp", output.display()));
-    let mut command = match &direct {
-        Some(args) => {
-            let body = args[1..]
-                .iter()
-                .map(|a| {
-                    if a.contains(' ') || a.contains('"') {
-                        format!("\"{}\"", a.replace('"', "\\\""))
-                    } else {
-                        a.clone()
+    let archive = PathBuf::from(format!("{}.link.a", output.display()));
+    let mut command = match direct {
+        Some(mut args) => {
+            let objects = link_inputs(cmd, output).0;
+            if is_ld_lld(&args[0]) && objects.len() > 1 {
+                match write_archive(&archive, &objects) {
+                    Ok(()) => args = bundled(&args, &objects, &archive),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&archive);
+                        return Err(Error::tool(&args[0], format!("{}: {e}", archive.display())));
                     }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+                }
+            }
+            let body = args[1..].iter().map(|a| response_line(a)).collect::<Vec<_>>().join("\n");
             std::fs::write(&direct_rsp, body).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
-            let mut c = std::process::Command::new(&args[0]);
+            let mut c = crate::toolchain::clang(&args[0]);
             c.arg(format!("@{}", direct_rsp.display()));
             c
         }
@@ -294,9 +389,9 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         .stdin(Stdio::null())
         .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
         .stderr(file);
-    let status = build_core::child::spawn(&mut command)
-        .and_then(|mut child| child.wait())
-        .map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+    let status = build_core::child::spawn(&mut command).and_then(|mut child| child.wait());
+    let _ = std::fs::remove_file(&archive);
+    let status = status.map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
     let said = std::fs::read_to_string(&link_log).unwrap_or_default();
     let _ = std::fs::remove_file(&link_log);
     let _ = std::fs::remove_file(&direct_rsp);
@@ -585,6 +680,55 @@ mod tests {
             said: "ld.lld: error: undefined symbol: f\n  x undefined symbol: g\n".into(),
         };
         assert_eq!(l.undefined().len(), 2);
+        assert!(!l.library_left_out());
+        let said = "ld.lld: error: undefined symbol: _initterm\n>>>    S:/lib/dllcrt2.o:(_CRT_INIT)\n".into();
+        assert!(Linked { said, ..l }.library_left_out());
+    }
+
+    #[test]
+    fn a_command_s_words_go_to_the_linker_as_they_were() {
+        let said = r#" "S:/Program Files/bin/ld.lld" "-o" "E:\\Longshot\\a.dll" "" "a\"b""#;
+        assert_eq!(quoted_words(said), ["S:/Program Files/bin/ld.lld", "-o", r"E:\Longshot\a.dll", "", "a\"b"]);
+        assert_eq!(response_line(r"E:\Longshot\a.dll"), r"E:\Longshot\a.dll");
+        assert_eq!(response_line(r"S:\Program Files\lib\"), r#""S:\Program Files\lib\\""#);
+        assert_eq!(response_line(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(response_line(""), r#""""#);
+        assert!(is_ld_lld("S:/x/bin/ld.lld") && is_ld_lld(r"S:\x\LD.LLD.EXE") && !is_ld_lld("C:/x/lld-link.exe"));
+    }
+
+    #[test]
+    fn the_objects_go_to_the_linker_as_one_archive_taken_whole() {
+        let d = crate::testdir("bundle");
+        // (two of one name, an odd size, a name past ar's 16 characters)
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        let objects = [d.join("a.o"), d.join("b/a.o"), d.join("lifted_0123456789abcdef.o")];
+        for (o, bytes) in objects.iter().zip([&b"one"[..], b"four", b"sixsix"]) {
+            std::fs::write(o, bytes).unwrap();
+        }
+        let archive = d.join("x.a");
+        write_archive(&archive, &objects).unwrap();
+        let bytes = std::fs::read(&archive).unwrap();
+        let mut members = Vec::new();
+        let mut i = 8;
+        while i < bytes.len() {
+            let h = std::str::from_utf8(&bytes[i..i + 60]).unwrap();
+            assert!(h.ends_with("`\n") && i % 2 == 0, "{h:?}");
+            let size: usize = h[48..58].trim().parse().unwrap();
+            members.push((h[..16].trim().to_string(), bytes[i + 60..i + 60 + size].to_vec()));
+            i += 60 + size + size % 2;
+        }
+        assert_eq!(members[0], ("//".into(), b"a.o/\na.o/\nlifted_0123456789abcdef.o/\n\n".to_vec()));
+        assert_eq!(members[1..], [("/0", "one"), ("/5", "four"), ("/10", "sixsix")].map(|(n, b)| (n.into(), b.into())));
+
+        let word = |p: &Path| p.display().to_string();
+        let args: Vec<String> =
+            ["ld.lld", "crt.o", &word(&objects[0]), &word(&objects[1]), &word(&objects[2]), "-lucrt"]
+                .map(String::from)
+                .to_vec();
+        assert_eq!(
+            bundled(&args, &objects, &archive),
+            ["ld.lld", "crt.o", "--whole-archive", &word(&archive), "--no-whole-archive", "-lucrt"]
+        );
     }
 
     #[cfg(windows)]

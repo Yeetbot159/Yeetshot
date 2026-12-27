@@ -1,3 +1,37 @@
+# Longshot Xbox Series S D3D12 (next version) - the link, the picture, the package
+
+Not run on a console yet: checked on a PC as each part says.
+
+## The build: missing symbols and linker `0x20474343`
+- `0x20474343` is a C++ exception nobody caught: lld could not start a thread. It starts one for each object it opens, some
+  640. The console's own failure was not reproduced on a PC. The objects now go to lld in one archive: 30 thread starts, not
+  1,368, in a link of the same size.
+- 4.0.36 to 4.0.38 blamed `/threads`, the console's output and the clang driver: none of them was the cause.
+- The package's toolchain had 1,698 files under doubly encoded names (`c%2B%2B`): no C++ headers and no `libc++.dll.a` on the
+  console. `build.ps1` puts the names right.
+- A link that left the C runtime's library out no longer throws the compiled objects away: it links again.
+
+## Everything the build needs is in the package
+- `build.ps1` stops when FFmpeg, the headers, numpy or the builder is missing (it warned), and `test/package.ps1` looks for each
+  tool the builder and the optimisers use. It refuses 4.0.38's package.
+
+## Sound and no picture
+- The swapchain was resized with flags it was not made with. That fails, and nothing was ever presented.
+- The renderer asked for feature level 12_0 and heap indexing (shader model 6.6). The console gives an app 11_0 and 6.4: it
+  now takes them, and reaches guest pointers through a descriptor table.
+- Storage buffers and the page table needed a GPU upload heap, which the console lacks: system memory takes its place.
+- Shaders carry their real hash there, not the BYPASS value an older runtime may refuse.
+- A renderer that does not start says so on the screen, not only in the log.
+
+## What is still open
+- The console refused to open guest memory in place (the probe's `0x80070057`). A buffer a shader writes is then not seen by
+  later passes, and a pointer no bound buffer holds reads 0: parts of the picture can be wrong or missing.
+- The game under the console's 5 GB for CPU and GPU together is not proven. The game's code is now read as it runs, not
+  committed whole. **App type** must be **Game** in Dev Home: an App gets 1 GB.
+
+## The builder's progress
+- The Build screen's bar shows the share done, the files compiled and the time left.
+
 # Longshot Xbox Series S D3D12 (v4.0.38.0) — console link runs the linker directly
 
 ## Console linker `0x20474343` (the 4.0.37 log stack)
