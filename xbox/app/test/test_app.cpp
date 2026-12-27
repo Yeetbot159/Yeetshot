@@ -267,6 +267,8 @@ int main() {
     touch(drive / "Longshot" / "work" / "exefs" / "main", 1);
     touch(drive / "Longshot" / "game" / "romfs" / "c.bin", 250);
     touch(drive / "Longshot" / "game" / "romfs-optimised" / "optimised.bin", 50);
+    touch(drive / "Longshot" / "game" / "romfs-optimised-2" / "half.bin", 5);   // (the app was closed while it made this copy)
+    touch(drive / "Longshot" / "game" / "romfs-optimised-2" / "Longshot-optimising.txt", 1);
     touch(drive / "Longshot" / "game" / "ExeFS" / "main", 10);
     auto romfs = lx::find_romfs_folders({drive});
     bool oot = false, copy2 = false, half = false, installed_romfs = false, optimised_romfs = false;
@@ -278,7 +280,7 @@ int main() {
         optimised_romfs |= f.folder == drive / "Longshot" / "game" / "romfs-optimised" && f.bytes == 50;
     }
     CHECK(romfs.size() == 5 && oot && copy2 && half && installed_romfs && optimised_romfs,
-          "ROMFS folders include Longshot/game and its full romfs-optimised output without scanning the build work folder");
+          "ROMFS folders include Longshot/game and its full romfs-optimised output, not an unfinished one nor the build work folder");
     const auto exefs = lx::find_exefs_folders({drive, other_drive});
     bool oot_exefs = false, copy2_exefs = false, separate_exefs = false, installed_exefs = false;
     for (const auto& f : exefs) {
