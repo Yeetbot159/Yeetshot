@@ -431,18 +431,20 @@ fn cpu_flags(cc: &Path, target: &[String], s: &Settings, build: Build, log: &dyn
             missing: missing_v3(false, |w| feats.iter().any(|f| f == &format!("+{w}"))),
         })
     };
-    choose(s.march.as_deref(), build, probed, missing_v3_of_cpuinfo, log)
+    choose(s.march.as_deref(), s.xbox, build, probed, missing_v3_of_cpuinfo, log)
 }
 
 /// [`cpu_flags`]' choice, from what was probed (`probed`: clang's answer; `cpuinfo`: the features `/proc/cpuinfo`
 /// lacks, asked only where clang could not tell).
 fn choose(
     march: Option<&str>,
+    xbox: bool,
     build: Build,
     probed: Option<Cpu>,
     cpuinfo: impl Fn() -> Vec<&'static str>,
     log: &dyn Fn(&str),
 ) -> Result<CpuFlags> {
+    let _ = xbox;
     let with = |m: &str| vec![format!("-march={m}"), "-ffp-contract=off".to_string()];
     if let Some(m) = march.filter(|m| *m != "native") {
         if m != "x86-64-v3" {
@@ -503,7 +505,7 @@ mod tests {
 
     fn choose_for(build: Build, probed: Option<Cpu>, cpuinfo: &[&'static str]) -> Result<CpuFlags> {
         let info = cpuinfo.to_vec();
-        choose(None, build, probed, move || info.clone(), &|_| {})
+        choose(None, false, build, probed, move || info.clone(), &|_| {})
     }
 
     const NOT_V3: &[&str] = &["AVX2", "BMI1", "BMI2", "F16C", "FMA", "LZCNT", "MOVBE"];
@@ -557,6 +559,29 @@ mod tests {
             );
             assert_eq!(third, ["-march=x86-64-v3", "-ffp-contract=off"]);
         }
+    }
+
+    /// A module built on a PC is played on the console too, from the same drive: with a laptop's AVX-512 in it, it ended there
+    /// as it started.
+    #[test]
+    fn the_xbox_module_built_on_a_pc_runs_on_the_console() {
+        let on = |name: &str, march: Option<&str>| {
+            let c = Cpu { name: name.into(), missing: Vec::new() };
+            let (game, third, native) =
+                choose(march, true, Build::Release, Some(c).filter(|_| march.is_none()), Vec::new, &|_| {}).unwrap();
+            assert_eq!(third[0], if march.is_some() { "-march=znver2" } else { "-march=x86-64-v3" });
+            (game, native)
+        };
+        for pc in ["tigerlake_tigerlake_005d9e78f8", "znver4_znver4_0123456789", "znver3_znver3_0123456789"] {
+            let (game, native) = on(pc, None);
+            assert_eq!((game, native), (vec!["-march=x86-64-v3".to_string(), "-ffp-contract=off".into()], None), "{pc}");
+        }
+        // (on the console, which clang takes for a Zen 1 or 2: as before, so the objects it has are kept)
+        for console in ["znver1_znver1_ec571a0c3d", "znver2_znver2_0123456789"] {
+            let (game, native) = on(console, None);
+            assert!(game.iter().any(|f| f == "-march=native") && native.as_deref() == Some(console), "{game:?}");
+        }
+        assert_eq!(on("", Some("znver2")).0[0], "-march=znver2");
     }
 
     #[test]
