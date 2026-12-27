@@ -110,7 +110,7 @@ struct Policy {   // (device_policy.h's acquire_ahead: the PC's default, acquire
 };
 struct Device { int device = 1; VkSwapchainKHR swapchain = 1; uint64_t swapchain_generation = 0; Extent swap_extent;
     struct { uint32_t vendorID = 0; } props;
-    std::vector<VkSemaphore> swap_rendered{901, 902, 903, 904}; QueueLock present_mu, presenter_queue_mu;
+    std::vector<VkSemaphore> swap_rendered{901, 902, 903, 904}; QueueLock present_mu, presenter_queue_mu, present_queue_mu;
     VkPresentModeKHR swap_mode = VK_PRESENT_MODE_IMMEDIATE_KHR; Policy policy; } dev;
 struct Frame { VkCommandPool pool = 11; VkCommandBuffer cmd = 12; VkFence done = 13; VkSemaphore acquired = 0, retired_acquire = 0; };
 namespace fps_stats { enum { kGpuWait, kPace }; }
@@ -305,6 +305,12 @@ template<class Idle> bool model_wait(std::unique_lock<std::mutex>& lk, Idle idle
 
 FIXTURE_TAIL = r'''
 bool presenter_busy() { return presenter.busy; }
+uint64_t gate_handed = 0, gate_signalled = 0;   // (the present gate's values: each handed over is signalled once its present is made)
+void present_gate_signal_locked(uint64_t v) {
+    if (!dev.present_queue_mu.held) problem("the present gate signalled without its queue's lock");
+    if (v != gate_handed) problem("another value than the present's own signalled at the present gate");
+    gate_signalled = v;
+}
 void presenter_run() {   // (the presenter thread's turn: the present handed over, as presenter_loop takes it, makes it and ends)
     std::unique_lock<std::mutex> lk(presenter.mu);
     if (!presenter.busy) return;
@@ -323,7 +329,9 @@ bool present_out(uint32_t index, std::unique_lock<QueueLock>& qk, OutputTrialSou
     if (!qk.owns_lock()) problem("the present made without the queue's lock");
     if (!present_copy_done) problem("present_image's present without its copy's fence: not handed to the presenter");
     qk.unlock();
-    present_hand_off(index, present_copy_done, 0, 0, {trial.generation});
+    present_hand_off(index, present_copy_done, 0, 0, {trial.generation}, gate_handed + 1);
+    if (gate_signalled != gate_handed) problem("a present handed over with the one before's gate not signalled");
+    gate_handed++;
     if (presenter.trial.generation != trial.generation) problem("trial receipt lost at hand-over");
     return true;
 }
@@ -728,12 +736,12 @@ def fixture(replay, windows, mode):
     idle = block(replay, "bool presenter_wait_idle(std::unique_lock<std::mutex>& lk, int limit_ms = 0) {")
     idle = (idle.replace("presenter.cv.wait_for(lk, std::chrono::milliseconds(limit_ms), idle)", "model_wait(lk, idle)")
                 .replace("presenter.cv.wait(lk, idle);", "if (!model_wait(lk, idle)) problem(\"a hand-over waits without end\");"))
-    hand = block(replay, "void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t antilag_id, OutputTrialFrame trial) {")
+    hand = block(replay, "void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t antilag_id, OutputTrialFrame trial, uint64_t gate) {")
     hand = hand.replace('::mkwvk::cxx_escape::spawn_needed("presenter", presenter_loop);', "")
     drain = block(replay, "bool present_thread_drain() {")
     loop = block(replay, "void presenter_loop() {")
     head = cut(loop, "        const uint32_t index = presenter.index;", "        lk.unlock();", "presenter_loop's take of a hand-over")
-    end = cut(loop, "        if (copied) present_finish(res, true);", "    }\n}", "presenter_loop's end of a present")
+    end = cut(loop, "        if (!gate_signalled) gate_signal();   // (a present not made", "    }\n}", "presenter_loop's end of a present")
     body = (FIXTURE_TAIL.replace("@@LOOP_HEAD@@", head + "        lk.unlock();\n").replace("@@LOOP_TAIL@@", end)
             .replace("@@ACQUIRE@@", platform_side(acquire, windows)).replace("@@SUBMIT@@", platform_side(submit, windows))
             .replace("@@TAIL@@", platform_side(tail, windows)))
