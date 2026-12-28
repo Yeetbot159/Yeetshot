@@ -20,6 +20,14 @@ From the logs a player sent: thank you.
 - The renderer read up to 500 MB of memory every 120 frames to look for some to give back. It stops now as soon as it knows there is none.
 - The game's log says every minute what its memory is used for. If it still stops, please send `longshot_log.txt`.
 
+## Build
+- **"The game folder already has a romfs folder ... that the builder did not make":** Build refused whenever `Longshot\game\romfs` was
+  not complete, even with another ROMFS folder chosen. It reads the folder chosen in the ROMFS row now and leaves every other one alone.
+  It also makes no copy of a ROMFS that is on another drive.
+- **"undefined symbol: longshot_uwp_..." (issue 15), again:** 4.0.43 could still fail three links in a row with it. The bundle of compiled
+  files can be used in either of the linker's two ways now, and no file is left out in either. Checked with the same linker on a PC.
+- **The Activity box shows a whole message.** An error was cut after its second line, often before the words that say what to do.
+
 ## The picture
 - **The V-Sync row works.** It did nothing: every frame waited for the TV, as with On, and held up the renderer meanwhile. On Auto, the
   default, a frame no longer waits, and the picture still does not tear. That should lower the delay of the controls when the game

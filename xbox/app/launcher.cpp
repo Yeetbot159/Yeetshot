@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -47,6 +48,7 @@
 #include "last_run.h"
 #include "launcher_log.h"
 #include "modules.h"
+#include "notes_layout.h"
 #include "platform.h"
 #include "present.h"
 #include "profiles.h"
@@ -1718,6 +1720,15 @@ private:
         return width;
     }
 
+    // (the height of text() in lines `w` wide)
+    float wrapped_height(const std::string& s, IDWriteTextFormat* f, float w) {
+        std::wstring ws = widen(s);
+        com_ptr<IDWriteTextLayout> layout;
+        DWRITE_TEXT_METRICS m{};
+        if (dw_ && SUCCEEDED(dw_->CreateTextLayout(ws.c_str(), UINT32(ws.size()), f, w, 4096.0f, layout.put()))) layout->GetMetrics(&m);
+        return std::max(std::ceil(m.height), 20 * ui_);
+    }
+
     // (a rounded panel: the one container shape the screen uses, filled and, optionally, edged)
     void panel(float x, float y, float w, float h, float radius, ID2D1Brush* fill, ID2D1Brush* edge, float edge_width) {
         const D2D1_ROUNDED_RECT rr{D2D1_RECT_F{x, y, x + w, y + h}, radius, radius};
@@ -1987,14 +1998,15 @@ private:
             text("The optimiser's, the build's and the game's messages are listed here.", small_.get(), quiet_.get(),
                  right_x + 24 * scale, activity_y + 16 * scale, right_w - 48 * scale, 46 * scale);
         } else {
-            const size_t shown = std::min<size_t>(notes.size(), 6);
-            float note_y = activity_y + 16 * scale;
-            for (size_t i = notes.size() - shown; i < notes.size(); ++i, note_y += 48 * scale) {
+            std::vector<float> heights;
+            for (const std::string& note : notes) heights.push_back(wrapped_height(note, small_.get(), right_w - 64 * scale));
+            for (const auto& [i, y, h] : lx::place_notes(heights, activity_h - 30 * scale, 14 * scale)) {
+                const float note_y = activity_y + 16 * scale + y;
                 ctx_->FillEllipse(
                     D2D1_ELLIPSE{D2D1_POINT_2F{right_x + 26 * scale, note_y + 9 * scale}, 3 * scale, 3 * scale},
                     accent_.get());
                 text(notes[i], small_.get(), i + 1 == notes.size() ? fg_.get() : dim_.get(), right_x + 40 * scale,
-                     note_y - 2 * scale, right_w - 64 * scale, 46 * scale);
+                     note_y - 2 * scale, right_w - 64 * scale, h);
             }
         }
         footer(margin, footer_y, width_ - 2 * margin, footer_h);
