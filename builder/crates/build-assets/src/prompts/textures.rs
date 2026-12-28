@@ -161,7 +161,7 @@ impl Inputs<'_> {
         match self.hand_file(name) {
             None => Ok(None),
             Some(p) => {
-                let bytes = std::fs::read(&p).map_err(|e| Error::io(&p, e))?;
+                let bytes = build_core::fsx::patient(|| std::fs::read(&p)).map_err(|e| Error::io(&p, e))?;
                 Image::from_png(&bytes, channels, &p.display().to_string()).map(Some)
             }
         }

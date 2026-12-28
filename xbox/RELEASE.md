@@ -52,6 +52,7 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
   (os error 1450). The build ended there, though nothing was wrong with the file. It now waits and tries again.
 - **It also opens far fewer files.** A check that opened all 186,583 of them one by one now reads the folder lists alone.
 - What you compiled is kept: install this version and press Build again.
+- **Writes and copies wait the same way,** also when the finished game is put in its place after the link.
 
 ## Build (issue 22)
 - **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.

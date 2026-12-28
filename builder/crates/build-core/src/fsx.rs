@@ -73,7 +73,17 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 /// (issue 24). The link takes 2 to 8 minutes there, so this waits for longer than one; all of a run's waits together have an end.
 pub fn patient<T>(read: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     static WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    patient_with(read, |e| cfg!(windows) && e.raw_os_error().is_some_and(out_of_resources), &WAITED, 15 * 60 * 1000)
+    patient_with(read, |e| cfg!(any(windows, test)) && e.raw_os_error().is_some_and(out_of_resources), &WAITED, 15 * 60 * 1000)
+}
+
+/// The temporary file `tmp` made by `make`, as [`patient`] tries it: what a refused try left of it goes before the next, and
+/// after the last.
+fn made<T>(tmp: &Path, mut make: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    patient(|| {
+        make().inspect_err(|_| {
+            let _ = fs::remove_file(tmp);
+        })
+    })
 }
 
 /// [`patient`] for the errors `passes` says will pass, `waited` (ms so far) held under `most`.
@@ -111,12 +121,12 @@ pub fn listing(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
 
 /// `from` renamed to `to` (over it, if it is there). On Windows an antivirus or the search indexer opening a file
 /// just written refuses its rename for a moment (access denied, a sharing violation): tried again for about two
-/// seconds, backing off, before the error is said.
+/// seconds, backing off, before the error is said. Out of resources: [`patient`].
 pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut wait = std::time::Duration::from_millis(10);
     let mut tries = 0;
     loop {
-        match fs::rename(from, to) {
+        match patient(|| fs::rename(from, to)) {
             Err(e) if cfg!(windows) && tries < 8 && transient(&e) => {
                 std::thread::sleep(wait);
                 wait *= 2;
@@ -137,16 +147,13 @@ fn transient(e: &std::io::Error) -> bool {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     parent_made(path)?;
     let tmp = temporary(path);
-    let written = (|| {
+    made(&tmp, || {
         // (create_new: a name of this call's own, never a link someone left at it followed)
         let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()
-    })();
-    if let Err(e) = written {
-        let _ = fs::remove_file(&tmp);
-        return Err(crate::Error::io(path, e));
-    }
+    })
+    .at(path)?;
     rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         crate::Error::io(path, e)
@@ -158,11 +165,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 pub fn write_replace(path: &Path, bytes: &[u8]) -> Result<()> {
     parent_made(path)?;
     let tmp = temporary(path);
-    let written = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| f.write_all(bytes));
-    if let Err(e) = written {
-        let _ = fs::remove_file(&tmp);
-        return Err(crate::Error::io(path, e));
-    }
+    made(&tmp, || fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(bytes)).at(path)?;
     rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         crate::Error::io(path, e)
@@ -226,13 +229,10 @@ pub fn link_or_copy(from: &Path, to: &Path) -> Result<Placed> {
         return Ok(Placed::Linked);
     }
     let tmp = temporary(to);
-    let how = match fs::hard_link(from, &tmp) {
+    let how = match patient(|| fs::hard_link(from, &tmp)) {
         Ok(()) => Placed::Linked,
         Err(_) => {
-            if let Err(e) = fs::copy(from, &tmp) {
-                let _ = fs::remove_file(&tmp);
-                return Err(crate::Error::io(to, e));
-            }
+            made(&tmp, || fs::copy(from, &tmp)).at(to)?;
             Placed::Copied
         }
     };
@@ -311,7 +311,7 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     for rel in files_under(from)? {
         let dst = to.join(&rel);
         parent_made(&dst)?;
-        fs::copy(from.join(&rel), &dst).at(&dst)?;
+        patient(|| fs::copy(from.join(&rel), &dst)).at(&dst)?;
     }
     Ok(())
 }
@@ -521,6 +521,35 @@ mod tests {
             link_count(&d.join("missing"), &fs::symlink_metadata(&b).unwrap()).max(1),
             link_count(&d.join("missing"), &fs::symlink_metadata(&b).unwrap())
         );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A write the system has no resources for (os error 1450) is made again, from nothing: what the refused try left of the
+    /// temporary file would stop the next, which makes it new.
+    #[test]
+    fn a_refused_write_is_made_again_from_nothing() {
+        let d = std::env::temp_dir().join(format!("fsx-refused-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let tmp = d.join("f.tmp");
+        let mut tries = 0;
+        made(&tmp, || {
+            let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            tries += 1;
+            f.write_all(b"half")?;
+            if tries < 3 {
+                return Err(std::io::Error::from_raw_os_error(1450));
+            }
+            f.write_all(b" and half")
+        })
+        .unwrap();
+        assert_eq!((tries, fs::read(&tmp).unwrap()), (3, b"half and half".to_vec()));
+        // (another error is the caller's at once, and leaves no file)
+        fs::remove_file(&tmp).unwrap();
+        let e = made(&tmp, || {
+            fs::write(&tmp, b"half")?;
+            Err::<(), _>(std::io::Error::from_raw_os_error(5))
+        });
+        assert!(e.is_err() && !tmp.exists());
         fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -141,7 +141,7 @@ fn kenney_fonts(sources: &Sources, cache: &Cache, key: &mut Key) -> Result<BTree
         for p in paths {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             cache.key_file(key, &name, &p)?;
-            out.insert(name, std::fs::read(&p).at(&p)?);
+            out.insert(name, build_core::fsx::patient(|| std::fs::read(&p)).at(&p)?);
         }
     }
     Ok(out)
@@ -325,7 +325,7 @@ pub fn make(
         }
         let textures = read.unwrap_or_default();
         let keyboard_font = if todo.iter().any(|(face, _, _)| *face == "keyboard") {
-            let bytes = std::fs::read(&font_path).map_err(|e| Error::io(&font_path, e))?;
+            let bytes = build_core::fsx::patient(|| std::fs::read(&font_path)).map_err(|e| Error::io(&font_path, e))?;
             unwrap(&bytes)?.1
         } else {
             Vec::new()

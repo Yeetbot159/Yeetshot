@@ -175,7 +175,7 @@ pub fn unpack(data: &[u8], what: &str, most: Option<usize>) -> Result<Vec<u8>> {
 
 /// A list's file read and unpacked.
 pub fn load(path: &Path, most: Option<usize>) -> Result<Vec<u8>> {
-    let data = std::fs::read(path).at(path)?;
+    let data = build_core::fsx::patient(|| std::fs::read(path)).at(path)?;
     unpack(&data, &path.display().to_string(), most)
 }
 
