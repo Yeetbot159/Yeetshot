@@ -1,3 +1,34 @@
+# Longshot Xbox Series S and X D3D12 (v4.0.45.0) - an overlay, a language row, the build's time left
+
+An experimental test build. **Not run on a console yet.** Everything in 4.0.44 is in it. Each fix has a test on a PC, with made-up files.
+
+**Press Build again after installing it.** An update does not change the game you built before: only Build does. Your compiled files are
+kept, so it should be much shorter than the first time.
+
+On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
+
+## New on the Play tab
+- **Overlay:** FPS, or FPS with how busy the CPU and the GPU are and how much RAM and VRAM is in use. It is three short lines of text in a
+  corner of the game, drawn again only when a number changes, and off until you choose it. The same switch is in the game's menu:
+  Debug tab, "CPU, GPU, RAM and VRAM". On the Xbox the CPU and the GPU share one memory, so the VRAM is a part of the RAM's number.
+- **Game language:** the language of the game's text, one of its 16. It is used from the next Play on.
+- Both start on "As set in the game", which leaves the game's own settings as they are.
+
+## Build
+- **The time left is shown as text**, in the Build row and over the bar: "about 25 min left".
+- **The bar keeps moving** between the builder's messages, where it stood still for minutes, and has a light that runs along it.
+- **The time left goes by your console's own pace.** The first guess came from a fast PC, far too short for a console. It is still an
+  estimate, and the first minutes of a first build are the least sure.
+
+## Kokiri Forest (issues 21 and 22)
+- **One more way to the freeze, then "device removed", is closed.** 4.0.44 leaves out the steps that take their sizes from a step whose
+  program was still being made. The same went wrong when a step was left out for another reason, such as no memory. That is covered now
+  too. That this is what stopped the graphics driver is likely, not proven: if it still stops, please send `longshot_log.txt`.
+
+## Small things
+- Optimise ROMFS no longer shows Python's "Failed to find real location of ... python.exe". It was harmless.
+- The game's menu shows the texture budget the app sets. It showed Auto, and the log warned about it 13 times at each start.
+
 # Longshot Xbox Series S and X D3D12 (v4.0.44.0) - Kokiri Forest, less memory, V-Sync, Quit and Restart
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.43 is in it. Each fix has a test on a PC, with made-up files.
