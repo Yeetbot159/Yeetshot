@@ -860,6 +860,13 @@ void run_or_measure_build() {
                 S.note("Build failed to start: missing DLL on console (0xC0000135).");
             else
                 S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
+            std::error_code ec;
+            if (fs::exists(lx::module_path(base), ec))
+                S.note("The build did not finish, so the game is still the one built before: Play starts that one. Press Build "
+                       "again: it goes on from what is compiled already.");
+        } else {
+            std::lock_guard lk(S.m);
+            write_file(lx::built_with_path(base), S.version + "\n");
         }
         return;
     }
@@ -975,6 +982,11 @@ void play() {
         lx::modules::set_env(L"HOS_RT_POOL_MB",
                               tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
         lx::modules::set_env(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(tuning.hard_limit_mb)).c_str());
+        // (the shaders made are kept in the app's own folder: beside the renderer, in the package, most consoles let nothing
+        // be written, and each start made every shader again)
+        const fs::path cache = lx::shader_cache_folder(local_folder);
+        fs::create_directories(cache, ec);
+        lx::modules::set_env(L"RX_D3D12_CACHE_DIR", fs::is_directory(cache, ec) ? cache.c_str() : nullptr);
         S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
                (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
@@ -1041,6 +1053,15 @@ void play() {
     S.note(line);
     S.note("This page stays until the game's first picture. The first start prepares its shaders, which can take several minutes "
            "with only sound.");
+    {
+        std::string version;
+        {
+            std::lock_guard lk(S.m);
+            version = S.version;
+        }
+        // (last, so that it is what the page shows)
+        if (const std::string old = lx::old_module_note(lx::built_with(base), version); !old.empty()) S.note(old);
+    }
     // (the command line a PC's launcher gives: the built image, the player's romfs, the user folder)
     auto* start = new GameStart{game_main, {"longshot"}};
     const fs::path image = module.parent_path() / "image.bin";

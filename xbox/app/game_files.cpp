@@ -1,5 +1,6 @@
 #include "game_files.h"
 
+#include <fstream>
 #include <algorithm>
 #include <system_error>
 
@@ -95,5 +96,23 @@ bool unfinished_copy(const fs::path& copy) {
 fs::path work_folder(const fs::path& drive) { return drive / "Longshot" / "work"; }
 fs::path game_out(const fs::path& drive) { return drive / "Longshot" / "game"; }
 fs::path module_path(const fs::path& drive) { return game_out(drive) / "longshot_game.dll"; }
+
+fs::path built_with_path(const fs::path& drive) { return game_out(drive) / "built_with.txt"; }
+
+std::string built_with(const fs::path& drive) {
+    std::ifstream f(built_with_path(drive), std::ios::binary);
+    std::string line;
+    std::getline(f, line);
+    while (!line.empty() && (unsigned char)line.back() <= ' ') line.pop_back();
+    return line.size() <= 32 ? line : std::string();
+}
+
+std::string old_module_note(const std::string& built, const std::string& version) {
+    if (version.empty() || built == version) return {};
+    return (built.empty() ? "This game was built by an older version of the app" : "This game was built by " + built) +
+           ", and the app is " + version + ": press Build to give it this version's fixes. It starts as it is.";
+}
+
+fs::path shader_cache_folder(const fs::path& local_state) { return local_state / "cache"; }
 
 }  // namespace longshot_xbox

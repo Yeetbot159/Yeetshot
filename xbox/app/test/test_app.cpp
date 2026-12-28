@@ -363,6 +363,21 @@ int main() {
     CHECK(exefs.size() == 4 && oot_exefs && copy2_exefs && separate_exefs && installed_exefs,
           "ExeFS folders include Longshot/game and can be on another drive");
     CHECK(lx::module_path(drive) == drive / "Longshot" / "game" / "longshot_game.dll", "the module's place on the drive");
+    // (issue 15: an update's build failed to link, and the module of the version before went on being played, unsaid)
+    {
+        std::error_code e;
+        fs::create_directories(lx::game_out(drive), e);
+        CHECK(lx::built_with(drive).empty(), "a module no finished build named has no version");
+        { std::ofstream(lx::built_with_path(drive), std::ios::binary) << "v4.0.43.0\r\n"; }
+        CHECK(lx::built_with(drive) == "v4.0.43.0", "the version that built the module is read back");
+        CHECK(lx::old_module_note("v4.0.43.0", "v4.0.43.0").empty() && lx::old_module_note("", "").empty(),
+              "this version's own module is not warned about");
+        CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("v4.0.39.0") != std::string::npos &&
+                  lx::old_module_note("", "v4.0.43.0").find("press Build") != std::string::npos,
+              "an older version's module is, with what to press");
+    }
+    CHECK(lx::shader_cache_folder(drive) == drive / "cache" && lx::shader_cache_folder("S:/state").string().find("WindowsApps") == std::string::npos,
+          "the shader cache is in the app's own folder");
     CHECK(lx::work_folder(drive) == drive / "Longshot" / "work" && lx::game_out(drive) == drive / "Longshot" / "game" &&
               lx::module_path(drive).parent_path() == lx::game_out(drive),
           "build output and the module stay under Longshot on the ROMFS drive");

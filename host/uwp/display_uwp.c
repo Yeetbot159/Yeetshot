@@ -119,7 +119,10 @@ void hos_renderer_wait(void) {
 
 /* A line of the game's log (host/hos_thread.c): the ones that say what became of the picture go into the launcher's log too */
 void hos_uwp_log_line(const char *line) {
-    if (hos_uwp && hos_uwp->message && uwp_log_notice(line)) hos_uwp->message(NULL, line);
+    if (!hos_uwp || !hos_uwp->message) return;
+    if (uwp_log_notice(line)) hos_uwp->message(NULL, line);
+    const char *advice = uwp_log_advice(line);
+    if (advice) hos_uwp->message(NULL, advice);
 }
 
 /* No picture a while after the start, said in the launcher's log with how far it got: the player sees the launcher's page and hears

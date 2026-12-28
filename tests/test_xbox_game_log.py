@@ -43,6 +43,10 @@ int main(void) {
     CHECK(path_is("E:\\0123456789012345678901234567890123456789012345\\work", NULL));   /* (longer than the buffer) */
 
     CHECK(uwp_log_notice("d3d12: device lost: ID3D12GraphicsCommandList::Close failed (0x887a0005): the device was removed (0x887a0006). Nothing more is drawn"));
+    CHECK(!uwp_log_advice("d3d12: started on SraKmd_arden"));
+    const char *advice = uwp_log_advice("d3d12: device lost: CreateDescriptorHeap (views kept) failed (0x887a0005)");
+    CHECK(advice && strstr(advice, "device lost") && strstr(advice, "longshot_log.txt"));   /* (the launcher's bar stops at it) */
+    CHECK(!uwp_log_advice("d3d12: device lost: DRED says the device unknown"));   /* (once) */
     CHECK(uwp_log_notice("rx: renderer: Direct3D 12 (longshot_d3d12.dll)"));
     CHECK(uwp_log_notice("rx: the Direct3D 12 back end did not start: nothing is drawn"));
     CHECK(uwp_log_notice("d3d12: the first picture: 1280x720, DXGI format 28"));

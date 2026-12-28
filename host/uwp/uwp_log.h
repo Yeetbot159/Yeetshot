@@ -46,4 +46,13 @@ static inline int uwp_log_notice(const char *line) {
             return kinds[i].left > 0 && kinds[i].left-- > 0;
     return 0;
 }
+
+/* What a line of the game's log means for the player, in words, once; NULL for the others */
+static inline const char *uwp_log_advice(const char *line) {
+    static int told;
+    if (told || strncmp(line, "d3d12: device lost: ", 20)) return NULL;
+    told = 1;
+    return "Graphics device lost: the console's graphics driver stopped, so no more pictures will come. Close the app and start it "
+           "again. If it happens again, send longshot_log.txt and launcher.log from the drive's Longshot folder.";
+}
 #endif
