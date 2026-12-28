@@ -734,7 +734,7 @@ void present(const nvn_tex* t, const int crop[4]) {
         shown_w = (int)(picture ? r.w : sw_w), shown_h = (int)(picture ? r.h : sw_h);
         retire_add(value, gpu, std::move(after));
         static bool said;
-        if (!said && picture) {
+        if (!said && picture && !dev.lost) {   // (a lost device's presents show nothing)
             said = true;
             logf("d3d12: the first picture: %ux%u, DXGI format %d", r.w, r.h, (int)src->format);
         }

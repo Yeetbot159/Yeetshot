@@ -8,6 +8,7 @@
 // driver and pair of root signatures (the stamp) and one layout (kFormat): a file made for another starts again, empty.
 // RX_D3D12_NO_PIPELINE_STORE=1: off, as it is with RX_D3D12_DEBUG (a debug run makes each pipeline itself: GPU-based validation
 // patches pipelines' shaders, and a blob of a patched one is no other run's).
+// Off on the Xbox's driver, which loses the device with it (file_open); RX_D3D12_PIPELINE_STORE=1: on there too.
 // RX_D3D12_PIPELINE_STORE_MB: how large the file may grow (4096 MB); past it nothing more is added.
 #include <io.h>
 #include <algorithm>
@@ -157,6 +158,10 @@ void file_open() {
     if (file_tried) return;
     file_tried = true;
     if (env_on("RX_D3D12_NO_PIPELINE_STORE")) return logf("d3d12: the pipeline store is off (RX_D3D12_NO_PIPELINE_STORE=1)");
+    // (the Xbox's driver: the device was lost, "driver internal error", right after the first pipelines were made with the store
+    // open, in every such run, and in none where the store's file did not open. RX_D3D12_PIPELINE_STORE=1 tries it there)
+    if (dev.name.rfind("SraKmd", 0) == 0 && !env_on("RX_D3D12_PIPELINE_STORE"))
+        return logf("d3d12: the pipeline store is off on the console's driver (RX_D3D12_PIPELINE_STORE=1: on)");
     if (debug_level() > 0) return logf("d3d12: the pipeline store is off while RX_D3D12_DEBUG is set");
     const int mb = std::max(env_int("RX_D3D12_PIPELINE_STORE_MB", 4096), 1);
     const std::string path = cache_file("longshot_d3d12_pipelines.bin");

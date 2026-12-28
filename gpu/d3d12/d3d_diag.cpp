@@ -10,6 +10,7 @@
 //    with the GPU's idle between command lists and how much of it was the GPU waiting for the replay's next list
 //  - captures of the draw log's frame: PIX (RX_D3D12_PIX=<file.wpix>) and RenderDoc (RX_D3D12_RENDERDOC=<path template>)
 // No tool is a dependency: each is loaded when a switch asks for it, and one that is missing is logged and left out.
+#include "d3d_cachefile.h"   // (cache_file: the lost device's mark)
 #include "d3d_internal.h"
 #include "d3d_recorder.h"
 #include "../vk/vk_paths.h"   // (cache_path: the mark a lost device leaves)
@@ -365,7 +366,7 @@ bool dred_on() { return dred_mode() != 0; }
 /// (a lost device) the mark that turns all of DRED on at the next start
 void dred_mark_lost() {
     if (!dred_on()) return;
-    if (FILE* f = fopen(mkwvk::cache_path(kDredMark).c_str(), "wb")) fclose(f);
+    if (FILE* f = fopen(cache_file(kDredMark).c_str(), "wb")) fclose(f);
 }
 
 void dred_settings() {
@@ -375,7 +376,7 @@ void dred_settings() {
     }
     // (the breadcrumbs: each command list's operations and how far the GPU got through them; their contexts: the PIX events
     // around them, the passes when RX_D3D12_MARKERS is on; the page faults: the allocations at and near the address)
-    const bool marked = dred_mode() == 2 && remove(mkwvk::cache_path(kDredMark).c_str()) == 0;   // (this start only)
+    const bool marked = dred_mode() == 2 && remove(cache_file(kDredMark).c_str()) == 0;   // (this start only)
     const bool all = dred_mode() == 1 || marked;
     const D3D12_DRED_ENABLEMENT crumbs = all ? D3D12_DRED_ENABLEMENT_FORCED_ON : D3D12_DRED_ENABLEMENT_FORCED_OFF;
     const char* const why = dred_mode() == 1 ? "RX_D3D12_DRED=1" : "the last run lost its device";
