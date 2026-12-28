@@ -315,6 +315,13 @@ pub fn line_value(s: &SettingSpec, text: &str) -> Option<J> {
     setting::value_ok(s, &v).ok().map(|()| v)
 }
 
+/// A run's switch for a slider at a value in its range but not on a step (`RX_VK_VRAM_MB=768` on steps of 105): the steps are
+/// the menu's arrows', and the renderer and the host take the switch's number as it is.
+fn between_steps(s: &SettingSpec, text: &str) -> Option<J> {
+    let SettingType::Slider { min, max, .. } = &s.kind else { return None };
+    text.trim().parse::<f64>().ok().filter(|n| n >= min && n <= max).map(J::from)
+}
+
 /// The whole number at the start of a line, as C's `atoi` reads it (leading blanks, a sign, digits), `None` with none.
 fn leading_int(text: &str) -> Option<i64> {
     let t = text.trim_start();
@@ -906,7 +913,7 @@ impl Settings {
     /// The value this run: a system mod's setting switch when it is set to one of its values, else [`Self::value_of`].
     fn run_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
         if let Some(sw) = (self.setting_switch)(id, &s.id) {
-            if let Some(v) = line_value(s, &sw) {
+            if let Some(v) = line_value(s, &sw).or_else(|| between_steps(s, &sw)) {
                 return v;
             }
             host_sys::log::warn(&format!(
