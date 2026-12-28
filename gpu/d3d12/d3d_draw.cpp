@@ -1207,8 +1207,9 @@ void null_uav(D3D12_CPU_DESCRIPTOR_HANDLE at, D3D12_UAV_DIMENSION dim, DXGI_FORM
 }
 
 /// A texture's view for the handle the draw binds (false: none, a null view goes there): what d3d_texture.cpp holds for its
-/// registration, in the shader's dimension. Its upload, if it needs one, goes on the open list before the draw
-bool texture_view(const State&, uint32_t h, const Shader::TextureDescriptor& d, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+/// registration, in the shader's dimension. Its upload, if it needs one, goes on the open list before the draw. several: whether the
+/// draw sees more than one of its levels (the Anisotropic filtering row's is for those: sampler_key)
+bool texture_view(const State&, uint32_t h, const Shader::TextureDescriptor& d, D3D12_CPU_DESCRIPTOR_HANDLE at, bool* several) {
     nvn_tex t;
     nvn_view v;
     bool has_view = false;
@@ -1218,6 +1219,9 @@ bool texture_view(const State&, uint32_t h, const Shader::TextureDescriptor& d, 
         if (dlog) *dlog += " tex ?;";
         return false;
     }
+    uint32_t level = 0, levels = 0;
+    view_levels((uint32_t)std::max<int64_t>(t.d.levels, 1), has_view ? &v : nullptr, &level, &levels);
+    *several = levels > 1;
     const bool ok = texture_srv(&t, has_view ? &v : nullptr, srv_dimension(d.type, d.is_multisample), at, dlog ? -1 : id, version);
     if (dlog) {
         char b[128];
@@ -2954,30 +2958,31 @@ bool storage_view(const State& s, const Stage& st, const Shader::StorageBufferDe
 int64_t st_samps_memo = 0, st_samps_asked = 0;   // (replay_mu, RX_D3D12_MEMOS & 16: rings_line's window)
 /// (replay_mu, RX_D3D12_MEMOS & 16) A stage's last sampler table, a slot each by the stage, by what it was made of: what each
 /// sampler register took (its sampler id, or none, and whether its texture is a shadow's), the sampler registrations'
-/// generation, the heap's round and the border mode (another stage's in the slot with the same is the same table). Half the market's draws bind the same textures as their stage's last, and making
+/// generation, the heap's round, the Anisotropic filtering row's and the border mode (another stage's in the slot with the same is the same table). Half the market's draws bind the same textures as their stage's last, and making
 /// the table (each sampler's parameters looked up and described, the table hashed) took 3 % of the replay thread's time on
 /// the CPU there
 struct SampAsked {
     uint64_t gen = 0, round = 0;
     int border = 0;
-    uint32_t first = 0;
+    uint32_t aniso = 0, first = 0;
     std::vector<uint32_t> keys;
 };
 constexpr size_t kSampsAsked = 1024;
 SampAsked samps_asked[kSampsAsked];
-/// A sampler register's key: the sampler id its texture's handle names (bit 1 set), and bit 0 when its texture is a shadow's
-/// (0: a default sampler)
-uint32_t sampler_key(uint32_t h, bool depth) { return (h ? (h >> 20) << 2 | 2u : 0u) | (depth ? 1u : 0u); }
-/// The sampler descriptions of the keys (sampler_key's)
-void samplers_of(const std::vector<uint32_t>& keys, std::vector<D3D12_SAMPLER_DESC>& samps) {
+/// A sampler register's key: the sampler id its texture's handle names (bit 1 set), bit 0 when its texture is a shadow's, and bit 2
+/// when the Anisotropic filtering row's is added (0: a default sampler). Not for a texture that shows one level, as the game's own
+/// pictures it reads back: there the filter takes texels across an object's edge (gpu/vk/vk_draw.cpp sampler_make)
+uint32_t sampler_key(uint32_t h, bool depth, bool aniso) { return (h ? (h >> 20) << 3 | (aniso ? 4u : 0u) | 2u : 0u) | (depth ? 1u : 0u); }
+/// The sampler descriptions of the keys (sampler_key's); aniso: the row's, so many times (settings_anisotropy)
+void samplers_of(const std::vector<uint32_t>& keys, uint32_t aniso, std::vector<D3D12_SAMPLER_DESC>& samps) {
     samps.assign(keys.size(), default_sampler());
     for (size_t r = 0; r < keys.size(); r++) {
         const uint32_t k = keys[r];
         const bool depth = k & 1;
         nvn_samp_par sp;
         // (a shadow texture's sampler compares: D3D12 takes the comparison from the sampler, the default's too)
-        if (k & 2 && sampler_of((int)(k >> 2), &sp)) {
-            sampler_desc(sp, depth, 0, &samps[r]);
+        if (k & 2 && sampler_of((int)(k >> 3), &sp)) {
+            sampler_desc(sp, depth, k & 4 && !sp.reduction ? aniso : 0, &samps[r]);   // (a min / max sampler stays the game's)
         } else if (depth) {
             samps[r].Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
             samps[r].ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
@@ -2987,19 +2992,21 @@ void samplers_of(const std::vector<uint32_t>& keys, std::vector<D3D12_SAMPLER_DE
 
 /// A stage's sampler table for its sampler registers' keys (sampler_key's; samps: the thread's to describe them in): the
 /// stage's last when nothing it was made under moved (RX_D3D12_MEMOS & 16), else sampler_table's
-uint32_t stage_samplers(const Stage& st, const std::vector<uint32_t>& keys, std::vector<D3D12_SAMPLER_DESC>& samps) {
+uint32_t stage_samplers(const Stage& st, const std::vector<uint32_t>& keys, uint32_t aniso,
+                        std::vector<D3D12_SAMPLER_DESC>& samps) {
     const bool memo = memos_now.load(std::memory_order_relaxed) & 16;
     SampAsked* a = memo ? &samps_asked[((uintptr_t)&st * 0x9E3779B97F4A7C15ull) >> 54] : nullptr;
     static_assert(kSampsAsked == 1u << (64 - 54), "the hash's bits are the memo's slots");
     const uint64_t gen = sampler_generation();
     const int border = border_mode();
     if (a) st_samps_asked++;
-    if (a && !a->keys.empty() && a->gen == gen && a->round == samplers.resets && a->border == border && a->keys == keys)
+    if (a && !a->keys.empty() && a->gen == gen && a->round == samplers.resets && a->border == border &&
+        a->aniso == aniso && a->keys == keys)
         return st_samps_memo++, a->first;
-    samplers_of(keys, samps);
+    samplers_of(keys, aniso, samps);
     const uint32_t first = sampler_table(samps.data(), (uint32_t)samps.size());
     // (the heap's round after the table: a full heap moved it, and the table is the next heap's)
-    if (a) a->gen = gen, a->round = samplers.resets, a->border = border, a->first = first, a->keys = keys;
+    if (a) a->gen = gen, a->round = samplers.resets, a->border = border, a->aniso = aniso, a->first = first, a->keys = keys;
     return first;
 }
 
@@ -3042,6 +3049,7 @@ bool stage_tables(const State& s, const Stage& st, Tables* t) {
     thread_local std::vector<D3D12_SAMPLER_DESC> samps;
     thread_local std::vector<uint32_t> skeys;
     skeys.assign(t->n[kSampler], 0);
+    const uint32_t aniso = settings_anisotropy();
     for (size_t i = 0; i < info.texture_descriptors.size() && i < st.tex_reg.size(); i++) {
         const uint16_t reg = st.tex_reg[i];
         if (reg == Stage::kNoReg) continue;
@@ -3063,14 +3071,15 @@ bool stage_tables(const State& s, const Stage& st, Tables* t) {
                              d.cbuf_offset + (k << d.size_shift));
                 *dlog += b;
             }
-            if (!h || !texture_view(s, h, d, at))
+            bool several = false;
+            if (!h || !texture_view(s, h, d, at, &several))
                 null_srv(at, srv_dimension(d.type, d.is_multisample),
                          d.is_integer ? DXGI_FORMAT_R32_UINT : d.is_depth ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM);
             mark(srv0 + reg + k);
             if (reg + k >= skeys.size()) continue;
-            skeys[reg + k] = sampler_key(h, d.is_depth);
+            skeys[reg + k] = sampler_key(h, d.is_depth, aniso && several);
             if (dlog) {   // (its sampler: address modes, border colour)
-                samplers_of(skeys, samps);
+                samplers_of(skeys, aniso, samps);
                 const D3D12_SAMPLER_DESC& sd = samps[reg + k];
                 char b[128];
                 snprintf(b, sizeof b, " s%u filter %#x address %d/%d/%d border (%g %g %g %g);", (unsigned)(reg + k), (unsigned)sd.Filter,
@@ -3142,7 +3151,7 @@ bool stage_tables(const State& s, const Stage& st, Tables* t) {
             null_uav(view_at(slot), D3D12_UAV_DIMENSION_BUFFER, DXGI_FORMAT_R32_TYPELESS, true);
         }
     }
-    if (!skeys.empty()) t->samplers = stage_samplers(st, skeys, samps);
+    if (!skeys.empty()) t->samplers = stage_samplers(st, skeys, aniso, samps);
     return true;
 }
 

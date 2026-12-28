@@ -38,7 +38,8 @@ Mode mode_from_key(const std::string& key) {
 
 // (quality_preset: 1 Minimum (4GB), 2 Low (6GB), and the rows such a preset sets when it is chosen in the menu (longshot-game
 // engine_rules::PRESETS), as the game sets the lines alone: but not Minimum's handheld size (the Output resolution row says it), nor
-// its filter and sharpening (Auto's plain window scale, the lightest). frame_rate_cap 0 is 60, the safe one;
+// its filter and sharpening (Auto's plain window scale, the lightest). anisotropic_filtering 0 is the game's own, as before the
+// renderer read the row: the menu's default, 16x, takes GPU time. frame_rate_cap 0 is 60, the safe one;
 // RX_VK_AUTO_PRESET=0: a first start's own choice for "this PC" would take the preset's place;
 // RX_VK_MEMORY_MB limits VMA allocations across all heaps, leaving room for the game and host; RX_VK_VRAM_MB is the texture
 // budget; RX_VK_MIRROR_MB caps imported-pool mirrors separately against the app's shared-memory limit;
@@ -53,7 +54,8 @@ const Profile& series_s() {
         2048,
         1,
         {{"quality_preset", "1"}, {"resolution", "4"}, {"upscaling", "0"}, {"sharpness", "0"}, {"frame_pacing", "1"},
-         {"game_speed", "1"}, {"memory_budget", "1"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
+         {"game_speed", "1"}, {"memory_budget", "1"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"},
+         {"anisotropic_filtering", "0"}},
         {{"RX_VK_VRAM_MB", "768"}, {"RX_VK_MIRROR_MB", "256"}, {"RX_VK_IMAGE_PREALLOC", "0"},
          {"RX_VK_AUTO_PRESET", "0"},
          {"RX_VK_WORKERS", "1"}, {"RX_VK_LOAD_WORKERS", "1"}},
@@ -70,7 +72,8 @@ const Profile& series_x() {
         4096,
         2,
         {{"quality_preset", "2"}, {"resolution", "2"}, {"upscaling", "2"}, {"sharpness", "30"}, {"frame_pacing", "1"},
-         {"game_speed", "1"}, {"memory_budget", "2"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"}},
+         {"game_speed", "1"}, {"memory_budget", "2"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"},
+         {"anisotropic_filtering", "0"}},
         {{"RX_VK_VRAM_MB", "1536"}, {"RX_VK_MIRROR_MB", "512"}, {"RX_VK_IMAGE_PREALLOC", "0"},
          {"RX_VK_AUTO_PRESET", "0"},
          {"RX_VK_WORKERS", "2"}, {"RX_VK_LOAD_WORKERS", "2"}},

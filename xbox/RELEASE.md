@@ -13,6 +13,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   runs near 60 fps. It does not make a scene that runs below 60 fps faster.
 - **The game knows the TV's refresh rate.** Menus are meant to run at it whatever the Game frame rate cap is, and the game was never
   told it: with a cap of 30, the menus ran at 30 too. On a TV at 120 Hz the menus can now go up to 120.
+- **The Anisotropic filtering row works.** It did nothing. It keeps the ground and the walls sharp in the distance, for some of the
+  frame rate. Both Xbox modes start on "Game's", the picture as it was: choose 2x to 16x in the game's menu to turn it up.
 - **A movie keeps its place when you leave the game**, with the Xbox button to Home or to another app, and come back. Its pictures
   skipped ahead by the time you were away, and no longer matched its sound.
 - **The FPS counter** no longer counts the time you were away as one very long frame.

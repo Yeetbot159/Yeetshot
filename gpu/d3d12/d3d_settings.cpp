@@ -39,6 +39,11 @@ bool game_aa_off() {
     return s && s->game_aa != 0;
 }
 
+uint32_t settings_anisotropy() {
+    const LsSettings* s = settings_now();
+    return s ? anisotropy_times(s->anisotropic_filtering) : 0;
+}
+
 bool options_upscaler_off() {
     const LsSettings* s = settings_now();
     return s && s->dlss == ur::OFF;

@@ -24,6 +24,12 @@ inline int settings_scale(const LsSettings& s) {
     return (int)((float)ur::twelfths((float)percent / 100.0f) * 10000.0f / 12.0f + 0.5f);
 }
 
+/// The Anisotropic filtering row's value as so many times (0: the game's own), as the Vulkan back end's anisotropy_row
+inline uint32_t anisotropy_times(int row) {
+    constexpr uint32_t times[] = {0, 2, 4, 8, 16};
+    return row >= 0 && row < 5 ? times[row] : 16u;
+}
+
 /// The game's settings snapshot taken (0: another layout's, refused; the one before stays), and the one now (null: none yet)
 int settings_taken(const LsSettings* now);
 const LsSettings* settings_now();
@@ -31,6 +37,8 @@ const LsSettings* settings_now();
 bool game_aa_off();
 /// The Upscaler row's Off: no upscaler at all, a plain linear stretch (d3d_temporal.cpp temporal_stretch)
 bool options_upscaler_off();
+/// The Anisotropic filtering row's now (anisotropy_times; no snapshot yet: the game's own)
+uint32_t settings_anisotropy();
 /// The status's part the rows decide: the 3D's scale, which the host gives the game (host/nn_vi.c realtime_step), and the 3D's
 /// size at each Render resolution value
 void settings_status(LsRendererStatus* out);

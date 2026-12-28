@@ -263,7 +263,7 @@ int main() {
     // (settings/launcher.ini, which the game reads over its own settings: longshot-game settings_now.rs tests that side of it)
     CHECK(lx::game_settings(lx::series_s(), "1920x1080") ==
               "quality_preset=1\nresolution=4\nupscaling=0\nsharpness=0\nframe_pacing=1\ngame_speed=1\nmemory_budget=1\n"
-              "frame_rate_cap=0\nhandheld_profile=0\noutput_res=1920x1080\n",
+              "frame_rate_cap=0\nhandheld_profile=0\nanisotropic_filtering=0\noutput_res=1920x1080\n",
           "the game gets the mode's settings and the Output resolution row's");
     CHECK(lx::game_settings(lx::series_x(), "1280x720").find("quality_preset=2\n") == 0, "another mode, another preset");
     CHECK(profile_env(lx::series_s(), "RX_VK_AUTO_PRESET") == "0" && profile_env(lx::series_x(), "RX_VK_AUTO_PRESET") == "0",

@@ -81,6 +81,7 @@ Microsoft documents as unsupported on Xbox. ([Xbox UWP limitations](https://lear
 | Output | 1920x1080 | 2560x1440 (the game's own) |
 | Quality preset | Minimum (`quality_preset=1`) | Low (`quality_preset=2`) |
 | Frame rate | 60 (`frame_rate_cap=0`) | 60 |
+| Anisotropic filtering | the game's own (`anisotropic_filtering=0`) | the game's own |
 | Texture budget | 768 MB (`RX_VK_VRAM_MB`) | 1.5 GB |
 | Imported-pool mirror cap | 256 MB (`RX_VK_MIRROR_MB`) | 512 MB |
 | VMA renderer allocation cap | up to 2 GB | up to 4 GB |
