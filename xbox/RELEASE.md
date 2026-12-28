@@ -40,6 +40,7 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver stopped. New here, when little is left:
 - **Game code that did not run lately is given back** and read from the drive again when it is needed. The console counts it against
   the app. This can cost a short stutter; with enough memory free nothing is given back.
+- **A read of that code the console refuses is made again,** for up to five seconds. One refused read (error 1450) stopped the game.
 - **One shader is made at a time,** not three at once, and memory that was freed goes back to the console right away.
 - **The limit the game aims for is always under the console's,** whatever "5 GB limit" on the Graphics tab says. A lower one there makes the
   game let go of areas you left sooner.

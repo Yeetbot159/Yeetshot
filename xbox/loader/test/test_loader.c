@@ -87,6 +87,34 @@ static DWORD WINAPI far_calls_thread(LPVOID m) {
     return 0;
 }
 
+/* ReadFile as a console short of resources answers it: refused with error 1450 some times, then as ever. Put in the place of
+ * this program's own import, which the loader's reads go through. */
+extern void *__imp_ReadFile;
+typedef BOOL(WINAPI *read_file_t)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
+static read_file_t real_read;
+static volatile LONG refusals;
+static BOOL WINAPI refusing_read(HANDLE h, LPVOID to, DWORD n, LPDWORD got, LPOVERLAPPED o) {
+    if (InterlockedDecrement(&refusals) < 0) return real_read(h, to, n, got, o);
+    if (got) *got = 0;
+    SetLastError(ERROR_NO_SYSTEM_RESOURCES);
+    return FALSE;
+}
+
+static void refused_read(pel_module *m) {
+    pel_demand_trim(m, 100000);
+    pel_demand_trim(m, 100000);
+    DWORD was;
+    VirtualProtect(&__imp_ReadFile, sizeof(void *), PAGE_READWRITE, &was);
+    real_read = (read_file_t)__imp_ReadFile;
+    refusals = 20;
+    __imp_ReadFile = (void *)refusing_read;
+    const size_t read = pel_demand_read(m);
+    const int got = ((int0_t)pel_symbol(m, "mod_far"))();
+    __imp_ReadFile = (void *)real_read;
+    VirtualProtect(&__imp_ReadFile, sizeof(void *), was, &was);
+    CHECK(got == 77 && refusals < 0 && pel_demand_read(m) > read, "a read of the code refused 20 times is made again: %d", got);
+}
+
 /* The code that did not run lately given back (pel_demand_trim), and read again when it runs. */
 static void trimmed(pel_module *m) {
     ((int0_t)pel_symbol(m, "mod_far"))();
@@ -147,6 +175,7 @@ static void on_demand(const wchar_t *path, int avoid) {
     const size_t more = pel_demand_read(m) - before;
     CHECK(right == 16 && more && more <= 0x20000, "on demand: 16 threads at two new places, %d right, %zu KB read", right, more >> 10);
     trimmed(m);
+    refused_read(m);
     pel_module *second = pel_load_file(path, &opt, err, sizeof err);
     CHECK(second && !pel_demand_size(second) && ((int0_t)pel_symbol(second, "mod_far"))() == 77, "on demand: a second module is loaded whole");
     pel_unload(second);

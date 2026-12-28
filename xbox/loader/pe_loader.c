@@ -165,17 +165,23 @@ static int demand_chunk(demand *d, uint8_t *p) {
     size_t want = at < d->file_size ? d->file_size - at : 0;
     if (want > size) want = size;
     memset(g_demand_chunk, 0, size);
+    /* (a console short of resources refuses a read too, error 1450: the same wait as for the memory below) */
+    int tries = 0;
     for (size_t done = 0; done < want;) {
         OVERLAPPED o = {0};   /* (only the offset: the handle is a synchronous one) */
         const uint64_t from = d->file_at + at + done;
         o.Offset = (DWORD)from;
         o.OffsetHigh = (DWORD)(from >> 32);
         DWORD got = 0;
-        if (!ReadFile(d->file, g_demand_chunk + done, (DWORD)(want - done), &got, &o) || !got) return 0;
+        if (!ReadFile(d->file, g_demand_chunk + done, (DWORD)(want - done), &got, &o) || !got) {
+            if (++tries > 500) return 0;
+            Sleep(10);
+            continue;
+        }
         done += got;
     }
     /* (at the app's memory limit the renderer gives some back within a few frames: wait for it, five seconds at most) */
-    for (int tries = 0; !mem_alloc(lo, size, MEM_COMMIT); ++tries) {
+    for (tries = 0; !mem_alloc(lo, size, MEM_COMMIT); ++tries) {
         if (tries == 500) return 0;
         Sleep(10);
     }
