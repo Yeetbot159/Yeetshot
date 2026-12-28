@@ -1026,11 +1026,11 @@ uint64_t a64_cntpct_host(void) {
 
 /* ---- what the renderer (gpu/render, TOTKPort's) asks of TOTKPort's hos_prof.c and totk_ultrawide.c ----
    (longshot: hos_ab, the A/B measurement phases, is host/hos_ab.c's now) */
-/* (with the renderer's mem: lines) HOS_MEM_MAP=1: how much of the guest window is committed, and its resident part */
-void hos_memory_map_log(void) {
-    static int on = -1;
-    if (on < 0) on = env_on("HOS_MEM_MAP");
-    if (!on) return;
+/* Where the process's committed memory is: the guest window's by what the game uses it for, then the rest: the largest
+   allocations, and what has no address here (memory the graphics driver holds for the GPU alone). On the console every minute
+   (display_uwp.c): it counts committed memory against the app's 5 GB, and a total alone does not say what to make smaller */
+void hos_process_memory(uint64_t *private_bytes, uint64_t *working_set);
+void hos_memory_map_say(void) {
     uint64_t committed = 0, regions = 0;
     uint64_t c_img = 0, c_sys = 0, c_heap = 0, c_hi = 0, c_other = 0;
     const uint64_t heap_end = HOS_HEAP_BASE + hos_heap_size;
@@ -1079,6 +1079,11 @@ void hos_memory_map_log(void) {
             top[k].base = cur_base, top[k].bytes = cur;
             break;
         }
+    uint64_t in_all = 0, resident = 0;
+    hos_process_memory(&in_all, &resident);
+    const uint64_t seen = committed + other;
+    hos_log("mem: %llu MB committed in all, %llu MB of it with no address here (the graphics driver's)", (unsigned long long)(in_all >> 20),
+            (unsigned long long)((in_all > seen ? in_all - seen : 0) >> 20));
     hos_log("mem: private outside the guest window %llu MB; largest: %llx %llu MB, %llx %llu MB, %llx %llu MB, %llx %llu "
             "MB, %llx %llu MB, %llx %llu MB, %llx %llu MB, %llx %llu MB", (unsigned long long)(other >> 20),
             (unsigned long long)top[0].base, (unsigned long long)(top[0].bytes >> 20),
@@ -1089,6 +1094,12 @@ void hos_memory_map_log(void) {
             (unsigned long long)top[5].base, (unsigned long long)(top[5].bytes >> 20),
             (unsigned long long)top[6].base, (unsigned long long)(top[6].bytes >> 20),
             (unsigned long long)top[7].base, (unsigned long long)(top[7].bytes >> 20));
+}
+/* (with the renderer's mem: lines) HOS_MEM_MAP=1: the same, at two presents */
+void hos_memory_map_log(void) {
+    static int on = -1;
+    if (on < 0) on = env_on("HOS_MEM_MAP");
+    if (on) hos_memory_map_say();
 }
 void hos_ultrawide_apply(void) {}                 /* (totk_ultrawide.c) */
 float hos_view_aspect;                            /* (totk_ultrawide.c: 0, the game's own 16:9) */

@@ -145,6 +145,7 @@ void hos_pad_counts(uint64_t *read, uint64_t *given, int64_t *last_ns);
 int hos_xinput_pads(void);
 extern volatile int64_t hos_hid_last_read;
 void hos_thread_dump_short(void);
+void hos_memory_map_say(void);   /* (mkw_glue.c) */
 
 static void status_read(UwpStatus *s, int seconds) {
     int64_t shown = 0, draws = 0, press = 0;
@@ -214,6 +215,7 @@ static DWORD WINAPI picture_watch(void *p) {
         if (s % 60 == 0) {
             uwp_status_line(said, sizeof said, &now, &before);
             status_say(said);
+            hos_memory_map_say();   /* (what the MB in use are) */
             hos_log_flush();   /* (what the console ends for its memory writes nothing more) */
             before = now;
         }
