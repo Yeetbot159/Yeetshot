@@ -72,7 +72,12 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_WS_TRIM_MB", "0"},
         {"HOS_WS_FLOOR_MB", "0"},
         {"HOS_MEMORY_MB", "9809"},
-        {"HOS_RESOURCE_BUDGET_MB", "128"},
+        // (what the game may map for its resources, and what the whole app may have committed, before it is told that nothing is
+        //  free and lets go of the areas it left: host/resource_budget.h. A budget of 128 told it so from its 256th MB on,
+        //  however much was free, so it loaded again whatever it had just let go. 4,096 leaves some 900 MB to the limit below
+        //  for the load that goes past it and for what the figure does not count)
+        {"HOS_RESOURCE_BUDGET_MB", "1856"},
+        {"HOS_RESOURCE_ROOM_MB", "4096"},
         // (HOS_RT_POOL_MB is left unset on purpose: the host scales the game's render-target pool with the
         //  output - 512 MB at 2560x1440, more at 4K; an explicit 305 MB crashes Castle Town's guard-house
         //  conversation/camera at 2560x1440, and an explicit 512 MB would be too small at 4K)

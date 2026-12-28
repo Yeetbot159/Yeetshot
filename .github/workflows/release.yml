@@ -87,6 +87,8 @@ jobs:
           if ($LASTEXITCODE) { throw "the game drops the controller on the console ($LASTEXITCODE)" }
           python -I -B tests\test_xinput_rumble.py
           if ($LASTEXITCODE) { throw "the game's vibration does not reach the controller ($LASTEXITCODE)" }
+          python -I -B tests\test_resource_budget.py --cc "$env:CC"
+          if ($LASTEXITCODE) { throw "the game is told wrongly of the memory that is free ($LASTEXITCODE)" }
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
           CC: ${{ env.TOOLS }}\llvm-mingw\bin\clang.exe

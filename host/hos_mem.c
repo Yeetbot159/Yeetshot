@@ -3,6 +3,7 @@
 #include "hos.h"
 #include "options_path.h"   /* (hos_options_run_set: the run's Output resolution) */
 #include "game_settings.h"   /* (HOS_SETTING_START: system/memory-settings:memory_mb) */
+#include "resource_budget.h"   /* (what the game is told is free for its resources) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -596,14 +597,35 @@ static void pages_report_locked(void) {
    base alone with HOS_MEMINFO_OLD=1. QueryMemoryInfo below, and svc GetInfo's used memory (hos_svc.c). Never more than the
    console's total: nothing refuses AllocateMemoryPages by default (HOS_PAGES_LIMIT), and past the total the game's
    free = total - used would wrap to a huge figure and it would map without limit again */
+static uint64_t resource_env_bytes(const char *name, int64_t *mb) {
+    if (*mb < 0) {
+        const char *e = getenv(name);
+        *mb = e && *e ? atoll(e) : 0;
+        if (*mb < 0) *mb = 0;
+    }
+    return (uint64_t)*mb << 20;
+}
 static uint64_t resource_budget_bytes(void) {
     static int64_t mb = -1;
-    if (mb < 0) {
-        const char *e = getenv("HOS_RESOURCE_BUDGET_MB");
-        mb = e && *e ? atoll(e) : 0;
-        if (mb < 0) mb = 0;
+    return resource_env_bytes("HOS_RESOURCE_BUDGET_MB", &mb);
+}
+static uint64_t resource_room_bytes(void) {
+    static int64_t mb = -1;
+    return resource_env_bytes("HOS_RESOURCE_ROOM_MB", &mb);
+}
+/* what the process has committed, read again at most every 100 ms: the game asks before each block it maps, thousands in a load */
+void hos_process_memory(uint64_t *private_bytes, uint64_t *working_set);
+int64_t hos_now_ns(void);
+static uint64_t resource_committed(void) {
+    static volatile uint64_t last;
+    static volatile int64_t at;
+    const int64_t now = hos_now_ns();
+    if (!last || now - at > 100000000) {
+        uint64_t bytes = 0, set = 0;
+        hos_process_memory(&bytes, &set);
+        last = bytes, at = now;
     }
-    return (uint64_t)mb << 20;
+    return last;
 }
 
 uint64_t hos_used_memory(uint64_t base) {
@@ -616,15 +638,20 @@ uint64_t hos_used_memory(uint64_t base) {
     uint64_t used = base + hos_heap_size + mapped;
     const uint64_t cap = resource_budget_bytes();
     if (cap && hos_heap_size && mapped >= (256ULL << 20)) {
-        static int logged;
-        if (!logged) {
-            logged = 1;
-            hos_log("mem: HOS_RESOURCE_BUDGET_MB=%llu MB (resource free capped at %llu MB)",
-                    (unsigned long long)(cap >> 20), (unsigned long long)(cap >> 20));
+        const uint64_t room = resource_room_bytes(), committed = room ? resource_committed() : 0;
+        const uint64_t left = resource_free(cap, mapped, room, committed);
+        used = resource_used(used, hos_total_memory, left);
+        /* (a line when the game starts or stops being told to let go of what it no longer uses: less than 128 MB free) */
+        static int low = -1, told;
+        const int now_low = left < (128ULL << 20);
+        if (now_low != low && told < 40) {
+            low = now_low, told++;
+            hos_log("mem: the game is told of %llu MB free for its resources (%llu MB mapped of a budget of %llu; %llu MB "
+                    "committed in all, room to %llu): it %s",
+                    (unsigned long long)(left >> 20), (unsigned long long)(mapped >> 20), (unsigned long long)(cap >> 20),
+                    (unsigned long long)(committed >> 20), (unsigned long long)(room >> 20),
+                    now_low ? "lets go of what it no longer uses" : "keeps what it loaded");
         }
-        const uint64_t floor_used = hos_total_memory > cap ? hos_total_memory - cap : 0;
-        const uint64_t capped_used = floor_used + mapped;
-        if (capped_used > used) used = capped_used;
     }
     return used < hos_total_memory ? used : hos_total_memory;
 }
