@@ -101,6 +101,10 @@ struct Program {
     // The preparation's (prepare_program): translated for no draw, with nothing bound. Kept when whole; a failure is neither
     // kept nor logged nor counted (a draw's state may translate it), nor is its time the game's
     bool prepared = false;
+    // When its translation ran out of memory (work_clock; 0: it did not), and whether it has been translated again since
+    // (d3d_retry.h). Not in the cache's records: such a failure is not kept
+    int64_t no_memory_at = 0;
+    bool tried_again = false;
 };
 /// RX_D3D12_GP_TABLE: how a global load is translated (docs/d3d12.md section 3.8). 0 the search in every draw; 1 the table
 /// alone (a timing bound); 3 both ways in one program, the draw's pushed bit choosing; 4 two programs (T the table alone, S

@@ -41,6 +41,7 @@
 #include "d3d_shader.h"
 #include "d3d_dxil_hash.h"
 #include "d3d_pointer_table.h"
+#include "d3d_retry.h"
 
 #include "spirv_to_dxil.h"   // (third_party/mesa-spirv-to-dxil: the DLL's interface)
 #include "d3d_fragment_wrap.h"   // (longshot: the fragment-to-compute wrapper for the compute rasteriser)
@@ -1151,6 +1152,16 @@ uint8_t answer_of(uint32_t handle, bool image) {
 size_t stage_total(const Program& p) { return p.stages.size() + p.mesh_cs.size(); }
 const Stage& stage_at(const Program& p, size_t k) { return k < p.stages.size() ? p.stages[k] : p.mesh_cs[k - p.stages.size()]; }
 
+/// A translation of p threw e: it failed, or ran out of memory, which says nothing of the program (d3d_retry.h)
+void failed_by(Program& p, const std::exception& e) {
+    p.failed = true;
+    if (out_of_memory(e)) p.no_memory_at = work_clock();
+}
+
+/// Whether the program cache keeps p, translated: whole, or known not to translate. Not the preparation's failures (a draw's state
+/// may translate them), nor one that ran out of memory
+bool keep_program(const Program& p) { return !(p.failed && (p.prepared || p.no_memory_at)); }
+
 /// (gpu/vk/vk_shader.cpp canonical_answer: only what changes the translation)
 uint8_t canonical_answer(const Program& p, const Program::Answer& a, uint8_t type) {
     const auto& info = stage_at(p, a.stage).info;
@@ -1840,7 +1851,7 @@ void translate_back(Program& p, Back& b) {
         }
         if (!p.prepared) st_translated++;
     } catch (const std::exception& e) {
-        p.failed = true;
+        failed_by(p, e);
         if (!p.prepared) {
             static std::atomic<int> told{0};
             if (told++ < 60) logf("d3d12: program %016llx not translated: %s", (unsigned long long)p.key, e.what());
@@ -1849,7 +1860,7 @@ void translate_back(Program& p, Back& b) {
     }
     pipelines_early(p);   // (a compute program's pipeline, for its dispatch, before the program is kept)
     // (whole, failed or not, as the front end's failures are; the preparation's failures not: a draw's state may translate them)
-    if (!(p.prepared && p.failed)) progcache_save(p);
+    if (keep_program(p)) progcache_save(p);
     if (p.prepared) return;   // (its time is not the game's: the preparation logs its own)
     const int64_t ns = b.front_ns + (work_clock() - t0);
     st_translate_ns += ns;
@@ -1966,7 +1977,7 @@ void translate_into(Program& p, const State& s, const Code* vsc, const Code* fsc
         }
         if (questions) record_answers(p, s);
     } catch (const std::exception& e) {
-        p.failed = true;
+        failed_by(p, e);
         if (p.prepared) return;   // (prepare_program's: not the game's, and a draw's state may translate it)
         static std::atomic<int> told{0};
         if (told++ < 60) logf("d3d12: program %016llx not translated: %s", (unsigned long long)p.key, e.what());
@@ -2126,7 +2137,7 @@ void translate_mesh_back(Program& p, MeshBack& b) {
         }
         if (!p.prepared) st_translated++;
     } catch (const std::exception& e) {
-        p.failed = true;
+        failed_by(p, e);
         if (!p.prepared) {
             static std::atomic<int> told{0};
             if (told++ < 60) logf("d3d12: mesh program %016llx not translated: %s", (unsigned long long)p.key, e.what());
@@ -2134,7 +2145,7 @@ void translate_mesh_back(Program& p, MeshBack& b) {
         }
     }
     pipelines_early(p);   // (its task and mesh stages' pipelines, as a compute program's, before the program is kept)
-    if (!(p.prepared && p.failed)) progcache_save(p);   // (whole, failed or not, as translate_back keeps a program)
+    if (keep_program(p)) progcache_save(p);   // (whole, failed or not, as translate_back keeps a program)
     if (p.prepared) return;   // (its time is not the game's: the preparation logs its own)
     const int64_t ns = b.front_ns + (work_clock() - t0);
     st_translate_ns += ns;
@@ -2295,7 +2306,7 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
                  mi.max_primitives, mi.topology == 0 ? "points" : mi.topology == 1 ? "lines" : "triangles", mi.vertex_lines.size(),
                  mi.primitive_lines.size(), mi.payload_words);
     } catch (const std::exception& e) {
-        p.failed = true;
+        failed_by(p, e);
         if (p.prepared) return;   // (prepare_program's: not the game's, and a draw's state may translate it)
         static std::atomic<int> told{0};
         if (told++ < 60) logf("d3d12: mesh program %016llx not translated: %s", (unsigned long long)p.key, e.what());
@@ -2492,6 +2503,23 @@ uint64_t translator_stamp() {
 #endif
 }
 
+/// A program translated whole that failed (one a worker still makes is not asked: its answers and info are there)
+static bool failed_whole(const Program& p) { return program_made(p) && p.failed; }
+/// (given_up) It ran out of memory and was translated again since: another of its key's variants stands for it. It stays where it
+/// is, as every program does, for the draws that hold it
+static bool given_up(const Program& p) { return p.tried_again; }
+/// Whether p, failed, is translated again now: only one that ran out of memory, and not at every draw (d3d_retry.h)
+static bool try_again(Program& p, const std::vector<std::unique_ptr<Program>>& variants) {
+    if (!p.no_memory_at) return false;
+    size_t tries = 1;
+    for (const auto& v : variants) tries += v->tried_again;   // (no_memory_at is a worker's while it makes one)
+    if (!translate_again(tries, p.no_memory_at, work_clock())) return false;
+    p.tried_again = true;
+    static std::atomic<int> told{0};
+    if (told++ < 60) logf("d3d12: program %016llx ran out of memory (%zu so far): translated again", (unsigned long long)p.key, tries);
+    return true;
+}
+
 const Program* program_for(const State& s, bool compute, const uint8_t color_types[8]) {
     if (!s.has_prog) return nullptr;
     std::lock_guard<std::mutex> lk(shader_mu);
@@ -2501,7 +2529,11 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
         if (asked_same(*asked, s, compute, color_types)) {
             st_programs_memo.fetch_add(1, std::memory_order_relaxed);
             for (auto& p : *asked->variants) {
-                if (program_made(*p) && p->failed) return nullptr;
+                if (given_up(*p)) continue;
+                if (failed_whole(*p)) {
+                    if (try_again(*p, *asked->variants)) continue;
+                    return nullptr;
+                }
                 if (still_valid(s, *p)) return p.get();
             }
             // (none of them for this state: translated below, as a miss does)
@@ -2520,14 +2552,18 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
         if (variants.empty()) progcache_load(key, variants);   // (the variants earlier runs translated, at the key's first want)
         if (asked) asked_keep(*asked, s, 2, color_types, &variants);
         for (auto& p : variants) {
-            if (program_made(*p) && p->failed) return nullptr;   // (one a worker still makes: its answers and info are there)
+            if (given_up(*p)) continue;
+            if (failed_whole(*p)) {   // (one a worker still makes: its answers and info are there)
+                if (try_again(*p, variants)) continue;
+                return nullptr;
+            }
             if (still_valid(s, *p)) return p.get();
         }
         auto p = std::make_unique<Program>();
         p->key = key;
         // (the front end here, the back half on a worker, which keeps the program in the cache: translate_mesh_back)
         translate_mesh_into(*p, s, stage_code[6], *stage_code[7], prim, stage_code[1], color_types);
-        if (!p->making) progcache_save(*p);   // (its front end failed: kept as failed, as a back half that fails is)
+        if (!p->making && keep_program(*p)) progcache_save(*p);   // (its front end failed: kept as failed, as a back half that fails is)
         variants.push_back(std::move(p));
         Program* made = variants.back().get();
         return made->making || !made->failed ? made : nullptr;
@@ -2538,7 +2574,11 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
     if (variants.empty()) progcache_load(key, variants);   // (the variants earlier runs translated, at the key's first want)
     if (asked) asked_keep(*asked, s, compute ? 1 : 3, color_types, &variants);
     for (auto& p : variants) {
-        if (program_made(*p) && p->failed) return nullptr;   // (one a worker still makes: its answers and info are there)
+        if (given_up(*p)) continue;
+        if (failed_whole(*p)) {   // (one a worker still makes: its answers and info are there)
+            if (try_again(*p, variants)) continue;
+            return nullptr;
+        }
         if (still_valid(s, *p)) return p.get();
     }
     auto p = std::make_unique<Program>();
@@ -2546,7 +2586,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
     p->compute = compute;
     // (the front end here, the back half on a worker, which keeps the program in the cache once it is whole: translate_back)
     translate_into(*p, s, stage_code[0], stage_code[1], compute ? stage_code[5] : nullptr, color_types);
-    if (!p->making) progcache_save(*p);   // (its front end failed: kept as failed, as a back half that fails is)
+    if (!p->making && keep_program(*p)) progcache_save(*p);   // (its front end failed: kept as failed, as a back half that fails is)
     variants.push_back(std::move(p));
     // (failed is the worker's while it makes the back half: the callers look once program_made says so)
     Program* made = variants.back().get();

@@ -14,6 +14,8 @@ From the logs a player sent: thank you.
 - **The freeze, then "device removed":** steps of the first 3D scene were left out while their programs were made, and later steps took
   their sizes from what those had not written. Such steps are left out too now, and the console waits for these programs. That this is
   what stopped the graphics driver is likely, not proven.
+- **Surfaces that stayed missing in every later start:** a program that could not be made because memory had run out was remembered as one
+  that never works. It is made again now once there is memory. Clearing anything by hand is not needed.
 - **Less memory:** the console's GPU works on copies of the game's memory, and each copy also took up the game's side of it, used or
   not. Only what the game uses counts now, and what it frees goes back to the console. How much that saves in the forest is not measured.
 - **A shorter first load:** three threads make the shaders of a new area where one did. The first visit still takes a while.
