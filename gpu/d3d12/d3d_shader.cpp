@@ -364,9 +364,13 @@ const Shader::Profile& profile() {
         q.supported_spirv = 0x00010600;
         q.unified_descriptor_binding = true;
         q.support_descriptor_aliasing = true;
-        q.support_int8 = q.support_int16 = q.support_int64 = true;
-        q.support_uniform_and_storage_buffer_8bit = q.support_storage_buffer_8bit = true;
-        q.support_uniform_and_storage_buffer_16bit = q.support_storage_buffer_16bit = true;
+        q.support_int64 = true;
+        // (a value of 8 or 16 bits makes Mesa flag the DXIL "native 16-bit operations", an 8-bit one too, as DXIL has none; a
+        // device without them, the Xbox's, refuses each pipeline with it: E_INVALIDARG. There the bytes and halves are taken
+        // out of 32-bit words and put back by a compare-exchange. tests/test_d3d12_narrow_types.py)
+        q.support_int8 = q.support_int16 = dev.caps.fp16;
+        q.support_uniform_and_storage_buffer_8bit = q.support_storage_buffer_8bit = dev.caps.fp16;
+        q.support_uniform_and_storage_buffer_16bit = q.support_storage_buffer_16bit = dev.caps.fp16;
         q.support_vertex_instance_id = false;
         q.support_float_controls = true;
         q.support_separate_denorm_behavior = q.support_separate_rounding_mode = true;

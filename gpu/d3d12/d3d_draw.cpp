@@ -24,6 +24,7 @@
 #include "d3d_shader.h"
 #include "d3d_pointer_table.h"
 
+#include "d3d_dxil_features.h"
 #include "d3d_draw.h"
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
@@ -3422,6 +3423,17 @@ PipeKey pipe_key(const D3D12_COMPUTE_PIPELINE_STATE_DESC& d) {
     return k.k;
 }
 
+/// (a pipeline was refused) what its shaders need of the device, and which of it the device said it has not
+void tell_needs(uint64_t key, uint64_t needs) {
+    uint64_t lacks = 0;
+    if (!dev.caps.fp64) lacks |= needs & kNeedsDoubles;
+    if (!dev.caps.typed_loads) lacks |= needs & kNeedsTypedLoads;
+    if (!dev.caps.int64) lacks |= needs & kNeedsInt64;
+    if (!dev.caps.fp16) lacks |= needs & kNeedsNative16;
+    logf("d3d12: program %016llx's shaders need: %s%s%s", (unsigned long long)key, dxil_feature_names(needs).c_str(),
+         lacks ? "; this device has not: " : "", lacks ? dxil_feature_names(lacks).c_str() : "");
+}
+
 /// A pipeline made on a worker: from the pipeline store's blob of it when it has one (CachedPSO: the driver compiles nothing),
 /// as before when it has none or the driver refuses it, and then kept in the store. stored: whether the store's blob made it
 template <class Desc>
@@ -3542,6 +3554,11 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                      "%u samples",
                      (unsigned long long)pkey, (unsigned long)hr, d.InputLayout.NumElements, d.NumRenderTargets,
                      d.NumRenderTargets ? (int)d.RTVFormats[0] : 0, (int)d.DSVFormat, d.SampleDesc.Count);
+                tell_needs(pkey, dxil_features(d.VS.pShaderBytecode, d.VS.BytecodeLength) |
+                                     dxil_features(d.HS.pShaderBytecode, d.HS.BytecodeLength) |
+                                     dxil_features(d.DS.pShaderBytecode, d.DS.BytecodeLength) |
+                                     dxil_features(d.GS.pShaderBytecode, d.GS.BytecodeLength) |
+                                     dxil_features(d.PS.pShaderBytecode, d.PS.BytecodeLength));
                 debug_messages();
             }
         }
@@ -3611,6 +3628,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
             if (told++ < 40) {
                 logf("d3d12: dispatches: program %016llx (NVN stage %d): no pipeline (%#lx)", (unsigned long long)key, nvn_stage,
                      (unsigned long)hr);
+                tell_needs(key, dxil_features(d.CS.pShaderBytecode, d.CS.BytecodeLength));
                 debug_messages();
             }
         }

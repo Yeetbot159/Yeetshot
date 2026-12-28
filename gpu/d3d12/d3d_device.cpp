@@ -446,7 +446,9 @@ bool device_create() {
     dev.caps.shader_model_minor = (uint32_t)sm.HighestShaderModel & 15;
     dev.caps.binding_tier = (int)o0.ResourceBindingTier;
     dev.caps.fp64 = o0.DoublePrecisionFloatShaderOps != FALSE;
-    dev.caps.fp16 = o4.Native16BitShaderOpsSupported != FALSE;
+    // (RX_D3D12_NO_16BIT=1, diagnostic: as a device without native 16-bit operations, the Xbox's)
+    dev.caps.fp16 = o4.Native16BitShaderOpsSupported != FALSE && !env_on("RX_D3D12_NO_16BIT");
+    dev.caps.typed_loads = o0.TypedUAVLoadAdditionalFormats != FALSE;
     dev.caps.int64 = o1.Int64ShaderOps != FALSE;
     // (64-bit atomics on raw buffers, the storage buffers': shader model 6.6 has them wherever it has 64-bit integers)
     dev.caps.int64_atomics = dev.caps.int64 && dev.caps.shader_model_minor >= 6;
@@ -481,8 +483,10 @@ bool device_create() {
     // (mesh shaders, whose shader model is 6.5: told to Auto (this PC), d3d_menu.cpp; mesh programs are drawn by the
     // fallback either way, docs/d3d12.md section 7)
     dev.caps.mesh_shaders = o7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1 && dev.caps.shader_model_minor >= 5;
-    logf("d3d12: shaders: fp64 %d, fp16 %d, int64 %d, int64 atomics %d, viewport and layer index from any stage %d, mesh shaders %d",
-         dev.caps.fp64, dev.caps.fp16, dev.caps.int64, dev.caps.int64_atomics, dev.caps.vp_rt_index_any, dev.caps.mesh_shaders);
+    logf("d3d12: shaders: fp64 %d, fp16 %d, int64 %d, int64 atomics %d, viewport and layer index from any stage %d, mesh shaders %d, "
+         "typed loads of more formats %d",
+         dev.caps.fp64, dev.caps.fp16, dev.caps.int64, dev.caps.int64_atomics, dev.caps.vp_rt_index_any, dev.caps.mesh_shaders,
+         dev.caps.typed_loads);
     logf("d3d12: %s (vendor %#x, device %#x), driver %s: shader model %d.%d, binding tier %d, waves of %u to %u lanes, mesh "
          "shader tier %d, variable shading rate tier %d%s, enhanced barriers %s, relaxed format casting %s, tearing %s",
          dev.name.c_str(), dev.vendor, dev.device_id, dev.driver.empty() ? "?" : dev.driver.c_str(), sm.HighestShaderModel >> 4,

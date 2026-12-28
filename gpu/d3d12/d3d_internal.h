@@ -138,6 +138,7 @@ struct Device {
         bool heap_indexed = false;         // shader model 6.6: shaders index the view heap itself (else d3d_pointer_table.h)
         int binding_tier = 0;              // D3D12_RESOURCE_BINDING_TIER
         bool fp64 = false, fp16 = false, int64 = false, int64_atomics = false;
+        bool typed_loads = false;          // TypedUAVLoadAdditionalFormats: a storage image read in more than the 32-bit formats
         bool vp_rt_index_any = false;      // SV_ViewportArrayIndex / SV_RenderTargetArrayIndex from any stage
         uint32_t wave_min = 0, wave_max = 0;
         bool relaxed_casting = false;      // RelaxedFormatCastingSupported, with ID3D12Device10: castable render targets (target_for)

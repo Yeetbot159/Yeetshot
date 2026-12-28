@@ -15,7 +15,8 @@ Id EmitSelectU8(EmitContext&, Id, Id, Id) {
 }
 
 Id EmitSelectU16(EmitContext& ctx, Id cond, Id true_value, Id false_value) {
-    return ctx.OpSelect(ctx.U16, cond, true_value, false_value);
+    // (longshot) without 16-bit integers a U16 is held in 32 bits, as emit_spirv_convert.cpp makes it
+    return ctx.OpSelect(ctx.profile.support_int16 ? ctx.U16 : ctx.U32[1], cond, true_value, false_value);
 }
 
 Id EmitSelectU32(EmitContext& ctx, Id cond, Id true_value, Id false_value) {

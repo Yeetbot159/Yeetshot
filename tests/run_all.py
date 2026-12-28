@@ -15,7 +15,7 @@ SPIR-V or Vulkan headers, spirv-val) fails instead of being skipped (CI installs
 test skips on this OS too. --list prints the checks a run would start, one a line, and runs none. --junit FILE also
 writes the results as JUnit XML. Standard library only: no package is installed for the runner itself.
 
-The shader recompiler's SPIR-V fixtures (tests/global_load_16, tests/native_suatom, tests/f2i_immediate) are three checks:
+The shader recompiler's SPIR-V fixtures (tests/global_load_16, native_suatom, f2i_immediate, narrow_types) are four checks:
 each built with cmake (CC, CXX), its program run to emit the modules, and every module checked by spirv-val (Linux).
 
 A test says what it needs in its own file, with up to four top-level assignments of plain literals (after its
@@ -490,6 +490,7 @@ SPIRV_FIXTURES = (
     ("tests/global_load_16", [["global_load_16_ir"], ["global_load_16_ir", "--cas-loops", {"RX_VK_FOLLOW_STORES": "1"}]], True),
     ("tests/native_suatom", [["native_suatom"]], False),
     ("tests/f2i_immediate", [["f2i_immediate"]], True),
+    ("tests/narrow_types", [["narrow_types_ir"]], True),
 )
 
 
@@ -830,7 +831,7 @@ def main():
         checks.append(c)
     fixtures, missing = spirv_fixture_checks(tools, a.timeout)
     if not everything and not any(c.startswith(("gpu/", "tests/global_load_16/", "tests/native_suatom/",
-                                                "tests/f2i_immediate/")) for c in changed):
+                                                "tests/f2i_immediate/", "tests/narrow_types")) for c in changed):
         fixtures = []   # (--changed: they build the shader recompiler and their own folder)
     for name, run in fixtures:
         c = Check(name, run)
