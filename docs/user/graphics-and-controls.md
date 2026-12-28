@@ -115,7 +115,7 @@ preset.
 | | Post-processing | Opens the Post-processing page; the link shows the ReShade preset | — |
 | | Detail | Opens the Detail page: texture filtering, grass, shadows, the simulated turf and ray tracing | — |
 | | Accessibility | Opens the Accessibility page; the link shows the colour vision correction | — |
-| | GPU and memory | Opens the GPU and memory page: the graphics card and the headset | — |
+| | GPU and memory | Opens the GPU and memory page: the graphics card, the headset and the memory limits | — |
 | | HDR | Off, Expanded, Native (the game's) | Off |
 | | HDR paper white | 80 to 400 nits, in steps of 10 (while HDR is on) | 200 nits |
 | | HDR peak brightness | 400 to 4000 nits, in steps of 100 (while HDR is on) | 1000 nits |
@@ -139,6 +139,10 @@ preset.
 | | Colour vision | Off, Protan (red-green), Deutan (red-green), Tritan (blue-yellow). Changes apply immediately. | Off |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
+| | Texture budget | MB of textures (after a restart). On the Xbox: Tex budget in the launcher | 0 (Auto) |
+| | Render target pool | MB of render targets kept for reuse (after a restart) | 0 (Auto) |
+| | Game memory | MB of memory the game is told it has (after a restart) | 0 (Auto) |
+| | Working set minimum | Windows: MB of memory kept for the game, plus 1; 1 for none (after a restart) | 0 (Auto) |
 | Audio | Volume | 0 to 100%, in steps of 5 | 100% |
 | | Mute in background | Off, On; on, and locked, while Pause in background (Gameplay) is on | Off |
 | | Output device | Default or a named Windows playback device; applies live | Default |
@@ -219,6 +223,7 @@ preset.
 | | FPS counter | Off, FPS, Frame time, Graph, Breakdown, Dev | Off |
 | | FPS counter position | Top right, Top left, Bottom right, Bottom left | Top right |
 | | FPS counter size | Auto, Small, Medium, Large | Auto |
+| | CPU, GPU, RAM and VRAM | Off, On: how busy the CPU and the GPU are and the memory in use, under the FPS counter at every level | Off |
 | | FPS counter details | Opens the FPS counter details page: Version and hardware at every level (Off, On; Off), then a line each of the Dev level (VRAM, Textures, Draws, Dispatches, Render passes, Draws skipped, Texture uploads, Pipelines built, GPU slot waits, Queue submits, Write-backs) and the footer's CPU and GPU lines and its render lines: the resolution the 3D is drawn at and what upscales it (Off, On; On each) | Version and hardware off, every line on |
 | | Autosave | On or Off. Turning Enable cheats on turns it off; turn it on again if you want it. Off skips supported autosaves, including the verified map transitions. You can still save manually. | On |
 | | Player: Damage taken | Half, Normal, Double, Quadruple (on the Cheats page, live, while Enable cheats is on; Half rounds damage up to a quarter heart; Heart protection wins) | Normal |

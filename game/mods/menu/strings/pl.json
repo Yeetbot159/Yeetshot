@@ -945,7 +945,7 @@
  "Post-processing: the ReShade presets.": "Przetwarzanie końcowe: presety ReShade.",
  "Detail: texture filtering, grass, shadows and the simulated turf.": "Szczegóły: filtrowanie tekstur, trawa, cienie i symulowana murawa.",
  "Accessibility: colour vision correction.": "Dostępność: korekcja widzenia barw.",
- "GPU and memory: the graphics card and the headset.": "GPU i pamięć: karta graficzna i gogle.",
+ "GPU and memory: the graphics card, the headset and the memory limits.": "GPU i pamięć: karta graficzna, gogle i limity pamięci.",
  "Workarounds to try when a helper asks you to.": "Obejścia do wypróbowania, gdy poprosi o to osoba pomagająca.",
  "Search settings and mods": "Szukaj ustawień i modów",
  "Finds a setting or a mod, its settings, cheats, keys and commands, on any tab, by name or help. Press Enter to type, or the keyboard button beside it with a controller.": "Znajduje na dowolnej karcie ustawienie lub mod, wraz z jego ustawieniami, kodami, klawiszami i poleceniami, po nazwie lub opisie. Naciśnij Enter, aby pisać, a na kontrolerze użyj przycisku klawiatury obok.",

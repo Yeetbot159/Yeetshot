@@ -21,6 +21,11 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **A compiler that really hangs is stopped after 15 minutes**, not an hour, and the page says when nothing has been heard for some minutes.
 - Stopping a build does not lose what is compiled: press Build again and it goes on from there.
 
+## The game's menu
+- "GPU and memory" (Graphics tab) no longer ends in a title with nothing under it, and its text is translated again.
+- "Texture budget" there says where the Xbox's is set: Tex budget, on the launcher's Graphics tab.
+- "FPS counter details" comes after "CPU, GPU, RAM and VRAM", with the rest of the counter's rows before it.
+
 # Longshot Xbox Series S and X D3D12 (v4.0.45.0) - an overlay, a language row, the build's time left
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.44 is in it. Each fix has a test on a PC, with made-up files.

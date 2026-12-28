@@ -228,7 +228,7 @@ max = 65537
 step = 8
 default = 0
 label = "Render target pool"
-help = "The cap, in MB, on the pool of render targets kept for reuse. Xbox <5 GB D3D12 uses 8 MB (RX_D3D12_TARGET_POOL_MB=8). 0 Auto: hardware rule. Applies after a restart."
+help = "The cap, in MB, on the pool of render targets kept for reuse. 0 Auto: the hardware decides. On the Xbox the D3D12 renderer takes the launcher's value and not this one. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
@@ -312,7 +312,7 @@ max = 1048576
 step = 105
 default = 0
 label = "Texture budget"
-help = "The texture budget in MB. Xbox <5 GB D3D12 uses 24 MB (RX_D3D12_TEXTURE_BUDGET_MB=24) with 256 MB VRAM eviction budget. 0 Auto: hardware rule. Applies after a restart."
+help = "The texture budget in MB. 0 Auto: the hardware decides. On the Xbox, set Tex budget on the launcher's Graphics tab: the D3D12 renderer takes that one. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true

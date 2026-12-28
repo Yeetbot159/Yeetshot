@@ -954,7 +954,7 @@
  "Post-processing: the ReShade presets.": "ポストプロセス：ReShadeのプリセット。",
  "Detail: texture filtering, grass, shadows and the simulated turf.": "ディテール：テクスチャフィルタリング、草、影、シミュレーション芝。",
  "Accessibility: colour vision correction.": "アクセシビリティ：色覚補正。",
- "GPU and memory: the graphics card and the headset.": "GPUとメモリ：グラフィックカードとヘッドセット。",
+ "GPU and memory: the graphics card, the headset and the memory limits.": "GPUとメモリ：グラフィックカード、ヘッドセット、メモリの上限。",
  "Workarounds to try when a helper asks you to.": "サポートしてくれる人に頼まれたときに試す回避策。",
  "Search settings and mods": "設定とMODを検索",
  "Finds a setting or a mod, its settings, cheats, keys and commands, on any tab, by name or help. Press Enter to type, or the keyboard button beside it with a controller.": "名前や説明から、どのタブの設定も、MODとその設定、チート、キー、コマンドも探せます。Enterで入力、コントローラーでは隣のキーボードボタンを使います。",

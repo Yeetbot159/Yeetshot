@@ -954,7 +954,7 @@
  "Post-processing: the ReShade presets.": "後製處理：ReShade 預設。",
  "Detail: texture filtering, grass, shadows and the simulated turf.": "細節：材質過濾、草、陰影和模擬草皮。",
  "Accessibility: colour vision correction.": "輔助使用：色覺校正。",
- "GPU and memory: the graphics card and the headset.": "GPU 與記憶體：顯示卡和頭戴裝置。",
+ "GPU and memory: the graphics card, the headset and the memory limits.": "GPU 與記憶體：顯示卡、頭戴裝置和記憶體上限。",
  "Workarounds to try when a helper asks you to.": "當協助你的人要求時可嘗試的變通做法。",
  "Search settings and mods": "搜尋設定和模組",
  "Finds a setting or a mod, its settings, cheats, keys and commands, on any tab, by name or help. Press Enter to type, or the keyboard button beside it with a controller.": "依名稱或說明尋找任一分頁中的設定，以及模組及其設定、作弊、按鍵和指令。按 Enter 輸入；使用手把時按旁邊的鍵盤按鈕。",
