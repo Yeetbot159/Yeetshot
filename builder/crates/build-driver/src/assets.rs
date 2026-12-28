@@ -74,13 +74,13 @@ fn indexed(idx: &Path) -> Result<Indexed> {
     Ok(Indexed { index: Index::open(idx)?, identity })
 }
 
-/// The game's romfs: the staged index, else the game folder's linked folder.
+/// The game's romfs: the staged index, else the dump's own folder or its link in the game folder.
 fn open(at: &AssetPlaces<'_>) -> Result<Box<dyn Romfs>> {
     let idx = at.into.join(INDEX_FILE);
     if idx.is_file() {
         return Ok(Box::new(indexed(&idx)?));
     }
-    Ok(Box::new(Folder::new(&at.out.join("romfs"))?))
+    Ok(Box::new(Folder::new(&at.romfs.map_or_else(|| at.out.join("romfs"), Path::to_path_buf))?))
 }
 
 fn with<T>(at: &AssetPlaces<'_>, f: impl FnOnce(&build_assets::Finish<'_>) -> Result<T>) -> Result<T> {

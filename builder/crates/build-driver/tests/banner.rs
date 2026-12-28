@@ -31,7 +31,7 @@ fn the_banner_is_published_in_the_game_folder_and_never_in_the_staging_one() {
     //  one reading the staging folder finds no movie at all and says so instead of failing)
     std::fs::write(out.join("romfs/Event/Movie/Dm_StaffCredit_0005.webm"), b"not a webm").unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let at = AssetPlaces { out: &out, into: &into, work: &work, root: &root, jobs: 1 };
+    let at = AssetPlaces { out: &out, romfs: None, into: &into, work: &work, root: &root, jobs: 1 };
 
     // a whole banner already in the game folder: it is the player's, and the step leaves it exactly as it is
     let whole = Image::new(1920, 620, 4, &[7, 7, 7, 255]).png();
@@ -45,6 +45,14 @@ fn the_banner_is_published_in_the_game_folder_and_never_in_the_staging_one() {
     let err = FinishAssets.game_banner(&at, &reporter()).unwrap_err();
     assert!(format!("{err}").contains("the movie"), "the fault names the movie: {err}");
     assert!(!out.join("longshot_hero.png").exists() && !into.join("longshot_hero.png").exists());
+
+    // the Xbox: the game folder's romfs is not the one built from, and the step reads the one it is given
+    let other = d.join("romfs-optimised");
+    std::fs::rename(out.join("romfs"), &other).unwrap();
+    std::fs::create_dir_all(out.join("romfs")).unwrap();
+    let at = AssetPlaces { romfs: Some(&other), ..at };
+    let err = FinishAssets.game_banner(&at, &reporter()).unwrap_err();
+    assert!(format!("{err}").contains("the movie"), "read from the folder given: {err}");
 }
 
 #[test]

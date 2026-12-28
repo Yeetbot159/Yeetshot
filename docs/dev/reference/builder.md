@@ -95,7 +95,8 @@ flowchart TD
    build linked it), or every file in it is a hard link of the dump the folder's record names. The game reads a
    `romfs/` before the .nup's index (`host/hos_main.c`), so a stale dump's folder would win; one of the player's own
    stays, said (`romfs_folder_kept`). A build from a dump refuses a game folder whose non-empty `romfs/` is not the
-   builder's (`romfs_folder_theirs`): its links would write over the player's files. `longshot-builder dev index` does
+   builder's (`romfs_folder_theirs`): its links would write over the player's files. The Xbox's build links nothing there
+   and reads the assets from the dump itself, so it refuses none. `longshot-builder dev index` does
    only the index's own removals (the damaged list, the dump's `romfs/`): it installs no game, so an old builder's
    game in `bin/` stays until a build replaces it. A file still as the last finish put it, with
    the same bytes, is not copied again (the record's `files`, in `longshot_build.json`). An asset that could not be made is an

@@ -625,9 +625,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             let t = Instant::now();
             let placed = st.game.romfs(&o.game, &p.out, &p.work.finish(), r);
             let secs = t.elapsed().as_secs_f64();
-            let made = placed.is_ok().then(|| {
+            let made = placed.as_ref().ok().map(|placed| {
                 let at = stages::AssetPlaces {
                     out: &p.out,
+                    romfs: placed.read.as_deref(),
                     into: &p.work.finish(),
                     work: &p.work.dir,
                     root: &p.root,

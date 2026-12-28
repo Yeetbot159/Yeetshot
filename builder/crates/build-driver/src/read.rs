@@ -143,6 +143,13 @@ impl GameFiles for ReadStage {
     }
 
     fn romfs(&self, game: &GameSource, out: &Path, staging: &Path, r: &Reporter) -> Result<RomfsPlaced> {
+        self.place(game, out, staging, xbox(), r)
+    }
+}
+
+impl ReadStage {
+    /// The romfs stage, for the Xbox (`xbox`) or a PC.
+    fn place(&self, game: &GameSource, out: &Path, staging: &Path, xbox: bool, r: &Reporter) -> Result<RomfsPlaced> {
         let own = [romfs::INDEX_FILE, romfs::INDEX_NOTE, checks::DAMAGED_NOTE];
         match game {
             GameSource::Nup(p) => {
@@ -183,6 +190,7 @@ impl GameFiles for ReadStage {
                     bytes: done.bytes,
                     stood_in: done.stand_ins.iter().map(|s| s.damaged.clone()).collect(),
                     romfs_dir,
+                    read: None,
                     // (an old damaged list the new build has none of)
                     remove: if done.stand_ins.is_empty() { vec![checks::DAMAGED_NOTE.into()] } else { vec![] },
                 })
@@ -195,11 +203,11 @@ impl GameFiles for ReadStage {
                     fsx::remove_file(&staging.join(f))?;
                 }
                 let dir = out.join("romfs");
-                let (there, empty) = match romfs_there(from, out, xbox())? {
+                let (there, empty) = match romfs_there(from, out, xbox)? {
                     There::Kept => {
-                        let files = fsx::files_under(&dir)?.len();
                         return Ok(RomfsPlaced {
-                            files,
+                            files: fsx::files_under(from)?.len(),
+                            read: Some(from.clone()),
                             romfs_dir: RomfsDir::Theirs,
                             remove: own.iter().map(|f| f.to_string()).collect(),
                             ..RomfsPlaced::default()
@@ -240,7 +248,7 @@ fn xbox() -> bool {
 enum There {
     /// The dump is linked there: over the builder's own links, the dump itself, or nothing (`empty`: an empty folder).
     Link { there: bool, empty: bool },
-    /// The player's own whole romfs, left as it is and read for the assets (the Xbox).
+    /// Nothing is made there and what is there is left as it is: the assets are read from the dump (the Xbox).
     Kept,
 }
 
@@ -248,18 +256,21 @@ enum There {
 ///
 /// One the builder did not make is the player's own: the links would write over its files, and the note would then take
 /// the whole folder for the builder's, so it is refused. The launcher's game folder is the dump's folder, though, so its
-/// romfs may be the very one being built, hard-linked and never written over: that one is not. Nor is the Xbox's
-/// (`xbox`) when it is the game's whole romfs: the player's files are in `Longshot/game/romfs` there and Optimise ROMFS
-/// puts its copy beside them, so a build from the copy always finds the original.
+/// romfs may be the very one being built, hard-linked and never written over: that one is not.
+///
+/// The Xbox's game (`xbox`) reads no romfs folder but the one the app names, so nothing is linked there (on a drive
+/// without hard links: a second 26 GB) and one that is there never stops a build, whole or not: the player's files are in
+/// `Longshot/game/romfs`, Optimise ROMFS puts its copy beside them, and a copy broken off or a mod's files may be there
+/// while another folder is the chosen one.
 fn romfs_there(from: &Path, out: &Path, xbox: bool) -> Result<There> {
+    if xbox {
+        return Ok(There::Kept);
+    }
     let dir = out.join("romfs");
     let there = dir.symlink_metadata().is_ok();
     let empty = std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_none()) && !dir.is_symlink();
     if !there || empty || crate::folder::romfs_made_here(out) || fsx::same_file(from, &dir) {
         return Ok(There::Link { there, empty });
-    }
-    if xbox && checks::check_romfs_folder(&dir).is_ok() {
-        return Ok(There::Kept);
     }
     Err(Error::player(
         "romfs_folder_theirs",
@@ -415,7 +426,23 @@ mod tests {
         std::fs::remove_file(original.join("Pack/ZsDic.pack.zs")).unwrap();
         std::fs::write(original.join("Pack/other"), b"theirs").unwrap();
         assert_eq!(romfs_there(&copy, &out, true).unwrap(), There::Kept);
+        // (what the stage does: the assets read the chosen folder, nothing is written into the other)
+        let (staging, r) = (d.join("staging"), Reporter::to(Format::Json, Box::new(std::io::sink())));
+        let place = |romfs: &Path| {
+            let game = GameSource::Folder { romfs: romfs.to_path_buf(), exefs: d.join("exefs") };
+            ReadStage.place(&game, &out, &staging, true, &r)
+        };
+        let placed = place(&copy).unwrap();
+        assert_eq!((placed.files, placed.read.as_deref()), (2, Some(copy.as_path())));
+        assert_eq!(placed.romfs_dir, RomfsDir::Theirs);
+        assert!(!original.join("Pack/ZsDic.pack.zs").exists());
+        assert_eq!(std::fs::read(original.join("Pack/other")).unwrap(), b"theirs");
+        assert!(place(&original).is_err(), "chosen itself, it is said to be incomplete");
         assert!(!crate::folder::romfs_made_here(&out), "still the player's");
+        // (none there: none is made)
+        fsx::remove_tree(&original).unwrap();
+        place(&copy).unwrap();
+        assert!(!original.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

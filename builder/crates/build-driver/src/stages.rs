@@ -59,6 +59,8 @@ pub struct RomfsPlaced {
     pub bytes: u64,
     /// Damaged files replaced by stand-ins (an incomplete dump): their names.
     pub stood_in: Vec<String>,
+    /// The dump's romfs, for the assets to read, when none is linked into the game folder (the Xbox).
+    pub read: Option<PathBuf>,
     /// What the swap does with a `romfs` folder in the game folder.
     pub romfs_dir: RomfsDir,
     /// The builder's own files of the game folder (by name) this build has none of: removed at the swap (a damaged
@@ -127,6 +129,8 @@ pub trait GameFiles: Sync {
 pub struct AssetPlaces<'a> {
     /// The game folder: its romfs folder (a dump's, linked) and, before the first build that stages it, its title.
     pub out: &'a Path,
+    /// The romfs folder, when it is not the game folder's ([`RomfsPlaced::read`]).
+    pub romfs: Option<&'a Path>,
     /// Where the assets are written (the work folder's `finish/`), laid out as the game folder: the finish puts them
     /// in with the build's other files, all at once, so a build that fails before leaves the old build's whole.
     pub into: &'a Path,
