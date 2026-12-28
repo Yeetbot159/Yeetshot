@@ -235,7 +235,7 @@ int main() {
                   memory("RX_D3D12_HARD_LIMIT_MB") == "5024" &&
                   memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "64" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
-                  memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "1" &&
+                  memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" &&
                   memory("RX_D3D12_COMPUTE_WAIT") == "1" &&
                   memory("RX_D3D12_WS_TRIM_MB") == "0",
               "the Direct3D 12 low-memory profile sets the verified <5 GB Series S caps, sparse split, zero reclaim, rings and tight caches");
