@@ -1,16 +1,18 @@
 <p align="center">
-  <img src="../assets/branding/xbox-hookshot.png" alt="Longshot Xbox hookshot logo" width="220">
+  <img src="../assets/branding/longshot-standalone.png" alt="YeetShot" width="220">
 </p>
 
 # Longshot on Xbox Series X|S (Developer Mode)
 
-An experimental port of Longshot to Xbox consoles in Developer Mode, as a UWP app, the way the Xbox Emulation Hub's
-ports are installed. **Xbox gameplay remains unverified.** What is here now:
+This page is for people who work on the Xbox side: how it is put together, what was measured, and what is open. To install and play,
+read the [main README](../README.md) or the [install guide](../docs/user/xbox-install.md).
 
-- **Longshot** (`xbox/app`), the app a player installs: it finds their game files on a USB drive, has a **Series S**
-  and a **Series X** mode, estimates the build on this console, and starts a built game module with its sound,
-  keyboard, clipboard and links. The package now builds the Vulkan module and carries Mesa Dozen as the Vulkan-on-D3D12
-  driver; this path has not yet been validated on the Series S.
+Players have built the game on a Series S and a Series X, and reached the title screen, the menus, the opening movies and Kokiri Forest,
+where it stopped on 4.0.43 (issues 21 and 22). Nobody has reported the game played through. What is here:
+
+- **The app** (`xbox/app`), YeetShot on the console: it finds the game files on a USB drive, has a **Series S** and a **Series X** mode,
+  builds the game on the console, and starts it with its sound, keyboard, clipboard and links. The releases carry the Direct3D 12
+  renderer. A package with Vulkan over Mesa's Dozen can still be built, and has never been shown to draw on a console.
 - The **Xbox host layer** (`host/uwp`) and the **Xbox build** of the game (`LONGSHOT_XBOX=1`): the game as a module
   that names no desktop DLL.
 - The **loader** (`xbox/loader`) the app runs the module with, and the **probe** (`xbox/probe`) that measures what the
@@ -30,7 +32,7 @@ The plan is the emulators' arrangement taken one step further:
 
 ## The app and its two modes
 
-`Longshot.msix` (`xbox/app`, built by `xbox\app\build.ps1` and by CI, released on `v*` tags) opens on one screen, run
+`Longshot.msix` (`xbox/app`, built by `xbox\app\build.ps1` and by CI, released on `xbox-v*` tags) opens on one screen, run
 with the controller (D-pad, A):
 
 | Row | What it does |
@@ -61,19 +63,13 @@ partition on Xbox. That is not a build-process working-set guarantee: `AppMemory
 and graphics allocations count against the same practical budget. We measure the limit at runtime and must profile the
 compiler and linker on each console before setting job counts or claiming the build fits. ([Xbox UWP resources](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/system-resource-allocation), [expandedResources](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations), [expected app limit](https://learn.microsoft.com/en-us/uwp/api/windows.system.memorymanager.expectedappmemoryusagelimit))
 
-The launcher package now carries CPython, its build dependencies, and llvm-mingw and attempts to run the existing
-`nx2/make_game.py` pipeline on the console. ROMFS and ExeFS can be chosen independently; the build work and resulting
-module stay on the selected ROMFS drive under `Longshot\work` and `Longshot\game`. The Series S probe measured a
-5,120 MB app memory limit, a 4,864 MB commit ceiling, executable generated code, and successful creation of a child
-copy of the probe. The builder uses one compile job with a 3 GB compiler budget. The probe did not
-try to start Python or clang, and this builder has not yet been run on the console; package-process restrictions,
-memory use during linking, and writable USB discovery are still open. It is an experimental implementation, not a
-verified console build.
+The package carries CPython, llvm-mingw, the sources and `longshot-builder.exe`, and the **Build** row runs them on the console. Two reports
+give its time: 37 minutes on a Series S and 48 on a Series X. ROMFS and ExeFS are chosen independently; the build's work and the
+module go to the chosen storage, under `Longshot\work` and `Longshot\game`. The probe measured a 5,120 MB app memory limit and a 4,864 MB
+commit ceiling on a Series S.
 
-The Series S game profile also limits renderer shader/pipeline workers and asynchronous shader-load workers to one
-each; Series X allows two each. This reduces transient compiler concurrency against the consoles' shared CPU/GPU
-memory limits, at the cost of slower shader preparation and first use. These are conservative settings, not a measured
-guarantee that the complete renderer stays within the app's memory ceiling.
+The Series S mode gives the Vulkan renderer's shader and load workers one thread each, the Series X mode two. The Direct3D 12 renderer's
+budgets are the same in both: `renderer_memory_env` in `xbox/app/modules.h`, then the rows of the Graphics and Advanced tabs.
 
 The package declares `removableStorage` for the player's USB drive, and `internetClient` for the Update row, which asks GitHub for
 the newest release (`xbox/app/update.h`). The app does not install a package itself: Device Portal registers YeetShot for the
@@ -83,20 +79,22 @@ Microsoft documents as unsupported on Xbox. ([Xbox UWP limitations](https://lear
 
 | | Series S | Series X |
 | --- | --- | --- |
-| Output | 1920x1080 | 2560x1440 (the game's own) |
 | Quality preset | Minimum (`quality_preset=1`) | Low (`quality_preset=2`) |
+| Render resolution | 50 % (`resolution=4`) | 75 % (`resolution=2`) |
 | Frame rate | 60 (`frame_rate_cap=0`) | 60 |
 | Anisotropic filtering | the game's own (`anisotropic_filtering=0`) | the game's own |
-| Texture budget | 768 MB (`RX_VK_VRAM_MB`) | 1.5 GB |
-| Imported-pool mirror cap | 256 MB (`RX_VK_MIRROR_MB`) | 512 MB |
-| VMA renderer allocation cap | up to 2 GB | up to 4 GB |
-| Image pool at start | off (`RX_VK_IMAGE_PREALLOC=0`) | off |
+| Vulkan: texture budget | 768 MB (`RX_VK_VRAM_MB`) | 1.5 GB |
+| Vulkan: imported-pool mirror cap | 256 MB (`RX_VK_MIRROR_MB`) | 512 MB |
+| Vulkan: VMA allocation cap | up to 2 GB | up to 4 GB |
 | Files compiled at once by the builder | 1 | 2 |
 
-At launch, the renderer cap is at most half of `ExpectedAppMemoryUsageLimit`, further limited to 2 GB on Series S or 4 GB on Series X. If the expected limit is unavailable, the launcher uses a conservative 2 GB cap. VMA's per-heap limits enforce it even when `VK_EXT_memory_budget` is unavailable. This is not a total app-memory boundary: game/host allocations and non-VMA imports are not included; imported mirrors have their separate cap. Microsoft documents that the current `AppMemoryUsageLimit` can grow and that `ExpectedAppMemoryUsageLimit` reports the expected upper cap. The Series S probe measured 5,120 MB; the Series X profile's 8,192 MB still needs an on-console probe.
+The output is the launcher's **Output res** row in both, 1280x720 unless changed. **Auto** takes the Series S mode wherever the console gives the app
+5.5 GB or less, so on a Series X in Developer Mode too (`active_profile` in `launcher.cpp`).
 
-`xbox\app\test\run.ps1` checks the portable parts on a PC (21 checks): the model ids, the modes' choice, the options
-file kept intact but for the mode's lines, the estimate, and the drive search.
+At launch, the Vulkan renderer's cap is at most half of `ExpectedAppMemoryUsageLimit`, further limited to 2 GB on Series S or 4 GB on Series X. If the expected limit is unavailable, the launcher uses a conservative 2 GB cap. VMA's per-heap limits enforce it even when `VK_EXT_memory_budget` is unavailable. This is not a total app-memory boundary: game/host allocations and non-VMA imports are not included; imported mirrors have their separate cap. Microsoft documents that the current `AppMemoryUsageLimit` can grow and that `ExpectedAppMemoryUsageLimit` reports the expected upper cap. The Series S probe measured 5,120 MB; the Series X profile's 8,192 MB still needs an on-console probe.
+
+`xbox\app\test\run.ps1` checks the portable parts on a PC: the modes, the settings files, the drive search, the build's time left,
+the update row, the save backups and the logs.
 
 ## The game on the console: the app, the module and the platform table
 
@@ -357,14 +355,12 @@ GPU memory every two seconds, the sum the console counts against its limit. Resu
 
 | Step | State |
 | --- | --- |
-| Probe app | Series S report received. Follow-up probes test the shader-model 6.4 compute pipeline and bounded non-uniform SRV arrays |
-| Launcher and builder tools (`xbox/app`) | Launcher package includes Python, dependencies, llvm-mingw and a one-job, 3 GB build limit. Console execution is unverified |
-| Memory on PC | Measured (below): over the console's budget as it stands |
-| UWP host layer (`host/uwp/`) | Written; its PC test passes (34 checks, linked against the UWP import library alone) |
-| The game as a module (`LONGSHOT_XBOX=1`) | See "Building the module" |
-| Vulkan on Direct3D 12 | UWP renderer compiles and is packaged with Dozen's UWP import shims. Series S reports shader model 6.4, below Dozen's BDA threshold; the renderer currently stops with a clear message |
-| Game-module loader (`xbox/loader`) | Written; its test passes on a PC (14 checks). On the console: waits for the probe's `codeGeneration` answer |
-| Builder on the console | Packaged CPython/llvm-mingw subprocess path is implemented with a measured memory budget; Python/clang launch, USB output, and full build still need an Xbox run |
+| The app (`xbox/app`) | Runs on Series S and Series X |
+| Building on the console | Works on both |
+| Host layer, module and loader | Run on both: the built game loads and starts |
+| Direct3D 12 | Draws the title, the menus, the movies and the start of Kokiri Forest. Running out of memory and a stopped graphics driver there: changed in 4.0.44 and 4.0.45, not confirmed on a console |
+| Vulkan over Dozen | Not in the releases. Never shown to draw on a console: shader model 6.4 is below what Dozen needs for buffer device addresses |
+| Probe | Reports from a Series S only |
 
 The CPU benchmark on the PC this was written on (24 threads): one thread 259 ms, 24 threads at once 587 ms.
 

@@ -1,12 +1,7 @@
 <h1 align="center">
-  <br>
-  <a>
-  <img src="website/public/branding/xbox-hookshot.png" alt="YeetShot" width="200">
-</a>
-
+  <img src="assets/branding/longshot-standalone.png" alt="YeetShot" width="200">
   <br>
   <b>YeetShot</b>
-  <br>
 </h1>
 
 <h4 align="center">Ocarina of Time on Xbox Series X|S (Developer Mode), and Direct3D 12 on Windows.
@@ -14,267 +9,378 @@
 
 <p align="center">
   <a href="https://github.com/Yeetbot159/Yeetshot/releases"><b>Releases</b></a> |
-  <a href="xbox/README.md">Xbox guide</a> |
-  <a href="docs/install-pc.md">PC guide</a> |
-  <a href="#what-this-fork-adds">What this fork adds</a> |
-  <a href="#install">Install</a> |
-  <a href="#features">Features</a> |
-  <a href="#status-and-known-limits">Status and known limits</a> |
+  <a href="#where-it-stands">Where it stands</a> |
+  <a href="#install-on-an-xbox">Install on an Xbox</a> |
+  <a href="#the-launcher-row-by-row">The launcher</a> |
+  <a href="#when-something-goes-wrong">Problems</a> |
+  <a href="#windows-pc">Windows PC</a> |
+  <a href="#building-from-source">Building</a> |
   <a href="#license">License + Credits</a>
 </p>
 
 YeetShot is an **experimental fork of [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot)**, the static
-recompiler that turns a supported console game's code into a native program on your own PC. YeetShot takes that game to
-an **Xbox Series X|S in Developer Mode** as a UWP app, adds a **native Direct3D 12 back end** beside Vulkan, and ships
-**PC builds** that start on Direct3D 12. It also adds two tools that make **your own** game data smaller: a ROMFS
-texture-mip optimiser and a BFRES model optimiser.
+recompiler that turns a supported console game's code into a native program. YeetShot takes that game to an
+**Xbox Series X|S in Developer Mode**: an app that finds your own game files on a USB drive, compiles the game **on the
+console**, and draws it with a **native Direct3D 12 renderer**. The same renderer runs on Windows.
 
-Everything is built on your own copy of the game, on your PC or on the console. This repository contains **no game, no
-keys and no executable made from one**. Never commit, upload or share anything made from your game, including builds,
-ROMFS/ExeFS folders, `.nup` files and logs that contain game data.
+You need your own copy of the game. This repository and its releases hold **no game, no keys and nothing made from
+one**. Never commit, upload or share anything made from your game: builds, `romfs` and `exefs` folders, `.nup` files.
 
 > [!IMPORTANT]
-> **Xbox gameplay is unverified.** The app, the loader, the UWP host layer and the on-console builder are written and
-> tested on a PC where they can be; no Series S or Series X run has shown a verified frame yet. Read
-> **[Status and known limits](#status-and-known-limits)** before installing anything on a console.
+> **This is a test build, not a finished port.** Players have reached the title screen, the menus and the opening on real consoles,
+> and the game has then stopped around Kokiri Forest. Read [Where it stands](#where-it-stands) before you spend an evening on it.
 
-YeetShot is an unofficial fan project, not affiliated with or endorsed by Nintendo. The Legend of Zelda and Ocarina of
-Time are trademarks of Nintendo.
+YeetShot is an unofficial fan project, not affiliated with or endorsed by Nintendo or Microsoft. The Legend of Zelda and
+Ocarina of Time are trademarks of Nintendo.
 
-## What this fork adds
+## Contents
 
-| Area | What YeetShot adds | Where |
-|---|---|---|
-| **Xbox app** | **YeetShot**, a UWP app for Developer Mode: console model and memory, **Series S**/**Series X** modes, a **Renderer** row (Vulkan + Dozen or Direct3D 12), independent **ROMFS** and **ExeFS** folder selection, **Build**, **Play**, and an on-console ROMFS texture-mip optimiser | [`xbox/app`](xbox/app), [`xbox/README.md`](xbox/README.md) |
-| **Xbox host layer** | The Microsoft Store/UWP side of the host: window, keyboard, clipboard, links, messages, sound over XAudio2, with no desktop DLL for the game module to import | [`host/uwp`](host/uwp) |
-| **Loader** | Maps a game module built on the PC or the console into the app's process, resolves its imports, its exception table and emulated thread-locals | [`xbox/loader`](xbox/loader) |
-| **On-console build** | The package carries CPython, llvm-mingw, the sources and `longshot-builder.exe`; the **Build** row runs the Rust builder on the console, one compile job at a time and inside a measured memory budget | [`xbox/app/launcher.cpp`](xbox/app/launcher.cpp), [`xbox/RELEASE.md`](xbox/RELEASE.md) |
-| **Probe** | Measures what a UWP app gets on a console: memory and commit limits, storage, audio, input, threads, code generation, Direct3D 12 feature level and shader model, heap import, and a CPU benchmark | [`xbox/probe`](xbox/probe) |
-| **Direct3D 12 back end** | `longshot_d3d12.dll`: the game replayed on a D3D12 command stream, shaders translated by Eden and Mesa's `spirv_to_dxil`, with Intel XeSS, XeSS Frame Generation and XeLL on the D3D12 path | [`gpu/d3d12`](gpu/d3d12) |
-| **PC release path** | A self-contained `longshot-builder.exe`, `Play.bat` (Direct3D 12 with the small-memory budgets and a 5,000 MB working-set cap) and a PC install guide | [`scripts/pc/Play.bat`](scripts/pc/Play.bat), [`docs/install-pc.md`](docs/install-pc.md) |
-| **ROMFS optimiser** | Drops the largest mip of every texture in your own extracted ROMFS: about 70 % of a texture's bytes a pass, re-compressed with the ROMFS's own dictionary | [`scripts/romfs-optimise`](scripts/romfs-optimise) |
-| **BFRES model optimiser** | Drops the levels of detail the game only uses far away, and optionally welds close vertices, in your own models; every output is re-parsed and validated before it is written | [`scripts/model-optimise`](scripts/model-optimise) |
-| **Memory controls** | `HOS_WS_CAP_MB` (working-set cap), `RX_D3D12_LEAN_MEMORY` (one switch for the small-machine budgets), `RX_D3D12_WS_TRIM_MB` (the renderer trims its own working set), lazy guest-page mapping, ROMFS file views | [`host/ws_floor.h`](host/ws_floor.h), [`gpu/d3d12/d3d_device.cpp`](gpu/d3d12/d3d_device.cpp), [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md) |
-| **Branding** | YeetShot's name and Xbox hookshot art through the launcher, the package and the game's start-up screen | [`website/public/branding`](website/public/branding), [`xbox/app/AppxManifest.xml`](xbox/app/AppxManifest.xml) |
+- [Where it stands](#where-it-stands)
+- [Downloads](#downloads)
+- [Install on an Xbox](#install-on-an-xbox): [what you need](#what-you-need), [the app](#1-install-the-app),
+  [your game files](#2-put-your-game-files-on-the-drive), [optimise](#3-optimise-romfs), [build](#4-build), [play](#5-play)
+- [The launcher, row by row](#the-launcher-row-by-row)
+- [Updating](#updating) and [your saves](#your-saves)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Windows PC](#windows-pc)
+- [How it works](#how-it-works) and [what is in this repository](#what-is-in-this-repository)
+- [Building from source](#building-from-source)
+- [Contributing](#contributing), [License](#license), [Credits](#credits)
 
-The game itself is Longshot's and Hookshot's: the static recompilation, the Vulkan back end, DLSS, FSR and XeSS on
-Vulkan, ray tracing, mods and the in-game menu all come from there. YeetShot changes the host, adds the console paths
-and the Direct3D 12 back end, and shrinks the data the game reads.
+## Where it stands
+
+What players have reported from real consoles, and what is still open. "Not confirmed" means that the change is tested on a PC
+and no console report has come back yet.
+
+| On the console | State |
+|---|---|
+| Installing, finding the files, Optimise ROMFS | Works |
+| Building the game on the console | Works on Series S and Series X. Reported times: 37 and 48 minutes. Slower drives and first builds can take up to 2 hours |
+| Picture and sound | Works since 4.0.41 on a Series X and 4.0.43 on a Series S ([19](https://github.com/Yeetbot159/Yeetshot/issues/19), [21](https://github.com/Yeetbot159/Yeetshot/issues/21)) |
+| Controller | Works in a game built with 4.0.40 or newer |
+| Title screen, menus, opening movies | Works. One Series S report gives 44 to 60 frames a second there, at 1280x720 |
+| Kokiri Forest and everything after it | **Open.** The game ran out of memory or the graphics driver stopped there on 4.0.43 ([21](https://github.com/Yeetbot159/Yeetshot/issues/21), [22](https://github.com/Yeetbot159/Yeetshot/issues/22)). 4.0.44 and 4.0.45 change what most likely caused it. Not confirmed |
+| The whole game, start to finish | Nobody has reported it |
+
+**Known limits**
+
+- **Memory is the hard part.** The console gives an app in Developer Mode about 5 GB for the CPU and the GPU together. The game
+  was made for a machine with more.
+- **The first start is slow.** The console makes the game's shaders as they are needed, so new areas can stutter or show pieces
+  late the first time. They are kept for the next start.
+- **Direct3D 12 does not answer the game's occlusion queries.** The game asks the GPU what is hidden and gets no real answer, so it
+  draws more than it has to. A few kinds of texture copies are left out and counted in the log.
+- **No DLSS, FSR or XeSS with Direct3D 12.** The code for Intel's XeSS is there, but its settings are switched off in today's builds.
+  Those upscalers and ray tracing belong to the Vulkan renderer, on a PC.
+- **The Xbox app is for Developer Mode only.** It is self-signed, and it is not in the Microsoft Store.
+
+What each version changed is in the [release notes](xbox/RELEASE.md).
 
 ## Downloads
 
-Everything is on the repository's **[Releases](https://github.com/Yeetbot159/Yeetshot/releases)** page. Releases are
-signed: each carries `SHA256SUMS` and `SHA256SUMS.sig`, and the packages never contain game files.
+Everything is on the **[Releases](https://github.com/Yeetbot159/Yeetshot/releases)** page.
 
-| Release | Tag | Files |
+| For | Tag | Files |
 |---|---|---|
-| **Xbox Series X\|S** | `xbox-v*` | `Longshot.msix` (the YeetShot app), `LongshotXbox.cer` (the public certificate it is signed with), `SHA256SUMS`, `SHA256SUMS.sig` |
-| **Windows PC** | `pc-v*` | `longshot-builder.exe` (with `libc++.dll` and `libunwind.dll`), `Play.bat`, `install-pc.md`, `SHA256SUMS`, `SHA256SUMS.sig` |
+| **Xbox Series X\|S** | `xbox-v*` | **`Longshot.msix`**, the YeetShot app: this is all a console needs. `LongshotXbox.cer`, its certificate, is for a Windows PC |
+| **Windows PC** | `pc-v*` | `longshot-builder.exe` (with `libc++.dll` and `libunwind.dll` when the release has them), `Play.bat`, `install-pc.md` |
 
-The game and its Direct3D 12 back end are **built from your own copy of the game**; a release ships the programs that
-make them, never the result.
+Each of these releases also has `SHA256SUMS` and its signature `SHA256SUMS.sig`. To check a file on Windows, compare its line in
+`SHA256SUMS` with what this prints:
 
-## Install
+```powershell
+Get-FileHash .\Longshot.msix -Algorithm SHA256
+```
 
-### Xbox Series X|S (Developer Mode)
+Download YeetShot from this page only. **Never run a command that somebody posts in an issue as a "fix"**: one such command, posted
+here, was malware.
 
-You need an Xbox Series X|S in **Developer Mode** with Device Portal on (Xbox Dev Home → Remote Access), a USB drive
-holding your own game files, and a PC or phone on the same network.
+## Install on an Xbox
 
-1. **Install the package.** Open Device Portal (`https://<console ip>:11443`), **Add**, choose `Longshot.msix`, install.
-   There are no dependency packages to add; Developer Mode installs this self-signed package. If you also install it on
-   a Windows PC, trust `LongshotXbox.cer` first (elevated PowerShell:
-   `Import-Certificate -FilePath .\LongshotXbox.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`), and only for a
-   release you intend to install.
-2. **Give it Game memory.** In Dev Home select **YeetShot**, press the View button, **View details**, and set **App
-   type** to **Game**. As an App the console gives it about 1 GB; as a Game about 5 GB, which is what the port needs.
-3. **Plug in the game.** Put your own extracted `romfs` and `exefs` on the USB drive; the app finds
-   `<drive>\Longshot\game\romfs` and `<drive>\Longshot\game\ExeFS`, and scans the drive's removable storage for other
-   layouts.
-4. **Pick, build, play.** The app's rows are **Console**, **Mode** (Auto / Series S / Series X), **Renderer** (Vulkan +
-   Dozen or Direct3D 12, when the package carries both), **ROMFS**, **ExeFS**, **Build** and **Play**. **Build** runs the
-   packaged Rust builder on the console; **Play** loads the module it left under `<ROMFS drive>\Longshot\game`.
+### What you need
 
-The package carries what the console's Direct3D 12 path needs beside the renderer: Mesa's `spirv_to_dxil.dll` and
-Windows' `dxil.dll` signer. It also carries the ROMFS mip-drop tool, so a console can shrink its own textures before a
-build. The full guide is [`xbox/README.md`](xbox/README.md); what each release changed is in
-[`xbox/RELEASE.md`](xbox/RELEASE.md).
+- An **Xbox Series X or Series S in Developer Mode** (Microsoft's "Dev Mode Activation" app). An Xbox One is not supported.
+- A PC or phone on the same network as the console.
+- The `romfs` and `exefs` folders extracted from **your own copy of the game**: program `0400486024DEC000`, update `v131072`,
+  build `e0f3ccfa`. Another version will not build.
+- A **USB drive formatted as NTFS** that holds those folders. A first build needs about **4.6 GB free**, a later one about 3.6 GB.
+  Optimise ROMFS makes a second copy of `romfs`, so it needs that folder's size as well. The app checks both before it starts.
 
-The two **Mode** presets are starting points, not promises about what a UWP app can use:
+### 1. Install the app
+
+1. In **Dev Home**, turn on **Remote Access**. It shows the address of the console's Device Portal, `https://<console ip>:11443`.
+2. Open that address in the browser of your PC or phone. The browser warns about the certificate: it is the console's own.
+3. Choose **Add**, pick `Longshot.msix`, and install it. There is nothing else to add.
+4. Back in Dev Home, select **YeetShot**, press **View**, choose **View details**, and set **App type** to **Game**.
+
+> [!WARNING]
+> **Do not skip step 4.** As an "App" YeetShot gets about 1 GB of memory, and the build and the game stop without a clear reason.
+> As a "Game" it gets about 5 GB. From 4.0.46 on, the launcher tells you when it is set wrong.
+
+### 2. Put your game files on the drive
+
+```
+<USB drive>\
+  Longshot\
+    game\
+      romfs\      Pack\ZsDic.pack.zs, System\Resource\, ... : the whole folder
+      exefs\      must hold the file "main"
+```
+
+The app also finds `romfs` and `exefs` folders elsewhere near the top of a drive. Plug the drive in and start YeetShot: the **ROMFS
+folder** and **ExeFS folder** rows show what it found. A `romfs` that lacks something says "incomplete", and which file.
+
+### 3. Optimise ROMFS
+
+Recommended on both consoles, because of the 5 GB. Press **A** on **Optimise ROMFS**. It makes a smaller copy of your `romfs` in
+`Longshot\game\romfs-optimised` and selects it. **Your original folder is not changed.** The copy has:
+
+- textures up to five steps smaller, each step half as wide and half as high, and smaller pictures for the menus,
+- models with one level of detail,
+- smaller memory areas for the game, and a size table that matches the smaller files.
+
+The picture is softer, and that is the price of fitting. Always start from your original folder, not from an optimised copy. If your
+copy comes from a version before 4.0.43, make it again: those had a blocky title logo.
+
+### 4. Build
+
+Press **A** on **Build**. The console compiles the game from your files. The first time takes 20 minutes to 2 hours, and the row shows
+about how long is left.
+
+- **Keep YeetShot on the screen.** The console pauses the build when you leave the app, and may close it.
+- **To stop it, press A on Build twice** (4.0.46). What is compiled is kept, and the next Build goes on from there.
+- A later build compiles only what changed.
+
+### 5. Play
+
+Press **A** on **Play**. The first start can take several minutes with sound and no picture while the shaders are made.
+
+In the game, press **View and Menu together** (Select and Start) for the game's own menu: graphics, controls, language, mods and the FPS
+counter. Not every graphics row does something with Direct3D 12.
+
+The short version of this guide is [`docs/user/xbox-install.md`](docs/user/xbox-install.md).
+
+## The launcher, row by row
+
+**LB / RB** switch tabs, the **D-pad** moves, **left / right** change a value, **A** selects. The panel beside the rows explains the
+one you are on.
+
+### Play tab
+
+| Row | What it does |
+|---|---|
+| **Console** | The console it runs on and the memory it gives the app |
+| **Mode** | **Auto**, **Series S** or **Series X**: which graphics settings the game starts with. [See below](#the-two-modes) |
+| **Renderer** | Direct3D 12. The releases carry only this one; a package you build yourself can also carry Vulkan |
+| **ROMFS folder**, **ExeFS folder** | The game files to use. Left and right switch between those found, A looks again |
+| **Build storage** | **External (USB)**: the built game goes on the ROMFS drive. **Internal**: on the console's own drive, inside the app's storage. That is deleted when you uninstall the app |
+| **Game language** | The language of the game's text, one of 16, or "As set in the game". The voices have their own setting in the game's menu |
+| **Overlay** | Off, the FPS, or FPS with CPU, GPU, RAM and VRAM: a few short lines in a corner of the game |
+| **Optimise ROMFS** | Makes the smaller copy of your game files, [step 3](#3-optimise-romfs) |
+| **Build** | Compiles the game, [step 4](#4-build) |
+| **Update** | New in 4.0.46: looks for a newer launcher, and brings your game up to date. [See below](#updating) |
+| **Play** | Starts the game |
+
+### Graphics tab
+
+The defaults are chosen for 5 GB. Change one thing at a time. **Y** puts them all back.
+
+| Row | Default | What it does |
+|---|---|---|
+| **Output res** | 1280x720 | The size of the picture, up to 2048x1152. The biggest cost of all the rows here |
+| **Shadow res** | 512 px | Up to 2048. Higher is crisper |
+| **RT pool** | Auto | The game's memory for render targets. 305 MB is known to crash in Castle Town |
+| **Max RT size** | 1024 px | The largest square shadow map |
+| **3D vol size** | 128 px | The size of the 3D volume textures used for light and fog |
+| **3D fog depth** | 0 (off) | Leave it at 0: other values can stop the graphics driver |
+| **VRAM budget** | Auto | A lower limit for graphics memory. Too low, and textures are loaded again every frame |
+| **Tex budget** | 512 MB | How much memory textures may hold |
+| **5 GB limit** | 5024 MB | Where the renderer starts to let go of textures and unused targets |
+| **Skip title** | Off | Starts straight in your first save slot |
+
+### Advanced tab
+
+| Row | Default | What it does |
+|---|---|---|
+| **Split sparse** | On | Takes memory only for the parts of the game's large pools that are used |
+| **Zero reclaim** | On | Gives empty memory back when an area loads |
+| **Rumble** | On | The controller's vibration. Off saves a little memory and CPU time |
+| **VRAM log** | Off | Writes what the graphics memory is used for into the log |
+| **Reset defaults** | | Puts the Graphics and Advanced tabs back. Your folders and Mode stay |
+
+### The two modes
 
 | | Series S | Series X |
-| --- | --- | --- |
-| Output | 1920x1080 | 2560x1440 (the game's own) |
-| Quality preset | Minimum | Low |
-| Frame rate | 60 | 60 |
-| Texture budget | 768 MB | 1.5 GB |
-| Imported-pool mirror cap | 256 MB | 512 MB |
-| VMA renderer allocation cap | up to 2 GB | up to 4 GB |
+|---|---|---|
+| The game's quality preset | Minimum | Low |
+| Size the 3D is drawn at | 50 % of Output res | 75 % of Output res |
+| Frame rate cap | 60 | 60 |
 | Files compiled at once | 1 | 2 |
 
-### Windows PC
+**Auto uses the Series S mode on a Series X too** when the console gives the app 5 GB, as Developer Mode does. You can change the
+first three in the game's own menu: your changes stay until you choose another mode.
 
-You need your own dumped copy of the game as a `.nup` file, Windows 10/11 x64, and a compatible GPU with current
-drivers. Windows builds start with Direct3D 12 and fall back to Vulkan if it cannot start. The build needs
-about 10 GB free, 12 GB of RAM (16 GB recommended), and the game's files stay where they are: keep the `.nup` where it is.
+## Updating
 
-1. **Download the PC release** into one folder: `longshot-builder.exe`, `libc++.dll`, `libunwind.dll` and `Play.bat`.
-2. **Build a game folder from your own `.nup`**:
-   `longshot-builder build --profile profile --game "D:\path\to\your.nup"`. The game folder is made from your
-   game; keep it on your PC.
-3. **Run `Play.bat`.** It uses the profile at `profile` beside the script and starts the game's Direct3D 12 back end.
-   The release builder places the renderer, Mesa's `spirv_to_dxil.dll` and the Windows SDK's `dxil.dll` beside the game.
-   The script sets this measured memory profile:
-   `RX_D3D12_TEXTURE_BUDGET_MB=128`, `RX_D3D12_MIRROR_MB=32`, `HOS_MEMORY_MB=9472`, `HOS_RES_SCALE=1.0` and
-   `HOS_WS_CAP_MB=5000`. Edit the file to change them; [`docs/install-pc.md`](docs/install-pc.md) explains what each
-   one did on this PC.
+**The launcher.** Install the newer `Longshot.msix` over the old one, the same way as the first time. From 4.0.46 on, the **Update** row looks
+for a newer version on GitHub, and shows a code to scan with your phone. The app cannot install it by itself: on a console in
+Developer Mode that can leave an app that no longer opens. Looking for an update sends nothing about you or your game.
 
-The whole flow, with the switches and the reasons behind them, is in [`docs/install-pc.md`](docs/install-pc.md). Linux
-builds from source with Vulkan (the Longshot developer docs below); the Direct3D 12 back end is Windows-only.
+**The game.** A new launcher does not change the game you built before. Press **Build** again, or, from 4.0.46 on, **Update**: when you have the
+newest launcher and a finished game from an older one, it compiles only what changed. Your old game stays until the new one is done.
+Update does nothing to a game that was never built to the end: press Build for that.
 
-## Features
+> [!WARNING]
+> **Do not uninstall YeetShot to update it.** That deletes its settings, your saves, and your game if Build storage is Internal.
 
-### Renderers
+## Your saves
 
-- **Direct3D 12** (`longshot_d3d12.dll`): the native path this fork adds. The game's command stream is replayed on a
-  D3D12 command list, its shaders translated by Eden's recompiler and Mesa's `spirv_to_dxil` (no DXC at run time), and
-  its pipelines and program cache are kept between runs. Intel XeSS, XeSS Frame Generation (up to 3 frames between two)
-  and XeLL are available here, loaded from the player's own `libxess.dll`/`libxess_fg.dll`/`libxell.dll`; nothing of
-  Intel's is bundled.
-- **Vulkan** (`longshot_vk.dll`): Longshot's back end, with DLSS, FSR and XeSS, ray tracing and the rest. On the
-  console the package can carry it over **Mesa's Dozen** (Vulkan on Direct3D 12); see the status below for what that
-  path can and cannot do on the current UWP D3D12 device.
-- The Xbox app's **Renderer** row picks between them when the package carries both; a package with one renderer starts
-  on it.
+Saves are in the app's own storage. From 4.0.46 on, the launcher copies them to `Longshot\save-backups` on your USB drive when it starts
+and when you press Play, if they have changed. The newest 15 copies stay. If the app has no saves, as after an uninstall, it puts the newest
+copy back. It never writes over a save you have.
 
-### Smaller game data
+## When something goes wrong
 
-- **ROMFS optimiser** ([`scripts/romfs-optimise`](scripts/romfs-optimise)): drops the largest mip of every texture.
-  Measured on this PC, three passes took the market's textures from **1,610 MB to 191 MB of VRAM**; each pass is about
-  70 % of a texture's bytes, and two passes are a good balance between size and softness. It needs your own extracted
-  ROMFS and the `ZsDic.pack.zs` that ships with it.
-- **BFRES model optimiser** ([`scripts/model-optimise`](scripts/model-optimise)): drops LODs (`--keep-lods N`) and
-  optionally welds vertices (`--cell UNITS`) in BFRES v10 models. On `Land_HrlCity_Gate`, keeping 5 of 10 LODs took the
-  model from **28.2 MB to 19.7 MB (−30 %)**. Every output is re-parsed and validated (relocation pointers, buffer
-  sizes, index ranges, dictionaries) before it is written, and an unchanged re-pack is byte-identical.
+| What you see | What to do |
+|---|---|
+| The build or the game stops for no reason, and the launcher shows about 1 GB | Set **App type** to **Game** in Dev Home, [step 1](#1-install-the-app) |
+| The folder rows say "Not selected" | Check the [layout](#2-put-your-game-files-on-the-drive), then press A on **ROMFS folder** to look again |
+| "incomplete" beside a ROMFS folder | The copy of your files is missing something, and the row says what. Copy the folder again |
+| The build has not moved for hours | You probably left the app, and the console paused it. Keep YeetShot on the screen. If it was closed, press Build: it goes on from there |
+| The build failed | Press Build again: what is compiled is kept. If it fails at the same place, report it with `build.log` |
+| Sound but no picture | On the first start, wait a few minutes. If it stays, leave the game running for another minute, so that the log can say how far it got |
+| The controller does nothing in the game | The game was built by a version before 4.0.40. Press Build again |
+| "Graphics device lost" | The console's graphics driver stopped. Close the app and start it again. It is the open problem of this port, and a report helps |
+| The game closes in Kokiri Forest | Known, see [Where it stands](#where-it-stands). Use the optimised ROMFS and the default Graphics tab, and send the logs |
 
-### Memory
+### Reporting a problem
 
-- On **PC**, `Play.bat` is the measured low-memory profile: Direct3D 12, 128 MB of sampled textures, 32 MB of VRAM
-  mirrors, a 9,472 MB guest memory request and a 5,000 MB working-set cap. `RX_D3D12_LEAN_MEMORY=1` gives the
-  small-machine texture/mirror/target/pipeline budgets in one switch, and `RX_D3D12_WS_TRIM_MB` makes the renderer trim
-  its own working set instead of relying on Windows' quota, which only bites under memory pressure.
-- On **Xbox**, the console package starts Direct3D 12 with the low-memory profile: 128 MB of sampled textures, 32 MB of
-  mirrors, a 1,024 MB working-set cap trimmed to 900 MB while playing, and the small-machine target and pipeline
-  budgets. The Vulkan back end keeps its profile's `RX_VK_*` budgets. The **Optimise ROMFS** row drops three texture
-  mips and also runs the BFRES model optimiser (keep 3 LODs, no vertex welding) to cut the memory and VRAM the game
-  needs while playing.
-- [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md) records every number, how it was
-  measured, and the levers that exist. Read its honesty notes before expecting a particular memory figure.
+[Open an issue](https://github.com/Yeetbot159/Yeetshot/issues) with your console, the YeetShot version, what you did, and these files from
+the `Longshot` folder of your USB drive:
 
-### Everything else
+| File | What is in it |
+|---|---|
+| `launcher.log` | The launcher: version, console, builds, and why there was no picture |
+| `longshot_log.txt` | The game's last start. `longshot_log_previous.txt` is the one before |
+| `build.log` | The last build |
 
-Mods, the in-game menu (settings, controls, bug reports), controllers and keyboard/mouse, upscalers and frame
-generation, ray tracing and the save/profile handling are Longshot's and carry over; their guides live under
-[`docs/user`](docs/user).
+They hold no game files. They do name the folders on your drive, so look through them if those names are private. **Never attach game files,
+`romfs` or `exefs` folders, or the built game.**
 
-## Status and known limits
+## Windows PC
 
-YeetShot is a work in progress. The Xbox side is the part that is not done.
+The PC side is for people who want to try the Direct3D 12 renderer on Windows. It gets less attention than the Xbox side: the newest PC release
+is older than the Xbox ones.
 
-- **Xbox gameplay is unverified.** The probe, the app and the loader have PC tests; no Series S or Series X run has
-  produced a verified frame. The tested Series S (package 0.2.9.0) reports **shader model 6.4** and **mesh shader tier
-  0** on its UWP Direct3D 12 device, and both host-memory-import calls returned `E_INVALIDARG`. Mesa Dozen only exposes
-  Vulkan buffer device addresses from shader model 6.6, so the Vulkan path falls into a limited bound-buffer mode
-  (a bounded guest-address table over up to eight imported pools); the mesh-to-compute fallback has an experimental
-  descriptor-backed path. None of that has been validated on a console. Series X has not been probed.
-- **The on-console builder is experimental.** The package carries CPython, llvm-mingw, the sources and the Rust
-  builder, and the **Build** row runs them, but no console run has completed a build yet; the probe's CPU benchmark
-  gives the estimate. A module built on a PC and copied to the USB drive is the path that has been exercised.
-- **Direct3D 12 on PC has known gaps.** It does not implement the game's occlusion queries, so its culling cannot cull
-  and more geometry is drawn than on Vulkan; two texture-copy kinds (texture-to-buffer and scaled/converting copies) are
-  counted and left out; and it holds more VRAM than Vulkan. Frame rate is lower than Vulkan in the heaviest areas.
-  These are renderer work, not switches, and are tracked in
-  [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md).
-- **The Insert menu is drawn by the game-side UI on Direct3D 12**: its tabs, pages, rows and key capture work. The
-  renderer's capability lists and renderer actions are still stubbed, so rows that depend on them show defaults; set
-  renderer options with the switches in [`docs/install-pc.md`](docs/install-pc.md).
-- **The Direct3D 12 back end needs shader model 6.6 and waves of at least 32 lanes**, Mesa's `spirv_to_dxil.dll` and a
-  `dxil.dll` signer. Vulkan fallback also requires a compatible Vulkan driver and GPU.
-- **PC releases are Windows x64.** Linux builds from source and runs Vulkan; the D3D12 back end is Windows-only.
-- **The Xbox packages are signed with a self-signed certificate** for sideloading in Developer Mode; they are not
-  Microsoft Store packages.
+**You need** Windows 10 or 11 x64, your own dump of the game as a `.nup` file, about 10 GB free, 12 GB of RAM (16 GB is better), and a
+graphics card with current drivers. Direct3D 12 needs waves of at least 32 lanes, and the PC guide asks for shader model 6.6.
+
+1. Put the files of the newest `pc-v*` release in one folder.
+2. Build a game folder from your `.nup`, in a terminal in that folder:
+
+   ```powershell
+   .\longshot-builder.exe build --profile profile --game "D:\path\to\your.nup"
+   ```
+
+3. Start `Play.bat`. It starts with Direct3D 12 and falls back to Vulkan when that cannot start. `Play.bat vulkan` or `Play.bat d3d12`
+   chooses one.
+
+Leave the `.nup` where it is: the game keeps reading its data from it. `Play.bat` also sets a low-memory profile (128 MB of textures, a
+5,000 MB cap on the memory held in RAM); open the file to change it. Everything else is in the [PC guide](docs/install-pc.md).
+
+On Linux, build from source and use Vulkan. Direct3D 12 is for Windows and Xbox.
+
+## How it works
+
+```
+your romfs + exefs ──> longshot-builder ──> longshot_game.dll ──> the YeetShot app loads it
+                       (ARM code to C,       (stays on your        │
+                        C to x86-64)          drive)               ├─ host: files, sound, controller, memory
+                                                                   └─ longshot_d3d12.dll: draws the picture
+```
+
+1. **The package holds no game.** It carries the launcher, the renderer, and the tools that build the game: `longshot-builder`, a C
+   compiler (llvm-mingw) and Python.
+2. **The builder** translates the game's ARM code to C, compiles it for the console's processor, and links it into `longshot_game.dll`, which
+   stays on your drive.
+3. **The loader** maps that file into the app, since Windows does not load a DLL from a USB drive into a store-style app.
+4. **The host** stands in for the original console's system: files, saves, sound, controllers, threads and memory.
+5. **The renderer** replays the game's graphics commands on Direct3D 12. It translates the game's shaders on the console, through Eden's
+   recompiler and Mesa's `spirv_to_dxil`.
+
+The console's Direct3D 12 is narrower than a PC's: shader model 6.4, no 16-bit arithmetic in shaders, and no way for the GPU to use the
+game's memory in place. Much of this fork is about living within that and within 5 GB. The details are in the
+[Xbox developer page](xbox/README.md) and in [Direct3D 12: memory and visibility](docs/d3d12-memory-and-visibility.md).
+
+### What YeetShot adds to Longshot
+
+- the Xbox app, its loader, and the host layer for it,
+- building the game on the console,
+- the console's side of the Direct3D 12 renderer, which was [first written by nyannoying](#credits) for Longshot,
+- the ROMFS and model optimisers,
+- the memory controls for small machines.
+
+The recompiler, the Vulkan renderer, the mods and the in-game menu are Longshot's and Hookshot's.
+
+## What is in this repository
+
+| Folder | What it is |
+|---|---|
+| [`xbox/app`](xbox/app) | The launcher: its page, the build and update rows, saves, settings |
+| [`xbox/loader`](xbox/loader) | Loads the built game into the app |
+| [`xbox/probe`](xbox/probe) | A separate small app that measures what a console gives an app |
+| [`host`](host), [`host/uwp`](host/uwp) | The original console's system calls, and their Xbox side |
+| [`gpu/d3d12`](gpu/d3d12), [`gpu/vk`](gpu/vk) | The Direct3D 12 and Vulkan renderers |
+| [`builder`](builder) | `longshot-builder`, in Rust |
+| [`game`](game) | The game's Rust side, and the system mods with its menu ([`game/mods`](game/mods)) |
+| [`scripts/romfs-optimise`](scripts/romfs-optimise), [`scripts/model-optimise`](scripts/model-optimise) | What Optimise ROMFS runs. Both also work on a PC |
+| [`tests`](tests) | The checks. They need no game files |
+| [`docs`](docs) | [For players](docs/user), [for mod makers](docs/modding), [for developers](docs/dev/README.md) |
+| [`.github/workflows`](.github/workflows) | The builds of the releases |
 
 ## Building from source
 
-### The PC game
+**The Xbox package.** The simplest way is GitHub: the [Xbox release workflow](.github/workflows/release.yml), run by hand, builds and tests
+everything and leaves `Longshot-xbox-test` with the package in it. It takes about 20 minutes and releases nothing.
 
-The build system is Longshot's: `mise run setup`, then `python -I scripts/dev.py`. The developer docs cover it:
+On a PC you need Visual Studio 2022 with the x64 C++ tools, the Windows SDK 10.0.26100, Python 3.14 and llvm-mingw. Build the renderer
+first:
 
-- [Setup](docs/dev/setup.md) and the [daily loop](docs/dev/developing.md)
-- [How Longshot works](docs/dev/reference/architecture.md)
-- [CONTRIBUTING.md](CONTRIBUTING.md) for the rules (including: no game files leave your PC)
-
-### The Direct3D 12 back end
-
-Windows, llvm-mingw, and the tree's shaders generated first (they are not checked in):
-
-```
-mise run shaders
+```powershell
 $env:LONGSHOT_DIRECTX_HEADERS = "<Microsoft DirectX-Headers folder>"
-python -I gpu/d3d12/build.py --out <out> --mingw <llvm-mingw> --cpm <CPM packages>
+python -I gpu/d3d12/build.py --out xbox/out/renderer-d3d12 --mingw <llvm-mingw> --cpm <CPM packages>
 ```
 
-It writes `longshot_d3d12.dll` (and `longshot_d3d12.map`). The back end includes Intel's `<xess/xess_d3d12.h>` and
-`<xell/*.h>` MIT headers, which are not in the repository: the release workflow fetches them into `third_party/xess/inc/`
-(commit and SHA-256s in [`third_party/xess/PROVENANCE.md`](third_party/xess/PROVENANCE.md)); without them the build stops
-at `d3d_xess.cpp`/`d3d_xell.cpp`. Put the DLL beside `longshot-game.exe` with Mesa's
-`spirv_to_dxil.dll` (its provenance, SHA-256 and licence are in
-[`third_party/mesa-spirv-to-dxil`](third_party/mesa-spirv-to-dxil)) and Windows' `dxil.dll`, then start with
-`RX_D3D12=1` (now the default).
+Then pack the app:
 
-### The Xbox app
-
-Visual Studio 2022 or later with the x64 C++ tools and the Windows 10/11 SDK (10.0.26100), and Python 3:
-
-```
+```powershell
 powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll
-powershell -ExecutionPolicy Bypass -File xbox\probe\build.ps1
 ```
 
-`-Renderer <longshot_vk.dll> -Mesa <mesa-dist-win x64 folder>` builds a Vulkan + Dozen package instead, and `-NoTools`
-leaves the on-console build tools out. `xbox\app\test\run.ps1`, `xbox\probe`, `xbox\loader\test\run.ps1` and
-`host\uwp\test\run.ps1` are the PC checks that cover the portable parts. See [`xbox/README.md`](xbox/README.md) for the
-package layout, the loader, the platform table and the on-console build.
+The workflow file shows how each of those folders is fetched. `-NoTools` makes a small package that cannot build the game on the console.
 
-### Releases
+**The launcher's tests** need only a C++ compiler:
 
-Pushing a tag builds and publishes a release on GitHub:
+```powershell
+powershell -ExecutionPolicy Bypass -File xbox\app\test\run.ps1
+```
 
-- `pc-v*` — the PC builder and `Play.bat` ([`.github/workflows/pc-release.yml`](.github/workflows/pc-release.yml))
-- `xbox-v*` — `Longshot.msix` and the certificate ([`.github/workflows/release.yml`](.github/workflows/release.yml))
+**The PC game** is built Longshot's way: [set up](docs/dev/setup.md), then [the daily loop](docs/dev/developing.md).
 
-## Help
-
-- **Xbox:** [`xbox/README.md`](xbox/README.md) and [`xbox/RELEASE.md`](xbox/RELEASE.md) — install, modes, the probe and
-  what is still unverified.
-- **PC:** [`docs/install-pc.md`](docs/install-pc.md) — the `.nup`, building, the switches and the memory profile.
-- **Models:** [`docs/model-repack.md`](docs/model-repack.md) — what a BFRES v10 model looks like and why the re-packer
-  is written the way it is.
-- **Direct3D 12:** [`docs/d3d12-memory-and-visibility.md`](docs/d3d12-memory-and-visibility.md) — measurements and the
-  remaining gaps.
-- **The game:** [`docs/user`](docs/user) — settings, controllers, mods, saves and common problems.
+**Releases** are made by pushing a tag: `xbox-v*` for the Xbox, with the version in the first line of [`xbox/RELEASE.md`](xbox/RELEASE.md), and
+`pc-v*` for the PC.
 
 ## Contributing
 
-Bug reports and code for this fork belong in [this repository's Issues and Pull Requests](https://github.com/Yeetbot159/Yeetshot/issues).
-Say which part it is (Xbox app, Direct3D 12, optimisers, PC release) and give the PC or console, the GPU and driver, and
-the release or commit; never attach game files, builds or logs made from the game. Changes to the recompiler, the
-Vulkan back end or the game itself belong upstream in [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot).
+Reports from real consoles are what this port needs most, also when something works. Say which console, which version, how far you
+got, and add the [logs](#reporting-a-problem).
 
-The rule with no exceptions: **no game files, keys, ROMFS/ExeFS folders, `.nup` files or anything made from them** leave
-your PC — not in a commit, a release, an issue or a chat. [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[developer docs](docs/dev/README.md) cover building and checking a change.
+Code for the Xbox app, the Direct3D 12 renderer, the optimisers and the PC release belongs in
+[this repository](https://github.com/Yeetbot159/Yeetshot/pulls). Changes to the recompiler, the Vulkan renderer or the game itself belong
+in [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot).
+
+The one rule without exceptions: **no game files, keys, `romfs` or `exefs` folders, `.nup` files or anything made from them** leave your
+PC or console. [CONTRIBUTING.md](CONTRIBUTING.md) and the [developer docs](docs/dev/README.md) say how a change is built and checked.
 
 ## License
 
