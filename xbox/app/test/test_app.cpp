@@ -310,8 +310,34 @@ static void test_copies_in_the_way() {
     fs::remove_all(game);
 }
 
+// (launcher.ini: the scan's thread and the window's both save it, and the app can be closed at any moment)
+static void test_write_file() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "longshot-test-write";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path at = dir / "launcher.ini";
+    const std::string a(200000, 'a'), b(90000, 'b');
+    CHECK(lx::write_file(at, a), "a file is written");
+    std::atomic<bool> stop{false};
+    std::thread one([&] { while (!stop) lx::write_file(at, a); }), two([&] { while (!stop) lx::write_file(at, b); });
+    bool whole = true;
+    for (int i = 0; i < 2000 && whole; ++i) {
+        std::ifstream f(at, std::ios::binary);
+        const std::string now{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+        whole = now == a || now == b;
+    }
+    stop = true;
+    one.join(), two.join();
+    CHECK(whole, "a settings file is the old one or the new one at any moment, with two threads saving it");
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator()) == 1, "nothing is left beside it");
+    CHECK(!lx::write_file(dir / "none" / "x", a), "a file that cannot be written is said");
+    fs::remove_all(dir);
+}
+
 int main() {
     test_gamepad_keys();
+    test_write_file();
     test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesX) == lx::Model::series_x, "Series X id");

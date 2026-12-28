@@ -117,10 +117,7 @@ std::string read_file(const fs::path& p) {
     return s.str();
 }
 
-void write_file(const fs::path& p, const std::string& data) {
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    f << data;
-}
+using lx::write_file;
 
 std::string mb(uint64_t bytes) {
     char b[32];

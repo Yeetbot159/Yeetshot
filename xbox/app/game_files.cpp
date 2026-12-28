@@ -124,6 +124,11 @@ bool unfinished_copy(const fs::path& copy) {
     std::error_code ec;
     return fs::exists(unfinished_mark(copy), ec);
 }
+bool write_file(const fs::path& p, const std::string& data) {
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << data;
+    return bool(f.flush());
+}
 std::vector<fs::path> copies_in_the_way(const fs::path& game, const fs::path& keep, std::uintmax_t available, std::uintmax_t wanted) {
     if (available >= wanted) return {};
     std::vector<std::pair<fs::file_time_type, fs::path>> found;
