@@ -385,10 +385,6 @@ mod tests {
         // (said before the build reads or compiles anything, too: build.rs)
         let e = check_dump_romfs(&game, &out).unwrap_err();
         assert!(matches!(e, Error::Player { code: "romfs_folder_theirs", .. }), "{e}");
-        // (the Xbox: a folder that is not the whole romfs is refused as well)
-        std::fs::remove_file(out.join("romfs/Pack/ZsDic.pack.zs")).unwrap();
-        std::fs::write(out.join("romfs/Pack/other"), b"theirs").unwrap();
-        assert!(romfs_there(&dump, &out, true).is_err(), "a mod's files are not the game's romfs");
         // (none there: made, and noted the builder's; a build after links it again)
         fsx::remove_tree(&out.join("romfs")).unwrap();
         ReadStage.romfs(&game, &out, &staging, &r).unwrap();
@@ -414,7 +410,11 @@ mod tests {
         stand_in_dump(&copy);
         assert_eq!(romfs_there(&copy, &out, true).unwrap(), There::Kept);
         assert!(romfs_there(&copy, &out, false).is_err(), "a PC's game reads the folder beside it: refused");
-        assert_eq!(romfs_there(&original, &out, true).unwrap(), There::Link { there: true, empty: false });
+        // (a player's photo of 4.0.43: a romfs there that is not whole, a copy broken off or a mod's files, refused every
+        // Build from the folder they did choose)
+        std::fs::remove_file(original.join("Pack/ZsDic.pack.zs")).unwrap();
+        std::fs::write(original.join("Pack/other"), b"theirs").unwrap();
+        assert_eq!(romfs_there(&copy, &out, true).unwrap(), There::Kept);
         assert!(!crate::folder::romfs_made_here(&out), "still the player's");
         std::fs::remove_dir_all(&d).unwrap();
     }
