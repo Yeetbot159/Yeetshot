@@ -1680,6 +1680,30 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_between_a_sliders_steps_is_its_value() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let m = Arc::new(
+            parse(
+                br#"{"id":"system/x","name":"X","version":"1.0.0","settings":[
+                  {"id":"budget","type":"slider","label":"Budget","min":0,"max":1050,"step":105,"default":0}]}"#,
+                Reader::System,
+            )
+            .unwrap(),
+        );
+        // (the Xbox app's RX_VK_VRAM_MB=768 on the Texture budget's steps of 105: the renderer took it, the menu showed Auto)
+        for (switch, value) in [("768", "768"), ("2000", "0"), ("lots", "0")] {
+            let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(move |_, _| Some(switch.to_owned())));
+            s.attach(&main, &mut st, "system/x", &m);
+            assert_eq!(s.get(&main, &st, "system/x", &m, "budget").unwrap(), value, "{switch}");
+        }
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        s.attach(&main, &mut st, "system/x", &m);
+        assert!(s.set(&main, &mut st, "system/x", &m, "budget", &J::from(768)).is_err(), "a mod's own set keeps to the steps");
+    }
+
+    #[test]
     fn a_read_setting_is_told_by_read_changed_not_changed() {
         host_sys::fake::reset();
         let main = MainThread::for_tests();
