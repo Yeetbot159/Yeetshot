@@ -17,6 +17,7 @@
 #include "d3d_internal.h"
 #include "d3d_draw.h"
 #include "d3d_recorder.h"
+#include "d3d_scaled_copy.h"
 
 #include <span>
 
@@ -652,9 +653,10 @@ Target* target_for(const nvn_tex* t) {
                      t->d.width, t->d.height, t->d.depth, (unsigned long long)rd.Width, rd.Height, (unsigned)rd.DepthOrArraySize);
         }
     }
+    // (colour is held whole: held_smaller, d3d_scaled_copy.h)
     // (do not clamp non-square depth targets unless RX_D3D12_MAX_RT_DIM_ALL is set: clamping a 1536x864 depth target
     //  to 1280x720 while its paired color target or copy stays 1536x864 fails ID3D12GraphicsCommandList::Close with 0x80070057)
-    if (max_rt_dim > 0 && !volume && (clamp_all || rd.Width == rd.Height) && (rd.Width > max_rt_dim || rd.Height > max_rt_dim)) {
+    if (!volume && held_smaller(max_rt_dim, rd.Width, rd.Height, depth, clamp_all)) {
         const double sc = (double)max_rt_dim / (double)std::max<UINT64>(rd.Width, rd.Height);
         rd.Width = std::max<UINT64>(1, (UINT64)(rd.Width * sc + 0.5));
         rd.Height = std::max<UINT>(1, (UINT)(rd.Height * sc + 0.5));
@@ -2185,9 +2187,9 @@ std::atomic<int64_t> st_copies{0}, st_copies_skipped{0};
 
 /// A copy left out: counted, and the first few of each kind logged
 void skipped(int kind, const char* why, const nvn_tex* t) {
-    static int logged[8];
+    static int logged[9];
     st_copies_skipped++;
-    if (kind < 0 || kind >= 8 || logged[kind]++ >= 4) return;
+    if (kind < 0 || kind >= 9 || logged[kind]++ >= 4) return;
     logf("d3d12: a texture copy is left out: %s (NVN format %#x, target %d, %ux%u x%u at %#llx)", why, t ? t->d.format : 0,
          t ? t->d.target : 0, t ? t->d.width : 0, t ? t->d.height : 0, t ? t->L.layers : 0,
          (unsigned long long)(t ? t->gpu : 0));
@@ -2228,6 +2230,17 @@ bool side_of(const nvn_tex* t, const nvn_view* v, const NVNcopyRegion& r, Side& 
         s.layer = (uint32_t)first, s.layers = std::min<uint32_t>(count, n - s.layer);
     }
     return s.w && s.h && !(s.x % (uint32_t)s.bw) && !(s.y % (uint32_t)s.bh);
+}
+
+/// The side's region in the resource that holds it, which may be smaller than the game's texture (d3d_scaled_copy.h); s then names
+/// the resource's texels. false: it does not lie in it
+bool side_held(Side& s, const D3D12_RESOURCE_DESC& rd) {
+    const uint32_t pw = (uint32_t)std::max<UINT64>(1, rd.Width >> s.level), ph = std::max<UINT>(1, rd.Height >> s.level);
+    // (a block-compressed level is held as whole blocks: no render target, and never smaller)
+    if (s.bw > 1 || s.bh > 1) return s.x < pw && s.y < ph;
+    if (!scaled_span(s.lw, pw, s.x, s.w) || !scaled_span(s.lh, ph, s.y, s.h)) return false;
+    s.lw = pw, s.lh = ph;
+    return !s.vol || s.z + s.d <= std::max<uint32_t>(1, rd.DepthOrArraySize >> s.level);
 }
 
 /// Whether a copy writes all of a texture of one level and one layer (a new one is not uploaded first)
@@ -2315,6 +2328,11 @@ void copy_b2t(const nvn_p_copy_bt& p, int64_t stride) {
     if (h.f.depth || (h.target && h.target->depth)) return skipped(3, "a buffer-to-texture copy into a depth texture", t);
     if (s.level >= h.rd.MipLevels || (!s.vol && s.layer + s.layers > h.rd.DepthOrArraySize))
         return skipped(4, "a buffer-to-texture copy into a level or layer its texture here has not", t);
+    {   // (a buffer's texels are the game's size: into a target held smaller they do not fit, d3d_scaled_copy.h)
+        Side at = s;
+        if (!side_held(at, h.rd) || (s.bw == 1 && s.bh == 1 && (at.lw != s.lw || at.lh != s.lh)))
+            return skipped(8, "a buffer-to-texture copy into a render target held smaller", t);
+    }
     // (the rows as the resource holds them: ASTC decoded to RGBA8, 3 components widened to 4, else the blocks as they are)
     const uint32_t to = h.f.widen == 3 ? 4 : h.f.widen ? 16 : 0;
     const uint64_t out_row = h.f.astc ? (uint64_t)s.w * 4 : h.f.widen ? (uint64_t)wb * to : packed;
@@ -2376,6 +2394,11 @@ void copy_t2t(const nvn_p_copy_tt& p) {
         return skipped(2, "a texture-to-texture copy into a texture there is none of", p.dst);
     if (s.level >= hs.rd.MipLevels || d.level >= hd.rd.MipLevels)
         return skipped(4, "a texture-to-texture copy of a level its texture here has not", p.dst);
+    const bool asked_same = s.w == d.w && s.h == d.h;
+    if (!side_held(s, hs.rd) || !side_held(d, hd.rd)) return skipped(8, "a texture-to-texture region outside the target held smaller", p.dst);
+    // (both held smaller alike: a part of one rounded a texel longer than the other's)
+    const auto near_same = [](uint32_t a, uint32_t b) { return a + 1 >= b && b + 1 >= a; };
+    if (asked_same && near_same(s.w, d.w) && near_same(s.h, d.h)) s.w = d.w = std::min(s.w, d.w), s.h = d.h = std::min(s.h, d.h);
     const auto room = [](const Side& x, const Held& h) -> uint32_t {   // (the images the resource has from the side's first)
         return x.vol ? 1u : (uint32_t)h.rd.DepthOrArraySize - std::min<uint32_t>(x.layer, h.rd.DepthOrArraySize);
     };
