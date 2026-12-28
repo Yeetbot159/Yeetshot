@@ -1,8 +1,10 @@
 // The modules the app loads by hand and the resolver of their imports: xbox/app/modules.h.
 #include "modules.h"
+#include "gamepad_keys.h"
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -191,6 +193,7 @@ HMODULE open_windows(const std::string& b) {
 
 // XInput as the game asks for it (host/nn_hid.c, by LoadLibrary): the app's reader (Windows.Gaming.Input, through the game's
 // stand-in), which a UWP app is given on every console; a slot it has no controller in, the system's, where there is one
+std::atomic<bool> g_from_system[4];   // (the slot's last reading was the system's: its vibration goes there too)
 DWORD WINAPI xinput_state(DWORD user, void* state) {
     using get_t = DWORD(WINAPI*)(DWORD, void*);
     static const get_t app = g_win32 ? (get_t)g_win32("XInputGetState") : nullptr;
@@ -199,10 +202,29 @@ DWORD WINAPI xinput_state(DWORD user, void* state) {
         return h ? (get_t)(void*)GetProcAddress(h, "XInputGetState") : nullptr;
     }();
     const DWORD r = app ? app(user, state) : DWORD(ERROR_DEVICE_NOT_CONNECTED);
-    return r && system ? system(user, state) : r;
+    if (user >= 4 || !system || !state) return r;
+    if (!r && !(user == 0 && g_gamepads.by_keys())) return g_from_system[user] = false, r;
+    struct { DWORD packet; WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } x{};   // (XINPUT_STATE)
+    const DWORD s = system(user, &x);
+    const LongshotUwpGamepad g{x.buttons, x.lt, x.rt, x.lx, x.ly, x.rx, x.ry, 1};
+    if (!r && !g_gamepads.system_wins(!s, g)) return g_from_system[user] = false, r;
+    if (!s) std::memcpy(state, &x, sizeof x);
+    g_from_system[user] = !s;
+    return s;
+}
+DWORD WINAPI xinput_rumble(DWORD user, void* vibration) {
+    using set_t = DWORD(WINAPI*)(DWORD, void*);
+    static const set_t app = g_win32 ? (set_t)g_win32("XInputSetState") : nullptr;
+    static const set_t system = [] {
+        HMODULE h = open_windows("xinput1_4.dll");
+        return h ? (set_t)(void*)GetProcAddress(h, "XInputSetState") : nullptr;
+    }();
+    const set_t f = user < 4 && g_from_system[user] ? system : app;
+    return f ? f(user, vibration) : DWORD(ERROR_DEVICE_NOT_CONNECTED);
 }
 void* xinput_lookup(const char* name) {
     if (name && !strcmp(name, "XInputGetState")) return (void*)xinput_state;
+    if (name && !strcmp(name, "XInputSetState")) return (void*)xinput_rumble;
     if (void* f = g_win32 ? g_win32(name) : nullptr) return f;
     HMODULE h = open_windows("xinput1_4.dll");
     return h ? (void*)GetProcAddress(h, name) : nullptr;

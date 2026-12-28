@@ -55,7 +55,11 @@ enum { XINPUT_GAMEPAD_DPAD_UP = 1, XINPUT_GAMEPAD_DPAD_DOWN = 2, XINPUT_GAMEPAD_
        XINPUT_GAMEPAD_B = 8192, XINPUT_GAMEPAD_X = 16384, XINPUT_GAMEPAD_Y = 32768 };
 typedef struct { WORD wButtons; uint8_t bLeftTrigger, bRightTrigger; int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY; } XINPUT_GAMEPAD;
 typedef struct { DWORD dwPacketNumber; XINPUT_GAMEPAD Gamepad; } XINPUT_STATE;
+typedef struct { WORD wLeftMotorSpeed, wRightMotorSpeed; } XINPUT_VIBRATION;
 typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
+typedef DWORD(WINAPI *XInputSetStateFn)(DWORD, XINPUT_VIBRATION *);
+static XInputSetStateFn xinput_set;   /* (nor its vibration) */
+void hos_pad_motors(uint16_t out[2]) { out[0] = out[1] = 0; }
 static XInputGetStateFn xinput_get;   /* (no XInput: SDL has the pads) */
 #define LOAD_LIBRARY_SEARCH_SYSTEM32 0x800
 static HMODULE LoadLibraryA(const char *name) { (void)name; return NULL; }

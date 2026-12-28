@@ -1207,6 +1207,18 @@ void hos_sdl_rumble(float low, float high) {
     InterlockedExchange(&rumble_high, (LONG)(high * 65535));
 }
 
+/* What the two motors of a controller SDL does not have play now, heavy and light (nn_hid.c xinput_motors): the game's
+   vibration, a mod's rumble or the menu's test, by the Vibration and Vibration strength rows, as pads_step mixes them. */
+void hos_pad_motors(uint16_t out[2]) {
+    const int64_t now = hos_now_ns();
+    const int strength = HOS_SETTING(vibration, VIB_MODE_AUTO) == VIB_MODE_OFF ? 0 : HOS_SETTING(rumble_strength, 100);
+    const uint64_t mod = __atomic_load_n(&rumble_mod, __ATOMIC_RELAXED);
+    unsigned heavy = (uint16_t)rumble_low, light = (uint16_t)rumble_high;
+    if (now < __atomic_load_n(&rumble_test_until, __ATOMIC_RELAXED)) heavy = light = 0xC000;
+    else if (mod && now / 1000000LL < (int64_t)(mod >> 16)) heavy = light = (unsigned)(mod & 0xffffu);
+    rumble_strength(heavy, light, strength, out);
+}
+
 /* The game's own vibration value for one side (0 left, 1 right; {amp_low, freq_low, amp_high, freq_high}), for the
    pads that play HD rumble (hd_rumble.h); nn_hid.c's vibration_send, beside hos_sdl_rumble. */
 void hos_sdl_rumble_hd(int side, const float value[4]) {

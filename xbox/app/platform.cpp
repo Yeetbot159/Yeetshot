@@ -22,6 +22,7 @@
 #include <optional>
 
 #include "dcomp_shim.h"
+#include "gamepad_keys.h"
 #include "waited_call.h"
 
 namespace longshot_xbox {
@@ -268,9 +269,9 @@ void audio_close(void* stream) {
     delete s;
 }
 
-// ---- gamepads (Windows.Gaming.Input) ----
+// ---- gamepads (Windows.Gaming.Input, and the window's key events until it shows a press: gamepad_keys.h) ----
 
-int gamepad_read(uint32_t user_index, LongshotUwpGamepad* out) {
+int read_gaming_input(uint32_t user_index, LongshotUwpGamepad* out) {
     if (!out) return 0;
     std::memset(out, 0, sizeof *out);
     try {
@@ -306,6 +307,16 @@ int gamepad_read(uint32_t user_index, LongshotUwpGamepad* out) {
     } catch (...) {
         return 0;
     }
+}
+
+int gamepad_read(uint32_t user_index, LongshotUwpGamepad* out) {
+    if (!out) return 0;
+    const bool worked = g_gamepads.reader_works(), played = g_gamepads.keys_played();
+    const int r = g_gamepads.choose(user_index, read_gaming_input(user_index, out), *out, g_keys);
+    if (g_note && !worked && g_gamepads.reader_works()) g_note("Controller: the game reads it (Windows.Gaming.Input).");
+    if (g_note && !played && g_gamepads.keys_played())
+        g_note("Controller: Windows.Gaming.Input shows no press, so the game gets the window's button events.");
+    return r;
 }
 
 void gamepad_rumble(uint32_t user_index, uint16_t left_motor, uint16_t right_motor) {
@@ -360,6 +371,7 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
 
 void platform_on_key(unsigned vk, bool down) {
     if (vk < 256) g_keys[vk] = down ? 1 : 0;
+    if (down) g_gamepads.key_down(vk);
 }
 void platform_on_char(uint32_t c) { push(LONGSHOT_UWP_EV_TEXT, int(c)); }
 void platform_on_resize(int w, int h) {
@@ -371,7 +383,11 @@ void platform_on_focus(bool f) {
         for (auto& k : g_keys) k = 0;
     push(LONGSHOT_UWP_EV_FOCUS, f ? 1 : 0);
 }
-void platform_on_suspend() { push(LONGSHOT_UWP_EV_SUSPEND); }
+void platform_on_suspend() {
+    for (uint32_t i = 0; i < 4; ++i) gamepad_rumble(i, 0, 0);   // (the game is frozen next, with its motors as they are)
+    for (auto& k : g_keys) k = 0;                               // (and a button let go meanwhile sends no event)
+    push(LONGSHOT_UWP_EV_SUSPEND);
+}
 void platform_on_resume() { push(LONGSHOT_UWP_EV_RESUME); }
 void platform_on_close() { push(LONGSHOT_UWP_EV_CLOSE); }
 

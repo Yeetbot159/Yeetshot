@@ -50,7 +50,13 @@ enum { XINPUT_GAMEPAD_DPAD_UP = 1, XINPUT_GAMEPAD_DPAD_DOWN = 2, XINPUT_GAMEPAD_
        XINPUT_GAMEPAD_B = 8192, XINPUT_GAMEPAD_X = 16384, XINPUT_GAMEPAD_Y = 32768 };
 typedef struct { WORD wButtons; uint8_t bLeftTrigger, bRightTrigger; int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY; } XINPUT_GAMEPAD;
 typedef struct { DWORD dwPacketNumber; XINPUT_GAMEPAD Gamepad; } XINPUT_STATE;
+typedef struct { WORD wLeftMotorSpeed, wRightMotorSpeed; } XINPUT_VIBRATION;
 typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
+typedef DWORD(WINAPI *XInputSetStateFn)(DWORD, XINPUT_VIBRATION *);
+static volatile int motors_set;
+static DWORD WINAPI fake_motors(DWORD user, XINPUT_VIBRATION *v) { if (!user && v->wLeftMotorSpeed == 77) motors_set++; return ERROR_SUCCESS; }
+static XInputSetStateFn xinput_set = fake_motors;
+void hos_pad_motors(uint16_t out[2]) { out[0] = 77, out[1] = 0; }   /* (pad_sdl.c's: the game's vibration) */
 
 /* the game's thread, and what the fake XInput saw */
 static pthread_t game_thread;
@@ -137,6 +143,7 @@ int main(void) {
     CHECK(asked_elsewhere > 0);
     CHECK(empty_asked_elsewhere >= 6);   /* (the three empty slots, asked again after a second, by the thread) */
     CHECK(a_seen);
+    CHECK(motors_set == 1);   /* (the vibration, by the same thread, once while it does not change: tests/test_xinput_rumble.py) */
     /* (the keyboard policy's count: an idle XInput-only controller is a controller, and an unplugged one is not) */
     fake_buttons = 0;
     Sleep(120);

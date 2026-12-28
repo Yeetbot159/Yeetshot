@@ -67,6 +67,8 @@ enum { B_SPRINT = 48 };
 
 typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
 static XInputGetStateFn xinput_get;
+typedef DWORD(WINAPI *XInputSetStateFn)(DWORD, XINPUT_VIBRATION *);
+static XInputSetStateFn xinput_set;   /* (loaded with xinput_get; NULL: no vibration through XInput) */
 static int64_t sampling;
 
 static volatile LONG pad_count_now;   /* (the controllers connected at the last read: pads_read) */
@@ -734,9 +736,11 @@ int hos_xinput_pads(void) { return (int)__atomic_load_n(&xinput_pads_now, __ATOM
    or a virtual pad's driver installed), and with no controller SDL reads, the game's input read asked all four empty
    slots each second, in one read. Players on a keyboard and mouse got that hitch every second, and a controller
    plugged in "raised the frame rate". pads_read now takes the thread's last reading. */
+static int xinput_there[XUSER_MAX_COUNT];   /* (the slots with a controller at the last poll) */
 static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
     static int64_t retry[XUSER_MAX_COUNT];
-    static int was_connected[XUSER_MAX_COUNT];
+    static int was_used[XUSER_MAX_COUNT];
+    int *const was_connected = xinput_there;
     uint64_t raw = 0;
 #ifdef __EMSCRIPTEN__
     xinput_get = XInputGetState;
@@ -753,6 +757,7 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
             if (!x) x = LoadLibraryA("xinput9_1_0.dll");
 #endif
             if (x) xinput_get = (XInputGetStateFn)GetProcAddress(x, "XInputGetState");
+            if (x) xinput_set = (XInputSetStateFn)GetProcAddress(x, "XInputSetState");
         }
     }
     static const struct { WORD x; int b; } map[] = {
@@ -768,13 +773,14 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         XINPUT_STATE xs;
         if (xinput_get((DWORD)p, &xs) != ERROR_SUCCESS) {
             if (was_connected[p]) hos_log("hid: controller %d disconnected", p);
-            was_connected[p] = 0;
+            was_connected[p] = was_used[p] = 0;
             retry[p] = now + 1000000000LL;
             continue;
         }
         if (!was_connected[p]) hos_log("hid: controller %d connected", p);
         was_connected[p] = 1;
         const WORD w = xs.Gamepad.wButtons;
+        if (w && !was_used[p]) was_used[p] = 1, hos_log("hid: controller %d: its first press is read (buttons %04x)", p, w);
         for (unsigned i = 0; i < sizeof map / sizeof *map; i++)
             if (w & map[i].x) raw |= 1ULL << map[i].b;
         if (xs.Gamepad.bLeftTrigger > 64) raw |= 1ULL << HOS_PAD_LTRIGGER;
@@ -794,6 +800,27 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
     __atomic_store_n(&xinput_pads_now, (LONG)live, __ATOMIC_RELEASE);
     *out_raw |= raw;
     return live;
+}
+
+/* (longshot) The game's vibration on the controllers only XInput has: SDL plays its own pads' (pad_sdl.c), and where there
+   is no SDL, as on the Xbox, nothing else turns the motors. Sent when it changes, to the slots with a controller in them;
+   play 0: all stopped. */
+static void xinput_motors(const int there[XUSER_MAX_COUNT], int play) {
+    void hos_pad_motors(uint16_t out[2]);   /* pad_sdl.c */
+    static uint16_t sent[XUSER_MAX_COUNT][2];
+    uint16_t want[2] = {0, 0};
+    if (!xinput_set) return;
+    if (play) hos_pad_motors(want);
+    for (int p = 0; p < XUSER_MAX_COUNT; p++) {
+        if (!there[p]) {
+            sent[p][0] = sent[p][1] = 0;
+            continue;
+        }
+        if (sent[p][0] == want[0] && sent[p][1] == want[1]) continue;
+        XINPUT_VIBRATION v = {want[0], want[1]};
+        xinput_set((DWORD)p, &v);
+        sent[p][0] = want[0], sent[p][1] = want[1];
+    }
 }
 
 static SRWLOCK xinput_lock = SRWLOCK_INIT;
@@ -825,6 +852,7 @@ static DWORD WINAPI xinput_main(void *arg) {
         const int wanted = now - __atomic_load_n(&xinput_wanted_ns, __ATOMIC_RELAXED) < XINPUT_WANTED_NS;
         const int live = wanted ? xinput_poll(now, &raw, s) : last_live;
         if (wanted) last_live = live;
+        xinput_motors(xinput_there, wanted);
         xinput_publish(raw, s, live);   /* (not wanted: nothing held, so a reading from before SDL took over never
                                            comes back; the count is the last one read, so it does not flap to none
                                            while nothing is asking) */

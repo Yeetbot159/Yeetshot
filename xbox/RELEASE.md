@@ -20,6 +20,15 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   renderer could keep its pipeline store, and in none where it could not. The store is off on the console now.
 - Shadow maps held smaller to save memory: a copy into one could name pixels past its edge, and the whole batch of work was refused.
 
+## The controller
+- **It did nothing on 4.0.41 (issue 15):** that Build had failed, and Play started the game built before 4.0.40, which drops every
+  press. The controller works in a game built since: press Build. The launcher says so now when a game is that old.
+- **Vibration never worked on the console.** The game sent it only to a library the console does not have. It goes to the controller now,
+  by the menu's Vibration and Vibration strength rows, and stops when the console suspends the app.
+- If the console's controller reader shows no press, the game takes the button events that work the launcher. The sticks are then all
+  the way or at rest.
+- `launcher.log` and `longshot_log.txt` say which reader the game uses and when the first press comes.
+
 ## Start and memory
 - The shader cache is kept in the app's own folder. On most consoles it could not be written at all, so every start made every shader
   again, a second or more for the large ones. The first start is still slow, the next ones should not be.

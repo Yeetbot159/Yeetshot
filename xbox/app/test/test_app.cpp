@@ -1,6 +1,7 @@
 // The launcher's portable parts on a PC: the console models, the two modes' settings and how they are written into
 // longshot_options.ini, the build estimate, finding game folders on a drive (a temporary folder standing in for it),
 // launcher.ini's settings round trip, and the renderer choice RX_D3D12.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -13,6 +14,7 @@
 
 #include "../build_progress.h"
 #include "../game_files.h"
+#include "../gamepad_keys.h"
 #include "../launcher_log.h"
 #include "../modules.h"
 #include "../optimise_progress.h"
@@ -44,7 +46,65 @@ static std::string profile_env(const lx::Profile& p, const std::string& name) {
     return {};
 }
 
+// The controller by the window's key events, until Windows.Gaming.Input shows a press (gamepad_keys.h)
+static void test_gamepad_keys() {
+    uint8_t keys[256] = {};
+    auto one = [&](unsigned vk) {
+        std::fill(std::begin(keys), std::end(keys), uint8_t(0));
+        keys[vk] = 1;
+        return lx::gamepad_from_keys(keys);
+    };
+    const struct { unsigned vk; uint32_t button; const char* what; } buttons[] = {
+        {0xC3, 0x1000, "A"}, {0xC4, 0x2000, "B"}, {0xC5, 0x4000, "X"}, {0xC6, 0x8000, "Y"}, {0xC7, 0x0200, "right shoulder"},
+        {0xC8, 0x0100, "left shoulder"}, {0xCB, 0x0001, "up"}, {0xCC, 0x0002, "down"}, {0xCD, 0x0004, "left"},
+        {0xCE, 0x0008, "right"}, {0xCF, 0x0010, "Menu"}, {0xD0, 0x0020, "View"}, {0xD1, 0x0040, "left stick pressed"},
+        {0xD2, 0x0080, "right stick pressed"}};
+    for (const auto& b : buttons) CHECK(one(b.vk).buttons == b.button, b.what);
+    CHECK(one(0xC9).left_trigger == 255 && one(0xCA).right_trigger == 255, "the triggers");
+    CHECK(one(0xD3).thumb_ly > 0 && one(0xD4).thumb_ly < 0 && one(0xD5).thumb_lx > 0 && one(0xD6).thumb_lx < 0, "the left stick");
+    CHECK(one(0xD7).thumb_ry > 0 && one(0xD8).thumb_ry < 0 && one(0xD9).thumb_rx > 0 && one(0xDA).thumb_rx < 0, "the right stick");
+
+    std::fill(std::begin(keys), std::end(keys), uint8_t(0));
+    LongshotUwpGamepad g{}, idle{}, held{};
+    idle.connected = held.connected = 1, idle.thumb_lx = 900, held.buttons = 0x2000, held.thumb_lx = 20000;
+    lx::GamepadSource s;
+    CHECK(!s.choose(0, 0, g, keys), "no reader and no key: no controller");
+    s.key_down('A');
+    CHECK(!s.choose(0, 0, g, keys), "a keyboard's key is not a controller");
+    keys[0xC3] = 1;
+    s.key_down(0xC3);
+    CHECK(s.choose(0, 0, g, keys) && g.buttons == 0x1000 && s.keys_played(), "the reader has none: the window's A is the game's");
+    g = idle;
+    CHECK(s.choose(0, 1, g, keys) && g.buttons == 0x1000, "the reader's shows nothing: the window's A is the game's");
+    g = {};
+    CHECK(!s.choose(1, 0, g, keys), "the keys are one controller, not four");
+    keys[0xC3] = 0;
+    g = idle;
+    CHECK(s.choose(0, 1, g, keys) && g.buttons == 0 && g.thumb_lx == 900, "let go: the reader's own reading");
+    g = {};
+    CHECK(s.choose(0, 0, g, keys) && g.connected && !g.buttons, "let go with no reader: still connected, nothing held");
+    g = held;
+    CHECK(s.choose(0, 1, g, keys) && g.buttons == 0x2000 && s.reader_works(), "the reader shows a press: it is the game's");
+    keys[0xC3] = keys[0xD6] = 1;
+    g = held;
+    CHECK(s.choose(0, 1, g, keys) && g.buttons == 0x2000 && g.thumb_lx == 20000, "from then on the keys change nothing");
+    g = {};
+    CHECK(!s.choose(0, 0, g, keys), "and a controller switched off is gone");
+
+    lx::GamepadSource t;   // (the console's own XInput, against the keys)
+    t.key_down(0xC3);
+    g = {};
+    CHECK(t.choose(0, 0, g, keys) && t.by_keys(), "the keys gave this reading");
+    CHECK(!t.system_wins(true, idle), "a system's XInput that shows nothing does not take their place");
+    CHECK(t.system_wins(true, held) && t.system_wins(true, idle), "one that shows a press does, and keeps it at rest");
+    CHECK(!t.system_wins(false, held), "but not with its controller gone");
+    std::fill(std::begin(keys), std::end(keys), uint8_t(0));
+    g = held;
+    CHECK(t.choose(0, 1, g, keys) && !t.by_keys(), "the reader's own reading is not the keys'");
+}
+
 int main() {
+    test_gamepad_keys();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesX) == lx::Model::series_x, "Series X id");
     CHECK(lx::model_from_device_id(true, 0x12345678) == lx::Model::unknown, "an unknown id is unknown");
@@ -372,6 +432,8 @@ int main() {
         CHECK(lx::built_with(drive) == "v4.0.43.0", "the version that built the module is read back");
         CHECK(lx::old_module_note("v4.0.43.0", "v4.0.43.0").empty() && lx::old_module_note("", "").empty(),
               "this version's own module is not warned about");
+        CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("controller") != std::string::npos,
+              "an old game's note says why the controller may do nothing");
         CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("v4.0.39.0") != std::string::npos &&
                   lx::old_module_note("", "v4.0.43.0").find("press Build") != std::string::npos,
               "an older version's module is, with what to press");
