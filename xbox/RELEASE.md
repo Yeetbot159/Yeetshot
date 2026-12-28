@@ -1,4 +1,4 @@
-# Longshot Xbox Series S and X D3D12 (v4.0.44.0) - V-Sync, the TV's refresh rate, Quit and Restart
+# Longshot Xbox Series S and X D3D12 (v4.0.44.0) - Kokiri Forest, less memory, V-Sync, Quit and Restart
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.43 is in it. Each fix has a test on a PC, with made-up files.
 
@@ -6,6 +6,19 @@ An experimental test build. **Not run on a console yet.** Everything in 4.0.43 i
 kept, so it should be much shorter than the first time.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
+
+## Kokiri Forest (issue 21) and memory
+From the logs a player sent: thank you.
+- **Surfaces that were missing:** the console refused the programs that light much of the 3D world, because they asked for 16-bit
+  arithmetic it does not have. They do the same work in 32 bits now, with the same results.
+- **The freeze, then "device removed":** steps of the first 3D scene were left out while their programs were made, and later steps took
+  their sizes from what those had not written. Such steps are left out too now, and the console waits for these programs. That this is
+  what stopped the graphics driver is likely, not proven.
+- **Less memory:** the console's GPU works on copies of the game's memory, and each copy also took up the game's side of it, used or
+  not. Only what the game uses counts now, and what it frees goes back to the console. How much that saves in the forest is not measured.
+- **A shorter first load:** three threads make the shaders of a new area where one did. The first visit still takes a while.
+- The renderer read up to 500 MB of memory every 120 frames to look for some to give back. It stops now as soon as it knows there is none.
+- The game's log says every minute what its memory is used for. If it still stops, please send `longshot_log.txt`.
 
 ## The picture
 - **The V-Sync row works.** It did nothing: every frame waited for the TV, as with On, and held up the renderer meanwhile. On Auto, the

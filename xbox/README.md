@@ -146,7 +146,7 @@ game's log says which: `longshot_log.txt` beside `launcher.log`, which gets the 
 |---|---|
 | Feature level 11.0, shader model 6.4 | Takes both. Guest pointers go through a table of raw views (`d3d_pointer_table.h`) where shader model 6.6 would index the heap |
 | No GPU upload heap | Custom heaps in the one system memory, which the CPU and the GPU both write |
-| `OpenExistingHeapFromAddress1` returns `0x80070057` | The game's pools get copies for the GPU, kept in step both ways (`d3d_copy_pools.h`). Tried once at the start; `RX_D3D12_COPY_POOLS=1` always, `0` never |
+| `OpenExistingHeapFromAddress1` returns `0x80070057` | The game's pools get copies for the GPU, kept in step both ways (`d3d_copy_pools.h`). A page the game never touched, or freed, has no memory on its side. Tried once at the start; `RX_D3D12_COPY_POOLS=1` always, `0` never |
 | Signed shaders | The real hash, not the BYPASS value (`d3d_dxil_hash.h`) |
 
 `tests/test_d3d12_warp.py` runs that path on Windows' software device in the release workflow. `tests/test_xbox_renderer_start.py`
