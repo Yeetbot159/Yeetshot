@@ -451,6 +451,24 @@ int main() {
 #else
     assert(munmap(memory, mock_size()) == 0);
 #endif
+    {   // (the Fog page's rows of the game's snapshot, as both back ends read them)
+        static LsSettings row{};
+        for (int* v : {&row.fog_ground_enabled, &row.fog_sky_enabled, &row.fog_ground_noise, &row.fog_sky_noise,
+                       &row.fog_ground_scattering, &row.fog_sky_scattering, &row.fog_ground_emission, &row.fog_sky_emission}) *v = -1;
+        for (int* v : {&row.fog_ground_near_density, &row.fog_sky_near_density, &row.fog_ground_far_density, &row.fog_sky_far_density,
+                       &row.fog_ground_scattering_percent, &row.fog_sky_scattering_percent, &row.fog_ground_emission_percent,
+                       &row.fog_sky_emission_percent}) *v = density_loaded;
+        row.fog_ground_absorption = row.fog_sky_absorption = absorption_loaded;
+        set_from(row);
+        check(!overrides(), "the Fog page as it comes changes nothing");
+        row.fog_volumetric_off = 1;
+        set_from(row);
+        check(overrides() && master == 1, "Disable volumetric fog is taken from the snapshot");
+        row.fog_volumetric_off = 0, row.fog_preset = custom_preset, row.fog_sky_far_density = 40;
+        set_from(row);
+        check(master == 0 && active_profiles()[sky][far_density] == 40 && active_profiles()[ground] == defaults,
+              "a layer's row reaches its own layer");
+    }
     if (regressions) return 1;
     std::puts("PASS: fog master, Ground/Sky overrides, restoration and stale targets");
 }

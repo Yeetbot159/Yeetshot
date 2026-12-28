@@ -134,6 +134,7 @@ void api_finish() {
 void api_present(const nvn_tex* t, const int crop[4]) {
     mkwvk::fps_presented();   // (the FPS counter: the game's frame ends here, on its presenting thread)
     mkwvk::FpsRender fr;
+    fog_present();
     present(t, crop);
 }
 void api_register_texture(int id, const nvn_tex* t, const nvn_view* v) { texture_registration(id, t, v); }
@@ -209,7 +210,7 @@ int api_output_preview_retired(uint64_t) { return 0; }
 int api_output_trial_phase(uint64_t, int) { return 0; }
 int api_output_trial_publish(uint64_t, void (*)(void*, uint64_t), void*) { return 0; }
 void api_nvn_present_trial(const nvn_tex*, const int[4], uint64_t) {}
-int api_settings_apply(const LsSettings*, const LsSettings*) { return 1; }   // (1: the snapshot taken)
+int api_settings_apply(const LsSettings* now, const LsSettings*) { return settings_taken(now); }   // (1: the snapshot taken)
 int api_capabilities(LsCapabilities*) { return 0; }
 int api_renderer_status(LsRendererStatus* out) {
     if (!out) return 0;

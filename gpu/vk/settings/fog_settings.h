@@ -92,6 +92,19 @@ void set_options(int disable, int preset, const Profiles& custom) {
     options_changed = true;
 }
 
+// The Fog page's rows of the game's snapshot (LsSettings), for both back ends (settings/fog.cpp, gpu/d3d12/d3d_fog.cpp)
+template<class Settings> void set_from(const Settings& s) {
+    const Profiles custom{{
+        {s.fog_ground_enabled, s.fog_ground_near_density, s.fog_ground_far_density, s.fog_ground_noise,
+         s.fog_ground_scattering_percent, percent_loaded, s.fog_ground_absorption,
+         s.fog_ground_emission_percent, s.fog_ground_scattering, s.fog_ground_emission},
+        {s.fog_sky_enabled, s.fog_sky_near_density, s.fog_sky_far_density, s.fog_sky_noise,
+         s.fog_sky_scattering_percent, percent_loaded, s.fog_sky_absorption, s.fog_sky_emission_percent,
+         s.fog_sky_scattering, s.fog_sky_emission},
+    }};
+    set_options(s.fog_volumetric_off, s.fog_preset, custom);
+}
+
 // The fixture changes a target after a field read to prove the immediate identity checks below reject it. The real
 // game can still change it after that final check; closing that interval needs synchronization with resource lifetime.
 #ifdef FOG_SETTINGS_TEST_HOOKS

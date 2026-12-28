@@ -71,6 +71,15 @@ stamped = re.search(r"^STAMPED = \((.*?)\)", read("gpu/d3d12/build.py"), re.M | 
 for name in ("d3d_pointer_table.h", "d3d_dxil_hash.h"):
     need(name in stamped, "build.py: %s is not stamped: the program cache would keep shaders made without it" % name)
 
+# (the Fog page: the snapshot kept, applied at each present, and no import the console may lack)
+api, fog = read("gpu/d3d12/d3d_api.cpp"), read("gpu/d3d12/d3d_fog.cpp")
+need("return settings_taken(now);" in api, "d3d_api.cpp: the game's settings snapshot is dropped, so the Fog page does nothing")
+shown = block(api, "void api_present(const nvn_tex* t, const int crop[4]) {")
+need("fog_present();" in shown and shown.index("fog_present();") < shown.index("present(t, crop);"),
+     "d3d_api.cpp: the fog's settings are not applied at the present")
+need(fog.index("#define WriteProcessMemory") < fog.index('#include "../vk/settings/fog_settings.h"'),
+     "d3d_fog.cpp: WriteProcessMemory is imported: the renderer would not load on a console without it")
+
 need("hos_uwp->message(" in read("host/uwp/display_uwp.c").split("the renderer did not start")[1][:400],
      "display_uwp.c: a renderer that did not start is not said on the screen")
 print("the Direct3D 12 renderer draws and presents within a Series S's limits")
