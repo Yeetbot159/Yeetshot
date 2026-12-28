@@ -548,7 +548,7 @@ fn the_default_places() {
 }
 
 #[test]
-fn a_build_into_the_dump_or_with_its_work_folder_in_it_is_refused_before_anything_is_touched() {
+fn a_build_inside_the_dump_or_with_its_work_folder_in_it_is_refused_before_anything_is_touched() {
     let d = scratch("dump-overlap");
     let root = tree(&d);
     let dump = d.join("dump");
@@ -562,7 +562,8 @@ fn a_build_into_the_dump_or_with_its_work_folder_in_it_is_refused_before_anythin
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
     let source = GameSource::from_path(&dump).unwrap();
-    for (out, work) in [(dump.clone(), d.join("work")), (d.join("Longshot"), dump.clone())] {
+    // (the dump's own folder is the console's game folder, Longshot/game: only one inside its romfs or exefs is refused)
+    for (out, work) in [(dump.join("romfs/game"), d.join("work")), (d.join("Longshot"), dump.clone())] {
         let mut o = BuildOptions::new(source.clone(), &out);
         (o.root, o.work, o.store, o.prepare_shaders) = (Some(root.clone()), Some(work), Some(d.join("store")), false);
         let p = Places::of(&o).unwrap();
