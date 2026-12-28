@@ -446,7 +446,7 @@ int main() {
         CHECK(b.words(u) == "42.0%  |  2 of 3 files  |  12 min so far  |  about 18 min left", "the share, the files and the times");
         // (a builder that says nothing for longer than any step takes: the words tell the player, where the bar alone looked fine)
         CHECK(b.words(u + 360000).find("no news") == std::string::npos &&
-                  b.words(u + 720000) == "81.3%  |  2 of 3 files  |  24 min so far  |  about 6 min left  |  no news for 12 min",
+                  b.words(u + 720000) == "65.4%  |  2 of 3 files  |  24 min so far  |  about 6 min left  |  no news for 12 min",
               "a build that hangs is told from one that works");
         // (the player leaves the app for two hours: the console suspends it, and the build stands still)
         lx::BuildProgress away = b;
@@ -454,9 +454,23 @@ int main() {
         CHECK(away.words(u + 7200000) == b.words(u) && away.reached(u + 7200000 + 60000) == b.reached(u + 60000),
               "the time away is not the build's");
         // (nothing said for 5 minutes, as while the game links: the bar and the time go on, neither to its end)
-        CHECK(b.left(u + 300000) == "about 13 min left" && b.reached(u + 300000) > 0.57 && b.reached(u + 300000) < 0.60,
+        CHECK(b.left(u + 300000) == "about 13 min left" && b.reached(u + 300000) > 0.53 && b.reached(u + 300000) < 0.60,
               "both go on between the builder's lines");
-        CHECK(b.left(u + 9000000) == "about a minute left" && b.reached(u + 9000000) <= 0.99, "a step longer than thought is not done");
+        CHECK(b.left(u + 9000000) == "taking longer than expected" && b.reached(u + 9000000) < 0.95, "a step longer than thought is not done");
+        // (issue 23: a second build, its files all compiled, had 76 s left as it began to link; the link and the finish took ten
+        // minutes, and the bar stood at 99.0% with "about a minute left" from the second one on: it looked hung, and was closed)
+        lx::BuildProgress again;
+        again.line(R"({"v":1,"type":"build_progress","fraction":0.6,"seconds":76})", t);
+        double before = again.reached(t);
+        bool moves = true;
+        for (int minute = 1; minute <= 10; minute++) {
+            const double now = again.reached(t + minute * 60000);
+            moves &= now > before + 0.001 && now < 0.97;
+            before = now;
+        }
+        CHECK(moves && again.words(t + 300000).find("99.0%") == std::string::npos &&
+                  again.left(t + 300000) == "taking longer than expected",
+              "a step that takes many times what was thought does not stand at 99%");
         b.line(R"({"v":1,"type":"progress","stage":"compile","fraction":0.9,"overall":0.8})", u);
         b.line(R"({"v":1,"type":"build_progress","fraction":0.40,"seconds":7500})", u);
         CHECK(b.words(u) == "42.0%  |  2 of 3 files  |  12 min so far  |  about 2 h 5 min left",
