@@ -164,7 +164,7 @@ void api_invalidate(uint64_t, uint64_t) {}
 // (version 31: what the host asks before it gives up the game thread's virtual core for nvn_invalidate. Nothing here waits:
 // done, the core kept)
 int api_invalidate_quick(uint64_t, uint64_t) { return 1; }
-int api_guest_imported(uint64_t lo, uint64_t hi) { return inplace_covers(lo, hi) ? 1 : 0; }
+int api_guest_imported(uint64_t lo, uint64_t hi) { return !inplace_covers(lo, hi) ? 0 : copy_pools_on() ? 2 : 1; }
 void api_event_signal(uint64_t gpu, uint32_t value) {
     mkwvk::FpsRender fr;
     event_signal(gpu, value);

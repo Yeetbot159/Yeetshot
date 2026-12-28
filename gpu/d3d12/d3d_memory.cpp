@@ -5,6 +5,7 @@
 // measured) come with the storage buffers.
 #include "d3d_internal.h"
 #include "d3d_copy_pools.h"
+#include "d3d_zero_sweep.h"
 
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
 #include "../vk/retired_give_back.h"   // (when a retired pool closes: as the Vulkan back end's retired imports go back)
@@ -301,8 +302,15 @@ uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool ope
 // (copy_pools_decide); RX_D3D12_COPY_POOLS=1: always, 0: never
 std::atomic<bool> copies_on{false};
 bool copy_pools() { return copies_on.load(std::memory_order_relaxed); }
+/// (CopyPools::HeldAt) Guest memory from p on that is committed, or only reserved
+uint64_t guest_held(const uint8_t* p, uint64_t n, bool* held) {
+    MEMORY_BASIC_INFORMATION mi{};
+    if (VirtualQuery(p, &mi, sizeof mi) != sizeof mi) return n;
+    *held = mi.State == MEM_COMMIT;
+    return (uint64_t)(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize - p);
+}
 CopyPools& copies() {
-    static CopyPools c((uint64_t)std::max(0, env_int("RX_D3D12_COPY_BASE_MB", 64)) << 20);
+    static CopyPools c((uint64_t)std::max(0, env_int("RX_D3D12_COPY_BASE_MB", 64)) << 20, guest_held);
     return c;
 }
 
@@ -551,7 +559,8 @@ std::unique_ptr<SubRun> run_open(const Opened& o, uint64_t lo, uint64_t hi, HRES
     auto r = std::make_unique<SubRun>();
     r->lo = lo, r->hi = hi;
     uint8_t* const p = host->guest_base() + lo;
-    if (!commit_reserved(p, hi - lo, added)) return nullptr;
+    // (a copy's pages of the game's need no memory: what the game has not used reads as zeros in the copy too)
+    if (!copy_pools() && !commit_reserved(p, hi - lo, added)) return nullptr;
     if (copy_pools()) {
         if (FAILED(hr = copy_buffer(hi - lo, r->buf.put(), &r->copy_cpu)) || !r->copy_cpu) return nullptr;
         copy_add(lo, hi, r->copy_cpu, o.pool_lo, o.pool_hi);
@@ -809,8 +818,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                      (unsigned long long)o->lo, (unsigned long long)((o->hi - o->lo) >> 20), (unsigned long long)(pool_added >> 20));
         }
     } else if (!why && copy && !split_done) {
-        if (!commit_reserved(p, o->hi - o->lo)) why = "its pages did not commit for the copy";
-        else if (FAILED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) || !o->copy_cpu) why = "no copy of it could be made";
+        if (FAILED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) || !o->copy_cpu) why = "no copy of it could be made";
         else copy_add(o->lo, o->hi, o->copy_cpu, lo, hi);
     }
     // (RenderDoc in the process: the buffer stays mapped. Its capture takes what the CPU writes into mapped memory at each submit,
@@ -1039,8 +1047,9 @@ bool inplace_covers(uint64_t lo, uint64_t hi) {
     if (lo < opening_hi && opening_lo < hi) {   // (a pool being opened: its pages stay committed from before open_pool commits them)
         static std::atomic<int> told{0};
         if (told++ < 20)
-            logf("d3d12: the game frees %#llx-%#llx as pool %#llx-%#llx is opened in place: zeroed, not decommitted",
-                 (unsigned long long)lo, (unsigned long long)hi, (unsigned long long)opening_lo, (unsigned long long)opening_hi);
+            logf("d3d12: the game frees %#llx-%#llx as pool %#llx-%#llx is opened%s",
+                 (unsigned long long)lo, (unsigned long long)hi, (unsigned long long)opening_lo, (unsigned long long)opening_hi,
+                 copy_pools() ? "" : " in place: zeroed, not decommitted");
         return true;
     }
     const bool covered = cover.any(lo, hi);
@@ -1177,35 +1186,23 @@ void reclaim_zero_sweep(int64_t number, int mode) {
             std::shared_lock lk(opened_mu);
             if ((a0 < opening_hi && opening_lo < a1) || cover.any(a0, a1)) continue;
         }
-        uint64_t comm_bytes = 0, zero_bytes = 0;
-        std::vector<uint64_t> zero_blocks;
+        static std::vector<uint64_t> blocks, zero_blocks;   // (one thread sweeps: the one that presents)
+        blocks.clear();
         for (uint64_t a = a0; a < a1;) {
             MEMORY_BASIC_INFORMATION mi{};
             if (VirtualQuery(base + a, &mi, sizeof mi) != sizeof mi) break;
             const uint64_t r_end = std::min(a1, (uint64_t)((static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize) - base));
-            if (mi.State == MEM_COMMIT && mi.Protect == PAGE_READWRITE) {
-                const uint64_t b0 = (a + 0xFFFFull) & ~0xFFFFull;
-                const uint64_t b1 = r_end & ~0xFFFFull;
-                for (uint64_t b = b0; b < b1; b += 0x10000ull) {
-                    comm_bytes += 0x10000ull;
-                    swept_bytes += 0x10000ull;
-                    const uint64_t* w = reinterpret_cast<const uint64_t*>(base + b);
-                    bool all_zero = true;
-                    for (size_t i = 0; i < (0x10000ull / 8); i++) {
-                        if (w[i] != 0) {
-                            all_zero = false;
-                            break;
-                        }
-                    }
-                    if (all_zero) {
-                        zero_bytes += 0x10000ull;
-                        zero_blocks.push_back(b);
-                    }
-                }
-            }
-            a = r_end > a ? r_end : a + 0x10000ull;
+            if (mi.State == MEM_COMMIT && mi.Protect == PAGE_READWRITE)
+                for (uint64_t b = (a + 0xFFFFull) & ~0xFFFFull; b + kZeroBlock <= r_end; b += kZeroBlock) blocks.push_back(b);
+            a = r_end > a ? r_end : a + kZeroBlock;
         }
-        if (comm_bytes < (16ull << 20) || zero_bytes * 100 < comm_bytes * 95) continue;
+        const uint64_t comm_bytes = blocks.size() * kZeroBlock;
+        if (comm_bytes < (16ull << 20)) continue;
+        size_t looked = 0;
+        const bool cold = mostly_zero(base, blocks, &zero_blocks, &looked);
+        swept_bytes += looked * kZeroBlock;
+        if (!cold) continue;
+        const uint64_t zero_bytes = zero_blocks.size() * kZeroBlock;
         // 100% zero pools >=16 MB can be reclaimed immediately; partially-zero (95..99%) pools require 2 consecutive sweeps.
         const bool all_zero_pool = (zero_bytes == comm_bytes);
         if (!all_zero_pool && !seen_pools.count(p.lo)) {

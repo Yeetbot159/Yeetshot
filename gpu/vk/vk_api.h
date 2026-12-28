@@ -482,7 +482,8 @@ typedef struct MkwVkRenderer {
                              const uint8_t *src, uint64_t row_pitch, uint64_t image_pitch);
     void (*nvn_invalidate)(uint64_t gpu, uint64_t size);
     void (*nvn_pool_created)(uint64_t gpu, uint64_t size);   /* a memory pool made (non-virtual): imported early */
-    /* whether the GPU may use guest memory in [lo, hi) through an import (the host keeps such pages committed) */
+    /* whether the GPU may use guest memory in [lo, hi) through an import (the host keeps such pages committed):
+       1, or 2 where it uses copies of them instead (they go back to the system when freed, and are marked written) */
     int (*guest_imported)(uint64_t lo, uint64_t hi);
     /* virtual pages [gpu, gpu + size) mapped now are about to be unmapped or remapped (the old mapping still in place):
        what the GPU wrote into textures there goes into their memory first */

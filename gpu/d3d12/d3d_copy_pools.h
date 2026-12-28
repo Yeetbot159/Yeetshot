@@ -4,6 +4,8 @@
 // - what the GPU wrote goes back to guest memory once the GPU passed it (retired), before the game is told its work is done.
 // A page both write is the hard case: copying it whole either way would undo the other's words. So a page a shader may write
 // (mark) keeps a third copy, its bytes as both sides last had them, and a word that differs from it says whose it is.
+// Guest pages that are only reserved (the game never touched them, or freed them) are not read: a read would commit them, and
+// they hold zeros. On a console with 5 GB for everything, a page and its copy would be paid for before the game used it.
 // No Direct3D here: tests/test_d3d12_copy_pools.py runs it on plain memory.
 #pragma once
 
@@ -72,15 +74,23 @@ class CopyPools {
 public:
     static constexpr uint64_t kPage = 4096, kSmall = 256 << 10;
     /// At most this many bytes of third copies: pages past it take the CPU's writes whole, and keep the GPU's to themselves
-    explicit CopyPools(uint64_t base_cap) : cap(base_cap) {}
+    /// held_at(p, n, &held): how many of the n bytes of guest memory from p on are alike, all with memory behind them (held) or
+    /// all without; null: all of guest memory has
+    using HeldAt = uint64_t (*)(const uint8_t* p, uint64_t n, bool* held);
+    explicit CopyPools(uint64_t base_cap, HeldAt held = nullptr) : cap(base_cap), held_at(held) {}
 
-    /// Guest memory [lo, hi) (whole pages, at g) copied into c, which the GPU uses from now on. An older copy of some of it is
+    /// Guest memory [lo, hi) (whole pages, at g) copied into c (zeros until now), which the GPU uses from now on. An older copy of some of it is
     /// what those bytes come from, and what the GPU still writes there by fence value `value` is brought over when it passed.
     /// What the older copy holds outside [lo, hi) stays its own (a pool beside this one)
     void add(uint64_t lo, uint64_t hi, uint8_t* g, uint8_t* c, uint64_t value) {
         if (lo >= hi) return;
         const Front lk(*this);
-        std::memcpy(c, g, (size_t)(hi - lo));
+        for (uint64_t at = 0; at < hi - lo;) {
+            bool held = true;
+            const uint64_t n = alike(g + at, hi - lo - at, &held);
+            if (held) std::memcpy(c + at, g + at, (size_t)n);
+            at += n;
+        }
         std::vector<std::unique_ptr<Run>> rest;
         for (auto it = runs.begin(); it != runs.end();) {
             Run& r = *it->second;
@@ -93,8 +103,7 @@ public:
             auto under = part(r, std::max(lo, r.lo), std::min(hi, r.hi));
             it = runs.erase(it);
             for (uint64_t p = under->lo; p < under->hi; p += kPage) {
-                if (!under->base[(p - under->lo) / kPage]) continue;   // (the CPU's alone: guest memory has it)
-                merge(*under, p);
+                if (!merge(*under, p)) continue;   // (the GPU wrote nothing there: guest memory has it)
                 std::memcpy(c + (p - lo), under->g + (p - under->lo), kPage);
             }
             flag(*under, false);
@@ -167,9 +176,21 @@ public:
     /// The CPU wrote pages of [lo, hi)
     void collected(uint64_t lo, uint64_t hi) {
         const Front lk(*this);
+        uint64_t known = 0;   // (guest pages before it, from the last asked about on, are as `held` says)
+        bool held = true;
+        const Run* of = nullptr;
         each(lo, hi, [&](Run& r, uint64_t p) {
-            if (r.base[(p - r.lo) / kPage]) merge(r, p);
-            else std::memcpy(r.c + (p - r.lo), r.g + (p - r.lo), kPage);
+            uint8_t *const g = r.g + (p - r.lo), *const c = r.c + (p - r.lo), *const b = r.base[(p - r.lo) / kPage].get();
+            if (&r != of || p >= known) of = &r, known = p + alike(g, std::min(hi, r.hi) - p, &held);
+            if (held) {
+                if (b) copy_merge(g, c, b, kPage);
+                else std::memcpy(c, g, kPage);
+            } else if (b && std::memcmp(c, b, kPage)) {   // (freed with the GPU's words on their way back: they go there)
+                copy_merge(g, c, b, kPage);
+            } else {
+                std::memset(c, 0, kPage);
+                if (b) std::memset(b, 0, kPage);
+            }
         });
     }
 
@@ -337,13 +358,22 @@ private:
             flag(p, true);
         });
     }
+    /// What the GPU wrote in page p, if anything (whether it did), to guest memory: which is not looked at otherwise, as what the
+    /// CPU wrote there comes with the collection of its writes
     bool merge(Run& r, uint64_t p) {
-        return copy_merge(r.g + (p - r.lo), r.c + (p - r.lo), r.base[(p - r.lo) / kPage].get(), kPage);
+        uint8_t *const c = r.c + (p - r.lo), *const b = r.base[(p - r.lo) / kPage].get();
+        if (!b || !std::memcmp(c, b, kPage)) return false;
+        copy_merge(r.g + (p - r.lo), c, b, kPage);
+        return true;
     }
     void merge_range(uint64_t lo, uint64_t hi) {
-        each(lo, hi, [&](Run& r, uint64_t p) {
-            if (r.base[(p - r.lo) / kPage]) merge(r, p);
-        });
+        each(lo, hi, [&](Run& r, uint64_t p) { merge(r, p); });
+    }
+    /// How many of the n bytes of guest memory at p, whole pages, have memory behind them or not as the first (held)
+    uint64_t alike(const uint8_t* p, uint64_t n, bool* held) const {
+        *held = true;
+        if (!held_at) return n;
+        return std::min(n, std::max(kPage, held_at(p, n, held) & ~(kPage - 1)));
     }
     /// What the GPU wrote into an older copy, into guest memory and the copy in its place
     void bring(Run& r) {
@@ -395,6 +425,7 @@ private:
     std::atomic<int> waiting{0};
     std::atomic<uint64_t> bases{0};
     const uint64_t cap;
+    const HeldAt held_at;
     std::atomic<std::atomic<uint64_t>*> flags[kChunks]{};
     std::vector<std::unique_ptr<std::atomic<uint64_t>[]>> chunks;
 };

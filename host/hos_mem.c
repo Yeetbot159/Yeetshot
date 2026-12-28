@@ -140,7 +140,9 @@ void hos_mem_init(uint64_t image_end) {
     /* mkw-recomp: a Switch 2 application gets 9809 MB (Eglantine's KSystemControl, 12 GB arrangement) */
     hos_total_memory = (mb ? mb : 9809ULL) << 20;
 #endif
+#ifdef _WIN32
     heap_free_hook_install();
+#endif
 }
 
 uint64_t hos_region_floor(void) { return region_floor; }
@@ -323,6 +325,30 @@ static void pages_mark_used_locked(uint64_t addr, uint64_t size) {
     for (uint64_t p = addr >> 12; p < (addr + size + 0xFFF) >> 12 && p < (1ULL << 20); p++) pages_used[p >> 6] |= 1ULL << (p & 63);
 }
 
+/* (longshot) Freed pages [lo, hi) the renderer has something of (rx_guest_imported's answer, not 0). 1: it has them in place, so they
+   stay and are zeroed (discard_pages, FreeMemoryPages). 2: it has a copy of them (the Direct3D 12 back end on a console, whose GPU
+   cannot use guest memory in place): nothing holds the pages, so they go back to the system, and only their marks say that the
+   copy holds what is gone. Zeroed in place there, every page the game ever freed under a pool stayed committed, and a console
+   counts committed memory against the app's 5 GB. Marked after they went: the capture that takes the mark then finds none */
+static void free_pages_held(uint64_t lo, uint64_t hi, int held) {
+#if !defined(__EMSCRIPTEN__)
+    if (held == 2) {
+#if defined(_WIN32)
+        const int gone = VirtualFree(GP(lo), (SIZE_T)(hi - lo), MEM_DECOMMIT) != 0;
+#else
+        extern int hos_posix_guest_discard(void *p, size_t n);
+        const int gone = !hos_posix_guest_discard(GP(lo), (size_t)(hi - lo));
+#endif
+        if (gone) {
+            HOS_WRITTEN(GP(lo), (size_t)(hi - lo));
+            return;
+        }
+    }
+#endif
+    (void)held;
+    hos_guest_fill(lo, 0, hi - lo);
+}
+
 static void discard_pages(uint64_t addr, uint64_t size) {
     if (!hos_guest_range(addr, size)) return;   /* (longshot: guest pages only; Linux's discard zeroes what it is given) */
     const uint64_t lo = (addr + 0xFFF) & ~0xFFFULL, hi = (addr + size) & ~0xFFFULL;
@@ -338,10 +364,16 @@ static void discard_pages(uint64_t addr, uint64_t size) {
        renderer's mirror, captures and write-back shadow of these pages are the old bytes until it is told, and a later
        write-back could put them back over the zeros. As FreeMemoryPages below) */
     extern int rx_guest_imported(uint64_t lo, uint64_t hi);
-    if (rx_guest_imported(lo, hi)) {
-        hos_guest_fill(lo, 0, hi - lo);
+    const int held = rx_guest_imported(lo, hi);
+    if (held) {
+        free_pages_held(lo, hi, held);
         return;
     }
+#endif
+#ifdef LONGSHOT_UWP
+    /* (a console counts committed memory, and a discard gives none of it back. Touched again, the pages are committed again,
+       zeroed: mkw_glue.c commit_on_touch) */
+    if (VirtualFree(GP(lo), (SIZE_T)(hi - lo), MEM_DECOMMIT)) return;
 #endif
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
     extern int hos_large_pages;   /* (hos_main.c: large pages cannot be discarded) */
@@ -576,7 +608,9 @@ static void pages_report_locked(void) {
         mapped_logged = mapped_bytes;
         /* The freed span's fields: f0 (data address, a guest pointer); the page table hangs off f0+0x48 (the free
            fn walks a64_gpu_pages there to get the span's size). */
-        uint64_t f0 = 0, f10 = 0, f14 = 0, pt = 0, pt48 = 0;
+        uint64_t frees = 0, f0 = 0, f10 = 0, f14 = 0, pt48 = 0;
+#ifdef _WIN32   /* (the hook that counts them is Windows': above) */
+        frees = g_heap_free_total;
         const uint64_t sp = g_heap_free_span;
         if (sp) {
             f0 = *(uint64_t *)(uintptr_t)sp;
@@ -587,8 +621,9 @@ static void pages_report_locked(void) {
                 if (VirtualQuery(GP(f0 + 0x48), &mbi, sizeof mbi) && mbi.State == MEM_COMMIT) pt48 = G64(f0 + 0x48);
             }
         }
+#endif
         hos_log("mem: mapped %llu MB; heap frees %llu (span f0 %#llx f10 %#llx f14 %#llx pt48 %#llx)",
-                (unsigned long long)(mapped_bytes >> 20), (unsigned long long)g_heap_free_total,
+                (unsigned long long)(mapped_bytes >> 20), (unsigned long long)frees,
                 (unsigned long long)f0, (unsigned long long)f10, (unsigned long long)f14, (unsigned long long)pt48);
     }
 }
@@ -777,7 +812,8 @@ HLE(_ZN2nn2os15FreeMemoryPagesEmm) {
            Zeroed and marked written (hos_guest_fill): the renderer's mirror, captures and write-back shadow of them
            are the old bytes until it is told, and a later write-back could put those back over the zeros) */
         extern int rx_guest_imported(uint64_t lo, uint64_t hi);
-        if (hi > lo && rx_guest_imported(lo, hi)) hos_guest_fill(lo, 0, hi - lo);
+        const int held = hi > lo ? rx_guest_imported(lo, hi) : 0;
+        if (held) free_pages_held(lo, hi, held);
 #if defined(_WIN32)
         else if (hi > lo && !VirtualFree(GP(lo), (SIZE_T)(hi - lo), MEM_DECOMMIT)) {
             /* (refused: a Direct3D 12 heap opened in place holds the pages, and MEM_DECOMMIT under it is refused,
