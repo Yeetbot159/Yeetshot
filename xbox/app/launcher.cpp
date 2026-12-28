@@ -56,6 +56,7 @@
 #include "platform.h"
 #include "present.h"
 #include "profiles.h"
+#include "save_backup.h"
 #include "settings.h"
 #include "update.h"
 
@@ -285,6 +286,27 @@ lx::Model read_model() {
     return lx::model_from_device_id(info.vendorId == GAMING_DEVICE_VENDOR_ID_MICROSOFT, uint32_t(info.deviceId));
 }
 
+// The saves' copies on the drive (save_backup.h): made when they changed, put back when the app has none
+void keep_saves(const fs::path& drive) {
+    static std::mutex one;   // (a rescan while Play loads)
+    if (drive.empty() || g_playing) return;
+    std::lock_guard lk(one);
+    try {   // (whatever a drive does, the game starts)
+        const fs::path backups = lx::save_backups_folder(drive);
+        if (const std::string from = lx::restore_saves(local_folder, backups); !from.empty())
+            return S.note("The app had no saves: the copy of " + from + " on your drive is put back.");
+        const std::time_t t = std::time(nullptr);
+        std::tm now{};
+        char stamp[32];
+        if (localtime_s(&now, &t) || !std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &now)) return;
+        const lx::SaveCopy copy = lx::back_up_saves(local_folder, backups, stamp);
+        if (copy.made) S.log("Saves: copied to " + narrow((backups / stamp).wstring()) + ".");
+        else if (!copy.why.empty()) S.log("Saves: no copy made: " + copy.why + ".");
+    } catch (const std::exception& e) {
+        S.log(std::string("Saves: no copy made: ") + e.what() + ".");
+    }
+}
+
 // quiet: one the app makes by itself, for a drive plugged in later: said only when it finds something
 void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exefs, bool quiet = false) {
     {
@@ -339,6 +361,13 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
         write_file(local_folder / "scan-debug.txt", dbg);
     }
     const auto [romfs, exefs] = lx::choose_folders(romfs_folders, exefs_folders, fs::path(widen(wanted_romfs)), fs::path(widen(wanted_exefs)));
+    // (before the rows have the folders: Play waits for them)
+    bool loading;
+    {
+        std::lock_guard lk(S.m);
+        loading = S.work == Work::play;   // (Play copies them itself, before the game has them)
+    }
+    if (romfs >= 0 && !loading) keep_saves(romfs_folders[romfs].drive_root);
     {
         std::lock_guard lk(S.m);
         S.drives = drives;
@@ -1141,6 +1170,7 @@ void play() {
                ": press Build on the Play tab to compile it on this console from the selected ROMFS and ExeFS folders.");
         return;
     }
+    keep_saves(drive);
     S.note("Loading " + narrow(module.wstring()) + "...");
     S.log("Play: this game was built by " + lx::built_with_text(base) + " (its file: " + file_facts(module) + "); ROMFS " +
           narrow(romfs_folder.wstring()) + "; " + free_space(drive) + " free on its drive, " + free_space(local_folder) +
@@ -2093,7 +2123,7 @@ private:
             text(step, text_.get(), fg_.get(), x + pad, sy, sw, sh);
             sy += sh + 20 * ui_;
         }
-        const std::string warning = "Do not uninstall YeetShot first: that deletes its settings and saves, and your game if the Build storage is Internal.";
+        const std::string warning = "Do not uninstall YeetShot first: that deletes its settings and your game if the Build storage is Internal.";
         text(warning, text_.get(), accent_.get(), x + pad, sy + 6 * ui_, sw, wrapped_height(warning, text_.get(), sw));
         text("The app cannot install it by itself: on an Xbox in Dev Mode that can leave an app that no longer opens.", small_.get(), dim_.get(),
              x + pad, y + h - 48 * ui_, sw, 26 * ui_);

@@ -35,12 +35,18 @@ the top of a drive. `exefs` must hold the file `main`.
 The app looks for a newer launcher on GitHub when it starts, and when you press A on **Update** (Play tab).
 
 1. When one is out, **Update** shows a code to scan with a phone and the steps: download `Longshot.msix` on a phone or PC, then add it
-   in the console's Device Portal. The app cannot install it by itself. Do not uninstall the old one first: that deletes its settings
-   and saves, and your game when **Build storage** is internal.
+   in the console's Device Portal. The app cannot install it by itself. Do not uninstall the old one first: that deletes its settings,
+   and your game when **Build storage** is internal.
 2. Open the app and press A on **Update** again. When your game is a finished one from an older version, it is built again from the
    files compiled before: only what changed is compiled. The game you have stays until the new one is done.
 
 **Update** does not start a first build, or go on with one that did not finish: press **Build** for that.
+
+## Your saves
+
+They are in the app's own storage. Each time the app starts, and when you press **Play**, it copies them to `Longshot\save-backups` on the
+drive of your ROMFS folder when they have changed; the newest 15 copies stay. If the app has no saves, as after an uninstall, it puts the
+newest copy back by itself.
 
 ### If something goes wrong
 

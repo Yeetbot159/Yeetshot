@@ -21,6 +21,7 @@
 #include "../notes_layout.h"
 #include "../optimise_progress.h"
 #include "../profiles.h"
+#include "../save_backup.h"
 #include "../settings.h"
 #include "../update.h"
 #include "../waited_call.h"
@@ -75,6 +76,57 @@ static std::string read_qr() {
     std::string out(size_t(take(8)), ' ');
     for (char& c : out) c = char(take(8));
     return out;
+}
+
+// The saves' copies on the drive
+static void test_save_backup() {
+    const fs::path root = fs::temp_directory_path() / "longshot-saves", local = root / "app", drive = root / "usb";
+    const fs::path backups = lx::save_backups_folder(drive), save = local / "save" / "0001" / "slot0.sav";
+    fs::remove_all(root);
+    auto write = [](const fs::path& p, const std::string& s) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << s;
+    };
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    auto count = [&] {
+        size_t n = 0;
+        std::error_code ec;
+        for (fs::directory_iterator it(backups, ec), end; !ec && it != end; it.increment(ec)) ++n;
+        return n;
+    };
+    CHECK(!lx::back_up_saves(local, backups, "2026-12-28 10-00-00").made && !fs::exists(backups) && lx::restore_saves(local, backups).empty(),
+          "no saves and no copies: nothing is made or put back");
+    write(save, "one");
+    CHECK(lx::back_up_saves(local, backups, "2026-12-28 10-00-00").made && read(backups / "2026-12-28 10-00-00" / "0001" / "slot0.sav") == "one",
+          "the saves are copied to the drive");
+    CHECK(!lx::back_up_saves(local, backups, "2026-12-28 11-00-00").made && count() == 1, "not again while they are the same");
+    write(save, "two");
+    CHECK(lx::back_up_saves(local, backups, "2026-12-28 12-00-00").made && count() == 2, "but once they changed, the size the same or not");
+    CHECK(lx::restore_saves(local, backups).empty() && read(save) == "two", "nothing is put back over a save");
+    write(local / "save-work" / "0001.journal", "x");
+    write(save, "half");
+    const lx::SaveCopy half = lx::back_up_saves(local, backups, "2026-12-28 13-00-00");
+    CHECK(!half.made && !half.why.empty() && count() == 2, "a save the game was still writing is not copied");
+    fs::remove_all(local);
+    fs::create_directories(local / "save" / "0001");
+    fs::create_directories(backups / "2026-12-28 14-00-00");
+    write(backups / "2026-12-28 15-00-00.part" / "0001" / "slot0.sav", "cut");
+    write(backups / "my own" / "0001" / "slot0.sav", "mine");
+    fs::create_directories(backups / fs::path(L"\x30bb\x30fc\x30d6"));   // (a name most code pages have not)
+    CHECK(lx::restore_saves(local, backups) == "2026-12-28 12-00-00" && read(save) == "two",
+          "an app with none gets the newest whole copy back, not an empty or unfinished one");
+    for (int i = 10; i < 20; ++i) write(save, "n" + std::to_string(i)), lx::back_up_saves(local, backups, "2026-12-29 10-00-" + std::to_string(i), 3);
+    CHECK(!fs::exists(backups / "2026-12-28 12-00-00") && fs::exists(backups / "2026-12-29 10-00-17") && !fs::exists(backups / "2026-12-29 10-00-16") &&
+              read(backups / "2026-12-29 10-00-19" / "0001" / "slot0.sav") == "n19",
+          "the newest ones are kept");
+    CHECK(read(backups / "my own" / "0001" / "slot0.sav") == "mine", "and a folder of the player's own is left alone");
+    write(save, "early");
+    CHECK(lx::back_up_saves(local, backups, "2020-01-01 00-00-00", 3).made && fs::exists(backups / "2020-01-01 00-00-00"),
+          "a copy made with the clock set back is not taken for the oldest and deleted");
+    fs::remove_all(root);
 }
 
 static void test_app_type() {
@@ -794,6 +846,7 @@ int main() {
     }
 
     test_app_type();
+    test_save_backup();
     test_update();
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");

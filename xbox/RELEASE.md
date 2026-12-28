@@ -12,7 +12,12 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **The game:** when your game is a finished one from an older version, Update builds it again from the files compiled before. Only what
   changed is compiled; joining it into the game still takes a while. The game you have stays until the new one is done.
 - It first checks that the game is all there. If no Build has finished, or the game's file is damaged, it says so and asks you to press Build.
-- **Do not uninstall YeetShot to update it:** that deletes its settings and saves, and your game if the Build storage is Internal.
+- **Do not uninstall YeetShot to update it:** that deletes its settings, and your game if the Build storage is Internal.
+
+## Your saves are copied to the USB drive
+- They were in the app's own storage alone, and gone with it if you uninstalled it. The launcher now copies them to `Longshot\save-backups`
+  when it starts and when you press Play, if they changed. The newest 15 copies stay.
+- If the app has no saves, as after an uninstall, it puts the newest copy back by itself. It never writes over a save you have.
 
 ## Build (issue 22)
 - **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.
