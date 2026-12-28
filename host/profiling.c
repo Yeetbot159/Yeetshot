@@ -212,7 +212,7 @@ void hos_profiling_event(const char *fmt, ...) {
 }
 
 /* ---- cpu.csv: the process's CPU and memory every second */
-static int64_t process_cpu_ns(void) {
+int64_t hos_process_cpu_ns(void) {
 #ifdef _WIN32
     FILETIME c, e, k, u;
     if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 0;
@@ -257,13 +257,26 @@ static void memory_mb(double *rss, double *avail) {
     }
 #endif
 }
+/* what the process holds, MB: its private memory on Windows, what is resident elsewhere (rx_frame_stats: longshot/stats load) */
+uint32_t hos_process_ram_mb(void) {
+#ifdef _WIN32
+    void hos_process_memory(uint64_t *private_bytes, uint64_t *working_set);
+    uint64_t held = 0, working_set = 0;
+    hos_process_memory(&held, &working_set);
+    return (uint32_t)((held ? held : working_set) >> 20);
+#else
+    double rss = 0, avail = 0;
+    memory_mb(&rss, &avail);
+    return (uint32_t)rss;
+#endif
+}
 static DWORD WINAPI cpu_thread(void *p) {
     FILE *f = (FILE *)p;
     fputs("t_ns,process_cpu_ns,rss_mb,available_mb\n", f);
     for (;;) {
         double rss, avail;
         memory_mb(&rss, &avail);
-        fprintf(f, "%lld,%lld,%.1f,%.1f\n", (long long)hos_now_ns(), (long long)process_cpu_ns(), rss, avail);
+        fprintf(f, "%lld,%lld,%.1f,%.1f\n", (long long)hos_now_ns(), (long long)hos_process_cpu_ns(), rss, avail);
         fflush(f);
         AcquireSRWLockExclusive(&ev_lock);   /* (events.txt's lines of the last second) */
         if (ev_file) fflush(ev_file);

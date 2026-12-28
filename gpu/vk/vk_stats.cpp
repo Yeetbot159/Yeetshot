@@ -25,7 +25,7 @@ std::atomic<int64_t> game_frames{0}, shown_frames{0};
 // renderer_tick writes what a mod asked for into stats_now (stats_fill), fill_frame_stats hands a copy to the game's thread
 std::mutex stats_mu;
 LsFrameStats stats_now{};
-std::atomic<int> stats_asked{0};   // (the most detail asked since the last second began: LS_STATS_*, LS_STATS_RENDER's bit)
+std::atomic<int> stats_asked{0};   // (the most detail asked since the last second began: LS_STATS_*, the bits over them)
 /// The FPS counter's target frame time, ms: the Game frame rate cap row's (HOS_FPS_MAX over it, as host/nn_vi.c, which follows
 /// the row in play), or the display's refresh with V-Sync On and no frame generation when that is slower; 0 for none (Uncapped
 /// without V-Sync)
@@ -194,6 +194,18 @@ static void stats_footer(bool render, LsFrameStats& out) {
     for (int i = 0; i < 2; i++) stats_put(out.render[i], sizeof out.render[i], now[i]);
 }
 
+/// The load (LS_STATS_LOAD), once a second: the GPU's time by its timestamps, the video memory as the driver counts it. The
+/// CPU's and the memory's are the host's (host/rx_backend.c rx_frame_stats)
+int64_t gpu_time_ns();   // (vk_replay.cpp)
+static void stats_load(int64_t now, LsFrameStats& out) {
+    static fps_stats::GpuLoad gpu;
+    if (!gpu.step(now, gpu_time_ns())) return;
+    out.gpu_load = gpu.percent;
+    uint64_t used = 0, allowed = 0;
+    const bool known = vram_usage_now(&used, &allowed);
+    out.vram_mb = known ? (uint32_t)(used >> 20) : 0, out.vram_limit_mb = known ? (uint32_t)(allowed >> 20) : 0;
+}
+
 int fill_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns) {
     namespace fs = fps_stats;
     if (!out || cap <= 0 || !host || !host->now_ns) return 0;
@@ -217,16 +229,15 @@ int fill_frame_stats(LsFrameStats* out, int detail) {
     if (!out) return 0;
     if (detail > 0) {   // (the most detail any reader asked this second, and the render lines if one did)
         int was = stats_asked.load(std::memory_order_relaxed), want;
-        do want = std::max(was & 15, detail & 15) | ((was | detail) & LS_STATS_RENDER);
+        do want = std::max(was & 15, detail & 15) | ((was | detail) & (LS_STATS_RENDER | LS_STATS_LOAD));
         while (want != was && !stats_asked.compare_exchange_weak(was, want, std::memory_order_relaxed));
         if (detail & LS_STATS_RENDER) upscale_route::want();   // (the drawing paths publish what they drew while it is read)
     }
     if (startup_on.load(std::memory_order_acquire)) return 0;   // (no game frames yet: not "0 FPS" over the start-up screen)
     {
         std::lock_guard<std::mutex> lk(stats_mu);
-        *out = stats_now;
+        fps_stats::give(out, stats_now);
     }
-    out->size = sizeof *out;
     out->layout = LS_CAPS_LAYOUT;
     return 1;
 }
@@ -243,7 +254,8 @@ void stats_tick() {
     const int64_t clock = fps_clock();
     if (clock - window_at >= fs::kSecond || clock < window_at) window_at = clock, held = stats_asked.exchange(0, std::memory_order_relaxed);
     const int asked = stats_asked.load(std::memory_order_relaxed);
-    const int want = std::max(held & 15, asked & 15) | ((held | asked) & LS_STATS_RENDER);
+    const int bits = (held | asked) & (LS_STATS_RENDER | LS_STATS_LOAD);
+    const int want = std::max(held & 15, asked & 15) | bits;
     const int level = fs::level_of(want & 15);
     fps_level_now.store(level, std::memory_order_relaxed);   // (what vk_fps.cpp measures)
     static LsFrameStats work{};
@@ -256,8 +268,8 @@ void stats_tick() {
         }
         return;
     }
-    bool changed = (int)work.detail != (level | (want & LS_STATS_RENDER));
-    work.detail = level | (want & LS_STATS_RENDER);
+    bool changed = (int)work.detail != (level | bits);
+    work.detail = level | bits;
     const int64_t now = prof_now();
     double shown = 0, game = 0;
     if (fps_take(now, shown_frames.load(), game_frames.load(), &next, &last_shown, &last_game, &shown, &game)) {
@@ -272,6 +284,7 @@ void stats_tick() {
         texts_next = now + fs::kSecond / 4;
         fps_texts(clock, level, work);
         stats_footer((want & LS_STATS_RENDER) != 0, work);
+        if (want & LS_STATS_LOAD) stats_load(clock, work);
         changed = true;
     }
     // (the columns from the ring at most 60 times a second: at the cap Uncapped's 1000 fps, 4 s of frames each present cost

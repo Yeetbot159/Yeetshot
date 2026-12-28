@@ -18,7 +18,7 @@ import { Box, Canvas, createCanvas, measure as measureText, mount, screen } from
 import type { Mounted, UiElement } from "longshot/ui";
 import type { FrameStats, SettingId, SystemInfo } from "longshot";
 import { BREAKDOWN, DETAIL, DEV, DEV_KEYS, FRAME_TIME, GRAPH, OFF, SCREEN_1080, Steady, bodyKey, drawBody, drawGraphStill,
-  drawHead, graphBox, marginOf, plan, underBanner } from "./counter.ts";
+  drawHead, drawLoad, graphBox, headKey, loadLines, marginOf, plan, underBanner } from "./counter.ts";
 import type { Look, Plan } from "./counter.ts";
 import { COLS, KEEP, SLOW, SPAN, drawStrip, hist, merge, resetScale, scale } from "./graph.ts";
 import log from "longshot/log";
@@ -52,10 +52,11 @@ function look(): Look {
   const l: Look = { level: clamp(num("fps_counter"), 5), corner: clamp(num("fps_counter_position"), 3),
     size: clamp(num("fps_counter_size"), 3), menu: menuSize(), screen: screen() ?? SCREEN_1080, under: null,
     footerAlways: on("version_and_hardware_at_every_level"), dev: DEV_KEYS.map(on), hardware: on("cpu_and_gpu_lines"),
-    renderLines: on("render_lines") };
+    renderLines: on("render_lines"), load: on("fps_counter_load") };
   if (menuOpen && l.level !== OFF) {   // (the old counter's while its menu was open: top right, under the banner)
     l.corner = 0;
     l.level = Math.min(l.level, FRAME_TIME);
+    l.load = false;
     l.under = underBanner(l, settings.get(COMPACT_MENU as never) === true);
   }
   return l;
@@ -103,6 +104,8 @@ let kept = look(), shown: Mounted | null = null, placed = "", timers: { off(): v
 let p: Plan | null = null, st: FrameStats | null = null, sys: SystemInfo | null = null, sysAt = -1e9;
 let head: UiElement | null = null, body: UiElement | null = null, names: UiElement | null = null, namesKey = "";
 let still: UiElement | null = null, stillKey = "";
+/** The head's and the load lines' as last drawn: neither is drawn again while what it shows stays the same. */
+let headAs = "", load: UiElement | null = null, loadAs = "", ticks = 0;
 let since = 0, nextRead = 0, slot = 62.5, top = 0, drift = { x: 0, since: 0 }, loggedAt = 0, anchorKey = "";
 
 /** The tree: the head, the graph (its clipped box: the strip sliding, the still part over it) and the body. */
@@ -129,7 +132,7 @@ function render(): void {
   const old = marginOf(l), room = Math.min(pl.room, old), margin = old - room, at = `${l.corner},${margin}`;
   const top = l.under !== null ? Math.max(0, Math.round(l.under - old)) : 0;
   const el = <Box style={{ flexDirection: "column", alignItems: l.corner & 1 ? "flexStart" : "flexEnd",
-    padding: { left: room, right: room, top, bottom: room } }}>{head}{graph}{body}</Box>;
+    padding: { left: room, right: room, top, bottom: room } }}>{head}{load}{graph}{body}</Box>;
   if (shown && placed === at)
     shown.update(el);
   else {
@@ -154,17 +157,33 @@ function texts(): void {
     sys = stats.system(), sysAt = now();
   const rate = steady.rate(s.fps), pl = p = plan(s, footer ? sys : null, l, measure, width, String(rate).length);
   st = s;
-  head = <Canvas style={{ size: { width: pl.w, height: pl.headH } }} onDraw={(d) => drawHead(d, s, rate, pl)} />;
+  // (drawn again when it shows something else, and every 10 s whatever it shows: no event says a font changed)
+  const again = ticks++ % 40 === 0, key = headKey(s, rate, pl);
+  let changed = again || key !== headAs || pl.graphH > 0 || pl.bodyH > 0 || body !== null;
+  if (again || key !== headAs) {
+    headAs = key;
+    head = <Canvas style={{ size: { width: pl.w, height: pl.headH } }} onDraw={(d) => drawHead(d, s, rate, pl)} />;
+  }
+  // (the load twice a second, whose numbers move once a second)
+  if (pl.loadH > 0 && (load === null || again || ticks % 2 === 0)) {
+    const lines = loadLines(stats.load()), as = [pl.w, pl.s, pl.left, ...lines.flat()].join("|");
+    if (again || as !== loadAs) {
+      loadAs = as;
+      changed = true;
+      load = <Canvas style={{ size: { width: pl.w, height: pl.loadH } }} onDraw={(d) => drawLoad(d, lines, pl)} />;
+    }
+  }
   body = null;
   if (pl.bodyH > 0) {
-    const size = { width: pl.w, height: pl.bodyH }, key = bodyKey(s, pl);
-    if (key !== namesKey)   // (the names, dots and rules: drawn again only when what shows changes)
-      namesKey = key, names = <Canvas style={{ size }} onDraw={(d) => drawBody(d, s, pl, false)} />;
+    const size = { width: pl.w, height: pl.bodyH }, named = bodyKey(s, pl);
+    if (named !== namesKey)   // (the names, dots and rules: drawn again only when what shows changes)
+      namesKey = named, names = <Canvas style={{ size }} onDraw={(d) => drawBody(d, s, pl, false)} />;
     body = <Box style={{ position: "relative", size }}>{names}
       <Canvas style={{ position: "absolute", inset: { left: 0, top: 0 }, size }}
         onDraw={(d) => drawBody(d, s, pl, true)} /></Box>;
   }
-  render();
+  if (changed)
+    render();
   if (pl.graphH > 0)
     graphRead(true);
 }
@@ -226,8 +245,9 @@ function graphRead(force = false): void {
 
 function hide(): void {
   shown?.unmount();
-  shown = p = st = head = body = names = still = null;
-  placed = "";
+  shown = p = st = head = load = body = names = still = null;
+  placed = headAs = loadAs = "";
+  ticks = 0;
   namesKey = stillKey = "";
   hist.n = since = nextRead = top = loggedAt = 0;
   drift = { x: 0, since: 0 };

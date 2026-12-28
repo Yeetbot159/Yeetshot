@@ -28,6 +28,9 @@ The renderer's old rows, with their keys, all kept in `longshot_options.ini`:
 
 - `fps_counter` (choice: Off, FPS, Frame time, Graph, Breakdown, Dev; Off; Debug tab, after Cheats): the level.
 - `fps_counter_position` (choice: the four corners; Top right) and `fps_counter_size` (Auto, Small, Medium, Large).
+- `fps_counter_load` (toggle; off; Debug tab, after the size): three lines under the counter at every level but Off, `CPU 45%  GPU 88%`,
+  `RAM 4.6 / 5.0 GB`, `VRAM 2.1 / 4.4 GB`, for a console, where the CPU and the GPU share one memory. Built to cost next to nothing: three
+  short texts, read with the counter's and drawn only when one changed, no history, no graph; what the system does not tell is left out.
 - On the FPS counter details page: `version_and_hardware_at_every_level` (off), the Dev lines `vram_line` ...
   `write-backs_line`, `cpu_and_gpu_lines` and `render_lines` (all on).
 
@@ -37,6 +40,7 @@ No keys.
 
 - `longshot/stats`' `frame(detail, render)` and `history(since, raw)`, under **`stats.read`**: the renderer's frame statistics at
   the level's detail.
+- `longshot/stats`' `load()`, under **`stats.read`** too: how busy the CPU and the GPU are and the memory in use, for the three lines.
 - `longshot/stats`' `system()`, under **`stats.system`** (medium: the hardware's names identify the PC, so the mod holds
   no way off it): the footer's version, CPU, GPU and driver.
 - `longshot/ui`, a HUD root, under **`ui.hud`**: the counter.

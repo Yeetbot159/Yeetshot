@@ -55,6 +55,17 @@ params = [
 returns = { type = "StatsHistory?", doc = "The frames, frozen." }
 
 [[function]]
+name = "load"
+since = "0.1"
+permission = "stats.read"
+contexts = ["mod"]
+doc = """How busy the processor and the GPU are, and the memory in use against what there is: numbers that move once a second. \
+Measured for a second or two after each read that asks, beside a `frame` read of any detail (with none, nothing is measured), and \
+for next to nothing: the GPU's timestamps and counters already kept. Read it about twice a second. Null without a renderer, and \
+until it has measured."""
+returns = { type = "SystemLoad?", doc = "The numbers, frozen." }
+
+[[function]]
 name = "system"
 since = "0.1"
 permission = "stats.system"

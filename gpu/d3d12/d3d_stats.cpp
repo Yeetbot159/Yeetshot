@@ -31,7 +31,7 @@ namespace route = mkwvk::upscale_route;
 
 std::mutex stats_mu;
 LsFrameStats stats_now{};              // (stats_mu) what a reader gets
-std::atomic<int> stats_asked{0};       // (the most detail asked since the last second began: LS_STATS_*, LS_STATS_RENDER's bit)
+std::atomic<int> stats_asked{0};       // (the most detail asked since the last second began: LS_STATS_*, the bits over them)
 std::atomic<bool> presented{false};    // (a picture was shown: before, no "0 FPS")
 
 void put(char* out, size_t n, std::string t) {
@@ -102,6 +102,18 @@ void dev_lines(int64_t now, LsFrameStats& out) {
     std::memcpy(last, counts, sizeof last);
 }
 
+/// The load (LS_STATS_LOAD), once a second: the GPU's time by its lists' timestamps, the memory from what is counted anyway (the
+/// memory limit's own sample; DXGI's), so the counter costs none. The CPU's is the host's (host/rx_backend.c rx_frame_stats)
+void load(int64_t now, LsFrameStats& out) {
+    static fs::GpuLoad gpu;
+    if (!gpu.step(now, gpu_time_total())) return;
+    out.gpu_load = gpu.percent;
+    uint64_t used = 0, allowed = 0;
+    const bool known = video_memory_use(&used, &allowed);
+    out.vram_mb = known ? (uint32_t)(used >> 20) : 0, out.vram_limit_mb = known ? (uint32_t)(allowed >> 20) : 0;
+    out.ram_mb = (uint32_t)process_memory_mb();
+}
+
 /// The lines past the frame rate, each over the last half second, and the footer's
 void lines(int64_t now, int level, bool render, LsFrameStats& out) {
     static_assert(LS_STATS_PARTS == fs::kParts && LS_STATS_RT_PARTS == fs::kRtParts && LS_STATS_DEV_LINES == fs::kDevLines);
@@ -161,16 +173,15 @@ int frame_stats(LsFrameStats* out, int detail) {
     if (!out) return 0;
     if (detail > 0) {
         int was = stats_asked.load(std::memory_order_relaxed), want;
-        do want = std::max(was & 15, detail & 15) | ((was | detail) & LS_STATS_RENDER);
+        do want = std::max(was & 15, detail & 15) | ((was | detail) & (LS_STATS_RENDER | LS_STATS_LOAD));
         while (want != was && !stats_asked.compare_exchange_weak(was, want, std::memory_order_relaxed));
         if (detail & LS_STATS_RENDER) route::want();   // (the upscale's pass says what it drew while it is read)
     }
     if (!presented.load(std::memory_order_acquire)) return 0;
     {
         std::lock_guard<std::mutex> lk(stats_mu);
-        *out = stats_now;
+        fs::give(out, stats_now);
     }
-    out->size = sizeof *out;
     out->layout = LS_CAPS_LAYOUT;
     return 1;
 }
@@ -185,8 +196,9 @@ void stats_present() {
         window_at = now, held = stats_asked.exchange(0, std::memory_order_relaxed);
     const int asked = stats_asked.load(std::memory_order_relaxed);
     const int level = fs::level_of(std::max(held & 15, asked & 15));
-    const int render = (held | asked) & LS_STATS_RENDER;
+    const int render = (held | asked) & LS_STATS_RENDER, loaded = (held | asked) & LS_STATS_LOAD, bits = render | loaded;
     mkwvk::fps_level_now.store(level, std::memory_order_relaxed);   // (what vk_fps.cpp measures)
+    mkwvk::fps_load_now.store(level && loaded, std::memory_order_relaxed);   // (and cmd's timestamps alone, for the GPU's share)
     static LsFrameStats work{};
     static int64_t rate_at = 0, rate_frames = 0, lines_at = 0, graph_at = 0;
     if (!level) {
@@ -197,13 +209,13 @@ void stats_present() {
         }
         return;
     }
-    bool changed = work.detail != (uint32_t)(level | render);
-    work.detail = (uint32_t)(level | render);
+    bool changed = work.detail != (uint32_t)(level | bits);
+    work.detail = (uint32_t)(level | bits);
     if (!rate_at || now < rate_at || now - rate_at >= fs::kSecond / 2) {   // (the rate over the half second that just ended)
         if (rate_at && now > rate_at) work.fps = work.game_fps = (double)(frames - rate_frames) * fs::kSecond / (double)(now - rate_at);
         rate_at = now, rate_frames = frames, changed = true;
     }
-    if (now - lines_at >= fs::kSecond / 4 || now < lines_at) lines_at = now, lines(now, level, render != 0, work), changed = true;
+    if (now - lines_at >= fs::kSecond / 4 || now < lines_at) lines_at = now, lines(now, level, render != 0, work), loaded ? load(now, work) : void(), changed = true;
     // (the graph's columns at most 60 times a second; the newest slot's start on the host's clock, stamped by the slot so that a
     // mod slides its graph by it without a jerk: gpu/vk/vk_stats.cpp stats_tick)
     if (level >= fs::kGraph && (now - graph_at >= fs::kSecond / 60 || now < graph_at)) {

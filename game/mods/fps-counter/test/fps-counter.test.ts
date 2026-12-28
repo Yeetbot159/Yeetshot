@@ -128,7 +128,7 @@ export default {
     await game.frames(16);
     assert.equal(game.optionsLine("fps_counter"), "1", "kept as fps_counter= in longshot_options.ini");
     assert.equal(huds(game).length, 1);
-    assert.deepEqual(game.frameStatsAsked, { detail: "fps", render: false });
+    assert.deepEqual(game.frameStatsAsked, { detail: "fps", render: false, load: false });
     const t = texts(game);
     assert.ok(t.includes("144") && t.includes("FPS"), JSON.stringify(t));
     assert.ok(!t.some((x) => x.endsWith(" ms")), "no frame time at FPS");
@@ -137,6 +137,41 @@ export default {
     await game.frames(60);
     const busy = game.scriptTime.frames.filter((ms) => ms > 0).length - before;
     assert.ok(busy <= 8, "ran in " + busy + " of 60 frames");
+  },
+
+  "CPU, GPU, RAM and VRAM: three lines at the FPS level, drawn again only when a number changes": async (game, assert) => {
+    const fps = { ...STATS, frameGeneration: false, detail: "fps" } as const;
+    const load = { cpu: 45.4, gpu: 87.6, ramMb: 4710, ramLimitMb: 5120, vramMb: 2150, vramLimitMb: 4506 };
+    game.frameStats({ ...fps, load });
+    game.setSetting("fps_counter", 1);
+    await game.frames(16);
+    assert.ok(!texts(game).some((x) => x.includes("CPU")), "off by default");
+    assert.equal(game.frameStatsAsked.load, false, "and not asked for");
+    game.setSetting("fps_counter_load", true);
+    await game.frames(16);
+    assert.equal(game.optionsLine("fps_counter_load"), "1");
+    const t = texts(game);
+    for (const want of ["144", "CPU 45% GPU 88%", "RAM 4.6 / 5.0 GB", "VRAM 2.1 / 4.4 GB"])
+      assert.ok(t.some((x) => x.replace(/ +/g, " ") === want), want + ": " + JSON.stringify(t));
+    assert.deepEqual(game.frameStatsAsked, { detail: "fps", render: false, load: true }, "no level of detail with it");
+    // (the numbers the same: no element made again, 8 readings long)
+    const ids = () => game.ui.findAll({ kind: "Canvas" }).map((c) => JSON.stringify(game.ui.canvas(c))).join();
+    const was = ids();
+    await game.frames(60);
+    assert.equal(ids(), was);
+    // (a number not known, a console near its limit: the lines stay where they are)
+    game.frameStats({ ...fps, load: { cpu: 12, ramMb: 5050, ramLimitMb: 5120, vramMb: 900 } });
+    await game.frames(61);
+    const u = texts(game).map((x) => x.replace(/ +/g, " "));
+    for (const want of ["CPU 12% GPU -", "RAM 4.9 / 5.0 GB", "VRAM 0.9 GB"])
+      assert.ok(u.includes(want), want + ": " + JSON.stringify(u));
+    const color = (starts: string) => ops(game).find((o) => o.op === "text" && String(o.text).startsWith(starts))!.color;
+    assert.notEqual(JSON.stringify(color("RAM")), JSON.stringify(color("VRAM")), "RAM at its limit stands out");
+    // (a renderer that measures none: dashes, no fault)
+    game.frameStats(fps);
+    await game.frames(61);
+    assert.ok(texts(game).some((x) => x.startsWith("RAM -")), JSON.stringify(texts(game)));
+    assert.deepEqual(game.faults, []);
   },
 
   "the old counter's size at 1080p: Auto, and Small, Medium and Large in fixed pixels, its margin":
@@ -311,7 +346,7 @@ export default {
       await game.frames(1);
       asked.add(JSON.stringify(game.frameStatsAsked));
     }
-    assert.ok(asked.has(JSON.stringify({ detail: "dev", render: true })), [...asked].join(" "));
+    assert.ok(asked.has(JSON.stringify({ detail: "dev", render: true, load: false })), [...asked].join(" "));
     const t = texts(game);
     for (const want of ["VRAM", "5.2 of 7.8 GB", "Write-backs", "Longshot v2.0.5", "NVIDIA GeForce RTX 3090",
       "Render 2560x1440"])

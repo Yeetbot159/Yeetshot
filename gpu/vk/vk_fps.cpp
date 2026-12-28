@@ -19,6 +19,7 @@
 namespace mkwvk {
 
 std::atomic<int> fps_level_now{0};
+std::atomic<bool> fps_load_now{false};
 const bool fps_traced = getenv("RX_VK_FRAME_TRACE") && atoi(getenv("RX_VK_FRAME_TRACE"));
 int64_t gpu_time_ns();     // (vk_replay.cpp: the GPU's time in the timed recordings so far)
 int64_t slot_wait_ns();    // (and the replay's waits for a recording slot: inside the renderer's entries, on this thread)

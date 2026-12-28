@@ -40,6 +40,9 @@ declare module "longshot/testing" {
     gpu?: string;
     driver?: string;
     render?: readonly string[];
+    /** What stats.load() gives (SystemLoad's fields, null or left out: not known); left out: null. */
+    load?: { cpu?: number | null; gpu?: number | null; ramMb?: number | null; ramLimitMb?: number | null;
+      vramMb?: number | null; vramLimitMb?: number | null };
     /** The newest column's slot's start, ms on the present clock (longshot/time now()): stats.history's columns are
      *  stamped back from it a slot (62.5 ms) each. Left out: now, less `scroll` of a slot. */
     slotAt?: number;
@@ -947,7 +950,8 @@ declare module "longshot/testing" {
      *  renderer). Left out: 0, "" or none; `render` given: the render lines asked for are these. */
     frameStats(stats: FakeStats | null): this;
     /** What the mod's last stats.frame asked for (detail null: it has not asked since the last read of this). */
-    readonly frameStatsAsked: { readonly detail: StatsDetail | null; readonly render: boolean };
+    readonly frameStatsAsked: { readonly detail: StatsDetail | null; readonly render: boolean;
+      /** stats.load() was read. */ readonly load: boolean };
     /** Another mod holds a claim (null: no one). */
     claimHeldBy(claim: string, modId: string | null): this;
     /** (a system mod's longshot/mods inspect(), docs/modding/system-mods.md) The numbers inspect() gives for a mod, over

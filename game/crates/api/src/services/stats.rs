@@ -10,7 +10,7 @@ use host_sys::settings_link::{self as link, LsFrameStats, LsStatsColumn, c_text}
 
 use crate::bindings::{
     DevStats, FrameParts, FrameStats, GraphColumn, ModTime, RenderThreadParts, StatsApi, StatsDetail, StatsHistory,
-    SystemInfo,
+    SystemInfo, SystemLoad,
 };
 use crate::call::CallCx;
 use crate::error::ApiResult;
@@ -126,6 +126,21 @@ pub(crate) fn frame_stats_of(s: &LsFrameStats) -> FrameStats {
     }
 }
 
+/// How busy the machine is (`stats.load`); `None` before the renderer has measured it, or one that cannot.
+#[must_use]
+pub(crate) fn load_of(s: &LsFrameStats) -> Option<SystemLoad> {
+    let percent = |v: f32| (v.is_finite() && v >= 0.0).then(|| f64::from(v.min(100.0)));
+    let mb = |v: u32| (v > 0).then(|| f64::from(v));
+    (s.detail & link::STATS_LOAD.unsigned_abs() != 0).then(|| SystemLoad {
+        cpu: percent(s.cpu_load),
+        gpu: percent(s.gpu_load),
+        ram_mb: mb(s.ram_mb),
+        ram_limit_mb: mb(s.ram_limit_mb),
+        vram_mb: mb(s.vram_mb),
+        vram_limit_mb: mb(s.vram_limit_mb),
+    })
+}
+
 /// What this PC renders with (`stats.system`); `None` before the renderer has filled it.
 #[must_use]
 pub(crate) fn system_of(s: &LsFrameStats) -> Option<SystemInfo> {
@@ -219,6 +234,11 @@ impl StatsApi for Services {
         let Some(s) = link::frame_stats(0) else { return Ok(None) };
         let since = if since.is_finite() { since.max(0.0) } else { 0.0 };
         Ok(Some(if raw { history_raw(since) } else { history_of(&s, since) }))
+    }
+
+    fn load(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<SystemLoad>> {
+        // (the bit alone: no detail of its own, the frame's read asks for that)
+        Ok(link::frame_stats(link::STATS_LOAD).and_then(|s| load_of(&s)))
     }
 
     fn system(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<SystemInfo>> {
@@ -362,6 +382,21 @@ mod tests {
         // (below graph, or not stamped: none, since kept)
         assert_eq!(history_of(&measured(2), 5.0).count, 0);
         assert_eq!(history_of(&measured(2), 5.0).next, 5.0);
+    }
+
+    #[test]
+    fn the_load_is_what_was_measured_and_null_for_what_was_not() {
+        assert_eq!(load_of(&measured(1)), None, "not asked for, or a renderer before it");
+        let mut s = measured(1 | 32);
+        let none = load_of(&s).expect("measured");
+        assert_eq!((none.cpu, none.gpu, none.ram_mb, none.vram_limit_mb), (None, None, None, None));
+        (s.cpu_load, s.gpu_load, s.ram_mb, s.ram_limit_mb) = (45.5, 130.0, 4700, 5120);
+        let load = load_of(&s).expect("measured");
+        assert_eq!((load.cpu, load.gpu), (Some(45.5), Some(100.0)));
+        assert_eq!((load.ram_mb, load.ram_limit_mb, load.vram_mb), (Some(4700.0), Some(5120.0), None));
+        s.gpu_load = f32::NAN;
+        assert_eq!(load_of(&s).and_then(|l| l.gpu), None);
+        assert_eq!(frame_stats_of(&s).detail, Some(StatsDetail::Fps), "the detail beside it as it is");
     }
 
     #[test]

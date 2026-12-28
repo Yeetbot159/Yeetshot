@@ -21,6 +21,10 @@
 #include "hos_wide_size.h"
 #include "../gpu/vk/dlss_math.h"
 #include "control.h"
+#include "process_load.h"
+#ifdef LONGSHOT_UWP
+#include "uwp_platform.h"   /* (hos_uwp->memory_limit) */
+#endif
 #include "../gpu/vk/compat/longshot_env.h"   /* (env_value_off: the switches' one rule) */
 #include "../game/game.h"   /* (the game's hooks this file calls) */
 
@@ -966,8 +970,32 @@ int rx_startup_view(LsStartupView *out) {
     const MkwVkRenderer *const r = (const MkwVkRenderer *)InterlockedCompareExchangePointer(&startup_renderer, NULL, NULL);
     return r && r->version >= 78 && r->startup_view ? r->startup_view(out) : 0;
 }
+/* the load's part the host knows (LS_STATS_LOAD): the CPU's share and the memory, read once a second, and only while asked */
+int64_t hos_process_cpu_ns(void);   /* (host/profiling.c, both) */
+uint32_t hos_process_ram_mb(void);
+static void host_load(LsFrameStats *out) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static ProcessLoad cpu = {0, 0, -1};
+    static uint32_t ram_mb;
+    AcquireSRWLockExclusive(&lock);
+    const int64_t now = hos_now_ns();
+    if (process_load_due(&cpu, now)) {
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        process_load_take(&cpu, now, hos_process_cpu_ns(), (int)si.dwNumberOfProcessors);
+        ram_mb = hos_process_ram_mb();
+    }
+    out->cpu_load = cpu.percent;
+    if (!out->ram_mb) out->ram_mb = ram_mb;   /* (the Direct3D 12 back end's own count, under a limit, is the console's) */
+#ifdef LONGSHOT_UWP
+    out->ram_limit_mb = hos_uwp ? (uint32_t)(hos_uwp->memory_limit >> 20) : 0;
+#endif
+    ReleaseSRWLockExclusive(&lock);
+}
 int rx_frame_stats(LsFrameStats *out, int detail) {
-    return vk && vk->version >= 79 && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
+    if (!vk || vk->version < 79 || !vk->frame_stats || !vk->frame_stats(out, detail)) return 0;
+    if (detail & LS_STATS_LOAD && out->detail & LS_STATS_LOAD && out->size >= sizeof *out) host_load(out);
+    return 1;
 }
 int rx_display_refresh_mhz(void) {
     return vk && vk->version >= 98 && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;

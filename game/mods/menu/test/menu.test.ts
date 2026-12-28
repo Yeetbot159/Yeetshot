@@ -442,7 +442,7 @@ const PLACED: Record<string, readonly string[]> = {
     "nfc_tag", "tap_tag", "remove_tag", "scan_tag",
   ],
   debug: [
-    "> cheats", "fps_counter", "fps_counter_position", "fps_counter_size", "> fps_details", "autosave:",
+    "> cheats", "fps_counter", "fps_counter_position", "fps_counter_size", "fps_counter_load", "> fps_details", "autosave:",
     "skip_cinematics", "> developer", "# input_recording", "record_input", "> play_recording", "drift_correction",
   ],
   developer: [

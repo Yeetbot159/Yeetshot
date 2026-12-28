@@ -56,6 +56,15 @@ presetExempt = true
 place = { tab = "debug", after = "cheats", order = 12 }
 
 [[settings]]
+id = "fps_counter_load"
+type = "toggle"
+label = "CPU, GPU, RAM and VRAM"
+help = "Under the FPS counter, at every level: how busy the CPU and the GPU are, and the memory in use of what there is, once a second. It takes next to no memory or time of its own."
+store = "options"
+presetExempt = true
+place = { tab = "debug", after = "cheats", order = 13 }
+
+[[settings]]
 id = "version_and_hardware_at_every_level"
 type = "toggle"
 label = "Version and hardware at every level"

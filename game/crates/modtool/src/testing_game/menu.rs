@@ -889,7 +889,8 @@ pub fn stats(a: &J) -> Result<J, String> {
         }
     };
     let mut s = LsFrameStats {
-        detail: u32::try_from(detail).unwrap_or(0) | if a.get("render").is_some() { 16 } else { 0 },
+        detail: u32::try_from(detail).unwrap_or(0) | if a.get("render").is_some() { 16 } else { 0 }
+            | if a.get("load").is_some_and(J::is_object) { 32 } else { 0 },
         fps: f("fps"),
         game_fps: a.get("gameFps").and_then(J::as_f64).unwrap_or_else(|| f("fps")),
         framegen: u32::from(a.get("frameGeneration").and_then(J::as_bool).unwrap_or(false)),
@@ -907,6 +908,16 @@ pub fn stats(a: &J) -> Result<J, String> {
     {
         s.shaders_built = f("shadersBuilt") as i32;
         s.draws_left_out = f("drawsLeftOut") as i32;
+    }
+    if let Some(l) = a.get("load").filter(|l| l.is_object()) {
+        let n = |k: &str| l.get(k).and_then(J::as_f64);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // (a test's percents and MB)
+        {
+            (s.cpu_load, s.gpu_load) = (n("cpu").unwrap_or(-1.0) as f32, n("gpu").unwrap_or(-1.0) as f32);
+            let mb = |k: &str| n(k).unwrap_or(0.0) as u32;
+            (s.ram_mb, s.ram_limit_mb) = (mb("ramMb"), mb("ramLimitMb"));
+            (s.vram_mb, s.vram_limit_mb) = (mb("vramMb"), mb("vramLimitMb"));
+        }
     }
     list(a.get("parts"), &mut s.part);
     list(a.get("renderThread"), &mut s.rt);
@@ -977,12 +988,12 @@ pub fn stats(a: &J) -> Result<J, String> {
 }
 
 /// `game.frameStatsAsked`: the detail the mod's last `stats.frame` asked for (its name, null none), and whether it asked
-/// for the render lines; reading it forgets it, so a test sees whether the mod still asks.
+/// for the render lines, and the load (`stats.load`); reading it forgets it, so a test sees whether the mod still asks.
 pub fn stats_asked() -> J {
     use host_sys::settings_link as link;
     const LEVELS: [&str; 5] = ["fps", "frameTime", "graph", "breakdown", "dev"];
     let asked = link::fake_stats_asked();
     link::fake_stats_forget();
     let level = usize::try_from(asked & 15).ok().and_then(|l| l.checked_sub(1)).and_then(|l| LEVELS.get(l));
-    json!({ "detail": level, "render": asked & link::STATS_RENDER != 0 })
+    json!({ "detail": level, "render": asked & link::STATS_RENDER != 0, "load": asked & link::STATS_LOAD != 0 })
 }

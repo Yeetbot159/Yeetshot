@@ -310,6 +310,8 @@ typedef struct LsStartupView {
 #define LS_STATS_BREAKDOWN 4   /* and the frame's parts, the render thread's, the GPU's time, shaders built, draws left out */
 #define LS_STATS_DEV 5         /* and the renderer's counters */
 #define LS_STATS_RENDER 16     /* a bit over the others: and the render lines (the drawing paths note them only while asked) */
+#define LS_STATS_LOAD 32       /* a bit over the others: and how busy the CPU and GPU are and the memory in use (gpu_load to
+                                  vram_limit_mb), once a second */
 #define LS_STATS_PARTS 7       /* gpu/vk/fps_stats.h Part */
 #define LS_STATS_RT_PARTS 3    /* fps_stats.h RenderPart */
 #define LS_STATS_DEV_LINES 11  /* fps_stats.h DevLine */
@@ -354,6 +356,14 @@ typedef struct LsFrameStats {
                                  VRAM ("0.42 GB"); "" otherwise */
     int64_t slot_ns;          /* the newest column's slot's start on the host's clock (hos_now_ns), ns; 0 none: column i's
                                  slot starts (LS_STATS_COLUMNS - 1 - i) slots of 62.5 ms before it */
+    /* (LS_STATS_LOAD. Added at the end with the layout kept: a renderer writes no more than the caller's `size`, so a game
+       built before these reads what it knows, and a renderer before them leaves the bit out of `detail`) */
+    float gpu_load;           /* the GPU's time against the clock's over the last second, percent; negative not known */
+    float cpu_load;           /* the game's CPU time against all the cores', percent; negative not known (the host's: rx_frame_stats) */
+    uint32_t ram_mb;          /* the memory the game holds, 0 not known; on a console the GPU's is in it */
+    uint32_t ram_limit_mb;    /* what the console lets it have, 0 none */
+    uint32_t vram_mb;         /* the video memory in use, 0 not known */
+    uint32_t vram_limit_mb;   /* what the driver allows, 0 not known */
 } LsFrameStats;
 /* (MkwVkRenderer.frame_samples, version 87: longshot/stats history's raw frames) Each frame is an LsStatsColumn: at_ns its
    present on the host's clock (hos_now_ns), ms present to present, its parts and the render thread's when measured
@@ -386,7 +396,8 @@ LS_CAPS_ASSERT(offsetof(LsStartupView, menu_lang) == 888, "LsStartupView.menu_la
 LS_CAPS_ASSERT(sizeof(LsStatsColumn) == 56, "LsStatsColumn");
 LS_CAPS_ASSERT(offsetof(LsStatsColumn, part) == 12, "LsStatsColumn.part");
 LS_CAPS_ASSERT(offsetof(LsStatsColumn, marked) == 52, "LsStatsColumn.marked");
-LS_CAPS_ASSERT(sizeof(LsFrameStats) == 4824, "LsFrameStats");
+LS_CAPS_ASSERT(sizeof(LsFrameStats) == 4848, "LsFrameStats");
+LS_CAPS_ASSERT(offsetof(LsFrameStats, gpu_load) == 4824, "LsFrameStats.gpu_load");
 LS_CAPS_ASSERT(offsetof(LsFrameStats, slot_ns) == 4816, "LsFrameStats.slot_ns");
 LS_CAPS_ASSERT(offsetof(LsFrameStats, fps) == 40, "LsFrameStats.fps");
 LS_CAPS_ASSERT(offsetof(LsFrameStats, columns) == 176, "LsFrameStats.columns");

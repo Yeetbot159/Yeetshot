@@ -14,6 +14,8 @@ namespace mkwvk {
 
 /// What the counter shows (fps_stats::Level): set by the menu, read at every present
 extern std::atomic<int> fps_level_now;
+/// A mod shows the load lines (LS_STATS_LOAD): the GPU's timestamps are taken for its share, and nothing else of the Breakdown's
+extern std::atomic<bool> fps_load_now;
 /// The performance summary is on (perf_report.cpp: the launcher's Send performance statistics): the Breakdown measures
 /// every frame for it, whatever the counter shows
 extern std::atomic<bool> perf_measure;

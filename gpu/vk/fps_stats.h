@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace mkwvk::fps_stats {
@@ -253,6 +254,29 @@ inline int low_text(char* b, size_t n, double fps) {
     if (fps <= 0) return snprintf(b, n, "1%% low -");
     const double ms = 1000.0 / fps;
     return snprintf(b, n, ms >= 100 ? "1%% low %.0f ms" : "1%% low %.1f ms", ms);
+}
+
+/// The GPU's share of the time (LsFrameStats gpu_load): what its time so far moved over the clock's, once a second
+struct GpuLoad {
+    int64_t at = 0, total = 0;
+    float percent = -1;   // (negative: not known, as with no timestamps)
+    /// The clock and the GPU's time in all now, ns: true when a second has gone and percent is new
+    bool step(int64_t now, int64_t gpu_total) {
+        const int64_t gone = now - at;
+        if (at && gone >= 0 && gone < kSecond) return false;
+        const bool whole = at && gone > 0 && gone < 3 * kSecond;   // (asked for all along: not the stretch since the last player's look)
+        percent = whole && gpu_total > total ? (float)std::min(100.0, 100.0 * (double)(gpu_total - total) / (double)gone) : -1.0f;
+        at = now, total = gpu_total;
+        return true;
+    }
+};
+/// Statistics for a caller: no more than its struct holds, which an older game's is shorter than this renderer's (its size as it
+/// set it; 0: whole)
+template <class T>
+void give(T* out, const T& from) {
+    const uint32_t room = out->size && out->size < sizeof(T) ? out->size : (uint32_t)sizeof(T);
+    std::memcpy((void*)out, (const void*)&from, room);
+    out->size = room;
 }
 
 } // namespace mkwvk::fps_stats

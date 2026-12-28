@@ -2584,6 +2584,8 @@ uint64_t private_commit_bytes() {
     return total;
 }
 
+std::atomic<uint64_t> latest_mb{0};   // (private_commit_bytes as hard_limit_level's thread last read it)
+
 /// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): 0 normal, 1 soft (>= limit - 400 MB), 2 hard (>= limit - 150 MB),
 /// 3 emergency (>= limit). The sweep takes ~50 ms with 5,000 regions, so a thread of its own samples it every 2 s:
 /// no frame is held while it runs, and the governor sees a sample at most that old.
@@ -2591,7 +2593,6 @@ int hard_limit_level(uint64_t now, uint64_t* out_priv_mb = nullptr) {
     (void)now;
     static const uint64_t limit_mb = (uint64_t)std::max(0, env_int("RX_D3D12_HARD_LIMIT_MB", 0));
     if (!limit_mb) return 0;
-    static std::atomic<uint64_t> latest_mb{0};
     static const bool started = [] {
         std::thread([] {
             for (;;) {
@@ -2611,6 +2612,8 @@ int hard_limit_level(uint64_t now, uint64_t* out_priv_mb = nullptr) {
 }
 
 }  // namespace
+
+uint64_t process_memory_mb() { return latest_mb.load(std::memory_order_relaxed); }
 
 void ws_trim_present(uint64_t present) {
     // (RX_D3D12_WS_CAP_MB: after shader preparation, when the first frames present, make the working set's quota a hard

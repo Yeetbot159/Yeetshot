@@ -737,6 +737,8 @@ pub const STATS_BREAKDOWN: i32 = 4;
 pub const STATS_DEV: i32 = 5;
 /// A bit over the levels: and the render lines.
 pub const STATS_RENDER: i32 = 16;
+/// Another: and how busy the CPU and GPU are and the memory in use, once a second.
+pub const STATS_LOAD: i32 = 32;
 /// `LS_STATS_PARTS`.
 pub const STATS_PARTS: usize = 7;
 /// `LS_STATS_RT_PARTS`.
@@ -794,9 +796,15 @@ pub struct LsFrameStats {
     pub render: [[u8; 128]; 2],
     pub nr: [[u8; 32]; 2],
     pub slot_ns: i64,
+    pub gpu_load: f32,
+    pub cpu_load: f32,
+    pub ram_mb: u32,
+    pub ram_limit_mb: u32,
+    pub vram_mb: u32,
+    pub vram_limit_mb: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<LsFrameStats>() == 4824);
+const _: () = assert!(std::mem::size_of::<LsFrameStats>() == 4848);
 
 impl Default for LsFrameStats {
     fn default() -> Self {
@@ -830,6 +838,12 @@ impl Default for LsFrameStats {
             render: [[0; 128]; 2],
             nr: [[0; 32]; 2],
             slot_ns: 0,
+            gpu_load: -1.0,
+            cpu_load: -1.0,
+            ram_mb: 0,
+            ram_limit_mb: 0,
+            vram_mb: 0,
+            vram_limit_mb: 0,
         }
     }
 }
@@ -859,7 +873,9 @@ pub fn frame_stats(detail: i32) -> Option<LsFrameStats> {
     #[cfg(feature = "fake")]
     {
         if detail > 0 {
-            *fake::lock(&fake::STATS_ASKED) = detail;
+            // (the load alone is asked beside a level, whose ask stays: the renderer keeps the most asked, and the bits)
+            let mut asked = fake::lock(&fake::STATS_ASKED);
+            *asked = if detail & 15 == 0 { *asked | detail } else { detail | (*asked & STATS_LOAD) };
         }
         fake::lock(&fake::STATS).clone()
     }
@@ -1420,7 +1436,13 @@ mod tests {
                 "driver",
                 "render",
                 "nr",
-                "slot_ns"
+                "slot_ns",
+                "gpu_load",
+                "cpu_load",
+                "ram_mb",
+                "ram_limit_mb",
+                "vram_mb",
+                "vram_limit_mb"
             ]
         );
         // and the sizes the header's own asserts hold it to
@@ -1507,7 +1529,13 @@ mod tests {
                 "driver",
                 "render",
                 "nr",
-                "slot_ns"
+                "slot_ns",
+                "gpu_load",
+                "cpu_load",
+                "ram_mb",
+                "ram_limit_mb",
+                "vram_mb",
+                "vram_limit_mb"
             ]
         );
         for (name, n) in [

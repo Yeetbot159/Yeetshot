@@ -90,6 +90,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "field_of_view": "&opts.fov",
     "fill_title_screen": "game:WIDESCREEN",   # (new with the widescreen system mod's Fill title screen)
     "fps_counter": "&opts.show_fps",
+    "fps_counter_load": "game:FPS_COUNTER",   # (new: the CPU, GPU, RAM and VRAM lines, at every level)
     "fps_counter_position": "&opts.fps_corner",
     "fps_counter_size": "&opts.fps_size",
     "fps_graph_slowmo": "game:FPS_COUNTER",   # (new: the graph's hidden slow motion, a developer's check)

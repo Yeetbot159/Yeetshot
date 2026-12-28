@@ -36,6 +36,7 @@ int64_t clock_now = 5000000000;
 namespace mkwvk {
 extern const MkwVkHost* host;
 std::atomic<int> fps_level_now{0};
+std::atomic<bool> fps_load_now{false};
 fps_stats::Ring<fps_stats::kRing> ring;
 int64_t fps_clock() { return clock_now; }
 fps_stats::Summary fps_summary(int64_t now, int64_t window, int64_t low) { return fps_stats::summarize(ring, now, window, low); }
@@ -65,6 +66,9 @@ namespace d3d {
 std::mutex replay_mu;
 struct { std::string name = "SraKmd ", driver = "1.2.3.4"; } dev;
 int64_t submit_ns() { return 0; }
+int64_t gpu_total = 0;
+int64_t gpu_time_total() { return gpu_total; }
+uint64_t process_memory_mb() { return 4700; }
 void draw_counts(int64_t* p, int64_t* m) { *p = *m = 0; }
 void texture_stats(int64_t* made, void*, void*, void*, void*, void*) { *made = 12; }
 enum { kWorkUpload };
@@ -84,6 +88,7 @@ int main() {
     const auto play = [&](int frames, int detail) {
         for (int i = 0; i < frames; i++) {
             clock_now += 25000000, mkwvk::draws_so_far += 100;
+            if (mkwvk::fps_load_now) d3d::gpu_total += 20000000;   // (timed only while the load is asked for)
             mkwvk::fps_stats::Frame f;
             f.at_ns = clock_now, f.ms = 25.0f, f.gpu_ms = 20.0f;
             mkwvk::ring.push(f);
@@ -109,8 +114,19 @@ int main() {
     NEED(columns > 25 && st.slot_ns > 1000000000000);
     static LsStatsColumn got[8];
     NEED(d3d::frame_samples(got, 8, 0) == 8 && got[7].at_ns == clock_now + 1000000000000 && got[0].at_ns < got[7].at_ns);
+    // (the load beside the rate alone: the GPU's timestamps and none of the Breakdown's work, the memory from what is counted)
+    NEED(!mkwvk::fps_load_now && !st.vram_mb && !st.ram_mb);
     play(100, 0);
-    NEED(mkwvk::fps_level_now == 0 && d3d::frame_stats(&st, 0) == 1 && !st.detail);   // (the counter off: measured no more)
+    NEED(play(120, LS_STATS_FPS | LS_STATS_LOAD) && mkwvk::fps_level_now == LS_STATS_FPS && mkwvk::fps_load_now);
+    NEED(st.detail == (LS_STATS_FPS | LS_STATS_LOAD) && std::fabs(st.gpu_load - 80) < 3 && st.vram_mb == 3072);
+    NEED(st.vram_limit_mb == 4096 && st.ram_mb == 4700);
+    // (a game built before the load: its struct ends at gpu_load, and nothing past it is touched)
+    static LsFrameStats old{};
+    old.size = offsetof(LsFrameStats, gpu_load), old.gpu_load = 12345, old.vram_limit_mb = 54321;
+    NEED(d3d::frame_stats(&old, LS_STATS_FPS) && old.fps == st.fps && old.slot_ns == st.slot_ns && old.layout == LS_CAPS_LAYOUT);
+    NEED(old.size == offsetof(LsFrameStats, gpu_load) && old.gpu_load == 12345 && old.vram_limit_mb == 54321);
+    play(100, 0);
+    NEED(!mkwvk::fps_load_now && mkwvk::fps_level_now == 0 && d3d::frame_stats(&st, 0) == 1 && !st.detail);   // (the counter off: measured no more)
     puts("PASS: the FPS counter's numbers on Direct3D 12");
     return 0;
 }

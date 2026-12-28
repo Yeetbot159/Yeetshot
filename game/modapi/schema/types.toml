@@ -2648,6 +2648,19 @@ fields = [
 ]
 
 [[record]]
+name = "SystemLoad"
+since = "0.1"
+doc = "How busy the machine is with the game (`stats.load`). Frozen. Memory in MB of 1,048,576 bytes."
+fields = [
+  { name = "cpu", type = "number?", doc = "The game's CPU time against all the cores', percent, over the last second; null not known yet." },
+  { name = "gpu", type = "number?", doc = "The GPU's time on the game against the clock's, percent, over the last second; null not known." },
+  { name = "ramMb", type = "number?", doc = "The memory the game holds; on an Xbox the GPU's is part of it. Null not known." },
+  { name = "ramLimitMb", type = "number?", doc = "What the console lets the game have; null on a PC." },
+  { name = "vramMb", type = "number?", doc = "The video memory in use; null not known." },
+  { name = "vramLimitMb", type = "number?", doc = "What the driver allows the game of it; null not known." },
+]
+
+[[record]]
 name = "FrameStats"
 since = "0.1"
 doc = """The renderer's frame statistics (`stats.frame`). Frozen. A field past the detail asked reads 0 or null."""

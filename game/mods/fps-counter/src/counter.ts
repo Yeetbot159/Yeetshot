@@ -15,7 +15,7 @@
 // At the foot, at Dev or with "Version and hardware at every level": the version, the CPU, GPU and driver, the render
 // lines.
 
-import type { DevStats, FrameParts, FrameStats, RenderThreadParts, SystemInfo } from "longshot";
+import type { DevStats, FrameParts, FrameStats, RenderThreadParts, SystemInfo, SystemLoad } from "longshot";
 import { t, t as tr } from "longshot/i18n";   // (tr where plan's own t is the text scale)
 import type { Draw, DrawColor } from "longshot/ui";
 
@@ -57,6 +57,8 @@ export interface Look {
   dev: readonly boolean[];
   hardware: boolean;
   renderLines: boolean;
+  /** The CPU, GPU, RAM and VRAM lines (fps_counter_load). */
+  load: boolean;
 }
 
 /** The game's picture: its pixels, and its pixels a virtual px (longshot/ui screen()). */
@@ -292,7 +294,10 @@ export interface Plan {
   /** Virtual px a point: of the layout (s), and of a text's size (t: s * TEXT). */
   s: number; t: number; w: number; left: boolean; level: number;
   /** The head's, the graph's (0: none) and the body's (0: none) heights, and where the body's legend starts in it. */
-  headH: number; graphH: number; bodyH: number; bodyTop: number;
+  headH: number;
+  /** The load lines' (0: none). */
+  loadH: number;
+  graphH: number; bodyH: number; bodyTop: number;
   /** The room over the head's texts, virtual px (whole): the number's outline and its glyphs' tops, raised to the old
    *  counter's place (RISE), would pass the head Canvas's top, which cuts them. The column is mounted that much nearer
    *  the edges and padded back on its other sides (main.tsx), so everything is where it was. */
@@ -330,6 +335,7 @@ export function plan(st: FrameStats, sys: SystemInfo | null, look: Look, measure
   //  under the legend too: the footer at the same place, the column as tall at a bottom corner. The graph's 62 points,
   //  the render thread's lane 36 and its legend 6 lines (of which it uses 5), the legend 10 points under the graph,
   //  its 11 lines and 12 points)
+  const load = look.load ? LOAD_LINES * ROW * s : 0;
   let body = 0;
   if (level >= GRAPH)
     body += 62 * s;
@@ -382,7 +388,7 @@ export function plan(st: FrameStats, sys: SystemInfo | null, look: Look, measure
   //  counter's own numbers keep their place at either corner)
   const sc = look.screen.scale > 0 ? look.screen.scale : 1;
   const room = look.screen.height / sc - 2 * oldSize(look.size, look.menu, look.screen).margin / sc;
-  while (footer.length > 1 && head + body > room) {
+  while (footer.length > 1 && head + load + body > room) {
     footer.pop();
     body -= lh;
   }
@@ -392,11 +398,11 @@ export function plan(st: FrameStats, sys: SystemInfo | null, look: Look, measure
   const num = Math.max(3, digits) * measure("0", textPx(BIG, t)) * 1.15 + 4 * s
     + measure("FPS", textPx(SMALL, t)) * 1.4 + 4 * s;
   const raw = Math.max(level >= GRAPH ? gw + 36 * s : 0, num, base ? measure(base, textPx(SMALL, t)) : 0,
-    level >= FRAME_TIME ? 150 * s : 0, ...footer.map((l) => Math.min(measure(l, textPx(LABEL, t)), gw)));
+    level >= FRAME_TIME || load > 0 ? 150 * s : 0, ...footer.map((l) => Math.min(measure(l, textPx(LABEL, t)), gw)));
   const step = 16 * s;   // (widths in steps: a line a little longer or shorter does not move the counter's edge)
   const over = Math.ceil(RISE * textPx(BIG, t) + 2 * s);   // (the raise, and the outline's step over the line)
   const o = Math.max(1, s * sc) / sc;   // (the outline's step: a point, a pixel at least)
-  return { s, t, w: Math.ceil(Math.ceil(raw / step) * step), left, level, headH: Math.ceil(head) + over, room: over, o,
+  return { s, t, w: Math.ceil(Math.ceil(raw / step) * step), left, level, headH: Math.ceil(head) + over, loadH: Math.ceil(load), room: over, o,
     graphH: Math.ceil(graph), bodyH: body > 0.5 ? Math.ceil(body) : 0, bodyTop: (rtLane ? 10 : 6) * s, gw, footer,
     devRows, rtLane };
 }
@@ -481,6 +487,34 @@ export function drawHead(d: Draw, st: FrameStats, rate: number, p: Plan): void {
     say(d, p, ms, { x, y, color: mc, size: small, weight: "bold" });
     say(d, p, low, { x: x + mw + between, y, color: SOFT, size: small, weight: "bold" });
   }
+}
+
+/** What the head shows and where: it is drawn again only when it changes. */
+export const headKey = (st: FrameStats, rate: number, p: Plan): string =>
+  [rate, p.w, p.headH, p.s, p.left, p.level, st.targetMs, baseText(st), p.level >= FRAME_TIME ? [rateGrade(st.gameFps,
+    st.targetMs), st.frameMs === null ? "" : msText(st.frameMs), lowText(st.lowFps)].join() : ""].join("|");
+
+/** The load lines (fps_counter_load): how many, always: a number not known is "-", so nothing under them moves. */
+export const LOAD_LINES = 3;
+const gb = (mb: number): string => (mb / 1024).toFixed(1);
+/** The memory in use of what there is ("4.6 / 5.0 GB"), and its colour: amber from nine tenths of it, red from 97%. */
+function memoryLine(name: string, used: number | null, limit: number | null): [string, DrawColor] {
+  if (used === null)
+    return [name + " -", SOFT];
+  const share = limit !== null && limit > 0 ? used / limit : 0;
+  return [`${name} ${gb(used)}${limit !== null ? " / " + gb(limit) : ""} GB`, share >= 0.97 ? RED : share >= 0.9 ? AMBER : SOFT];
+}
+/** The load lines' texts and colours ("CPU 45%  GPU 88%", "RAM 4.6 / 5.0 GB", "VRAM 2.1 / 4.4 GB"). */
+export function loadLines(l: SystemLoad | null): [string, DrawColor][] {
+  const percent = (v: number | null | undefined): string => (v === null || v === undefined ? "-" : v.toFixed(0) + "%");
+  return [[`CPU ${percent(l?.cpu)}  GPU ${percent(l?.gpu)}`, SOFT], memoryLine("RAM", l?.ramMb ?? null, l?.ramLimitMb ?? null),
+    memoryLine("VRAM", l?.vramMb ?? null, l?.vramLimitMb ?? null)];
+}
+/** The load lines drawn into a Canvas `p.w` by `p.loadH`, at the corner's edge. */
+export function drawLoad(d: Draw, lines: readonly [string, DrawColor][], p: Plan): void {
+  const size = textPx(SMALL, p.t), x = p.left ? 0 : p.w, align = p.left ? "start" : "end";
+  freshWidths(d);
+  lines.forEach(([text, color], k) => say(d, p, text, { x, y: k * ROW * p.s + 2 * p.s, color, size, weight: "bold", align }));
 }
 
 /** Where the graph is in its area (`p.w` by `p.graphH`): its left, width, top and floor, and the lane's. */
