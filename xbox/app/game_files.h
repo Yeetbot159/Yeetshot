@@ -12,7 +12,16 @@ struct DataFolder {
     std::filesystem::path folder;
     std::uintmax_t bytes;   // (ROMFS size; zero for ExeFS)
     std::filesystem::path drive_root;
+    std::string missing;   // (a ROMFS: the first of the files a Build and the game's start need that it has not; "": it is whole)
 };
+
+// The folders the rows start on: the player's last ones (`wanted`), else a ROMFS and the ExeFS beside it. One a Build would
+// refuse is chosen only when there is no other. -1: none was found
+struct FolderChoice {
+    int romfs, exefs;
+};
+FolderChoice choose_folders(const std::vector<DataFolder>& romfs, const std::vector<DataFolder>& exefs,
+                            const std::filesystem::path& wanted_romfs, const std::filesystem::path& wanted_exefs);
 
 // Find ROMFS/ExeFS folders whose parent is at most `depth` levels below each removable root.
 std::vector<DataFolder> find_romfs_folders(const std::vector<std::filesystem::path>& roots, int depth = 2);

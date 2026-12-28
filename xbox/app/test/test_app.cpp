@@ -540,6 +540,39 @@ int main() {
     fs::remove_all(drive);
     fs::remove_all(other_drive);
 
+    // (which folders the rows start on. The player of that photo had three ROMFS folders, the one in Longshot/game not whole)
+    {
+        const fs::path d = fs::temp_directory_path() / "longshot_xbox_test_choice", game = d / "Longshot" / "game";
+        fs::remove_all(d);
+        const auto whole = [](const fs::path& romfs, const char* heap) {
+            touch(romfs / "Pack" / "ZsDic.pack.zs", 1);
+            touch(romfs / "System" / "Resource" / "a", 1);
+            touch(romfs / "System" / "HeapSize" / heap, 1);
+        };
+        touch(d / "Dump" / "ExeFS" / "main", 1);
+        touch(game / "ExeFS" / "main", 1);
+        touch(game / "romfs" / "Pack" / "ZsDic.pack.zs", 1);   // (a copy broken off)
+        whole(game / "romfs-optimised", "Product.Nin_Ounce_NVN2.HeapDef.byml.zs");
+        whole(game / "romfs-optimised-2", "Default.Nin_Ounce_NVN2.HeapDef.byml.zs");
+        const auto romfs = lx::find_romfs_folders({d}), exefs = lx::find_exefs_folders({d});
+        CHECK(romfs.size() == 3 && exefs.size() == 2 && romfs[0].missing == "System/Resource" && romfs[1].missing.empty() &&
+                  romfs[2].missing.empty(),
+              "a ROMFS that is not whole is known by the first file it lacks");
+        const auto pick = [&](const fs::path& r, const fs::path& e) {
+            const auto c = lx::choose_folders(romfs, exefs, r, e);
+            return std::pair(romfs[c.romfs].folder.filename().string(), exefs[c.exefs].folder.parent_path().filename().string());
+        };
+        CHECK(pick({}, {}) == std::pair(std::string("romfs-optimised"), std::string("game")), "the first choice is a whole ROMFS and the ExeFS beside it");
+        CHECK(pick(game / "romfs", d / "Dump" / "ExeFS") == std::pair(std::string("romfs-optimised"), std::string("Dump")),
+              "a last choice that is not whole gives way to one that is; the ExeFS stays the player's");
+        CHECK(pick(game / "romfs-optimised-2", {}) == std::pair(std::string("romfs-optimised-2"), std::string("game")),
+              "the player's last choice is kept");
+        const std::vector<lx::DataFolder> broken(romfs.begin(), romfs.begin() + 1);
+        CHECK(lx::choose_folders(broken, exefs, {}, {}).romfs == 0 && lx::choose_folders({}, {}, {}, {}).romfs == -1,
+              "the only ROMFS there is chosen, whole or not; none when there is none");
+        fs::remove_all(d);
+    }
+
     // (the Activity's messages. A player's photo of 4.0.43 shows an error cut after its second line, before the words that
     // say what to do, with most of the box empty)
     {

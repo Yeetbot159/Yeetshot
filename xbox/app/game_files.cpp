@@ -54,7 +54,7 @@ std::uintmax_t tree_bytes(const fs::path& p) {
 
 void scan(const fs::path& root, const fs::path& dir, int depth, Kind kind, std::vector<DataFolder>& out) {
     if (is_data_folder(dir, kind)) {
-        out.push_back({dir, kind == Kind::romfs ? tree_bytes(dir) : 0, root});
+        out.push_back({dir, kind == Kind::romfs ? tree_bytes(dir) : 0, root, {}});
         return;
     }
     if (depth <= 0) return;
@@ -86,6 +86,25 @@ std::vector<DataFolder> find_folders(const std::vector<fs::path>& roots, int dep
 std::vector<DataFolder> find_romfs_folders(const std::vector<fs::path>& roots, int depth) { return find_folders(roots, depth, Kind::romfs); }
 
 std::vector<DataFolder> find_exefs_folders(const std::vector<fs::path>& roots, int depth) { return find_folders(roots, depth, Kind::exefs); }
+
+FolderChoice choose_folders(const std::vector<DataFolder>& romfs, const std::vector<DataFolder>& exefs, const fs::path& wanted_romfs,
+                            const fs::path& wanted_exefs) {
+    FolderChoice c{-1, -1};
+    for (size_t i = 0; i < romfs.size(); ++i)
+        if (!wanted_romfs.empty() && romfs[i].folder == wanted_romfs) c.romfs = int(i);
+    for (size_t i = 0; i < exefs.size(); ++i)
+        if (!wanted_exefs.empty() && exefs[i].folder == wanted_exefs) c.exefs = int(i);
+    if (c.romfs < 0 && c.exefs < 0)
+        for (size_t i = 0; i < romfs.size() && c.romfs < 0; ++i)
+            for (size_t j = 0; j < exefs.size(); ++j)
+                if (romfs[i].folder.parent_path() == exefs[j].folder.parent_path()) {
+                    c = {int(i), int(j)};
+                    break;
+                }
+    if (c.romfs < 0 && !romfs.empty()) c.romfs = 0;
+    if (c.exefs < 0 && !exefs.empty()) c.exefs = 0;
+    return c;
+}
 
 fs::path unfinished_mark(const fs::path& copy) { return copy / "Longshot-optimising.txt"; }
 bool unfinished_copy(const fs::path& copy) {
