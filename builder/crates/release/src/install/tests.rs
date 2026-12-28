@@ -1,13 +1,12 @@
 //! `fetch` against a fake forge: releases made here, signed with the tests' key, served from memory (no network).
 
 use super::*;
-use crate::forge::{Net, NetError};
+use crate::forge::{Net, NetError, ORIGIN, REPO};
 use crate::trust::tests::{sign, test_key};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 const P: &str = "linux-x64";
-const API: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot";
 
 /// A forge in memory: its releases' JSON (newest first), its files by link; links that fail; every link asked.
 #[derive(Default)]
@@ -20,17 +19,22 @@ struct FakeForge {
     answers: BTreeMap<String, Value>,
 }
 
+/// The releases' API, of the repository the code asks.
+fn api() -> String {
+    format!("{ORIGIN}/api/v1/repos/{REPO}")
+}
+
 fn link(tag: &str, name: &str) -> String {
-    format!("https://git.magicbean.dev/MagicBeanDev/Longshot/releases/download/{tag}/{name}")
+    format!("{ORIGIN}/{REPO}/releases/download/{tag}/{name}")
 }
 
 impl Net for FakeForge {
     fn text(&self, url: &str, _max: u64) -> Result<String, NetError> {
         self.asked.borrow_mut().push(url.to_string());
-        if url == format!("{API}/releases?limit=50&page=1") {
+        if url == format!("{}/releases?limit=50&page=1", api()) {
             return Ok(Value::Array(self.releases.clone()).to_string());
         }
-        if let Some(tag) = url.strip_prefix(&format!("{API}/releases/tags/")) {
+        if let Some(tag) = url.strip_prefix(&format!("{}/releases/tags/", api())) {
             if let Some(answer) = self.answers.get(tag) {
                 return Ok(answer.to_string());
             }
