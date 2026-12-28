@@ -1360,7 +1360,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         g_window = w;
         w.KeyDown([this](auto&&, KeyEventArgs const& e) {
             lx::platform_on_key(unsigned(e.VirtualKey()), true);
-            if (!g_playing) key(e.VirtualKey());
+            if (!g_playing && lx::page_takes_key(unsigned(e.VirtualKey()), e.KeyStatus().WasKeyDown)) key(e.VirtualKey());
         });
         w.KeyUp([](auto&&, KeyEventArgs const& e) { lx::platform_on_key(unsigned(e.VirtualKey()), false); });
         w.CharacterReceived([](auto&&, CharacterReceivedEventArgs const& e) { lx::platform_on_char(e.KeyCode()); });

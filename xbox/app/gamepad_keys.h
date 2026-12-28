@@ -13,6 +13,12 @@ namespace longshot_xbox {
 inline constexpr unsigned kGamepadKeyFirst = 0xC3, kGamepadKeyLast = 0xDA;   // (VK_GAMEPAD_A to VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT)
 inline bool is_gamepad_key(unsigned vk) { return vk >= kGamepadKeyFirst && vk <= kGamepadKeyLast; }
 
+// Whether the launcher's page takes a key press. repeated: the window's own, many a second while a key or button is held
+inline bool page_takes_key(unsigned vk, bool repeated) {
+    (void)vk, (void)repeated;
+    return true;
+}
+
 // The keys held (by virtual-key code, 1 while down) as a controller's reading: a stick is all the way or at rest
 inline LongshotUwpGamepad gamepad_from_keys(const volatile uint8_t* keys) {
     static constexpr struct { uint8_t vk; uint16_t button; } map[] = {

@@ -337,8 +337,17 @@ static void test_write_file() {
     fs::remove_all(dir);
 }
 
+// (A held on Build for half a second was "A twice", and stopped the build)
+static void test_held_keys() {
+    for (unsigned vk : {0xC3u, 0xC4u, 0xC6u, 0xC7u, 0xC8u, 0x0Du, 0x09u, 0x52u})   // A, B, Y, the shoulders; Enter, Tab, R
+        CHECK(lx::page_takes_key(vk, false) && !lx::page_takes_key(vk, true), "a button held is pressed once");
+    for (unsigned vk : {0xCBu, 0xCCu, 0xCDu, 0xCEu, 0xD3u, 0xD4u, 0xD5u, 0xD6u, 0x25u, 0x26u, 0x27u, 0x28u})   // the D-pad, the left stick, the arrows
+        CHECK(lx::page_takes_key(vk, false) && lx::page_takes_key(vk, true), "a direction held goes on through the rows");
+}
+
 int main() {
     test_gamepad_keys();
+    test_held_keys();
     test_write_file();
     test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");
