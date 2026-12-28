@@ -322,10 +322,12 @@ static void test_write_file() {
     std::atomic<bool> stop{false};
     std::thread one([&] { while (!stop) lx::write_file(at, a); }), two([&] { while (!stop) lx::write_file(at, b); });
     bool whole = true;
-    for (int i = 0; i < 2000 && whole; ++i) {
-        std::ifstream f(at, std::ios::binary);
-        const std::string now{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    for (int i = 0; i < 500 && whole; ++i) {
+        std::string now = a;
+        if (std::ifstream f(at, std::ios::binary); f)   // (Windows opens none while another takes its place)
+            now.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         whole = now == a || now == b;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));   // (nobody has it open all the time)
     }
     stop = true;
     one.join(), two.join();

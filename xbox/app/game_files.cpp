@@ -2,6 +2,8 @@
 
 #include <fstream>
 #include <mutex>
+#include <thread>
+#include <chrono>
 #include <algorithm>
 #include <system_error>
 
@@ -130,19 +132,20 @@ bool write_file(const fs::path& p, const std::string& data) {
     std::lock_guard lk(one);
     fs::path part = p;
     part += L".part";
-    auto put = [&](const fs::path& to) {
-        std::ofstream f(to, std::ios::binary | std::ios::trunc);
-        f << data;
-        f.close();
-        return !f.fail();
-    };
+    std::ofstream f(part, std::ios::binary | std::ios::trunc);
+    f << data;
+    f.close();
     std::error_code ec;
-    if (put(part)) {
-        fs::rename(part, p, ec);
-        if (!ec) return true;
+    if (!f.fail()) {
+        // (Windows puts no file in the place of one somebody has open: they are done in a moment)
+        for (int tries = 0; tries < 200; ++tries) {
+            fs::rename(part, p, ec);
+            if (!ec) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
     }
     fs::remove(part, ec);
-    return put(p);   // (a file that takes no other in its place, as one another program has open)
+    return false;
 }
 std::vector<fs::path> copies_in_the_way(const fs::path& game, const fs::path& keep, std::uintmax_t available, std::uintmax_t wanted) {
     if (available >= wanted) return {};

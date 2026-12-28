@@ -31,7 +31,7 @@ std::vector<DataFolder> find_exefs_folders(const std::vector<std::filesystem::pa
 std::filesystem::path unfinished_mark(const std::filesystem::path& copy);
 bool unfinished_copy(const std::filesystem::path& copy);
 // data as the whole of p, which holds the old text or the new one whenever the app is closed, whichever thread writes it. false: it
-// could not be written
+// could not be written, and p is as it was
 bool write_file(const std::filesystem::path& p, const std::string& data);
 // The earlier optimised copies in game to remove for one that needs wanted bytes, with available free: the oldest first, only as
 // many as it takes, never keep (the ROMFS it is made from), and none when all of them would not make the room
