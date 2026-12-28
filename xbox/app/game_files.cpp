@@ -125,14 +125,28 @@ bool unfinished_copy(const fs::path& copy) {
     return fs::exists(unfinished_mark(copy), ec);
 }
 std::vector<fs::path> copies_in_the_way(const fs::path& game, const fs::path& keep, std::uintmax_t available, std::uintmax_t wanted) {
-    std::vector<fs::path> out;
-    if (available >= wanted) return out;
+    if (available >= wanted) return {};
+    std::vector<std::pair<fs::file_time_type, fs::path>> found;
     std::error_code ec;
     for (fs::directory_iterator it(game, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code same;
-        if (prefixed(it->path(), L"romfs-optimised") && !fs::equivalent(it->path(), keep, same)) out.push_back(it->path());
+        if (prefixed(it->path(), L"romfs-optimised") && !fs::equivalent(it->path(), keep, same) && !same)
+            found.emplace_back(fs::last_write_time(it->path(), same), it->path());
     }
-    return out;
+    std::sort(found.begin(), found.end());
+    std::vector<fs::path> out;
+    for (const auto& f : found) {
+        out.push_back(f.second);
+        std::error_code e2;
+        for (fs::recursive_directory_iterator it(f.second, fs::directory_options::skip_permission_denied, e2), end; !e2 && it != end; it.increment(e2)) {
+            std::error_code e3;
+            if (!it->is_regular_file(e3)) continue;
+            const std::uintmax_t size = it->file_size(e3);
+            if (!e3) available += size;
+        }
+        if (available >= wanted) return out;
+    }
+    return {};
 }
 bool optimised_copy(const fs::path& romfs) {
     std::error_code ec;

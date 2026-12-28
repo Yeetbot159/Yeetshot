@@ -32,6 +32,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   reason. The launcher says so now, and where to set it to Game.
 - **A USB drive plugged in after the app started is found by itself.** Until now you had to press A on ROMFS folder.
 - The install guide (`docs/user/xbox-install.md`) is written again for the app as it is.
+- **Optimise ROMFS on a full drive:** it deleted your earlier optimised copies even when that did not make room for the new one. It now
+  deletes only as many as it needs, the oldest first, and none when the new one would not fit anyway.
 
 ## The game's menu
 - "GPU and memory" (Graphics tab) no longer ends in a title with nothing under it, and its text is translated again.
