@@ -60,7 +60,7 @@ need(dispatch.rindex("gone.settled()") > dispatch.index("ExecuteIndirect("), "a 
 need(dispatch.index("args_written(s, *p)") > dispatch.index("ExecuteIndirect("), "a dispatch that ran does not say what it wrote")
 shader = re.sub(r"//[^\n]*", "", (D3D / "d3d_shader.cpp").read_text(encoding="utf-8"))
 asked = block(shader, "const Program* program_for(const State& s, bool compute, const uint8_t color_types[8], const Program** failed)")
-need(asked.count("return nullptr;") == 2, "a program_for that finds a failed program returns without naming it")
+need(asked.count("return nullptr;") == 3, "a program_for that finds a failed program returns without naming it")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_COMPUTE_WAIT", "1"}' in modules, "the console leaves dispatches out while their pipelines are made")
 

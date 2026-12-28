@@ -6321,7 +6321,7 @@ uint64_t dispatch_args_from(ID3D12GraphicsCommandList* l, ID3D12Resource* src, u
 static uint64_t dispatch_key;   // (the program dispatch_one took: the logs name its key)
 
 namespace {
-// (d3d_unwritten.h) What the dispatches left out while their pipelines are made were to write: their storage buffers, not what
+// (d3d_unwritten.h) What the dispatches left out were to write: their storage buffers, not what
 // they store through guest pointers
 Unwritten unwritten;   // (replay_mu)
 
@@ -6348,6 +6348,17 @@ void args_unwritten(const State& s, const Program& p) {
 void args_written(const State& s, const Program& p) {
     if (!unwritten.empty()) written_ranges(s, p, [](uint64_t lo, uint64_t hi) { unwritten.written(lo, hi); });
 }
+/// (dispatch_one) Whatever way a dispatch is left out (its pipeline being made, a program that does not translate or ran out of
+/// memory, one the driver refused, its own counts unwritten), what it was to write is unwritten, or the indirect work after it runs
+/// with counts nobody made; settled: it ran, was stood in for, or had nothing to write
+struct LeftOut {
+    const State& s;
+    const Program* p = nullptr;
+    void settled() { p = nullptr; }
+    ~LeftOut() {
+        if (p) args_unwritten(s, *p);
+    }
+};
 }  // namespace
 
 /// (longshot) The menu's Anti-aliasing row Off: the game's own anti-aliasing left out as the Vulkan back end leaves it out
@@ -6387,14 +6398,16 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     dispatch_key = 0;
     if (!setup()) return left(st_other, "the draws' setup failed");
     const uint8_t no_types[8]{};
-    const Program* p = program_for(s, true, no_types);
+    LeftOut gone{s};
+    const Program* p = program_for(s, true, no_types, &gone.p);
+    if (p) gone.p = p;
     // (its program waited for, as the Vulkan back end's: a dispatch left out is work never done again. Its pipeline, made by
     // the driver's compiler (2 s on one here), only briefly: the dispatch is left out while it is made, as the Vulkan back
     // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too, as on the console, where
     // each took 0.3 to 1.5 s: 127 left out in one frame)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
-    if (translated && game_aa_left_out(s, *p)) return st_drawn++, left_why = "the Anti-aliasing row is Off", true;
+    if (translated && game_aa_left_out(s, *p)) return gone.settled(), st_drawn++, left_why = "the Anti-aliasing row is Off", true;
     static const bool gate_compute_env = env_on("RX_D3D12_GATE_COMPUTE");
     const bool gate_compute = narrow_wave() || gate_compute_env;
     if (translated && gate_compute && program_uses_guest_warps(*p) && !p->compute_emulated) {
@@ -6408,17 +6421,14 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     bool fresh = false;
     Pipe* pipe = translated ? compute_pipeline(*p, &fresh) : nullptr;
     static const bool compute_wait = env_on("RX_D3D12_COMPUTE_WAIT");
-    if (pipe && !compute_pipe_ready(*pipe, fresh, compute_wait)) {
-        args_unwritten(s, *p);
-        return left_pending("its pipeline is being made", kWorkLeftDispatch);
-    }
+    if (pipe && !compute_pipe_ready(*pipe, fresh, compute_wait)) return left_pending("its pipeline is being made", kWorkLeftDispatch);
     ID3D12PipelineState* pso = pipe ? pipe->pso.get() : nullptr;
     if (!pso) {
-        if (upscale_stub(s)) return st_drawn++, st_stubbed++, left_why = "the upscale stand-in", true;
+        if (upscale_stub(s)) return gone.settled(), st_drawn++, st_stubbed++, left_why = "the upscale stand-in", true;
         return left(translated ? st_no_pipeline : st_no_program, translated ? "no pipeline" : "its program does not translate");
     }
     const uint32_t x = std::min(s.grid[0], 65535u), y = std::min(s.grid[1], 65535u), z = std::min(s.grid[2], 65535u);
-    if (!indirect && (!x || !y || !z)) return left(st_other, "an empty grid");
+    if (!indirect && (!x || !y || !z)) return gone.settled(), left(st_other, "an empty grid");
     uint64_t arg_off = 0, arg_avail = 0;
     ID3D12Resource* args = indirect ? inplace_buffer(indirect, &arg_off, &arg_avail, 12) : nullptr;
     if (indirect && (!args || arg_avail < 12)) return left(st_other, "its arguments are not in a pool opened in place");
@@ -6442,10 +6452,8 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
         if (!p->search.empty()) {
             bool fresh_s = false;
             Pipe* sp = stage_pipeline(p->search[0], p->key, true, &fresh_s);
-            if (!compute_pipe_ready(*sp, fresh_s, compute_wait)) {
-                args_unwritten(s, *p);
+            if (!compute_pipe_ready(*sp, fresh_s, compute_wait))
                 return left_pending("its search's pipeline is being made", kWorkLeftDispatch);
-            }
             if (!(pso = sp->pso.get())) return left(st_no_pipeline, "no pipeline");
             st_gp_searching++;
         }
@@ -6485,6 +6493,7 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
         l->Dispatch(x, y, z);
     }
     args_written(s, *p);
+    gone.settled();
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
     if (live_mode() == 0) live_back_all(l);

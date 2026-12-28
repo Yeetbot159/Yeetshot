@@ -1,6 +1,7 @@
-// (longshot) The guest memory that dispatches left out while their pipelines are made were to write. An indirect dispatch or mesh
-// draw whose group counts lie there is left out too: they are whatever the memory held, and a GPU given such a count runs until
-// its driver calls it hung (https://github.com/yeetbot159/yeetshot/issues/21; tests/test_d3d12_unwritten_args.py). Replay_mu's.
+// (longshot) The guest memory that dispatches left out were to write (d3d_draw.cpp LeftOut: whatever left them out). An indirect
+// dispatch or mesh draw whose group counts lie there is left out too: they are whatever the memory held, and a GPU given such a
+// count runs until its driver calls it hung (https://github.com/yeetbot159/yeetshot/issues/21;
+// tests/test_d3d12_unwritten_args.py). Replay_mu's.
 #pragma once
 #include <algorithm>
 #include <cstddef>

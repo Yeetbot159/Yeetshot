@@ -120,8 +120,9 @@ void program_wait(const Program& p);
 void pipelines_early(const Program& p);
 
 /// The program variant for the bound state, translated now if it is new (null: none bound, or it does not translate).
-/// color_types: the render targets' Shader::AttributeType (Float, SignedInt, UnsignedInt), for the fragment outputs
-const Program* program_for(const State& s, bool compute, const uint8_t color_types[8]);
+/// color_types: the render targets' Shader::AttributeType (Float, SignedInt, UnsignedInt), for the fragment outputs. failed: null
+/// for a program that does not translate, that program is put there (what its front end found of it is whole)
+const Program* program_for(const State& s, bool compute, const uint8_t color_types[8], const Program** failed = nullptr);
 /// (rings_line) RX_D3D12_MEMOS' counts since the last call: programs found in the memo, asked; answers found, asked
 void memo_counts(int64_t out[4]);
 void program_released(const nvn_prog* p);

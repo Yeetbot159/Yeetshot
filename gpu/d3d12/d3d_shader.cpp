@@ -2520,7 +2520,11 @@ static bool try_again(Program& p, const std::vector<std::unique_ptr<Program>>& v
     return true;
 }
 
-const Program* program_for(const State& s, bool compute, const uint8_t color_types[8]) {
+const Program* program_for(const State& s, bool compute, const uint8_t color_types[8], const Program** failed) {
+    const auto none = [&](const Program& p) -> const Program* {
+        if (failed) *failed = &p;
+        return nullptr;
+    };
     if (!s.has_prog) return nullptr;
     std::lock_guard<std::mutex> lk(shader_mu);
     Asked* const asked = memos_now.load(std::memory_order_relaxed) & 1 ? asked_slot(s.prog.serial) : nullptr;
@@ -2532,7 +2536,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
                 if (given_up(*p)) continue;
                 if (failed_whole(*p)) {
                     if (try_again(*p, *asked->variants)) continue;
-                    return nullptr;
+                    return none(*p);
                 }
                 if (still_valid(s, *p)) return p.get();
             }
@@ -2555,7 +2559,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
             if (given_up(*p)) continue;
             if (failed_whole(*p)) {   // (one a worker still makes: its answers and info are there)
                 if (try_again(*p, variants)) continue;
-                return nullptr;
+                return none(*p);
             }
             if (still_valid(s, *p)) return p.get();
         }
@@ -2566,7 +2570,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
         if (!p->making && keep_program(*p)) progcache_save(*p);   // (its front end failed: kept as failed, as a back half that fails is)
         variants.push_back(std::move(p));
         Program* made = variants.back().get();
-        return made->making || !made->failed ? made : nullptr;
+        return made->making || !made->failed ? made : none(*made);
     }
     if (compute ? !stage_code[5] : !stage_code[0]) return nullptr;
     const uint64_t key = compute ? stage_code[5]->key : graphics_key(*stage_code[0], stage_code[1], s.vattr, color_types);
@@ -2577,7 +2581,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
         if (given_up(*p)) continue;
         if (failed_whole(*p)) {   // (one a worker still makes: its answers and info are there)
             if (try_again(*p, variants)) continue;
-            return nullptr;
+            return none(*p);
         }
         if (still_valid(s, *p)) return p.get();
     }
@@ -2590,7 +2594,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
     variants.push_back(std::move(p));
     // (failed is the worker's while it makes the back half: the callers look once program_made says so)
     Program* made = variants.back().get();
-    return made->making || !made->failed ? made : nullptr;
+    return made->making || !made->failed ? made : none(*made);
 }
 
 void memo_counts(int64_t out[4]) {
