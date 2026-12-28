@@ -18,6 +18,7 @@
 #include "../last_run.h"
 #include "../launcher_log.h"
 #include "../modules.h"
+#include "../notes_layout.h"
 #include "../optimise_progress.h"
 #include "../profiles.h"
 #include "../settings.h"
@@ -538,6 +539,20 @@ int main() {
     fs::remove_all(depth_drive);
     fs::remove_all(drive);
     fs::remove_all(other_drive);
+
+    // (the Activity's messages. A player's photo of 4.0.43 shows an error cut after its second line, before the words that
+    // say what to do, with most of the box empty)
+    {
+        const auto five = lx::place_notes({20, 20, 20, 90, 20}, 400, 10);
+        CHECK(five.size() == 5 && five[0].note == 0 && five[0].y == 0 && five[3].y == 90 && five[3].h == 90 && five[4].y == 190,
+              "a long message has all its lines, and the next one goes under them");
+        const auto full = lx::place_notes({20, 20, 20, 90, 20}, 150, 10);
+        CHECK(full.size() == 3 && full[0].note == 2 && full[0].y == 0 && full[2].note == 4 && full[2].y + full[2].h == 150,
+              "a box that is too small loses its oldest messages");
+        const auto one = lx::place_notes({20, 900}, 300, 10);
+        CHECK(one.size() == 1 && one[0].note == 1 && one[0].h == 300, "the newest message is there, however long");
+        CHECK(lx::place_notes({}, 300, 10).empty(), "no message, nothing to place");
+    }
 
     // (a call for the window's thread: its answer comes back; one that thread comes to after the wait is over is not run, and
     // one still running then finishes on what it owns. With the caller's own variables both wrote to a stack frame that was gone)
