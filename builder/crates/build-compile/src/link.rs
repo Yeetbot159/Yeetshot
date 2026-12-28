@@ -302,10 +302,16 @@ fn direct_objects(args: &[String], objects: &[PathBuf]) -> Vec<PathBuf> {
 /// archive has on the player's (issue 15). So the archive is the first file, with the runtime's objects in it: nothing
 /// can come before it. A library that still shares its index is seen by what is then undefined, and [`run`] links
 /// again with the archive made anew, which has another.
-fn bundled(args: &[String], objects: &[PathBuf], archive: &Path) -> Vec<String> {
+///
+/// Being first was not enough: a console's link named every export as undefined three times in a row (4.0.43). lld says
+/// the same of an archive it read but did not take whole: whether to is a second question about the same path, and what
+/// it does not take whole it only looks in for symbols, by a table this archive had not. So it has one, with a symbol of
+/// each object's own, and `own` ([`write_archive`]) asks for each: every object is in the link either way.
+fn bundled(args: &[String], objects: &[PathBuf], archive: &Path, own: &[String]) -> Vec<String> {
     let set: std::collections::HashSet<&Path> = objects.iter().map(PathBuf::as_path).collect();
     let mut out: Vec<String> = args.iter().take(1).cloned().collect();
     out.extend(["--whole-archive".into(), archive.display().to_string(), "--no-whole-archive".into()]);
+    out.extend(own.iter().map(|s| format!("--undefined={s}")));
     out.extend(args.iter().skip(1).filter(|a| !set.contains(Path::new(a))).cloned());
     out
 }
@@ -313,9 +319,78 @@ fn bundled(args: &[String], objects: &[PathBuf], archive: &Path) -> Vec<String> 
 /// How often a link whose linker passed over a file ([`Linked::input_left_out`]) is run, at most
 const TRIES: usize = 3;
 
-/// Writes `objects` as an archive (`ar`'s format, GNU's long names, no symbol table: it is taken whole). The objects are
-/// copied through a small buffer, never held in memory: a console's build has 5 GB for everything.
-fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<()> {
+/// A symbol that only this COFF object defines (`Ok(Some(name))`), or that it has nothing a link could miss (`Some("")`:
+/// the runtime's empty crtend.o); `None`: neither, or not a COFF object. A symbol another object may define as well (a
+/// template's, an inline function's) is not its own: the linker keeps the first and never comes for the second.
+fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(object)?;
+    let len = f.metadata()?.len();
+    let mut read = |at: u64, n: u64| -> std::io::Result<Vec<u8>> {
+        let mut b = Vec::new();
+        if at.checked_add(n).is_some_and(|end| end <= len) {
+            f.seek(SeekFrom::Start(at))?;
+            Read::by_ref(&mut f).take(n).read_to_end(&mut b)?;
+        }
+        Ok(b)
+    };
+    let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+    let u32_at = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let head = read(0, 56.min(len))?;
+    // (the plain header, or the one for more than 65279 sections: `/bigobj`)
+    let big = head.len() == 56 && head[..4] == [0, 0, 0xff, 0xff];
+    if head.len() < 20 || !big && u16_at(&head, 0) != 0x8664 {
+        return Ok(None);
+    }
+    let (sections, first, table, symbols, entry) = if big {
+        (u32_at(&head, 44), 56, u32_at(&head, 48), u32_at(&head, 52), 20)
+    } else {
+        let first = 20 + u64::from(u16_at(&head, 16));
+        (u32::from(u16_at(&head, 2)), first, u32_at(&head, 8), u32_at(&head, 12), 18)
+    };
+    let headers = read(first, u64::from(sections) * 40)?;
+    let table_len = u64::from(symbols) * entry as u64;
+    let names_at = u64::from(table) + table_len;
+    let table = read(u64::from(table), table_len)?;
+    // (each section's: whether what it defines is this object's alone)
+    let mut alone: Vec<bool> = headers.chunks_exact(40).map(|h| u32_at(h, 36) & 0x1000 == 0).collect();
+    let mut names = read(names_at, 4)?;
+    if names.len() == 4 {
+        names = read(names_at, u64::from(u32_at(&names, 0)))?;
+    }
+    let mut rows = table.chunks_exact(entry);
+    while let Some(s) = rows.next() {
+        let section = if big { u32_at(s, 12) as i32 } else { i32::from(u16_at(s, 12) as i16) };
+        let (class, aux) = (s[entry - 2], s[entry - 1]);
+        let more = (0..aux).filter_map(|_| rows.next()).next();
+        let Some(place) = usize::try_from(section).ok().and_then(|i| alone.get_mut(i.checked_sub(1)?)) else { continue };
+        if class == 3 && let Some(definition) = more && s[8..12] == [0; 4] {
+            // (a section's own symbol: IMAGE_COMDAT_SELECT_NODUPLICATES is -ffunction-sections', one definition or an error)
+            *place |= definition[14] == 1;
+        } else if class == 2 && *place {
+            let name = if s[..4] == [0; 4] {
+                names.get(u32_at(s, 4) as usize..).unwrap_or_default().split(|&b| b == 0).next().unwrap_or_default()
+            } else {
+                s[..8].split(|&b| b == 0).next().unwrap_or_default()
+            };
+            if let Ok(name) = std::str::from_utf8(name) && !name.is_empty() {
+                return Ok(Some(name.to_string()));
+            }
+        }
+    }
+    let nothing = |h: &[u8]| u32_at(h, 16) == 0 || h.starts_with(b".debug") || {
+        // (a name past eight characters: `/` and its place in the string table)
+        let at = std::str::from_utf8(&h[1..8]).ok().and_then(|n| n.trim_end_matches('\0').parse::<usize>().ok());
+        h[0] == b'/' && at.and_then(|at| names.get(at..)).is_some_and(|n| n.starts_with(b".llvm_addrsig"))
+    };
+    let whole = headers.len() as u64 == u64::from(sections) * 40;
+    Ok((whole && headers.chunks_exact(40).all(nothing)).then(String::new))
+}
+
+/// Writes `objects` as an archive (`ar`'s format, GNU's long names), its symbol table naming one symbol of each object's
+/// own ([`own_symbol`]), and gives those; when an object has none, no table and none of them. The objects are copied
+/// through a small buffer, never held in memory: a console's build has 5 GB for everything.
+fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<Vec<String>> {
     use std::io::Write;
     let header = |name: &str, size: u64| format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 644);
     let mut names = String::new();
@@ -328,8 +403,43 @@ fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<()> {
     if names.len() % 2 == 1 {
         names.push('\n');
     }
+    let even = |n: u64| n + n % 2;
+    let mut own: Vec<(usize, String)> = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        match own_symbol(o)? {
+            Some(s) if s.is_empty() => {}
+            Some(s) => own.push((i, s)),
+            None => {
+                own.clear();
+                break;
+            }
+        }
+    }
+    // (the table: how many, the place of each symbol's member, their names)
+    let mut table = Vec::new();
+    if !own.is_empty() {
+        let size = 4 + own.iter().map(|(_, s)| 4 + s.len() as u64 + 1).sum::<u64>();
+        let mut place = 8 + 60 + even(size) + 60 + names.len() as u64;
+        let mut places = Vec::with_capacity(objects.len());
+        for o in objects {
+            places.push(place);
+            place += 60 + even(std::fs::metadata(o)?.len());
+        }
+        if u32::try_from(place).is_ok() {
+            table.extend((own.len() as u32).to_be_bytes());
+            own.iter().for_each(|(i, _)| table.extend((places[*i] as u32).to_be_bytes()));
+            own.iter().for_each(|(_, s)| table.extend(s.bytes().chain([0])));
+            table.resize(even(size) as usize, 0);
+        } else {
+            own.clear(); // (past what the table's places can say)
+        }
+    }
     let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(archive)?);
     w.write_all(b"!<arch>\n")?;
+    if !table.is_empty() {
+        w.write_all(header("/", table.len() as u64).as_bytes())?;
+        w.write_all(&table)?;
+    }
     w.write_all(header("//", names.len() as u64).as_bytes())?;
     w.write_all(names.as_bytes())?;
     for (o, at) in objects.iter().zip(at) {
@@ -344,7 +454,8 @@ fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<()> {
             w.write_all(b"\n")?;
         }
     }
-    w.flush()
+    w.flush()?;
+    Ok(own.into_iter().map(|(_, s)| s).collect())
 }
 
 /// Runs a link, or nothing when everything it reads and writes is as the last successful one left it.
@@ -399,11 +510,14 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
                         let _ = std::fs::remove_file(&last);
                         made = write_archive(&archive, &objects);
                     }
-                    if let Err(e) = made {
-                        let _ = std::fs::remove_file(&archive);
-                        return Err(Error::tool(&args[0], format!("{}: {e}", archive.display())));
-                    }
-                    args = bundled(&args, &objects, &archive);
+                    let own = match made {
+                        Ok(own) => own,
+                        Err(e) => {
+                            let _ = std::fs::remove_file(&archive);
+                            return Err(Error::tool(&args[0], format!("{}: {e}", archive.display())));
+                        }
+                    };
+                    args = bundled(&args, &objects, &archive, &own);
                     one_file = true;
                 }
                 let body = args[1..].iter().map(|a| response_line(a)).collect::<Vec<_>>().join("\n");
@@ -791,8 +905,8 @@ mod tests {
         assert_eq!(all, [crt, objects[0].clone(), objects[2].clone()]);
         let archive = word(&archive);
         assert_eq!(
-            bundled(&args[..], &all, Path::new(&archive)),
-            ["ld.lld", "--whole-archive", &archive, "--no-whole-archive", "-o", &word(&out), "-Ldir", "gone.o", "-lucrt"]
+            bundled(&args[..], &all, Path::new(&archive), &["own".into()]),
+            ["ld.lld", "--whole-archive", &archive, "--no-whole-archive", "--undefined=own", "-o", &word(&out), "-Ldir", "gone.o", "-lucrt"]
         );
     }
 
@@ -874,14 +988,55 @@ mod tests {
             std::fs::write(o, bytes).unwrap();
         }
         let archive = d.join("x.a");
-        let _ = write_archive(&archive, &objects).unwrap();
+        assert_eq!(write_archive(&archive, &objects).unwrap(), ["own_name_of_one", "two"]);
         let found = archive_symbols(&std::fs::read(&archive).unwrap());
         assert_eq!(found, [("own_name_of_one", "/0"), ("two", "/7")].map(|(s, m)| (s.to_string(), m.to_string())));
         // (an object with something in it and no name of its own: no table at all, so the link says so as before,
         // rather than a game without it)
         std::fs::write(&objects[1], coff(&[(".ctors", 8, 0)], &[("local", 1, 3)])).unwrap();
-        let _ = write_archive(&archive, &objects).unwrap();
+        assert!(write_archive(&archive, &objects).unwrap().is_empty());
         assert_eq!(archive_symbols(&std::fs::read(&archive).unwrap()), []);
+    }
+
+    /// The same with the linker itself, where `LONGSHOT_MINGW` names llvm-mingw: linked whole and not whole, the module
+    /// holds an object nothing refers to (a constructor's), and without the table the linker says what the console's said.
+    #[test]
+    fn the_linker_finds_every_object_whole_or_not() {
+        let Some(bin) = std::env::var_os("LONGSHOT_MINGW").map(|m| PathBuf::from(m).join("bin")) else { return };
+        let d = crate::testdir("symtab-lld");
+        let mut objects = Vec::new();
+        for (name, code) in [
+            ("start", "int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { return 1; }"),
+            ("main", "int helper(void); __declspec(dllexport) int longshot_uwp_main(void) { return helper(); }"),
+            ("helper", "int helper(void) { return 3; }"),
+            ("alone", "int seen; __attribute__((constructor)) static void s(void) { seen = 7; }"),
+        ] {
+            let (c, o) = (d.join(format!("{name}.c")), d.join(format!("{name}.o")));
+            std::fs::write(&c, code).unwrap();
+            let clang = bin.join("x86_64-w64-mingw32-clang");
+            let mut made = std::process::Command::new(clang);
+            made.args(["-O1", "-ffunction-sections", "-c", "-o"]).args([&o, &c]);
+            assert!(made.status().unwrap().success());
+            objects.push(o);
+        }
+        let archive = d.join("x.a");
+        let own = write_archive(&archive, &objects).unwrap();
+        let word = |p: &Path| p.display().to_string();
+        let (dll, map) = (d.join("x.dll"), d.join("x.map"));
+        let args = ["ld.lld", "-m", "i386pep", "--shared", "-e", "DllMainCRTStartup", "--gc-sections"].map(String::from);
+        let args = [&args[..], &["-Map".into(), word(&map), "-o".into(), word(&dll)]].concat();
+        let link = |args: &[String]| {
+            let out = std::process::Command::new(bin.join("ld.lld")).args(&args[1..]).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
+        };
+        let whole = bundled(&args, &objects, &archive, &own);
+        let not_whole: Vec<String> = whole.iter().filter(|a| !a.contains("whole-archive")).cloned().collect();
+        for args in [&whole, &not_whole] {
+            let (ok, said) = link(args);
+            assert!(ok, "{said}");
+            let map = std::fs::read_to_string(&map).unwrap();
+            assert!(objects.iter().all(|o| map.contains(&*o.file_name().unwrap().to_string_lossy())), "{map}");
+        }
     }
 
     #[cfg(windows)]
