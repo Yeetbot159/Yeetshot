@@ -19,6 +19,21 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   when it starts and when you press Play, if they changed. The newest 15 copies stay.
 - If the app has no saves, as after an uninstall, it puts the newest copy back by itself. It never writes over a save you have.
 
+## A build that stands at 99.0% (issue 23)
+- **The bar was wrong, not always the build.** In 4.0.45 a second build, with most files compiled already, thought about a minute was left
+  when joining them into the game and making its texts and shader list were still to come: ten minutes or more. The bar ran to 99.0%
+  and stood there. It now counts that work, slows down instead of running to the end, and says "taking longer than expected".
+- **If your build stood at 99.0%, press Build again and leave it.** What it compiled is kept. The page says which step it is at.
+- **A step that really hangs no longer holds the build for ever:** joining the files is stopped after 20 minutes and tried once more.
+- The end of a reporter's `build.log` fits: it was joining the files. It is not confirmed on a console yet. If it still stands, attach
+  `Longshot\build.log`: it now names the last steps and how long each took.
+
+## A build that stops with "Insufficient system resources" (issue 24)
+- **While it joins the game's files the console has almost no memory left,** and Windows then refused to open one of your ROMFS files
+  (os error 1450). The build ended there, though nothing was wrong with the file. It now waits and tries again.
+- **It also opens far fewer files.** A check that opened all 186,583 of them one by one now reads the folder lists alone.
+- What you compiled is kept: install this version and press Build again.
+
 ## Build (issue 22)
 - **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.
 - **The console may also close the app while you are out of it.** The next start says that the build was cut short, and that Build goes on

@@ -248,6 +248,7 @@ copy back. It never writes over a save you have.
 | "incomplete" beside a ROMFS folder | The copy of your files is missing something, and the row says what. Copy the folder again |
 | The build has not moved for hours | You probably left the app, and the console paused it. Keep YeetShot on the screen. If it was closed, press Build: it goes on from there |
 | The build failed | Press Build again: what is compiled is kept. If it fails at the same place, report it with `build.log` |
+| The build stands at 99.0% (4.0.45) | It is most likely still joining the files and making the shader list, which can take more than 10 minutes. Leave it on the screen. 4.0.46 shows the real progress of these steps |
 | Sound but no picture | On the first start, wait a few minutes. If it stays, leave the game running for another minute, so that the log can say how far it got |
 | The controller does nothing in the game | The game was built by a version before 4.0.40. Press Build again |
 | "Graphics device lost" | The console's graphics driver stopped. Close the app and start it again. It is the open problem of this port, and a report helps |
