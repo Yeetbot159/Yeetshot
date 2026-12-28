@@ -289,8 +289,30 @@ static void test_gamepad_keys() {
     CHECK(t.choose(0, 1, g, keys) && !t.by_keys(), "the reader's own reading is not the keys'");
 }
 
+static void test_copies_in_the_way() {
+    namespace fs = std::filesystem;
+    const fs::path game = fs::temp_directory_path() / "longshot-test-copies";
+    fs::remove_all(game);
+    const auto now = fs::file_time_type::clock::now();
+    auto copy = [&](const char* name, int hours_ago) {
+        fs::create_directories(game / name / "Pack");
+        std::ofstream(game / name / "Pack" / "a", std::ios::binary) << std::string(1000, 'x');
+        fs::last_write_time(game / name, now - std::chrono::hours(hours_ago));
+        return game / name;
+    };
+    const fs::path newer = copy("romfs-optimised", 1), older = copy("romfs-optimised-2", 9), source = copy("romfs-optimised-3", 20);
+    copy("romfs", 30), copy("work", 30);
+    using Paths = std::vector<fs::path>;
+    CHECK(lx::copies_in_the_way(game, source, 5000, 5000) == Paths{}, "with room enough no earlier copy is removed");
+    CHECK(lx::copies_in_the_way(game, source, 4500, 5000) == Paths{older}, "the oldest copy alone, when that is room enough");
+    CHECK((lx::copies_in_the_way(game, source, 3500, 5000) == Paths{older, newer}), "both when it takes both, never the source or another folder");
+    CHECK(lx::copies_in_the_way(game, source, 2000, 5000) == Paths{}, "none when the new copy would not fit even then");
+    fs::remove_all(game);
+}
+
 int main() {
     test_gamepad_keys();
+    test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesX) == lx::Model::series_x, "Series X id");
     CHECK(lx::model_from_device_id(true, 0x12345678) == lx::Model::unknown, "an unknown id is unknown");

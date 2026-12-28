@@ -30,6 +30,10 @@ std::vector<DataFolder> find_exefs_folders(const std::vector<std::filesystem::pa
 // The file Optimise ROMFS keeps in its copy until the copy is whole: a folder with it is not a game's ROMFS
 std::filesystem::path unfinished_mark(const std::filesystem::path& copy);
 bool unfinished_copy(const std::filesystem::path& copy);
+// The earlier optimised copies in game to remove for one that needs wanted bytes, with available free: the oldest first, only as
+// many as it takes, never keep (the ROMFS it is made from), and none when all of them would not make the room
+std::vector<std::filesystem::path> copies_in_the_way(const std::filesystem::path& game, const std::filesystem::path& keep, std::uintmax_t available,
+                                                     std::uintmax_t wanted);
 // A ROMFS Optimise ROMFS made, here or on a PC
 bool optimised_copy(const std::filesystem::path& romfs);
 // The ROMFS an optimised copy was made from, of the ones found: the one with the very same resource size table. Empty: none of them,

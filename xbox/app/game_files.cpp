@@ -124,6 +124,16 @@ bool unfinished_copy(const fs::path& copy) {
     std::error_code ec;
     return fs::exists(unfinished_mark(copy), ec);
 }
+std::vector<fs::path> copies_in_the_way(const fs::path& game, const fs::path& keep, std::uintmax_t available, std::uintmax_t wanted) {
+    std::vector<fs::path> out;
+    if (available >= wanted) return out;
+    std::error_code ec;
+    for (fs::directory_iterator it(game, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code same;
+        if (prefixed(it->path(), L"romfs-optimised") && !fs::equivalent(it->path(), keep, same)) out.push_back(it->path());
+    }
+    return out;
+}
 bool optimised_copy(const fs::path& romfs) {
     std::error_code ec;
     return prefixed(romfs, L"romfs-optimised") || fs::exists(romfs / "YeetShot-romfs-optimised.txt", ec);

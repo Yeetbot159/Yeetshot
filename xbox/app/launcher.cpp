@@ -586,32 +586,15 @@ void run_romfs_optimise() {
     fs::path out = game / "romfs-optimised";
     std::error_code output_ec;
     for (int n = 2; fs::exists(out, output_ec); ++n) out = game / ("romfs-optimised-" + std::to_string(n));
-    // (the old optimised copies are this launcher's own outputs: when the drive is short, remove the ones that are
-    // not the selected source, so the new copy has room without the player deleting folders by hand)
+    // (the earlier optimised copies are this launcher's own: on a drive that is short of room they make way for the new one)
     {
         std::error_code sp_ec;
         const fs::space_info si = fs::space(drive, sp_ec);
-        const std::uintmax_t margin = 1ull << 30;
-        if (!sp_ec && si.available < romfs_bytes + margin) {
-            std::vector<fs::path> old;
-            std::error_code ce;
-            for (fs::directory_iterator it(game, fs::directory_options::skip_permission_denied, ce), end;
-                 !ce && it != end; it.increment(ce)) {
-                if (ce) break;
-                const std::string name = narrow(it->path().filename().wstring());
-                if (name.rfind("romfs-optimised", 0) != 0) continue;
-                std::error_code eq_ec;
-                if (fs::equivalent(it->path(), romfs_folder, eq_ec)) continue;
-                old.push_back(it->path());
-            }
-            int removed = 0;
-            for (const fs::path& p : old) {
+        if (!sp_ec) {
+            for (const fs::path& p : lx::copies_in_the_way(game, romfs_folder, si.available, romfs_bytes + (1ull << 30))) {
+                S.note("Removing the earlier optimised copy " + narrow(p.wstring()) + ", for the new one to fit...");
                 std::error_code rm_ec;
-                if (fs::remove_all(p, rm_ec) && !rm_ec) ++removed;
-            }
-            if (removed > 0) {
-                S.note("Removed " + std::to_string(removed) +
-                       " old optimised ROMFS copies that are not the selected source.");
+                fs::remove_all(p, rm_ec);
             }
         }
     }
