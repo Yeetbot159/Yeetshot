@@ -4,6 +4,7 @@
 - an interface picture is made smaller by averaging its pixels, not by dropping blocks of them (the title's logo was a
   mosaic), a message window keeps its size, and without the decoder the blocks are dropped as before;
 - with one worker, which is all a console can run, each script says how far it is while it works, not once it is done;
+- the game's resource size table sets aside what the smaller files take, not what the whole ones did;
 - the app takes the steps in the same order as the PC program.
 
     python -I -B tests/test_romfs_optimise.py
@@ -15,16 +16,25 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 RUN_ALL_MODULES = ["zstandard", "numpy"]
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts/romfs-optimise"
 sys.path[:0] = [str(SCRIPTS), str(ROOT / "scripts/model-optimise")]
+import size_table  # noqa: E402
 import zstandard  # noqa: E402
 
 BC7 = 0x2001
 bad = []
+
+
+def size_table_file(hashed, named):
+    """A RESTBL: {crc32, size} by the hash, then {name, size}"""
+    rows = sorted((zlib.crc32(k.encode()), v) for k, v in hashed.items())
+    return b"RESTBL" + struct.pack("<IIII", 1, 160, len(rows), len(named)) + b"".join(struct.pack("<II", *r) for r in rows) + \
+        b"".join(k.encode().ljust(160, b"\0") + struct.pack("<I", v) for k, v in named.items())
 
 
 def check(ok, what):
@@ -168,6 +178,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (romfs / "Tex/mixed.bntx.zs").write_bytes(zs.compress(mixed))
     for i in range(3):
         (romfs / ("Tex/chain%d.bntx.zs" % i)).write_bytes(zs.compress(bntx([chain])))
+    whole = {"Tex/mixed.bntx": len(mixed), "Tex/chain0.bntx": len(bntx([chain]))}
+    (romfs / "System/Resource").mkdir(parents=True)
+    TABLE = "System/Resource/ResourceSizeTable.Product.110.rsizetable.zs"
+    (romfs / TABLE).write_bytes(zs.compress(size_table_file(
+        {"Tex/mixed.bntx": len(mixed) + 0x180, "Tex/chain1.bntx": 7 * len(bntx([chain])), "Other/file.byml": 4321},
+        {"Tex/chain0.bntx": len(bntx([chain])) + 0x20})))
     before = {p: p.read_bytes() for p in romfs.rglob("*") if p.is_file()}
 
     r = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/pc/romfs_optimise.py"), str(romfs), str(out), "--jobs", "1"],
@@ -178,6 +194,28 @@ with tempfile.TemporaryDirectory() as tmp:
     check(textures(done) == [(128, 128, "A"), (16, 16, "D")],
           "a file with both kinds of texture is downscaled and has its mips dropped: %s" % textures(done))
     check(before == {p: p.read_bytes() for p in romfs.rglob("*") if p.is_file()}, "the player's own ROMFS is not touched")
+
+    unpacked = lambda p: zstandard.ZstdDecompressor().decompress(p.read_bytes())   # noqa: E731
+    table, first = size_table.SizeTable(unpacked(out / TABLE)), size_table.SizeTable(unpacked(romfs / TABLE))
+    entry = lambda t, key: t.get(t.place(key))   # noqa: E731
+    for key, room in (("Tex/mixed.bntx", 0x180), ("Tex/chain0.bntx", 0x20)):
+        small = len(unpacked(out / (key + ".zs")))
+        check(small < whole[key] and entry(table, key) == small + room,
+              "the game sets aside %s's new size and what it kept beside it: %d for %d" % (key, entry(table, key), small))
+    check(entry(table, "Tex/chain1.bntx") == entry(first, "Tex/chain1.bntx") and entry(table, "Other/file.byml") == 4321,
+          "an entry that is not its file's size, and one of a file nobody changed, stay")
+    check(table.place("Tex/chain2.bntx") is None and len(table.data) == len(first.data), "no entry comes or goes")
+    lowered_table = (out / TABLE).read_bytes()
+    size_table.main([str(romfs), str(out)])
+    check((out / TABLE).read_bytes() == lowered_table, "a second run lowers nothing twice")
+    # (a model keeps its own objects in memory beside the file: its entry may be up to twice the file)
+    check(size_table.lowered(1500, 1000, 400, True) == 900 and size_table.lowered(2100, 1000, 400, True) is None, "a model keeps its objects' room")
+    check(size_table.lowered(900, 1000, 400, False) is None and size_table.lowered(1000, 400, 400, False) is None and
+          size_table.lowered(1010, 1000, 1200, False) is None and size_table.lowered(1000 + 0x4001, 1000, 400, False) is None,
+          "an entry smaller than its file, far larger, or of a file that did not shrink stays")
+    bare = Path(tmp) / "bare"
+    (bare / "Pack").mkdir(parents=True)
+    check(size_table.main([str(bare), str(out)]) == 0 and (out / TABLE).read_bytes() == lowered_table, "a ROMFS with no table is left alone")
 
     def drop(src, dst, passes):
         subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "bntx_mipdrop_batch.py"), str(src), str(dst), "--passes", str(passes),
@@ -242,6 +280,8 @@ with tempfile.TemporaryDirectory() as tmp:
 app = (ROOT / "xbox/app/launcher.cpp").read_text(encoding="utf-8")
 app = app[app.index("void run_romfs_optimise() {"):app.index("void run_or_measure_build() {")]
 steps = [app.find("run_python_tool(py_exe, %s" % s) for s in ("downscale_script", "script", "heap_script", "model_script")]
+ends = [app.find(s, steps[-1]) for s in ("lower_sizes(romfs_folder, out);", "whole();")]
+check(-1 not in ends and ends == sorted(ends), "the app lowers the size table after the last step that makes files smaller")
 check(-1 not in steps and steps == sorted(steps), "the app downscales the copy before it drops its mips, as the PC program does")
 
 sys.exit(1 if bad else 0)

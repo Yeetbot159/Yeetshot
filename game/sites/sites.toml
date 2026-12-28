@@ -1008,11 +1008,11 @@ builds.e0f3ccfa = { fn = "f_831eaa90", offset = 0x80 }
 [[site]]
 name = "texture.compactAsk"
 engine = "hos_site_tex_compact_ask"
-doc = "The texture manager tests whether it may ask for a compaction round (w8 its flags): an answer of non-zero does not ask"
+doc = "The texture manager tests whether it may ask for a compaction round (w8 its flags, x19 itself): an answer of non-zero does not ask"
 at = "branch"
 shape = "data"
 thread = "worker"
-args = ["w8:u32:flags"]
+args = ["w8:u32:flags", "x19:ptr:manager"]
 # e0f3ccfa: The texture data heap's compaction asked for once in a while (game_core::fixes::tex_compact, HOS_TEX_COMPACT_MS). The
 # texture data manager's per-frame step, f_80797240: with no round asked for (+776) and its flag bit 1 set (+960, set
 # once at its setup) it asks the Compaction thread for one (+776 = 1). The test of bit 1 (tbz w8, #1 past the ask) also

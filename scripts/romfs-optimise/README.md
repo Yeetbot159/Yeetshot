@@ -17,7 +17,7 @@ the largest mip of every texture, which is about **70 % of that texture's bytes*
 
 The Xbox app's **Optimise ROMFS** row and the PC program (`scripts/pc/romfs_optimise_gui.py`, or `romfs_optimise.py` without a
 window) do every step, in this order, on a copy: the textures of one mip made smaller, the mip drops, the heap sizes, the
-models. The mip drops alone:
+models, and the game's size table lowered by what each file lost (`size_table.py`). The mip drops alone:
 
 ```
 set ROMFS_ROOT=D:\path\to\your\romfs
@@ -41,6 +41,7 @@ mips of a file with both kinds of texture back. `tests/test_romfs_optimise.py` c
 
 - `bntx_mipdrop2.py` — the BNTX mip-drop transform. This project's own code (`struct`, `sys` only).
 - `bntx_mipdrop_batch.py` — the batch driver over a romfs tree. This project's own code.
+- `size_table.py` — the size table step. This project's own code; the idea is [Oot-GonDog](https://github.com/sthifen/Oot-GonDog)'s (MIT).
 - `hookymod/` (`zs.py`, `native.py`, `sarc.py`, `util.py`) — **[HookyMod](https://github.com/NuxsGit/HookyMod)** by
   **NuxsGit**, under the **HookyMod Noncommercial License 1.0** (`LICENSE-HookyMod.txt`, included here). Vendored into
   this tool with NuxsGit's **express permission**, who has stopped maintaining the project. That permission covers this

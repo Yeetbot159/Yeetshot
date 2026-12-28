@@ -30,6 +30,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - `launcher.log` and `longshot_log.txt` say which reader the game uses and when the first press comes.
 
 ## The game's menu
+- **The Fog page did nothing on the console:** Disable volumetric fog, the presets and the two layers work now. Without the fog the
+  Switch 1 port ran 2 to 4 fps faster in open areas; on a console it is not measured.
 - **The Mods tab could stop working:** opening it takes the console a little over the 5 ms a mod may use at once, and three times in a
   minute stops the mod. The game's own menu mods have 8 ms now. Mods you add keep 5 ms.
 
@@ -55,6 +57,9 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   nears 4 GB; from there it lets go as before. Not yet measured on a console. The idea is from
   [Oot-GonDog](https://github.com/sthifen/Oot-GonDog), the Switch 1 port.
 
+- **Loading an area sets less aside:** the game reserves memory by a table of sizes, which still had the sizes from before Optimise ROMFS.
+  The optimiser lowers it now, by what each file lost. This idea is from Oot-GonDog too. See Optimise ROMFS below.
+
 ## The logs say more
 - Once a minute, in both logs: the time, frames shown, memory in use and the most it was, and how many presses came from the controller
   and how many the game got.
@@ -65,6 +70,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 For a report, send `launcher.log` and `longshot_log.txt`, and `longshot_log_previous.txt` if you pressed Play again since.
 
 ## Optimise ROMFS
+- **New last step, the size table.** For this step alone, select your optimised copy and press Optimise ROMFS, with your original folder
+  still on the drive: it takes a moment. A run from the original folder does it too, and gives the clean logo.
 - **The blocky title logo:** interface pictures are made smaller by averaging their pixels. Before, 3 of 4 squares of the picture, or 15
   of 16, were dropped. The memory they take is the same.
 - Message windows keep their size, as in the PC version, for about 8 MB more: smaller ones draw their borders wrong.

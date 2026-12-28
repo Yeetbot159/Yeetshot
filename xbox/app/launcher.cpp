@@ -456,10 +456,16 @@ void run_romfs_optimise() {
     };
     // (a ROMFS optimised on a PC (the PC optimiser writes YeetShot-romfs-optimised.txt) or an earlier optimised copy
     // named romfs-optimised*: use it directly, no new copy)
-    {
-        std::error_code mc;
-        const std::string folder_name = narrow(romfs_folder.filename().wstring());
-        if (fs::exists(romfs_folder / "YeetShot-romfs-optimised.txt", mc) || folder_name.rfind("romfs-optimised", 0) == 0) {
+    // One made before 4.0.43 still has the original's size table: that step alone is done then, where the original is there too
+    fs::path original;
+    if (lx::optimised_copy(romfs_folder)) {
+        std::vector<fs::path> others;
+        {
+            std::lock_guard lk(S.m);
+            for (const auto& f : S.romfs_folders) others.push_back(f.folder);
+        }
+        original = lx::original_of(romfs_folder, others);
+        if (original.empty()) {
             S.note("This ROMFS is already optimised (a PC-made or earlier optimised copy): using it directly, no new copy. "
                    "For a new copy, choose the original folder in the ROMFS row first.");
             return;
@@ -498,6 +504,32 @@ void run_romfs_optimise() {
         heap_script = tools_pkg / "romfs-optimise" / "heapdef_patch.py";
     else if (!drive_tools.empty() && fs::exists(drive_tools / "romfs-optimise" / "heapdef_patch.py", ec))
         heap_script = drive_tools / "romfs-optimise" / "heapdef_patch.py";
+    fs::path sizes_script;
+    if (fs::exists(tools_pkg / "romfs-optimise" / "size_table.py", ec))
+        sizes_script = tools_pkg / "romfs-optimise" / "size_table.py";
+    else if (!drive_tools.empty() && fs::exists(drive_tools / "romfs-optimise" / "size_table.py", ec))
+        sizes_script = drive_tools / "romfs-optimise" / "size_table.py";
+    // (last: it goes by what the other steps left. The copy plays without it, and takes more memory)
+    auto lower_sizes = [&](const fs::path& source, const fs::path& copy) {
+        if (sizes_script.empty()) {
+            S.note("The size table step is not in the app's tools; the game sets aside as much memory as before.");
+            return;
+        }
+        S.note("Lowering the game's resource size table to the smaller files...");
+        begin(lx::OptimiseProgress::sizes);
+        SetEnvironmentVariableW(L"ROMFS_ROOT", source.c_str());
+        const DWORD code = run_python_tool(py_exe, sizes_script, L"\"" + source.wstring() + L"\" \"" + copy.wstring() + L"\"", false);
+        if (code == 0)
+            S.note("The size table is lowered: the game sets aside less memory.");
+        else
+            S.note("The size table step finished with exit code " + std::to_string(code) + "; the ROMFS is still usable.");
+    };
+    if (!original.empty()) {
+        S.note("This ROMFS is already optimised, by a version that left the game's size table as it was. Doing that step alone, "
+               "from " + narrow(original.wstring()) + ".");
+        lower_sizes(original, romfs_folder);
+        return;
+    }
     fs::path rbake_script;
     if (fs::exists(tools_pkg / "romfs-optimise" / "rbake_pass.py", ec))
         rbake_script = tools_pkg / "romfs-optimise" / "rbake_pass.py";
@@ -668,6 +700,7 @@ void run_romfs_optimise() {
         scan_drives(narrow(out.wstring()), exefs);
     };
     if (model_script.empty()) {
+        lower_sizes(romfs_folder, out);
         whole();
         S.note("The BFRES model optimiser (scripts/model-optimise) is not in the app or USB drive; the texture-only "
                "result is in " + narrow(out.wstring()) + ", now selected in the ROMFS row.");
@@ -679,6 +712,7 @@ void run_romfs_optimise() {
     const std::wstring model_args = L"\"" + romfs_folder.wstring() + L"\" \"" + out.wstring() +
                                     L"\" --keep-lods 1 --cell 0 --jobs 1";
     exit_code = run_python_tool(py_exe, model_script, model_args, true);
+    lower_sizes(romfs_folder, out);
     whole();
     if (exit_code == 0) {
         S.note("Optimised romfs written to " + narrow(out.wstring()) +

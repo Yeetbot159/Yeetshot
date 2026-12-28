@@ -157,12 +157,12 @@ int main() {
         CHECK(o.fraction < 0 && o.words().empty(), "no bar before the optimiser starts");
         o.begin(lx::OptimiseProgress::copy);
         o.bytes(4ull << 30, 16ull << 30);
-        CHECK(o.words() == "5%  |  step 1 of 5  |  4.0 of 16.0 GB", "the copy's share and its bytes");
+        CHECK(o.words() == "5%  |  step 1 of 6  |  4.0 of 16.0 GB", "the copy's share and its bytes");
         o.begin(lx::OptimiseProgress::mips);   // (the downscaler was not in the package)
-        CHECK(o.words() == "30%  |  step 3 of 5", "a step left out is behind it");
-        CHECK(o.line("progress: 100/200") && o.words() == "47%  |  step 3 of 5  |  100 of 200 files", "an optimiser's own line moves it");
+        CHECK(o.words() == "30%  |  step 3 of 6", "a step left out is behind it");
+        CHECK(o.line("progress: 100/200") && o.words() == "47%  |  step 3 of 6  |  100 of 200 files", "an optimiser's own line moves it");
         CHECK(!o.line("  500 mip-dropped, 0 skipped") && !o.line("progress: soon") && !o.line(""), "its other lines are messages");
-        o.begin(lx::OptimiseProgress::models);
+        o.begin(lx::OptimiseProgress::sizes);
         CHECK(o.line("progress: 0/0") && o.line("progress: 9/3") && o.fraction == 1, "never past the end");
         const double at = o.fraction;
         o.begin(lx::OptimiseProgress::copy);
@@ -453,6 +453,19 @@ int main() {
     }
     CHECK(romfs.size() == 5 && oot && copy2 && half && installed_romfs && optimised_romfs,
           "ROMFS folders include Longshot/game and its full romfs-optimised output, not an unfinished one nor the build work folder");
+    {   // (an optimised copy of before 4.0.43: its original is the ROMFS with the same size table, until its own is lowered)
+        const fs::path source = drive / "OoT" / "romfs", copy = drive / "Longshot" / "game" / "romfs-optimised";
+        const auto table = [](const fs::path& r) { return r / "System" / "Resource" / "ResourceSizeTable.Product.110.rsizetable.zs"; };
+        const std::vector<fs::path> found = {copy, drive / "games" / "copy2" / "romfs", source};
+        CHECK(lx::optimised_copy(copy) && !lx::optimised_copy(source) && lx::original_of(copy, found).empty(), "no table, no original");
+        touch(table(source), 300);
+        touch(table(copy), 300);
+        touch(table(drive / "games" / "copy2" / "romfs"), 200);   // (another game's)
+        CHECK(lx::original_of(copy, found) == source, "an optimised copy's original is found by its size table");
+        CHECK(lx::original_of(copy, {copy, drive / "games" / "copy2" / "romfs"}).empty(), "and is not guessed when it is not there");
+        touch(table(copy), 290);
+        CHECK(lx::original_of(copy, found).empty(), "a copy whose table is lowered needs nothing");
+    }
     const auto exefs = lx::find_exefs_folders({drive, other_drive});
     bool oot_exefs = false, copy2_exefs = false, separate_exefs = false, installed_exefs = false;
     for (const auto& f : exefs) {

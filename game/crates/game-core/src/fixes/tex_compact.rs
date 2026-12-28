@@ -104,9 +104,18 @@ fn gap() -> i64 {
 /// The rule's state: [`Compact`] (2 words), its [`MovieTime`] (3), and the log's counts (2).
 static STATE: SpinCell<7> = SpinCell::new();
 
+/// What the log says of the textures nothing uses: how many are kept, and the free room under which they go. A line where that
+/// room is near the whole heap's size (112 MB after Optimise ROMFS) says that none is ever kept, and each is loaded again.
+fn idle_words(idle: Option<u32>, keep_free: Option<u64>) -> String {
+    match (idle, keep_free) {
+        (Some(n), Some(b)) => format!("; {n} unused textures kept, let go under {} MB free", b >> 20),
+        _ => String::new(),
+    }
+}
+
 /// Whether f_80797240 may ask for a compaction round now (`hos_game_tex_compact_due`).
 #[must_use]
-pub fn due() -> bool {
+pub fn due(manager: u64) -> bool {
     let wall = host_sys::time::now_ns();
     let gap = gap();
     let (due, said) = STATE.with(|w| {
@@ -125,7 +134,8 @@ pub fn due() -> bool {
     });
     if let Some((yes, calls)) = said {
         host_sys::log::info(&format!(
-            "tex: the game's texture heap: {yes} compaction rounds asked for in {calls} frames without one running"
+            "tex: the game's texture heap: {yes} compaction rounds asked for in {calls} frames without one running{}",
+            idle_words(layout::IDLE.read(manager), layout::KEEP_FREE.read(manager))
         ));
     }
     due
@@ -134,7 +144,7 @@ pub fn due() -> bool {
 /// texture.compactAsk (branch, before `tbz w8, #1` past the ask): taken (no ask) when the flag is set but the rule
 /// says not now; with the flag clear the `tbz`'s own test takes it, and the rule is not asked.
 fn compact_ask_site(g: &GuestCtx<'_>) -> i32 {
-    i32::from(g.x(layout::FLAGS_REG) & layout::FLAG_ASK != 0 && !due())
+    i32::from(g.x(layout::FLAGS_REG) & layout::FLAG_ASK != 0 && !due(g.x(layout::MANAGER_REG)))
 }
 
 pub(crate) fn on_texture_compact_ask(cx: &mut SiteCx<'_, '_>) -> i32 {
@@ -157,6 +167,12 @@ mod tests {
         assert!(due_rule(&mut s, gap, 5 + gap));
         assert!(due_rule(&mut s, 0, 6), "0: every frame");
         assert!(!due_rule(&mut s, -1, i64::MAX), "never");
+    }
+
+    #[test]
+    fn the_log_says_when_unused_textures_go() {
+        assert_eq!(idle_words(Some(7), Some(120 << 20)), "; 7 unused textures kept, let go under 120 MB free");
+        assert_eq!(idle_words(Some(7), None), "", "a manager that can't be read is left out");
     }
 
     #[test]

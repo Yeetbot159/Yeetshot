@@ -21,6 +21,11 @@ std::vector<DataFolder> find_exefs_folders(const std::vector<std::filesystem::pa
 // The file Optimise ROMFS keeps in its copy until the copy is whole: a folder with it is not a game's ROMFS
 std::filesystem::path unfinished_mark(const std::filesystem::path& copy);
 bool unfinished_copy(const std::filesystem::path& copy);
+// A ROMFS Optimise ROMFS made, here or on a PC
+bool optimised_copy(const std::filesystem::path& romfs);
+// The ROMFS an optimised copy was made from, of the ones found: the one with the very same resource size table. Empty: none of them,
+// or the copy's table is lowered already (scripts/romfs-optimise/size_table.py)
+std::filesystem::path original_of(const std::filesystem::path& copy, const std::vector<std::filesystem::path>& found);
 
 std::filesystem::path work_folder(const std::filesystem::path& drive);   // <drive>\Longshot\work
 std::filesystem::path game_out(const std::filesystem::path& drive);      // <drive>\Longshot\game

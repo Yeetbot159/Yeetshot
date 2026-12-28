@@ -9,7 +9,7 @@
 namespace longshot_xbox {
 
 struct OptimiseProgress {
-    enum Step { copy, downscale, mips, heaps, models, kSteps };
+    enum Step { copy, downscale, mips, heaps, models, sizes, kSteps };
     double fraction = -1;   // of all the steps, 0 to 1; under 0: not started
 
     void begin(Step s) {
@@ -30,7 +30,7 @@ struct OptimiseProgress {
         return true;
     }
 
-    /// "31%  |  step 1 of 5  |  4.1 of 15.8 GB", "62%  |  step 3 of 5  |  1200 of 20227 files"; empty before it starts
+    /// "31%  |  step 1 of 6  |  4.1 of 15.8 GB", "62%  |  step 3 of 6  |  1200 of 20227 files"; empty before it starts
     std::string words() const {
         if (fraction < 0) return {};
         char at[96] = "";
@@ -48,7 +48,7 @@ private:
     // (each step's end in the bar. Not measured on a console: the copy reads and writes the drive, the mips and the models are
     // unpacked and packed again on one thread. No time left is said, as it would rest on these)
     void reach(double part) {
-        static const double end[kSteps] = {0.20, 0.30, 0.65, 0.66, 1.0};
+        static const double end[kSteps] = {0.20, 0.30, 0.65, 0.66, 0.98, 1.0};
         const double from = step_ == copy ? 0 : end[step_ - 1];
         fraction = (std::max)(fraction, from + (end[step_] - from) * part);
     }

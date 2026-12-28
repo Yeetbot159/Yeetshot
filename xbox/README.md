@@ -319,10 +319,12 @@ found out about the game is, and a change of ours goes in at the translation, as
 | Shadow maps 12288 and 4096 made 3072 and 2048 | Done, smaller: `RX_D3D12_MAX_RT_DIM`, `HOS_SHADOW_RES` |
 | The 512x512x64 volume made 256x256 | Done, smaller: `RX_D3D12_MAX_VOL_DIM`, 128x128 |
 | Texture levels never drawn taken out, models' detail levels dropped, HeapDef sizes | Done: Optimise ROMFS |
+| The game's size table lowered to the smaller files: it sets memory aside by that table, not by the file (their least free memory while loading: 0, then 476 MB) | **Taken:** `scripts/romfs-optimise/size_table.py`, the last step of Optimise ROMFS |
+| Unused textures dropped while less than 120 MB of the texture heap is free | **Open.** Ours is 112 MB: if that limit does not follow the heap's size, no unused texture is ever kept. The log's `unused textures kept, let go under ... MB free` line tells |
 | A yield costs a 20 us sleep, left out at eleven places | Not needed: ours gives up the virtual core and does not sleep |
 | Two 4096x4096 R32F textures (128 MB) made 2048: the side is loaded at `main+0x9acd5c` | **Open.** We hold colour targets whole. Look for `4096x4096` in the log's `render targets: ... the most:` in play first |
 | Vertex shaders read one light probe of eight: 7 times less a vertex | **Open**, for speed: only if the console's GPU is what is slow |
-| The fog's 15 programs left out | **Open**, for speed. Leave out a program's reader with it: theirs once drew a white veil from a texture nobody wrote |
+| The fog left out: 2 to 4 fps more in open areas there | **Taken** as the menu's Fog page (Disable volumetric fog), which the Direct3D 12 renderer ignored: `gpu/d3d12/d3d_fog.cpp`. It empties the fog; its 15 programs still run, and leaving them out is **open**. Leave out a program's reader with it: theirs once drew a white veil from a texture nobody wrote |
 | Unused memory packed with LZ4, or put on the card | Not taken: it cost them stalls of up to seconds, and we have more room |
 
 A change to the game's own code needs a run in the game before it ships: a site that does not resolve stops every player's Build.

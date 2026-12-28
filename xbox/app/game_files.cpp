@@ -92,6 +92,28 @@ bool unfinished_copy(const fs::path& copy) {
     std::error_code ec;
     return fs::exists(unfinished_mark(copy), ec);
 }
+bool optimised_copy(const fs::path& romfs) {
+    std::error_code ec;
+    return prefixed(romfs, L"romfs-optimised") || fs::exists(romfs / "YeetShot-romfs-optimised.txt", ec);
+}
+static std::string size_table(const fs::path& romfs) {
+    std::error_code ec;
+    for (fs::directory_iterator it(romfs / "System" / "Resource", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.rfind("ResourceSizeTable.", 0) || it->path().extension() != ".zs") continue;
+        std::ifstream f(it->path(), std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), {}};
+    }
+    return {};
+}
+fs::path original_of(const fs::path& copy, const std::vector<fs::path>& found) {
+    const std::string table = size_table(copy);
+    if (table.empty()) return {};
+    for (const fs::path& p : found)
+        if (!optimised_copy(p) && !unfinished_copy(p) && size_table(p) == table) return p;
+    return {};
+}
 
 fs::path work_folder(const fs::path& drive) { return drive / "Longshot" / "work"; }
 fs::path game_out(const fs::path& drive) { return drive / "Longshot" / "game"; }

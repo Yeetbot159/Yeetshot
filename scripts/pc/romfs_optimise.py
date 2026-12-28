@@ -14,7 +14,8 @@ Pipeline (same as the Xbox app's Optimise ROMFS row):
   * single-mip UI downscale in the copy (bntx_downscale, directory mode - no .nup needed); RBake lightmaps stay full;
   * the texture mip-drop, N (default 5) of each texture's top mips at once;
   * the game's HeapDef trim (heapdef_patch);
-  * 1-LOD BFRES model reduction (model-optimise/optimise_romfs.py, keep-lods 1, no vertex welding).
+  * 1-LOD BFRES model reduction (model-optimise/optimise_romfs.py, keep-lods 1, no vertex welding);
+  * the game's resource size table lowered by what the steps above took out (size_table), so it sets aside less memory.
 """
 import argparse
 import os
@@ -79,6 +80,11 @@ def _models(romfs, out, jobs):
     return _run("optimise_romfs.py", lambda: optimise_romfs.main([romfs, out,
                                                                 "--keep-lods", "1", "--cell", "0",
                                                                 "--jobs", str(jobs)]))
+
+
+def _size_table(romfs, out):
+    import size_table
+    return _run("size_table.py", size_table.main, romfs, out)
 
 
 def human(n):
@@ -185,6 +191,12 @@ def run_pipeline(src, out, passes=5, jobs=8, models=True, stop=None, log=print):
         log("  done")
     elif stop is not None and stop.is_set():
         return False, "stopped before the BFRES model reduction"
+
+    log("resource size table...")
+    rc = _size_table(src, out)
+    if rc not in (0, None):
+        return False, f"the resource size table failed (exit {rc})"
+    log("  done")
 
     total = tree_bytes(out)
     log(f"Done in {time.time() - started:.1f}s. Output romfs: {out} ({human(total)}, was {human(src_bytes)}).")

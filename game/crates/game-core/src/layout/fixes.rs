@@ -250,10 +250,18 @@ pub mod high_fps {
 
 /// The texture heap's compaction ([`crate::fixes::tex_compact`]).
 pub mod tex_compact {
+    use crate::mem::Field;
+
     /// texture.compactAsk (before `tbz w8, #1` past the ask): the manager's flags (w8).
     pub const FLAGS_REG: usize = 8;
     /// ... its bit: a round may be asked for.
     pub const FLAG_ASK: u64 = 1 << 1;
+    /// ... the manager itself (x19).
+    pub const MANAGER_REG: usize = 19;
+    /// How many textures nothing uses it keeps, the longest unused first. (This and the next: Oot-GonDog's notes, MIT)
+    pub const IDLE: Field<u32> = Field::new(0x30);
+    /// It lets go of those, as many as it takes, while the heap has fewer bytes free than this.
+    pub const KEEP_FREE: Field<u64> = Field::new(0x340);
 }
 
 /// A box light of the light pool ([`crate::fixes::box_light`]), as the pool's acquire (f_831eaa90) hands it out.
