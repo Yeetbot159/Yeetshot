@@ -52,6 +52,7 @@
 #include "gamepad_keys.h"
 #include "last_run.h"
 #include "launcher_log.h"
+#include "memory_limit.h"
 #include "modules.h"
 #include "notes_layout.h"
 #include "platform.h"
@@ -1128,6 +1129,23 @@ DWORD WINAPI game_thread(void* p) {
     return 0;
 }
 
+// (while the game runs: its code that did not run lately goes back to the console near the limit, and launcher.log says every
+// minute how much of it is in memory. A thread of its own: the page's stands still in a load)
+void watch_code(pel_module* m, uint64_t limit_mb) {
+    uint64_t given = 0, last_given = 0;
+    for (int n = 1; g_playing; ++n) {
+        Sleep(lx::kCodeTrimEveryMs);
+        uint64_t used = 0;
+        try { used = winrt::Windows::System::MemoryManager::AppMemoryUsage() >> 20; } catch (...) {}
+        if (const size_t look = lx::code_to_look_at(used, limit_mb)) given += pel_demand_trim(m, look);
+        if (n % (60000 / lx::kCodeTrimEveryMs)) continue;
+        S.log("status: the game's code: " + std::to_string(pel_demand_held(m) >> 20) + " MB in memory, " +
+              std::to_string(pel_demand_read(m) >> 20) + " MB read, " + std::to_string((given - last_given) >> 20) +
+              " MB given back in the last minute.");
+        last_given = given;
+    }
+}
+
 void play() {
     fs::path module, romfs_folder, drive;
     lx::Model model;
@@ -1185,6 +1203,7 @@ void play() {
               std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsage() >> 20) + " MB in use of " +
               std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit() >> 20) + " before the game loads.");
     } catch (...) {}
+    const int limit_mb = lx::limit_to_keep(tuning.hard_limit_mb, std::max(memory_limit, expected_memory_limit) >> 20);
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
     lx::modules::set_env(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
@@ -1206,7 +1225,8 @@ void play() {
         //  a chosen value is passed as it is. RX_D3D12_HARD_LIMIT_MB: the governor's 5 GB ceiling)
         lx::modules::set_env(L"HOS_RT_POOL_MB",
                               tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
-        lx::modules::set_env(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(tuning.hard_limit_mb)).c_str());
+        lx::modules::set_env(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(limit_mb)).c_str());
+        lx::modules::set_env(L"HOS_RESOURCE_ROOM_MB", widen(std::to_string(lx::room_for_game(limit_mb))).c_str());
         // (the shaders made are kept in the app's own folder: beside the renderer, in the package, most consoles let nothing
         // be written, and each start made every shader again)
         const fs::path cache = lx::shader_cache_folder(local_folder);
@@ -1317,6 +1337,7 @@ void play() {
         delete start;
     } else {
         CloseHandle(t);
+        if (pel_demand_size(m)) std::thread(watch_code, m, uint64_t(limit_mb)).detach();
     }
     // (the module stays loaded: the game runs in it until the app ends)
 }

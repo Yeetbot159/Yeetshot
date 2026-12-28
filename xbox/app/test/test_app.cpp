@@ -17,6 +17,7 @@
 #include "../gamepad_keys.h"
 #include "../last_run.h"
 #include "../launcher_log.h"
+#include "../memory_limit.h"
 #include "../modules.h"
 #include "../notes_layout.h"
 #include "../optimise_progress.h"
@@ -400,6 +401,16 @@ static void test_held_keys() {
     CHECK(keys.takes(0xC3, false, 1100), "a quick second press counts");
     CHECK(keys.takes(0xC4, false, 1120), "and another button beside it");
     CHECK(keys.takes(0xC3, false, 9000), "a press after one whose release went elsewhere counts");
+}
+
+static void test_memory_limit() {
+    CHECK(lx::limit_to_keep(5024, 5120) == 5024 && lx::limit_to_keep(5120, 5120) == 5024 && lx::limit_to_keep(4600, 5120) == 4600,
+          "the game's limit stays under the console's, whatever the row says");
+    CHECK(lx::limit_to_keep(5024, 0) == 5024 && lx::limit_to_keep(5024, 13312) == 5024, "and is the row's own where that is less or not known");
+    CHECK(lx::room_for_game(5024) == 4096 && lx::room_for_game(4600) == 3672, "a lower limit has the game let go of areas sooner");
+    CHECK(lx::code_to_look_at(2000, 5024) == 0 && lx::code_to_look_at(4100, 0) == 0, "with room the game's code stays in memory");
+    const size_t some = lx::code_to_look_at(4300, 5024), more = lx::code_to_look_at(4600, 5024), all = lx::code_to_look_at(5058, 5024);
+    CHECK(some && some < more && more < all && all * 64 * 2 * 5 >= 600 * 1024, "near the limit more of it goes: all 0.6 GB in some 5 s");
 }
 
 int main() {
@@ -978,6 +989,7 @@ int main() {
     }
 
     test_app_type();
+    test_memory_limit();
     test_save_backup();
     test_update();
 

@@ -16,6 +16,7 @@
 //    back end does (gpu/vk/vk_texture.cpp texture_read_texels).
 #include "d3d_internal.h"
 #include "d3d_draw.h"
+#include "d3d_pressure.h"
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
 
@@ -2586,18 +2587,47 @@ uint64_t private_commit_bytes() {
 
 std::atomic<uint64_t> latest_mb{0};   // (private_commit_bytes as hard_limit_level's thread last read it)
 
-/// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): 0 normal, 1 soft (>= limit - 400 MB), 2 hard (>= limit - 150 MB),
-/// 3 emergency (>= limit). The sweep takes ~50 ms with 5,000 regions, so a thread of its own samples it every 2 s:
-/// no frame is held while it runs, and the governor sees a sample at most that old.
-int hard_limit_level(uint64_t now, uint64_t* out_priv_mb = nullptr) {
-    (void)now;
-    static const uint64_t limit_mb = (uint64_t)std::max(0, env_int("RX_D3D12_HARD_LIMIT_MB", 0));
+/// The heaps' memory that was freed and is kept for the next allocation, given back to the system: a shader's conversion frees
+/// tens of MB that way, which count against the limit still. The process's every heap (HeapOptimizeResources; Windows 8.1)
+void heaps_give_back() {
+    using HeapSetFn = int(WINAPI*)(void*, int, void*, size_t);
+    static const HeapSetFn set = kernel32_fn<HeapSetFn>("HeapSetInformation");
+    struct {
+        unsigned long version, flags;
+    } how{1, 0};
+    constexpr int kOptimizeResources = 3;
+    if (set) set(nullptr, kOptimizeResources, &how, sizeof how);
+}
+
+uint64_t hard_limit_mb() {
+    static const uint64_t mb = (uint64_t)std::max(0, env_int("RX_D3D12_HARD_LIMIT_MB", 0));
+    return mb;
+}
+
+/// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): d3d_pressure.h's level. The sweep takes ~50 ms with 5,000 regions, so a thread of
+/// its own samples it every 2 s, every half near the limit: no frame is held while it runs, and the governor sees a sample at
+/// most that old. The same thread gives the heaps' free memory back while the level is not 0, every 10 s
+int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
+    const uint64_t limit_mb = hard_limit_mb();
     if (!limit_mb) return 0;
     static const bool started = [] {
         std::thread([] {
+            int64_t gave_at = 0;
+            bool said = false;
             for (;;) {
-                latest_mb.store(private_commit_bytes() >> 20, std::memory_order_relaxed);
-                std::this_thread::sleep_for(std::chrono::seconds(2));
+                const uint64_t mb = private_commit_bytes() >> 20;
+                latest_mb.store(mb, std::memory_order_relaxed);
+                const int64_t now = work_clock();
+                if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
+                    heaps_give_back();
+                    gave_at = now;
+                    if (!said)
+                        logf("d3d12: %llu MB in use, the limit is %llu: one shader is made at a time, and the heaps' free memory goes "
+                             "back (%llu MB in use after it)", (unsigned long long)mb, (unsigned long long)hard_limit_mb(),
+                             (unsigned long long)(private_commit_bytes() >> 20));
+                    said = true;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(pressure_count_ms(mb, hard_limit_mb())));
             }
         }).detach();
         return true;
@@ -2605,14 +2635,12 @@ int hard_limit_level(uint64_t now, uint64_t* out_priv_mb = nullptr) {
     (void)started;
     const uint64_t last_mb = latest_mb.load(std::memory_order_relaxed);
     if (out_priv_mb) *out_priv_mb = last_mb;
-    if (last_mb >= limit_mb) return 3;
-    if (limit_mb > 150 && last_mb >= limit_mb - 150) return 2;
-    if (limit_mb > 400 && last_mb >= limit_mb - 400) return 1;
-    return 0;
+    return pressure_level(last_mb, limit_mb);
 }
 
 }  // namespace
 
+int memory_level() { return hard_limit_level(); }
 uint64_t process_memory_mb() { return latest_mb.load(std::memory_order_relaxed); }
 
 void ws_trim_present(uint64_t present) {
@@ -2660,7 +2688,8 @@ void textures_frame(int64_t present) {
     for (uint64_t p = std::max<uint64_t>(recorded + 1, tex_now > 63 ? tex_now - 63 : 0); p <= tex_now; p++)
         signaled_at[p % 64] = dev.signaled;
     recorded = tex_now;
-    pool_trim(pool_most());   // (the pooled resources kept kPoolPresents let go)
+    const int hlevel = hard_limit_level();
+    pool_trim(hlevel >= 2 ? 0 : pool_most());   // (the pooled resources kept kPoolPresents let go; near the limit, all of them)
     tex_heaps_trim();         // (the placed textures' ranges the GPU is past back, the empty heaps but one let go)
     if (dev.fence) targets_dead(tex_now, dev.fence->GetCompletedValue(), signaled_at);
     static Ref<IDXGIAdapter3> a3;
@@ -2688,7 +2717,6 @@ void textures_frame(int64_t present) {
             logf("d3d12: textures: no budget (RX_D3D12_TEXTURE_BUDGET_MB=0): none goes");
     }
     static const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
-    const int hlevel = hard_limit_level(tex_now);
     const bool look = (tex_now % (hlevel >= 2 ? 8 : (cap_mb > 0 ? 12 : 16))) == 0;
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
     const bool known = look && a3 && SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) && local.Budget;
@@ -2870,7 +2898,7 @@ void targets_pressure(int64_t present) {
     }
     fresh.clear();
     uint64_t priv_mb = 0;
-    const int hlevel = hard_limit_level(now, &priv_mb);
+    const int hlevel = hard_limit_level(&priv_mb);
     if (keep || dump_dir() || (hlevel < 2 && now % (env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : 10))) return;
     if (hlevel >= 2 && !pool.empty()) {
         pool_bytes = 0;

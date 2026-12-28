@@ -12,7 +12,11 @@
 // The idle lane (job_push_idle): work nothing waits for, which a worker takes only when no job is queued, kIdleMost of them at
 // a time, at the lowest priority: the graphics pipelines made again from their shaders after the pipeline store's blob made
 // them (docs/d3d12.md section 3.7), some of which the driver compiles for seconds.
+//
+// Near the console's memory limit (d3d_pressure.h) one worker makes something at a time: three large shaders at once took the
+// hundreds of MB that were left.
 #include "d3d_internal.h"
+#include "d3d_pressure.h"
 
 #include <algorithm>
 #include <chrono>
@@ -36,6 +40,7 @@ std::deque<JobRef> queue;            // (jobs_mu) the jobs no thread has started
 int workers = -1;                    // (jobs_mu) started at the first push
 std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not started, oldest first
 int idle_running = 0;                     // (jobs_mu)
+int making = 0;                           // (jobs_mu) the workers making something
 constexpr int kIdleMost = 2;              // (the idle lane's work running at once: the other workers stay free for jobs)
 
 void run_here(Job& j) {
@@ -57,7 +62,12 @@ void worker() {
         std::function<void()> low;
         {
             std::unique_lock<std::mutex> lk(jobs_mu);
-            queued_cv.wait(lk, [] { return !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
+            for (;;) {
+                queued_cv.wait(lk, [] { return !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
+                if (making < pressure_workers(memory_level(), workers)) break;
+                queued_cv.wait_for(lk, std::chrono::milliseconds(100));   // (until the one ends, or there is room again)
+            }
+            making++;
             if (!queue.empty()) {
                 j = std::move(queue.front());
                 queue.pop_front();
@@ -70,6 +80,8 @@ void worker() {
         }
         if (j) {
             run_here(*j);
+            std::lock_guard<std::mutex> g(jobs_mu);
+            making--;
             continue;
         }
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
@@ -78,7 +90,7 @@ void worker() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         {
             std::lock_guard<std::mutex> g(jobs_mu);
-            idle_running--;
+            idle_running--, making--;
         }
         queued_cv.notify_one();   // (the next of the idle lane's, when no job is queued)
     }

@@ -550,6 +550,8 @@ bool system_memory_use(uint64_t* used, uint64_t* budget);
 bool video_memory_use(uint64_t* used, uint64_t* budget);
 /// (d3d_texture.cpp) the process's memory as RX_D3D12_HARD_LIMIT_MB's thread last counted it, MB; 0 with no limit set: not counted
 uint64_t process_memory_mb();
+/// (d3d_texture.cpp; any thread) how near the process is to RX_D3D12_HARD_LIMIT_MB, 0 to 3 (d3d_pressure.h pressure_level)
+int memory_level();
 /// (d3d_fog.cpp) The fog the game's settings ask for, at each present
 void fog_present();
 /// (d3d_draw.cpp) guest memory's page table: its entries (null: there is none); a raw view of `bytes` of buf from `offset`, at a
