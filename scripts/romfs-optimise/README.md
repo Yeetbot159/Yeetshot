@@ -30,6 +30,10 @@ Re-compresses with the same dictionary id as the original, so the game reads it 
 visibly softer; the Xbox app drops five). Point the launcher/game at the output folder. With `LONGSHOT_PROGRESS=1` each
 optimiser prints how far it is (`progress: 120/5600`), which the programs' bars read.
 
+`bntx_downscale.py` makes the interface's pictures smaller by averaging their pixels (`ui_shrink.py`, which needs
+`texture2ddecoder`; the Xbox package carries it). Without that module it leaves blocks of 4x4 pixels out, as it does for every
+other texture, and says so: pictures come out torn into squares.
+
 `bntx_downscale.py` goes before the mip drops, not after: it takes its files from the romfs it is given, and would bring the
 mips of a file with both kinds of texture back. `tests/test_romfs_optimise.py` checks these on made-up files.
 
