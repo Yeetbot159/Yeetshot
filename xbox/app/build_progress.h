@@ -59,6 +59,7 @@ struct BuildProgress {
     /// than it thought
     void line(const std::string& s, uint64_t now) {
         if (!began_) began_ = now;
+        heard_ = now;
         const std::string type = json_text(s, "type");
         if (type == "build_progress" || type == "done") said_ = now;
         double v = 0;
@@ -102,12 +103,24 @@ struct BuildProgress {
         if (files) s += "  |  " + std::to_string((std::min)(files_done, files)) + " of " + std::to_string(files) + " files";
         if (const unsigned minutes = unsigned(since(began_, now) / 60)) s += "  |  " + std::to_string(minutes) + " min so far";
         const std::string l = left(now);
-        return l.empty() ? s : s + "  |  " + l;
+        if (!l.empty()) s += "  |  " + l;
+        if (const unsigned quiet = unsigned(since(heard_, now) / 60); quiet >= kQuietMinutes && fraction < 1)
+            s += "  |  no news for " + std::to_string(quiet) + " min";
+        return s;
     }
+
+    /// The console suspended the app for `ms` (the player left it) and the build stood still: none of it is the build's time
+    void paused(uint64_t ms) {
+        for (uint64_t* t : {&began_, &said_, &heard_})
+            if (*t) *t += ms;
+    }
+
+    /// Minutes with no line of the builder's before the words say so: a file of a Series S's build takes up to 36 s, the link 5 min
+    static constexpr unsigned kQuietMinutes = 7;
 
 private:
     bool forecast_ = false;
-    uint64_t began_ = 0, said_ = 0;   // (ms: the first line read, the last that said how far)
+    uint64_t began_ = 0, said_ = 0, heard_ = 0;   // (ms: the first line read, the last that said how far, the last of any kind)
 
     static double since(uint64_t then, uint64_t now) { return then && now > then ? double(now - then) / 1000 : 0; }
 

@@ -108,7 +108,7 @@ impl<'a> Keys<'a> {
             prebuilt,
             compilers,
             ir: None,
-            limit: UNIT_LIMIT,
+            limit: if crate::pace::Pace::from_env().console() { CONSOLE_UNIT_LIMIT } else { UNIT_LIMIT },
             headers: Mutex::new(HashMap::new()),
         }
     }
@@ -270,6 +270,33 @@ fn signal_of(s: &std::process::ExitStatus) -> Option<i32> {
 /// ever. Not tried again alone (`killed: false`): the build stops naming the unit.
 pub const UNIT_LIMIT: Duration = Duration::from_secs(60 * 60);
 
+/// [`UNIT_LIMIT`] on an Xbox, where one compiler runs at once and the player only sees a bar that stands still: the slowest
+/// file of a whole build on a Series S took 36 s.
+pub const CONSOLE_UNIT_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// How long a compiler has run, read every few hundred ms. A stretch the builder itself was not running in (the console
+/// suspends an app the player leaves, a PC sleeps) counts as one reading: the compiler stood still then too, and one that did
+/// for an hour was stopped as one that hangs, the build with it.
+struct Ran {
+    at: Instant,
+    total: Duration,
+}
+
+impl Ran {
+    /// The most one reading adds: they are 200 ms apart and what they measure, on a busy PC some seconds.
+    const READING: Duration = Duration::from_secs(10);
+
+    fn new(now: Instant) -> Ran {
+        Ran { at: now, total: Duration::ZERO }
+    }
+
+    fn read(&mut self, now: Instant) -> Duration {
+        self.total += now.saturating_duration_since(self.at).min(Ran::READING);
+        self.at = now;
+        self.total
+    }
+}
+
 /// What a compile stopped at [`UNIT_LIMIT`] says, naming its unit (the compiler's last words after it).
 fn over_limit(unit: &str, limit: Duration, said: &str) -> String {
     let mut text = format!(
@@ -363,12 +390,12 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
     let out = pipe(child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
     let err = pipe(child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
     let pid = child.id();
-    let t = Instant::now();
+    let mut ran = Ran::new(Instant::now());
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| Error::tool(u.compiler.display().to_string(), e.to_string()))? {
             break s;
         }
-        if t.elapsed() > keys.limit {
+        if ran.read(Instant::now()) > keys.limit {
             // (killed, its pipes close and the threads reading them end)
             let _ = child.kill();
             let _ = child.wait();
@@ -565,6 +592,25 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&h, "#define A 2\n").unwrap();
         assert!(depfile_headers(&dep, &d.join("a.c"), &keys, started).is_none(), "written meanwhile: not stored");
+    }
+
+    #[test]
+    fn a_compile_does_not_run_while_the_console_or_the_pc_stands_still() {
+        let start = Instant::now();
+        let mut ran = Ran::new(start);
+        let mut now = start;
+        for _ in 0..10 {
+            now += Duration::from_millis(200);
+            ran.read(now);
+        }
+        assert_eq!(ran.total, Duration::from_secs(2));
+        now += Duration::from_secs(2 * 60 * 60); // (the player left the app for two hours)
+        assert!(ran.read(now) < CONSOLE_UNIT_LIMIT, "it was stopped as one that hangs");
+        for _ in 0..5 * 15 * 60 {
+            now += Duration::from_millis(200);
+            ran.read(now);
+        }
+        assert!(ran.total > CONSOLE_UNIT_LIMIT, "one that does hang is stopped");
     }
 
     #[cfg(unix)]

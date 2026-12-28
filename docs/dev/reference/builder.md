@@ -447,7 +447,8 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
 - **The scheduler** (`schedule.rs`) runs up to `--jobs` compilers, the costliest first, each started when the
   [memory gate](build.md#the-compiler-memory-gate) lets its estimated peak in. When the first waiting job does not fit,
   the next that does starts, so the CPUs stay busy while a big one waits. A compile still running after an hour
-  (`compile::UNIT_LIMIT`: the slowest units take minutes) is a compiler that hangs: it is stopped, and the build stops
+  (`compile::UNIT_LIMIT`: the slowest units take minutes; 15 minutes on an Xbox, where the slowest took 36 s; the time a PC slept
+  or the console had the app suspended is not counted) is a compiler that hangs: it is stopped, and the build stops
   naming its unit (`compile_failed`).
 - **The compiler's environment** holds nothing a key does not: every run of clang (a compile, a link, a probe:
   `toolchain::clang`) is started without `CCC_OVERRIDE_OPTIONS`, `COMPILER_PATH`, `LIBRARY_PATH`, `CPATH`,

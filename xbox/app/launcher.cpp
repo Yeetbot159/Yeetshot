@@ -1208,17 +1208,34 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             lx::platform_on_focus(e.WindowActivationState() != CoreWindowActivationState::Deactivated);
         });
         w.Closed([](auto&&, auto&&) { lx::platform_on_close(); });
-        CoreApplication::Suspending([](auto&&, auto&&) {
+        CoreApplication::Suspending([this](auto&&, auto&&) {
             lx::platform_on_suspend();
             g_last_run.suspended(true);
-            if (g_playing) S.log("The console suspends the app.");
+            suspended_at_ = GetTickCount64();
+            if (g_playing || working()) S.log("The console suspends the app.");
         });
-        CoreApplication::Resuming([](auto&&, auto&&) {
+        CoreApplication::Resuming([this](auto&&, auto&&) {
             lx::platform_on_resume();
             g_last_run.suspended(false);
-            if (g_playing) S.log("The console resumes the app.");
+            if (g_playing || working()) S.log("The console resumes the app.");
+            // (a build or the optimiser stands still while the app is suspended: said, and not counted as its time)
+            const uint64_t away = suspended_at_ ? GetTickCount64() - suspended_at_ : 0;
+            suspended_at_ = 0;
+            if (working() && away >= 60000) {
+                {
+                    std::lock_guard lk(S.m);
+                    S.build.paused(away);
+                }
+                S.note("The console paused the work for " + std::to_string(away / 60000) + " min while you were out of the app. It goes on now: "
+                       "keep YeetShot on the screen until it is done.");
+            }
         });
         SystemNavigationManager::GetForCurrentView().BackRequested([](auto&&, BackRequestedEventArgs const& e) { e.Handled(true); });   // (B would leave the app)
+    }
+
+    static bool working() {
+        std::lock_guard lk(S.m);
+        return S.work == Work::build || S.work == Work::optimise;
     }
 
     // (the console dims its screen, and may turn itself off, when nobody presses anything for a while: not while the optimiser or
@@ -1529,7 +1546,8 @@ private:
                                           "stay full size because the current game stops loading saves when they are "
                                           "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
-                return {"Build on console", "Compiles the lifted game module from the selected folders into Longshot\\game."};
+                return {"Build on console", "Compiles the game from the selected folders into Longshot\\game: 20 minutes to 2 hours the first time. Keep "
+                                            "YeetShot on the screen: the console pauses the build when you leave the app."};
             case kPlay:
                 return {"Start the game", "Loads Longshot's game module from Longshot\\game and launches with D3D12 <5 GB "
                                           "budgets plus your Graphics & Advanced tab settings."};
@@ -2058,6 +2076,7 @@ private:
     bool awake_ = false, display_held_ = false;
     fs::path module_asked_;         // (the game module draw() last looked for, when, and whether it was there)
     uint64_t module_asked_at_ = 0;
+    uint64_t suspended_at_ = 0;
     lx::MovingBar bar_;   // (the status line's)
     bool has_module_ = false;
 };
