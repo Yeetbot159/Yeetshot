@@ -115,6 +115,9 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_BOUNCE_HOMES", "0"},
         {"RX_D3D12_BOUNCE_CAP_MB", "2"},
         {"RX_D3D12_WORKERS", "1"},
+        // (a dispatch waits for its pipeline: left out meanwhile, it leaves the group counts it was to write as they were, and the
+        //  GPU hung on what the memory held. A first visit takes some seconds longer, a later one has them made)
+        {"RX_D3D12_COMPUTE_WAIT", "1"},
     };
 }
 

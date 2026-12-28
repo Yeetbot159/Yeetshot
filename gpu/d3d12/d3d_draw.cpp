@@ -30,6 +30,7 @@
 #include "d3d_pipeline.h"
 #include "d3d_settings.h"
 #include "d3d_temporal.h"
+#include "d3d_unwritten.h"
 #include "../vk/upscale_route.h"
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
@@ -6319,6 +6320,36 @@ uint64_t dispatch_args_from(ID3D12GraphicsCommandList* l, ID3D12Resource* src, u
 
 static uint64_t dispatch_key;   // (the program dispatch_one took: the logs name its key)
 
+namespace {
+// (d3d_unwritten.h) What the dispatches left out while their pipelines are made were to write: their storage buffers, not what
+// they store through guest pointers
+Unwritten unwritten;   // (replay_mu)
+
+int64_t presents_now() {
+    int64_t now = 0;
+    frame_info(&now, nullptr, nullptr, nullptr);
+    return now;
+}
+
+template <class F>
+void written_ranges(const State& s, const Program& p, F&& each) {
+    for (const Stage& st : p.stages)
+        for (const auto& d : st.info.storage_buffers_descriptors)
+            for (uint32_t k = 0; d.is_written && k < std::min(std::max(1u, d.count), 64u); k++) {
+                uint64_t addr = 0, size = 0;
+                bool bare = false;
+                if (storage_bound(s, st, d, k, &addr, &size, &bare)) each(addr & ~15ull, addr + size);
+            }
+}
+void args_unwritten(const State& s, const Program& p) {
+    const int64_t now = presents_now();
+    written_ranges(s, p, [&](uint64_t lo, uint64_t hi) { unwritten.left(lo, hi, now); });
+}
+void args_written(const State& s, const Program& p) {
+    if (!unwritten.empty()) written_ranges(s, p, [](uint64_t lo, uint64_t hi) { unwritten.written(lo, hi); });
+}
+}  // namespace
+
 /// (longshot) The menu's Anti-aliasing row Off: the game's own anti-aliasing left out as the Vulkan back end leaves it out
 /// (gpu/vk/vk_draw.cpp game_aa_left_out, whose program keys are this back end's too). Of its three programs, 26fe0c70ab9fc547
 /// finds the edges, 685adb41edc19de7 makes the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the
@@ -6359,7 +6390,8 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     const Program* p = program_for(s, true, no_types);
     // (its program waited for, as the Vulkan back end's: a dispatch left out is work never done again. Its pipeline, made by
     // the driver's compiler (2 s on one here), only briefly: the dispatch is left out while it is made, as the Vulkan back
-    // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too)
+    // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too, as on the console, where
+    // each took 0.3 to 1.5 s: 127 left out in one frame)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
     if (translated && game_aa_left_out(s, *p)) return st_drawn++, left_why = "the Anti-aliasing row is Off", true;
@@ -6376,8 +6408,10 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     bool fresh = false;
     Pipe* pipe = translated ? compute_pipeline(*p, &fresh) : nullptr;
     static const bool compute_wait = env_on("RX_D3D12_COMPUTE_WAIT");
-    if (pipe && !compute_pipe_ready(*pipe, fresh, compute_wait))
+    if (pipe && !compute_pipe_ready(*pipe, fresh, compute_wait)) {
+        args_unwritten(s, *p);
         return left_pending("its pipeline is being made", kWorkLeftDispatch);
+    }
     ID3D12PipelineState* pso = pipe ? pipe->pso.get() : nullptr;
     if (!pso) {
         if (upscale_stub(s)) return st_drawn++, st_stubbed++, left_why = "the upscale stand-in", true;
@@ -6389,6 +6423,8 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     ID3D12Resource* args = indirect ? inplace_buffer(indirect, &arg_off, &arg_avail, 12) : nullptr;
     if (indirect && (!args || arg_avail < 12)) return left(st_other, "its arguments are not in a pool opened in place");
     if (indirect && !indirect_ready()) return left(st_other, "no indirect dispatches here");
+    if (indirect && unwritten.holds(indirect, 12, presents_now()))
+        return left_pending("the dispatch that writes its group counts is left out", kWorkLeftDispatch);
     diag_dispatch("program", p->key);   // (its pass; the bounce's copies are passes of their own: diag_aside)
     Tables tables[1];
     static const bool no_bounce = env_on("RX_D3D12_NO_ATOMIC_BOUNCE");
@@ -6406,8 +6442,10 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
         if (!p->search.empty()) {
             bool fresh_s = false;
             Pipe* sp = stage_pipeline(p->search[0], p->key, true, &fresh_s);
-            if (!compute_pipe_ready(*sp, fresh_s, compute_wait))
+            if (!compute_pipe_ready(*sp, fresh_s, compute_wait)) {
+                args_unwritten(s, *p);
                 return left_pending("its search's pipeline is being made", kWorkLeftDispatch);
+            }
             if (!(pso = sp->pso.get())) return left(st_no_pipeline, "no pipeline");
             st_gp_searching++;
         }
@@ -6446,6 +6484,7 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     } else {
         l->Dispatch(x, y, z);
     }
+    args_written(s, *p);
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
     if (live_mode() == 0) live_back_all(l);
@@ -8039,6 +8078,8 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     ID3D12Resource* args = indirect ? inplace_buffer(m.indirect, &arg_off, &arg_avail, 8) : nullptr;
     if (indirect && (!args || arg_avail < 8 || (arg_off & 3))) return left(st_other, "its arguments are not in a pool opened in place");
     if (!indirect_ready()) return left(st_other, "no indirect draws here");
+    if (indirect && unwritten.holds(m.indirect, 8, presents_now()))
+        return left_pending("the dispatch that writes its workgroup count is left out", kWorkLeftMesh);
     // the pipelines: the task and mesh stages', and the draw's
     D3D_PRIMITIVE_TOPOLOGY topology;
     int drawn_as = p->mesh_prim;
