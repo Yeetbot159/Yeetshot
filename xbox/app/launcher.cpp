@@ -324,22 +324,7 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
         for (auto& f : exefs_folders) dbg += "\n  exefs: " + narrow(f.folder.wstring());
         write_file(local_folder / "scan-debug.txt", dbg);
     }
-    int romfs = -1, exefs = -1;
-    for (size_t i = 0; i < romfs_folders.size(); ++i)
-        if (!wanted_romfs.empty() && narrow(romfs_folders[i].folder.wstring()) == wanted_romfs) romfs = int(i);
-    for (size_t i = 0; i < exefs_folders.size(); ++i)
-        if (!wanted_exefs.empty() && narrow(exefs_folders[i].folder.wstring()) == wanted_exefs) exefs = int(i);
-    if (romfs < 0 && exefs < 0) {
-        for (size_t i = 0; i < romfs_folders.size() && romfs < 0; ++i)
-            for (size_t j = 0; j < exefs_folders.size(); ++j)
-                if (romfs_folders[i].folder.parent_path() == exefs_folders[j].folder.parent_path()) {
-                    romfs = int(i);
-                    exefs = int(j);
-                    break;
-                }
-    }
-    if (romfs < 0 && !romfs_folders.empty()) romfs = 0;
-    if (exefs < 0 && !exefs_folders.empty()) exefs = 0;
+    const auto [romfs, exefs] = lx::choose_folders(romfs_folders, exefs_folders, fs::path(widen(wanted_romfs)), fs::path(widen(wanted_exefs)));
     {
         std::lock_guard lk(S.m);
         S.drives = drives;
@@ -1439,6 +1424,7 @@ private:
                 if (selected < 0 || selected >= int(folders.size())) return std::string("Not selected  -  A to rescan");
                 std::string value = narrow(folders[selected].folder.wstring());
                 if (has_size) value += "  |  " + mb(folders[selected].bytes);
+                if (!folders[selected].missing.empty()) value += ", incomplete";
                 if (folders.size() > 1) value += "  |  " + std::to_string(selected + 1) + "/" + std::to_string(folders.size());
                 return value;
             };
@@ -1490,6 +1476,8 @@ private:
                 if (selected < 0 || selected >= int(folders.size()))
                     return std::string("Not selected. Plug in the USB drive and press A to rescan.");
                 std::string text = narrow(folders[selected].folder.wstring());
+                if (!folders[selected].missing.empty())
+                    text += "  It is not a complete ROMFS (no " + folders[selected].missing + "): choose another, or copy it again.";
                 if (folders.size() > 1)
                     text += "  (" + std::to_string(selected + 1) + " of " + std::to_string(folders.size()) + ")";
                 return text;

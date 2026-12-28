@@ -41,6 +41,16 @@ bool is_data_folder(const fs::path& p, Kind kind) {
     return named(p, L"exefs") && fs::is_directory(p, ec) && fs::is_regular_file(p / "main", ec);
 }
 
+// (the same as the builder asks of a ROMFS: NEEDED, builder/crates/game-files/src/checks.rs)
+std::string romfs_missing(const fs::path& p) {
+    std::error_code ec;
+    if (!fs::is_regular_file(p / "Pack" / "ZsDic.pack.zs", ec)) return "Pack/ZsDic.pack.zs";
+    if (!fs::is_directory(p / "System" / "Resource", ec)) return "System/Resource";
+    for (const char* heap : {"Product.Nin_Ounce_NVN2.HeapDef.byml.zs", "Default.Nin_Ounce_NVN2.HeapDef.byml.zs"})
+        if (fs::is_regular_file(p / "System" / "HeapSize" / heap, ec)) return {};
+    return "System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs";
+}
+
 std::uintmax_t tree_bytes(const fs::path& p) {
     std::error_code ec;
     std::uintmax_t n = 0;
@@ -54,7 +64,7 @@ std::uintmax_t tree_bytes(const fs::path& p) {
 
 void scan(const fs::path& root, const fs::path& dir, int depth, Kind kind, std::vector<DataFolder>& out) {
     if (is_data_folder(dir, kind)) {
-        out.push_back({dir, kind == Kind::romfs ? tree_bytes(dir) : 0, root, {}});
+        out.push_back({dir, kind == Kind::romfs ? tree_bytes(dir) : 0, root, kind == Kind::romfs ? romfs_missing(dir) : std::string()});
         return;
     }
     if (depth <= 0) return;
@@ -90,18 +100,21 @@ std::vector<DataFolder> find_exefs_folders(const std::vector<fs::path>& roots, i
 FolderChoice choose_folders(const std::vector<DataFolder>& romfs, const std::vector<DataFolder>& exefs, const fs::path& wanted_romfs,
                             const fs::path& wanted_exefs) {
     FolderChoice c{-1, -1};
-    for (size_t i = 0; i < romfs.size(); ++i)
-        if (!wanted_romfs.empty() && romfs[i].folder == wanted_romfs) c.romfs = int(i);
     for (size_t i = 0; i < exefs.size(); ++i)
         if (!wanted_exefs.empty() && exefs[i].folder == wanted_exefs) c.exefs = int(i);
-    if (c.romfs < 0 && c.exefs < 0)
-        for (size_t i = 0; i < romfs.size() && c.romfs < 0; ++i)
-            for (size_t j = 0; j < exefs.size(); ++j)
-                if (romfs[i].folder.parent_path() == exefs[j].folder.parent_path()) {
-                    c = {int(i), int(j)};
-                    break;
-                }
-    if (c.romfs < 0 && !romfs.empty()) c.romfs = 0;
+    // (an ExeFS beside this ROMFS: the player's last one if there is one, else the first)
+    const auto beside = [&](const DataFolder& r) {
+        for (size_t j = 0; j < exefs.size(); ++j)
+            if ((c.exefs < 0 || c.exefs == int(j)) && exefs[j].folder.parent_path() == r.folder.parent_path()) return int(j);
+        return -1;
+    };
+    int best = -1;
+    for (size_t i = 0; i < romfs.size(); ++i) {
+        const bool wanted = !wanted_romfs.empty() && romfs[i].folder == wanted_romfs;
+        const int score = (romfs[i].missing.empty() ? 4 : 0) + (wanted ? 2 : 0) + (beside(romfs[i]) >= 0 ? 1 : 0);
+        if (score > best) best = score, c.romfs = int(i);
+    }
+    if (c.exefs < 0 && c.romfs >= 0) c.exefs = beside(romfs[c.romfs]);
     if (c.exefs < 0 && !exefs.empty()) c.exefs = 0;
     return c;
 }

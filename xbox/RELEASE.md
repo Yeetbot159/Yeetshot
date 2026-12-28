@@ -26,6 +26,7 @@ From the logs a player sent: thank you.
   It also makes no copy of a ROMFS that is on another drive.
 - **"undefined symbol: longshot_uwp_..." (issue 15), again:** 4.0.43 could still fail three links in a row with it. The bundle of compiled
   files can be used in either of the linker's two ways now, and no file is left out in either. Checked with the same linker on a PC.
+- **A ROMFS folder that is not complete says so** in its row, with the file it lacks, and the app starts on a complete one when there is one.
 - **The Activity box shows a whole message.** An error was cut after its second line, often before the words that say what to do.
 
 ## The picture
