@@ -23,6 +23,7 @@ pub mod hotsplit;
 pub mod key;
 pub mod link;
 pub mod options;
+pub mod pace;
 pub mod packages;
 pub mod plan;
 pub mod prebuilt;
@@ -669,7 +670,11 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     }
 
     // ---- the links
+    let t_link = Instant::now();
     let linked = links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?;
+    if linked.is_ok() && compiled + retried > 0 {
+        state.set_seconds(LINK_TIME, compile::since(t_link));
+    }
     let _ = state.save();
     match linked {
         Err(mut f) => {
@@ -696,6 +701,9 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
         })),
     }
 }
+
+/// The links' place among the units' times in the compile's state (no unit's object has such a name).
+const LINK_TIME: &str = "the links";
 
 /// How the compile of a list of units is run.
 pub struct Session<'a> {
@@ -780,12 +788,15 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
     // (a lifted unit's text not in gen/: the size the lift listed, or estimated)
     let size =
         |u: &Unit| std::fs::metadata(&u.source).map_or_else(|_| u.listed.as_ref().map_or(0, |l| l.bytes), |m| m.len());
+    let mut pace = pace::Pace::from_env();
+    let mut class = vec![pace::Class::Source; units.len()];
     let mut expect = vec![0.0; units.len()];
     let mut need = vec![0u64; units.len()];
     for &i in &work {
         let u = &units[i];
         let n = object_name(u);
-        expect[i] = compile::seconds(u, size(u), state.seconds(&n));
+        class[i] = pace::Class::of(u.kind, state.seconds(&n).is_some());
+        expect[i] = pace.expected(class[i], compile::seconds(u, size(u), state.seconds(&n)));
         need[i] = compile::mem_need(u, size(u), state.peak_mb(&n));
     }
     // (the longest first: no long one starts late and runs alone at the end; the early ones before all others, the
@@ -803,11 +814,18 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
     }
     let eta_workers = s.gate.map_or(jobs, |g| g.expected(jobs, 1500));
     let mut pending: HashMap<usize, f64> = work.iter().map(|&i| (i, expect[i])).collect();
-    let eta = |pending: &HashMap<usize, f64>| {
-        let v: Vec<f64> = pending.values().copied().collect();
-        schedule::eta(&v, eta_workers).round() as u64
+    // (at the pace of the units compiled so far; a console's link of the game too, minutes there where a PC's is seconds)
+    let link = if pace.console() && !work.is_empty() && units.iter().any(|u| u.module == Module::Game) {
+        state.seconds(LINK_TIME).unwrap_or(pace::CONSOLE_LINK)
+    } else {
+        0.0
     };
-    r.send(Event::Eta { seconds: eta(&pending) });
+    let eta = |pending: &HashMap<usize, f64>, pace: &pace::Pace| {
+        let v: Vec<f64> = pending.iter().map(|(&i, e)| e * pace.factor(class[i])).collect();
+        (schedule::eta(&v, eta_workers) + link).round() as u64
+    };
+    pace.begin(work.iter().map(|&i| expect[i]).sum());
+    r.send(Event::Eta { seconds: eta(&pending, &pace) });
     r.log(format!("{} units, {} to compile, {jobs} jobs", units.len(), work.len()));
     let t_compile = Instant::now();
     // (the progress by each unit's share of the expected time, not by the count: the longest go first, and the many
@@ -869,6 +887,9 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
                     early_then();
                 }
             }
+            if matches!(m, Made::Compiled(_) | Made::Unstored) {
+                pace.note(class[i], secs, expect[i]);
+            }
             match m {
                 Made::Compiled(k) => {
                     key[i] = Some(k);
@@ -888,7 +909,7 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
                 }
             }
             pending.remove(&i);
-            r.send(Event::Eta { seconds: eta(&pending) });
+            r.send(Event::Eta { seconds: eta(&pending, &pace) });
             true
         }
         Err(e) => {
@@ -954,7 +975,7 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
             }
         }
         pending.remove(&i);
-        r.send(Event::Eta { seconds: eta(&pending) });
+        r.send(Event::Eta { seconds: eta(&pending, &pace) });
     }
     if !changed.is_empty() {
         r.warn(
