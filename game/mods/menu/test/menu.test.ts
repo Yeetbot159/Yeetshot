@@ -416,7 +416,7 @@ const PLACED: Record<string, readonly string[]> = {
     "colour_vision",
   ],
   graphics_gpu: [
-    "gpu_device", "headset",
+    "gpu_device", "headset", "texture_budget_mb", "target_pool_mb", "memory_mb", "ws_floor_mb",
   ],
   audio: [
     "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
