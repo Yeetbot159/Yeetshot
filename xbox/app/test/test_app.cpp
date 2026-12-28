@@ -140,6 +140,20 @@ static void test_update() {
     CHECK(lx::compiled_files_kept(work), "the last build's files are there: only what is new is");
     fs::remove_all(dir);
 
+    const uint64_t gb = 1ull << 30;
+    CHECK(lx::short_of_room(5 * gb, false).empty() && lx::short_of_room(4 * gb, true).empty(), "room enough for a first build, and for a later one");
+    CHECK(lx::short_of_room(4 * gb, false).find("4.0 GB free") != std::string::npos && lx::short_of_room(4 * gb, false).find("4.5 GB") != std::string::npos &&
+              !lx::short_of_room(3 * gb, true).empty() && !lx::short_of_room(0, true).empty(),
+          "too little is said, with what there is and what it takes");
+    {
+        lx::Twice stop;
+        CHECK(!stop.press(1000, 8000) && stop.press(9000, 8000), "a second press soon after the first counts");
+        CHECK(!stop.press(9100, 8000), "the next is a first one again");
+        CHECK(!stop.press(20000, 8000) && stop.press(20001, 8000), "and so is one that comes too late");
+        lx::Twice start;
+        CHECK(!start.press(0, 8000) && start.press(0, 8000), "also as the console starts");
+    }
+
     using lx::Game;
     using lx::UpdateStep;
     const std::string old = "v4.0.45.0";

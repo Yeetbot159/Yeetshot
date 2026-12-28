@@ -35,6 +35,20 @@ inline std::string json_text(const std::string& line, const char* key) {
     return out;
 }
 
+/// A press that takes a second one soon after to count: for what cannot be taken back
+struct Twice {
+    /// Whether this press, at now (ms), is the second within window
+    bool press(uint64_t now, uint64_t window) {
+        const bool again = asked_ && now >= at_ && now - at_ <= window;
+        asked_ = !again, at_ = now;
+        return again;
+    }
+
+private:
+    bool asked_ = false;
+    uint64_t at_ = 0;
+};
+
 /// A bar as it is drawn, each frame: it glides to where the work is instead of jumping there at each line, and never goes back
 struct MovingBar {
     /// Where to draw it at now (ms); target: how far the work is, 0 to 1, or under 0 for not known (the next work's bar starts anew)

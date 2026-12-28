@@ -153,6 +153,9 @@ struct State {
     std::string system = "?";         // (the console's own version, "10.0.26100.1")
     lx::Release newest;       // (the newest launcher on GitHub, once it has answered: asked)
     bool asked = false, asking = false, install_page = false;
+    HANDLE builder = nullptr;   // (the build's process while it runs, and whether the player had it stopped)
+    bool stopping = false;
+    lx::Twice stop_asked, room_asked;
     lx::Game game = lx::Game::none;   // (the one in the chosen storage, and the version that built it: draw() looks)
     std::string built;
     lx::LauncherLog file;
@@ -212,7 +215,7 @@ struct Working {
     Working(const Working&) = delete;
     ~Working() {
         std::lock_guard lk(S.m);
-        S.work = Work::none, S.build = {}, S.optimise = {};
+        S.work = Work::none, S.build = {}, S.optimise = {}, S.stopping = false;
     }
 };
 fs::path package_folder;
@@ -776,6 +779,17 @@ void run_or_measure_build() {
             }
         }
 
+        {   // (a drive that fills up stops the build an hour in: said before, and tried all the same when Build is pressed again)
+            std::error_code se;
+            const auto room = fs::space(base, se);
+            const std::string low = se ? std::string() : lx::short_of_room(room.available, lx::compiled_files_kept(work));
+            bool go = low.empty();
+            if (!go) {
+                std::lock_guard lk(S.m);
+                go = S.room_asked.press(GetTickCount64(), 60000);
+            }
+            if (!go) return S.note(low + " Make room, or choose the other Build storage. To try all the same, press it again.");
+        }
         S.log("Build: ROMFS " + narrow(romfs_folder.wstring()) + ", ExeFS " + narrow(exefs_folder.wstring()) + ", into " +
               narrow(out.wstring()) + " (" + free_space(base) + " free), tools " + narrow(builder.wstring()) + "; the game there now: " +
               file_facts(lx::module_path(base)) + ", built by " + lx::built_with_text(base) + ".");
@@ -859,6 +873,10 @@ void run_or_measure_build() {
                 return;
             }
             CloseHandle(w_pipe);
+            {
+                std::lock_guard lk(S.m);
+                S.builder = pi.hProcess;
+            }
 
             bool link_retry = false;
             std::string line_buf;
@@ -898,8 +916,18 @@ void run_or_measure_build() {
             CloseHandle(r_pipe);
             WaitForSingleObject(pi.hProcess, INFINITE);
             GetExitCodeProcess(pi.hProcess, &exit_code);
+            bool stopped;
+            {
+                std::lock_guard lk(S.m);
+                S.builder = nullptr;   // (before its handle is closed: stop_build() takes it from there)
+                stopped = S.stopping && exit_code == ERROR_CANCELLED;
+            }
             CloseHandle(pi.hProcess);
             CloseHandle(pi.hThread);
+            if (stopped) {
+                S.log("Build: stopped by the player after " + std::to_string((GetTickCount64() - build_since) / 60000) + " min.");
+                return S.note("The build is stopped. What it compiled is kept: Build goes on from there. A game you built before still plays.");
+            }
 
             if (exit_code == 0 || !link_retry || attempt == 2) break;
             S.note("The link failed, the objects not at fault: the next build links again - retrying once...");
@@ -946,6 +974,18 @@ void run_or_measure_build() {
     } else {
         S.note("Build tools (longshot-builder.exe and llvm-mingw) were not found in the app or USB drive.");
     }
+}
+
+// A on the Build row while it builds: the second press stops it. The compilers end with the builder (its job, build-core's sys.rs)
+void stop_build() {
+    bool again = false;
+    {
+        std::lock_guard lk(S.m);
+        if (S.work != Work::build || !S.builder || S.stopping) return;
+        again = S.stop_asked.press(GetTickCount64(), 8000);
+        if (again) S.stopping = TerminateProcess(S.builder, ERROR_CANCELLED) != 0;
+    }
+    S.note(again ? "Stopping the build..." : "Press A on Build once more to stop the build. What is compiled is kept.");
 }
 
 // Asks GitHub for the newest launcher. What went wrong, "" when it answered (also with another thread asking already)
@@ -1549,7 +1589,15 @@ private:
                 start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
             }
             if (row_ == kOptimise) start_background(run_romfs_optimise);
-            if (row_ == kBuild) start_background(run_or_measure_build);
+            if (row_ == kBuild) {
+                bool building;
+                {
+                    std::lock_guard lk(S.m);
+                    building = S.work == Work::build;
+                }
+                if (building) stop_build();
+                else start_background(run_or_measure_build);
+            }
             if (row_ == kUpdate) start_background(run_update);
             if (row_ == kPlay) start_background(play);
             return;
@@ -1594,7 +1642,7 @@ private:
                 {"Game language", std::string("<  ") + lx::language_name(S.tuning.game_language) + "  >"},
                 {"Overlay", std::string("<  ") + lx::overlay_name(S.tuning.overlay) + "  >"},
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
-                {"Build", S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
+                {"Build", S.stopping ? std::string("Stopping...") : S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Update", update, false, false, false, true},
                 {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch Longshot", false, false, true, true},
             };
@@ -1673,7 +1721,8 @@ private:
                                           "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
                 return {"Build on console", "Compiles the game from the selected folders into Longshot\\game: 20 minutes to 2 hours the first time. Keep "
-                                            "YeetShot on the screen: the console pauses the build when you leave the app."};
+                                            "YeetShot on the screen: the console pauses the build when you leave the app. While it builds, A twice stops it; what "
+                                            "is compiled is kept."};
             case kUpdate:
                 return {"Update", "Looks for a newer launcher on GitHub and shows how to install it. When you have the newest, it updates the game: "
                                   "a finished game is built again from the files compiled before, only what changed is compiled. The game "

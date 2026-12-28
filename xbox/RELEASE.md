@@ -19,7 +19,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **A build left alone for an hour could fail when you came back:** the file it was at was taken for a hung one. The time away is not
   counted now.
 - **A compiler that really hangs is stopped after 15 minutes**, not an hour, and the page says when nothing has been heard for some minutes.
-- Stopping a build does not lose what is compiled: press Build again and it goes on from there.
+- **Stop a build:** press A on Build twice while it builds. What is compiled is kept: press Build again and it goes on from there.
+- **Too little room is said before the build starts**, not an hour in. A first build needs about 4.6 GB free, a later one about 3.6 GB.
 
 ## The game's menu
 - "GPU and memory" (Graphics tab) no longer ends in a title with nothing under it, and its text is translated again.

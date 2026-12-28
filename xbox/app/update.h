@@ -110,6 +110,18 @@ inline bool compiled_files_kept(const std::filesystem::path& work) {
     return false;
 }
 
+/// What to say when a Build has too little room on its drive, "" when there is enough: the builder's own figures (doctor.rs, needs):
+/// 3 GB of work for a first build and 2 GB for a later one, 0.6 GB for its tools, 1 GB for the game folder
+inline std::string short_of_room(uint64_t free, bool compiled) {
+    const uint64_t mb = 1 << 20, need = (compiled ? 3686 : 4710) * mb;
+    if (free >= need) return {};
+    auto gb = [&](uint64_t b) {
+        const uint64_t tenths = b * 10 / (1024 * mb);
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
+    };
+    return "The Build storage has " + gb(free) + " free, and a build needs about " + gb(need) + ".";
+}
+
 /// What A on the Update row does. install: shows how to install the launcher that is out (the game after it: a build by this one would
 /// be old at once); build: the game is not there, or not whole; game: builds what changed in it
 enum class UpdateStep { install, build, game, nothing };
