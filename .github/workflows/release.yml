@@ -3,8 +3,11 @@ name: Xbox Release
 on:
   push:
     tags: ["xbox-v*"]
-  # (a test package: the same build and checks, no release. The msix is the run's artifact)
+  # (a test package: the same build and checks, no release. The msix is the run's artifact, and the nightly: the prerelease
+  # xbox-nightly, whose files each one takes the place of)
   workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
 
 permissions:
   contents: write
@@ -15,6 +18,35 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  # (the night's: only when there is something the last nightly has not, and no release of this version yet)
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+      nightly: ${{ steps.look.outputs.nightly }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        shell: bash
+        run: |
+          version=$(head -n 1 xbox/RELEASE.md | sed -E 's/.*\(v([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+\).*/\1/')
+          build=yes nightly=no
+          if [ "$REF" = refs/heads/xbox-series-5gb ] && ! gh api "repos/$GH_REPO/git/ref/tags/xbox-v$version" >/dev/null 2>&1; then nightly=yes; fi
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh api "repos/$GH_REPO/git/ref/tags/xbox-nightly" --jq .object.sha 2>/dev/null || true)
+            if [ "$nightly" = no ] || [ "$last" = "$SHA" ]; then build=no; fi
+          fi
+          echo "version $version, build $build, nightly $nightly"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "nightly=$nightly" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+
   # (a release made on the web page is public before its files are: it says so meanwhile (issue 20). The last step puts the notes there)
   waiting:
     if: startsWith(github.ref, 'refs/tags/')
@@ -36,6 +68,8 @@ jobs:
   # (the four long compiles side by side: one after another they took 54 of the 57 minutes. Each is made in this run and
   # handed to the package below; nothing compiled is ever taken from a cache)
   parts:
+    needs: look
+    if: needs.look.outputs.build == 'yes'
     strategy:
       fail-fast: true
       matrix:
@@ -179,14 +213,15 @@ jobs:
           retention-days: 1
 
   package:
-    needs: parts
+    needs: [look, parts]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      # (the package version is the release notes' own, so a test package installs over the last release; a tag that names
-      # another one stops here)
+      # (the package version is the release notes' own; a tag that names another one stops here. A nightly's is between the last
+      # release's and this one's, 4.0.45.<run> before 4.0.46.0, so that it installs over the one and the other over it: Windows
+      # refuses another package of the same version)
       - name: Read the version
         shell: pwsh
         run: |
@@ -195,6 +230,11 @@ jobs:
           $version = $Matches[1]
           if ("${{ github.ref_type }}" -eq 'tag' -and "${{ github.ref_name }}.0" -ne "xbox-v$version") {
             throw "the tag is ${{ github.ref_name }}, xbox/RELEASE.md is about $version"
+          }
+          if ("${{ needs.look.outputs.nightly }}" -eq 'yes') {
+            $n = [version]$version
+            if ($n.Build -lt 1) { throw "no version before $version for a nightly" }
+            $version = "$($n.Major).$($n.Minor).$($n.Build - 1).${{ github.run_number }}"
           }
           "PACKAGE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "package version $version"
@@ -282,3 +322,34 @@ jobs:
             xbox/out/LongshotXbox.cer
             xbox/out/SHA256SUMS
             xbox/out/SHA256SUMS.sig
+
+      # (last, and only when all of the above passed. Its tag moves to this commit; not xbox-v*, so it starts no release, and a
+      # prerelease, so neither the page's "Latest" nor the launcher's Update row takes it for one)
+      - name: Publish the nightly
+        if: needs.look.outputs.nightly == 'yes'
+        shell: bash
+        run: |
+          title="Nightly, a test build (v$PACKAGE_VERSION)"
+          {
+            echo "**The newest test build, made by itself from the newest code.** It passed the same checks as a release, and nobody has run it on a console yet. Its files change with each new nightly."
+            echo
+            echo "- Install \`Longshot.msix\` over the app you have, then press **Build** again. What is compiled is kept. Do not uninstall the app first."
+            echo "- The next release installs over it."
+            echo "- Problems: [open an issue](https://github.com/$GH_REPO/issues) and say it is the nightly v$PACKAGE_VERSION, commit ${SHA:0:8}."
+            echo
+            echo "What will be in the next release, so far:"
+            echo
+            awk 'NR > 1 && /^# /{exit} NR > 2' xbox/RELEASE.md
+          } > notes.md
+          files=(xbox/out/Longshot.msix xbox/out/LongshotXbox.cer xbox/out/SHA256SUMS xbox/out/SHA256SUMS.sig)
+          if gh release view xbox-nightly >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/xbox-nightly" -f sha="$SHA" -F force=true >/dev/null
+            gh release upload xbox-nightly "${files[@]}" --clobber
+            gh release edit xbox-nightly --title "$title" --notes-file notes.md --prerelease
+          else
+            gh release create xbox-nightly "${files[@]}" --target "$SHA" --title "$title" --notes-file notes.md --prerelease --latest=false
+          fi
+        env:
+          SHA: ${{ github.sha }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}

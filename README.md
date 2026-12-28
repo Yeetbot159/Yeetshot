@@ -83,6 +83,7 @@ Everything is on the **[Releases](https://github.com/Yeetbot159/Yeetshot/release
 | For | Tag | Files |
 |---|---|---|
 | **Xbox Series X\|S** | `xbox-v*` | **`Longshot.msix`**, the YeetShot app: this is all a console needs. `LongshotXbox.cer`, its certificate, is for a Windows PC |
+| **Xbox, the nightly** | [`xbox-nightly`](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-nightly) | The newest test build, made by itself at night when something changed. It passed the same checks as a release, and nobody has run it on a console yet. The next release installs over it |
 | **Windows PC** | `pc-v*` | `longshot-builder.exe` (with `libc++.dll` and `libunwind.dll` when the release has them), `Play.bat`, `install-pc.md` |
 
 Each of these releases also has `SHA256SUMS` and its signature `SHA256SUMS.sig`. To check a file on Windows, compare its line in
@@ -252,6 +253,7 @@ copy back. It never writes over a save you have.
 | Sound but no picture | On the first start, wait a few minutes. If it stays, leave the game running for another minute, so that the log can say how far it got |
 | The controller does nothing in the game | The game was built by a version before 4.0.40. Press Build again |
 | "Graphics device lost" | The console's graphics driver stopped. Close the app and start it again. It is the open problem of this port, and a report helps |
+| "undefined symbol: DllMainCRTStartup" or "longshot_uwp_..." while building | The console was short of resources, and the linker left out a file it could not open. Nothing is wrong with your files. Press Build again: what is compiled is kept. From 4.0.46 on the build waits and tries again by itself |
 | The game closes in Kokiri Forest | Known, see [Where it stands](#where-it-stands). Use the optimised ROMFS and the default Graphics tab, and send the logs |
 
 ### Reporting a problem

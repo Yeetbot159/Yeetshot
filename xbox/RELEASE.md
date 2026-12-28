@@ -28,6 +28,24 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - The end of a reporter's `build.log` fits: it was joining the files. It is not confirmed on a console yet. If it still stands, attach
   `Longshot\build.log`: it now names the last steps and how long each took.
 
+## "undefined symbol: DllMainCRTStartup, longshot_uwp_..." (issues 15, 21 and 23)
+- **The cause is found.** When the console is out of resources for a moment, the linker cannot open the file with all the compiled code,
+  and leaves it out without a word. The linker's makers describe this fault in their own newer source. Our earlier fixes were for
+  another cause.
+- **The build now waits before it tries again,** 15 seconds the first time and up to 4 minutes, six tries in all. It tried three times
+  with no wait at all, so all three could fail for the same reason. A new try no longer writes the file to the USB drive again.
+- What you compiled is kept: install this version and press Build again.
+
+## Memory near the console's limit
+In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver stopped. New here, when little is left:
+- **Game code that did not run lately is given back** and read from the drive again when it is needed. The console counts it against
+  the app. This can cost a short stutter; with enough memory free nothing is given back.
+- **One shader is made at a time,** not three at once, and memory that was freed goes back to the console right away.
+- **The limit the game aims for is always under the console's,** whatever "5 GB limit" on the Graphics tab says. A lower one there makes the
+  game let go of areas you left sooner.
+- `launcher.log` says every minute how much of the game's code is in memory.
+- How much this saves on a console is not measured yet. If the game still stops, please send `longshot_log.txt` and `launcher.log`.
+
 ## A build that stops with "Insufficient system resources" (issue 24)
 - **While it joins the game's files the console has almost no memory left,** and Windows then refused to open one of your ROMFS files
   (os error 1450). The build ended there, though nothing was wrong with the file. It now waits and tries again.
