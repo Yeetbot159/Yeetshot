@@ -1933,8 +1933,8 @@ export default {
       ? { ...d, hideWhen: "debug_tools == 0" } : d);
     await started(game, decls);
     await showTabOf(game, "debug");
-    assert.deepEqual(drawnKeys(game).slice(0, 6), ["cheats", "fps_counter", "fps_counter_position", "fps_counter_size",
-      "fps_details", "autosave:"], "the Cheats link first, the FPS counter's rows, then Autosave");
+    assert.deepEqual(drawnKeys(game).slice(0, 7), ["cheats", "fps_counter", "fps_counter_position", "fps_counter_size",
+      "fps_counter_load", "fps_details", "autosave:"], "the Cheats link first, the FPS counter's rows, then Autosave");
     const cheats = decls.filter((d) => d.page === "cheats");
     assert.ok(cheats.length >= 12, "the cheats");
     for (const d of cheats)
