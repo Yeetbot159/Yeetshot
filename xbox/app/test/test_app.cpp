@@ -142,6 +142,15 @@ int main() {
         const uint64_t u = t + 12 * 60000;
         b.line(R"({"v":1,"type":"build_progress","fraction":0.42,"seconds":1061})", u);
         CHECK(b.words(u) == "42.0%  |  2 of 3 files  |  12 min so far  |  about 18 min left", "the share, the files and the times");
+        // (a builder that says nothing for longer than any step takes: the words tell the player, where the bar alone looked fine)
+        CHECK(b.words(u + 360000).find("no news") == std::string::npos &&
+                  b.words(u + 720000) == "81.3%  |  2 of 3 files  |  24 min so far  |  about 6 min left  |  no news for 12 min",
+              "a build that hangs is told from one that works");
+        // (the player leaves the app for two hours: the console suspends it, and the build stands still)
+        lx::BuildProgress away = b;
+        away.paused(7200000);
+        CHECK(away.words(u + 7200000) == b.words(u) && away.reached(u + 7200000 + 60000) == b.reached(u + 60000),
+              "the time away is not the build's");
         // (nothing said for 5 minutes, as while the game links: the bar and the time go on, neither to its end)
         CHECK(b.left(u + 300000) == "about 13 min left" && b.reached(u + 300000) > 0.57 && b.reached(u + 300000) < 0.60,
               "both go on between the builder's lines");
