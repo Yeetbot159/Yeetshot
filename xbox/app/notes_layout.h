@@ -19,7 +19,7 @@ inline std::vector<NotePlace> place_notes(const std::vector<float>& heights, flo
     float used = 0;
     for (size_t i = heights.size(); i-- > 0;) {
         const bool newest = placed.empty();
-        const float h = newest ? std::min(heights[i], room) : heights[i];
+        const float h = newest ? std::min<float>(heights[i], room) : heights[i];
         if (!newest && used + gap + h > room) break;
         used += (newest ? 0 : gap) + h;
         placed.push_back({i, 0, h});

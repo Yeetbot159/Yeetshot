@@ -1714,7 +1714,7 @@ private:
         com_ptr<IDWriteTextLayout> layout;
         DWRITE_TEXT_METRICS m{};
         if (dw_ && SUCCEEDED(dw_->CreateTextLayout(ws.c_str(), UINT32(ws.size()), f, w, 4096.0f, layout.put()))) layout->GetMetrics(&m);
-        return std::max(std::ceil(m.height), 20 * ui_);
+        return std::max<float>(std::ceil(m.height), 20 * ui_);
     }
 
     // (a rounded panel: the one container shape the screen uses, filled and, optionally, edged)
