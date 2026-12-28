@@ -68,6 +68,47 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// `read` done, and again while Windows says it is out of memory or resources for it: a Series S that links the game has none
+/// left for a moment (ERROR_NO_SYSTEM_RESOURCES, os error 1450), and a build an hour long ended on the one file read then
+/// (issue 24). The link takes 2 to 8 minutes there, so this waits for longer than one; all of a run's waits together have an end.
+pub fn patient<T>(read: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    static WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    patient_with(read, |e| cfg!(windows) && e.raw_os_error().is_some_and(out_of_resources), &WAITED, 15 * 60 * 1000)
+}
+
+/// [`patient`] for the errors `passes` says will pass, `waited` (ms so far) held under `most`.
+fn patient_with<T>(
+    mut read: impl FnMut() -> std::io::Result<T>,
+    passes: impl Fn(&std::io::Error) -> bool,
+    waited: &std::sync::atomic::AtomicU64,
+    most: u64,
+) -> std::io::Result<T> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut wait = 100;
+    loop {
+        match read() {
+            Err(e) if passes(&e) && waited.load(Relaxed) < most => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                waited.fetch_add(wait, Relaxed);
+                wait = (wait * 2).min(5000);
+            }
+            done => return done,
+        }
+    }
+}
+
+/// The Windows errors of a system out of memory or resources for now: ERROR_NOT_ENOUGH_MEMORY (8), ERROR_NO_SYSTEM_RESOURCES
+/// (1450), ERROR_NONPAGED_SYSTEM_RESOURCES (1451), ERROR_PAGED_SYSTEM_RESOURCES (1452), ERROR_WORKING_SET_QUOTA (1453),
+/// ERROR_COMMITMENT_LIMIT (1455), ERROR_NOT_ENOUGH_QUOTA (1816).
+fn out_of_resources(code: i32) -> bool {
+    matches!(code, 8 | 1450..=1453 | 1455 | 1816)
+}
+
+/// The entries of the folder `dir`, read whole ([`patient`]).
+pub fn listing(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    patient(|| fs::read_dir(dir)?.collect())
+}
+
 /// `from` renamed to `to` (over it, if it is there). On Windows an antivirus or the search indexer opening a file
 /// just written refuses its rename for a moment (access denied, a sharing violation): tried again for about two
 /// seconds, backing off, before the error is said.
@@ -212,8 +253,7 @@ fn walk_files(
     dir: &Path,
     each: &mut dyn FnMut(PathBuf, &fs::DirEntry, &Path) -> Result<()>,
 ) -> Result<()> {
-    for entry in fs::read_dir(dir).at(dir)? {
-        let entry = entry.at(dir)?;
+    for entry in listing(dir).at(dir)? {
         let path = entry.path();
         let kind = entry.file_type().at(&path)?;
         if kind.is_dir() {
@@ -331,6 +371,30 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_read_the_system_has_no_resources_for_is_tried_again() {
+        use std::io::Error;
+        use std::sync::atomic::AtomicU64;
+        let passes = |e: &Error| e.raw_os_error().is_some_and(out_of_resources);
+        let (mut asked, waited) = (0, AtomicU64::new(0));
+        let mut busy = |times: i32, code: i32| {
+            asked = 0;
+            patient_with(
+                || {
+                    asked += 1;
+                    if asked <= times { Err(Error::from_raw_os_error(code)) } else { Ok(asked) }
+                },
+                passes,
+                &waited,
+                400,
+            )
+        };
+        assert_eq!(busy(2, 1450).unwrap(), 3, "issue 24: it passes once the linker is done");
+        assert_eq!(busy(1, 5).unwrap_err().raw_os_error(), Some(5), "another error is said at once");
+        assert_eq!(busy(i32::MAX, 1450).unwrap_err().raw_os_error(), Some(1450), "one that never passes is said in the end");
+        assert_eq!(busy(1, 1450).unwrap_err().raw_os_error(), Some(1450), "the waits of all the reads have one end");
     }
 
     #[test]

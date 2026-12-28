@@ -69,7 +69,7 @@ impl Romfs for Folder {
 
     fn read(&self, rel: &str) -> Result<Vec<u8>> {
         let p = self.path(rel);
-        std::fs::read(&p).at(&p)
+        fsx::patient(|| std::fs::read(&p)).at(&p)
     }
 
     fn fingerprint(&self, rel: &str) -> Result<String> {

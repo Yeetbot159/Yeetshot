@@ -48,18 +48,18 @@ pub struct Cache {
 }
 
 fn stat(path: &Path) -> Result<(u64, u128)> {
-    let m = std::fs::metadata(path).at(path)?;
+    let m = fsx::patient(|| std::fs::metadata(path)).at(path)?;
     let mtime = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
     Ok((m.len(), mtime))
 }
 
 /// The SHA-1 of a file's contents, read a piece at a time.
 pub fn sha1_file(path: &Path) -> Result<String> {
-    let mut f = std::fs::File::open(path).at(path)?;
+    let mut f = fsx::patient(|| std::fs::File::open(path)).at(path)?;
     let mut h = sha1_smol::Sha1::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = f.read(&mut buf).at(path)?;
+        let n = fsx::patient(|| f.read(&mut buf)).at(path)?;
         if n == 0 {
             break;
         }

@@ -5,7 +5,7 @@
 use crate::nso;
 use crate::nup::{Nup, Part};
 use crate::romfs::{self, Index};
-use build_core::{Error, IoContext, Result};
+use build_core::{Error, IoContext, Result, fsx};
 use std::path::Path;
 
 /// The build of the game the patches, the site tables and the profiles were made for (main's build id, its start).
@@ -190,15 +190,16 @@ pub fn check_game_romfs(romfs: &Romfs, source: &str) -> Result<()> {
 pub fn refuse_dump_links(folder: &Path) -> Result<()> {
     let mut pending = vec![folder.to_path_buf()];
     while let Some(d) = pending.pop() {
-        let listing = std::fs::read_dir(&d).map_err(|e| {
+        let listing = fsx::listing(&d).map_err(|e| {
             Error::player(
                 "dump_unreadable",
                 format!("Could not read the game files at {} ({}): {e}", folder.display(), d.display()),
             )
         })?;
         for entry in listing {
-            let entry = entry.at(&d)?;
-            let meta = std::fs::symlink_metadata(entry.path()).at(entry.path())?;
+            // (the folder's listing says it on Windows, where each of the 186,583 files opened to ask took minutes, and a console
+            // that linked the game meanwhile had no resources for one of them: issue 24)
+            let meta = entry.metadata().at(entry.path())?;
             if is_link(&meta) {
                 return Err(Error::player(
                     "dump_has_links",
