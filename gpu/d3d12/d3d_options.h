@@ -40,8 +40,8 @@ int options_framegen();
 /// On: each present waits for a refresh; Off: at once, tearing where the swapchain allows it (tearing) and no proxy of the
 /// frame generation's is in between
 void options_vsync_present(int row, const char* env, bool tearing, unsigned* sync, bool* tear);
-/// options_vsync_present for the V-Sync row now (opts.vsync) and the switch over it (display_vsync_env): here, as
-/// d3d_present.cpp is built without Vulkan's headers
+/// The V-Sync row's present now, by the game's settings snapshot (d3d_settings.cpp): the sync interval, and whether it tears
+/// (tearing: the swapchain can), as options_vsync_present
 void options_vsync_now(bool tearing, unsigned* sync, bool* tear);
 /// Intel XeLL's row at the start: whether latency reduction is asked for (opts.xell); RX_D3D12_XELL over it (d3d_present.cpp)
 bool options_xell();

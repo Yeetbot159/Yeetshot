@@ -16,14 +16,6 @@ std::string options_summary() { return std::string(); }
 bool options_xess() { return false; }
 bool options_xess_native() { return false; }
 int options_framegen() { return 0; }
-void options_vsync_present(int, const char*, bool, unsigned* sync, bool* tear) {
-    if (sync) *sync = 1;
-    if (tear) *tear = false;
-}
-void options_vsync_now(bool, unsigned* sync, bool* tear) {
-    if (sync) *sync = 1;
-    if (tear) *tear = false;
-}
 bool options_xell() { return false; }
 bool options_framegen_env() { return false; }
 bool options_menu_open() { return false; }

@@ -5,6 +5,7 @@
 #include <atomic>
 
 #include "d3d_internal.h"
+#include "d3d_options.h"
 #include "d3d_settings.h"
 #include "d3d_temporal.h"
 
@@ -41,6 +42,15 @@ bool game_aa_off() {
 bool options_upscaler_off() {
     const LsSettings* s = settings_now();
     return s && s->dlss == ur::OFF;
+}
+
+// (0 Auto: at once and without tearing, the flip model showing the newest frame at the refresh; 1 On: each present waits for a
+// refresh; 2 Off: at once, tearing where the swapchain can)
+void options_vsync_now(bool tearing, unsigned* sync, bool* tear) {
+    const LsSettings* s = settings_now();
+    const int row = s ? s->vsync : 0;
+    *sync = row == 1 ? 1u : 0u;
+    *tear = row == 2 && tearing;
 }
 
 void settings_status(LsRendererStatus* out) {

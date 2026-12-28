@@ -186,7 +186,10 @@ int api_option(int id) {
     return options_answer(id);
 }
 void api_jitter_sample(MkwVkJitter* out) { *out = temporal_jitter_sample(); }
-void api_option_set(int id, int value) { options_set(id, value); }
+void api_option_set(int id, int value) {
+    if (id == HOS_OPT_BACKGROUND_PAUSED) mkwvk::fps_hold_gap();   // (the game goes on after a hold: no long frame for the FPS counter)
+    options_set(id, value);
+}
 int api_setting(int index, MkwVkSetting* out) { return options_setting(index, out); }
 int api_setting_set(const char* key, int value, MkwVkSetting* out) { return options_setting_set(key, value, out); }
 void api_frame_info(int64_t* presents, int64_t* draws, int* width, int* height) { frame_info(presents, draws, width, height); }
@@ -240,7 +243,7 @@ int api_shot_full(const char*, void (*)(void*, int64_t, int), void*) { return 0;
 int api_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns) { return frame_samples(out, cap, since_ns); }
 int api_nvn_skip_tail_wait(uint64_t, uint64_t) { return -1; }   // (-1: the caller waits as before)
 int api_pipeline_list(LsPipelineList*) { return 0; }
-int api_display_refresh_mhz() { return 0; }
+int api_display_refresh_mhz() { return present_refresh_mhz(); }
 
 const MkwVkRenderer table = {
     .version = MKWVK_API_VERSION,

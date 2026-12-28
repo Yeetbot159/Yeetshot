@@ -1,3 +1,24 @@
+# Longshot Xbox Series S and X D3D12 (v4.0.44.0) - V-Sync, the TV's refresh rate, Quit and Restart
+
+An experimental test build. **Not run on a console yet.** Everything in 4.0.43 is in it. Each fix has a test on a PC, with made-up files.
+
+**Press Build again after installing it.** An update does not change the game you built before: only Build does. Your compiled files are
+kept, so it should be much shorter than the first time.
+
+On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
+
+## The picture
+- **The V-Sync row works.** It did nothing: every frame waited for the TV, as with On, and held up the renderer meanwhile. On Auto, the
+  default, a frame no longer waits, and the picture still does not tear. That should lower the delay of the controls when the game
+  runs near 60 fps. It does not make a scene that runs below 60 fps faster.
+- **The game knows the TV's refresh rate.** Menus are meant to run at it whatever the Game frame rate cap is, and the game was never
+  told it: with a cap of 30, the menus ran at 30 too. On a TV at 120 Hz the menus can now go up to 120.
+- **The FPS counter** no longer counts a pause in the background as one very long frame.
+
+## The game's menu
+- **Quit and Restart did nothing on the console**, even once confirmed. Both close the game now, after a save being written is finished.
+  The console does not start it again by itself: after Restart, open Longshot and press Play.
+
 # Longshot Xbox Series S and X D3D12 (v4.0.43.0) - missing text, the lost graphics device, a failed Build
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.42 is in it. It comes from the logs and the video that
@@ -39,8 +60,6 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **Upscaler acted as Off whatever it said:** Game's own smooths the edges of the enlarged picture again; Off is the plain stretch.
 - **The FPS counter showed nothing on the console.** It shows the frame rate, the graph and the times now; with its hardware lines on,
   also the size the 3D is drawn at.
-- **Quit and Restart did nothing on the console**, even once confirmed. Both close the game now, after a save being written is finished.
-  The console does not start it again by itself: after Restart, open Longshot and press Play.
 - **The Mods tab could stop working:** opening it takes the console a little over the 5 ms a mod may use at once, and three times in a
   minute stops the mod. The game's own menu mods have 8 ms now. Mods you add keep 5 ms.
 

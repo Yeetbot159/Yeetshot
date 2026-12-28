@@ -9,6 +9,7 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.Graphics.Display.h>
+#include <winrt/Windows.Graphics.Display.Core.h>
 #include <winrt/Windows.System.h>
 
 #include <algorithm>
@@ -74,6 +75,15 @@ std::optional<R> on_window_thread(std::function<R()> f) {
         return call_waited<R>([&d](std::function<void()> run) { d.RunAsync(CoreDispatcherPriority::Normal, [run] { run(); }); },
                               std::move(f), std::chrono::seconds(5));
     } catch (...) { return std::nullopt; }
+}
+
+// (the TV's refresh as the console sends it, 59.94 or 119.88 Hz; 0 stays where there is no such answer. The window's thread)
+void read_refresh() {
+    try {
+        const auto hdmi = winrt::Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView();
+        const auto mode = hdmi ? hdmi.GetCurrentDisplayMode() : nullptr;
+        if (const double hz = mode ? mode.RefreshRate() : 0; hz > 1 && hz < 1000) g_refresh_mhz = int(hz * 1000 + 0.5);
+    } catch (...) {}
 }
 
 // ---- the table's callbacks ----
@@ -348,12 +358,14 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
     g_window = window;
     g_paths = paths;
     g_note = std::move(note);
-    try {
-        auto di = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView();
-        auto b = window.Bounds();
-        const double scale = di.RawPixelsPerViewPixel();
-        g_width = int(b.Width * scale), g_height = int(b.Height * scale);
-    } catch (...) {}
+    // (asked on the window's thread: Play runs on another, where a view's calls only throw)
+    on_window_thread<bool>([window] {
+        read_refresh();
+        const double scale = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
+        const auto b = window.Bounds();
+        if (const int w = int(b.Width * scale), h = int(b.Height * scale); w > 0 && h > 0) g_width = w, g_height = h;
+        return true;
+    });
     g_table.version = LONGSHOT_UWP_PLATFORM_VERSION;
     g_table.window_size = window_size;
     g_table.refresh_mhz = refresh_mhz;
@@ -387,6 +399,7 @@ void platform_on_key(unsigned vk, bool down) {
 void platform_on_char(uint32_t c) { push(LONGSHOT_UWP_EV_TEXT, int(c)); }
 void platform_on_resize(int w, int h) {
     g_width = w, g_height = h;
+    read_refresh();
     push(LONGSHOT_UWP_EV_RESIZE, w, h);
 }
 void platform_on_focus(bool f) {

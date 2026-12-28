@@ -43,6 +43,7 @@ struct UwpWindow {
     void (*desktop_size)(void* window, int* width, int* height);
 };
 constexpr uint32_t kUwpWindowVersion = 3;
+std::atomic<const UwpWindow*> uwp_window{nullptr};   // (the host's, kept for the run: its refresh is asked again)
 Ref<IDCompositionDevice> uwp_dcomp;
 Ref<IDCompositionTarget> uwp_target;
 Ref<IDCompositionVisual> uwp_visual;
@@ -508,6 +509,7 @@ bool present_start(void* hwnd) {
         int ww = 0, hh = 0;
         if (win->drawable_size) win->drawable_size(win->window, &ww, &hh);
         uwp = true;
+        uwp_window = win;
         window = nullptr;
         std::lock_guard<std::mutex> lk(replay_mu);
         return swap_make((UINT)std::max(1, ww), (UINT)std::max(1, hh));
@@ -550,6 +552,28 @@ void present_stop() {
 void present_resize(int, int) {}   // (DXGI stretches the buffers to the window: M1)
 
 HWND present_window() { return window; }
+
+int present_refresh_mhz() {
+    if (const UwpWindow* w = uwp_window.load()) return w->refresh_mhz ? w->refresh_mhz(w->window) : 0;
+    static std::atomic<int> cached{0};
+    static std::atomic<int64_t> asked_at{0};
+    const int64_t now =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t last = asked_at.load(std::memory_order_relaxed);
+    if (!window || (last && now - last < 1000)) return cached.load(std::memory_order_relaxed);
+    asked_at.store(now, std::memory_order_relaxed);
+    int mhz = 0;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof mi;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof dm;
+    if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi) &&
+        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)   // (59, 119...: 59.94, 119.88)
+        mhz = (dm.dmDisplayFrequency + 1) % 6 == 0 ? (int)((dm.dmDisplayFrequency + 1) * 1000000ull / 1001)
+                                                    : (int)dm.dmDisplayFrequency * 1000;
+    cached.store(mhz, std::memory_order_relaxed);
+    return mhz;
+}
 
 static bool memory_use(DXGI_MEMORY_SEGMENT_GROUP group, uint64_t* used, uint64_t* budget) {
     Ref<IDXGIAdapter3> a3;

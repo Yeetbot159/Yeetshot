@@ -39,6 +39,9 @@ void menu_frame(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_F
 void menu_swapchain_made();
 /// (d3d_present.cpp) The game's window (null: none)
 HWND present_window();
+/// (d3d_present.cpp) The refresh of the display the game is on in mHz, 0 when not known: the console's as the app says it, a PC's
+/// monitor asked once a second at most. Any thread
+int present_refresh_mhz();
 /// (d3d_prepare.cpp, its thread) The preparation's progress for the note over the game (vk_menu.cpp menu_shader_progress):
 /// done of total programs, finished once the last are made
 void menu_prepare_progress(int64_t done, int64_t total, bool finished);
