@@ -410,6 +410,7 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
             rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 1 ? "write" : "read",
             (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
             (unsigned long long)(rip - (uint64_t)mod));
+    hos_log_flush();   /* (what crashed is kept even when the report below crashes in turn) */
 #ifdef _WIN32
     {   /* the host stack from the faulting frame (x64 unwind data), as module+offset (the link map names mkw.exe's) */
         CONTEXT ctx = *info->ContextRecord;
@@ -427,6 +428,7 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
             if (!unwind_step(&ctx, stack)) break;   /* (a fault in here would be a second crash inside the report) */
         }
         hos_log("%s", hb);
+        hos_log_flush();
     }
 #else
     {   /* (longshot) Linux: the host stack as module+offset, from glibc (the frames above the signal's included): the

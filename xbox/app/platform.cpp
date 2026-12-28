@@ -35,7 +35,7 @@ namespace wgi = winrt::Windows::Gaming::Input;
 
 winrt::Windows::UI::Core::CoreWindow g_window{nullptr};
 PlatformPaths g_paths;
-std::function<void(const std::string&)> g_note;
+std::function<void(const std::string&)> g_note, g_log;   // (the page and launcher.log; launcher.log alone)
 volatile uint8_t g_keys[256];
 std::atomic<int> g_width{1920}, g_height{1080}, g_refresh_mhz{0};
 std::mutex g_events_mu;
@@ -132,6 +132,13 @@ void log_line(const char* utf8) {
     OutputDebugStringA("\n");
 }
 
+// (the table's: the game's status lines, and a failure of its sound. Any thread)
+void log_kept(const char* utf8) {
+    if (!utf8) return;
+    log_line(utf8);
+    if (g_log) g_log(utf8);
+}
+
 void message(const char* title, const char* utf8) {
     log_line(utf8);
     if (g_note) g_note(std::string(title && *title ? title : "YeetShot") + ": " + (utf8 ? utf8 : ""));
@@ -171,7 +178,9 @@ std::mutex g_audio_mutex;
 void log_audio_failure(const char* operation, HRESULT result) {
     char line[128];
     std::snprintf(line, sizeof(line), "audio: %s failed (0x%08lx)", operation, static_cast<unsigned long>(result));
-    log_line(line);
+    static std::atomic<int> left{8};   // (every buffer can fail the same way)
+    if (left > 0 && left-- > 0) log_kept(line);
+    else log_line(line);
 }
 
 void* audio_open(uint32_t rate, uint32_t channels, uint32_t bits) {
@@ -332,6 +341,8 @@ void gamepad_rumble(uint32_t user_index, uint16_t left_motor, uint16_t right_mot
 
 }  // namespace
 
+void platform_set_log(std::function<void(const std::string&)> log) { g_log = std::move(log); }
+
 const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow const& window, const PlatformPaths& paths, uint32_t model,
                                          uint64_t memory_limit, std::function<void(const std::string&)> note) {
     g_window = window;
@@ -355,7 +366,7 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
     g_table.clipboard_set = clipboard_set;
     g_table.open_uri = open_uri;
     g_table.message = message;
-    g_table.log = log_line;
+    g_table.log = log_kept;
     g_table.audio_open = audio_open;
     g_table.audio_submit = audio_submit;
     g_table.audio_reset = audio_reset;

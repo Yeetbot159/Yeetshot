@@ -49,6 +49,21 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - When the graphics device is lost it says so, and what to send. It used to say "the first picture" with nothing on the screen.
 - `longshot_log.txt` names what a refused program needs that the console does not have.
 
+## Memory
+- **Areas are no longer thrown out while there is room:** the game was told that no memory is free nearly all the time, so it dropped
+  what it had just loaded and loaded it again. It now keeps an area until about 1.8 GB of its own is in use, or until the app as a whole
+  nears 4 GB; from there it lets go as before. Not yet measured on a console. The idea is from
+  [Oot-GonDog](https://github.com/sthifen/Oot-GonDog), the Switch 1 port.
+
+## The logs say more
+- Once a minute, in both logs: the time, frames shown, memory in use and the most it was, and how many presses came from the controller
+  and how many the game got.
+- When the picture stands still for 45 seconds: whether the game or the renderer stopped, and where each of the game's threads is.
+- At Play: which version built the game that starts, and when. At Build: the folders, the free space and how long it took.
+- After a game that crashed or that the console ended, the next start says so, with its last status.
+
+For a report, send `launcher.log` and `longshot_log.txt`, and `longshot_log_previous.txt` if you pressed Play again since.
+
 ## Optimise ROMFS
 - **The blocky title logo:** interface pictures are made smaller by averaging their pixels. Before, 3 of 4 squares of the picture, or 15
   of 16, were dropped. The memory they take is the same.

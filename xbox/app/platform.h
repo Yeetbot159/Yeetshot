@@ -18,6 +18,9 @@ struct PlatformPaths {
 const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow const& window, const PlatformPaths& paths, uint32_t model,
                                          uint64_t memory_limit, std::function<void(const std::string&)> note);
 
+// Where the game's `log` lines go beside the debugger: its status, once a minute (host/uwp/display_uwp.c). Before platform_init
+void platform_set_log(std::function<void(const std::string&)> log);
+
 // The window's thread: what the game must hear.
 void platform_on_key(unsigned vk, bool down);
 void platform_on_char(uint32_t code_point);

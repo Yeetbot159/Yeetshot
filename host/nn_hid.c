@@ -730,6 +730,16 @@ static void stick_witness(uint64_t buttons, const int32_t stick[4]) {
 
 static volatile LONG xinput_pads_now;   /* (xinput_poll: the controllers XInput has, while it is polled) */
 int hos_xinput_pads(void) { return (int)__atomic_load_n(&xinput_pads_now, __ATOMIC_ACQUIRE); }   /* (host/prompts.c: Auto's face) */
+/* (longshot) for the console's status line (host/uwp/display_uwp.c): the presses XInput's controllers made, those the game was
+   given (from anything), and the time of the last one read, 0 for none. Read and not given: something here held them back */
+static volatile uint64_t presses_given;
+static volatile uint64_t xinput_presses;
+static volatile int64_t xinput_press_ns;
+void hos_pad_counts(uint64_t *read, uint64_t *given, int64_t *last_ns) {
+    *read = __atomic_load_n(&xinput_presses, __ATOMIC_RELAXED);
+    *given = __atomic_load_n(&presses_given, __ATOMIC_RELAXED);
+    *last_ns = __atomic_load_n(&xinput_press_ns, __ATOMIC_RELAXED);
+}
 
 /* (longshot) XInput's controllers, read on a thread of their own (xinput_main), never on the game's: XInputGetState on
    a slot with no controller in it is slow (it looks for the device again, a millisecond or more, longer with Bluetooth
@@ -740,6 +750,7 @@ static int xinput_there[XUSER_MAX_COUNT];   /* (the slots with a controller at t
 static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
     static int64_t retry[XUSER_MAX_COUNT];
     static int was_used[XUSER_MAX_COUNT];
+    static WORD was_down[XUSER_MAX_COUNT];
     int *const was_connected = xinput_there;
     uint64_t raw = 0;
 #ifdef __EMSCRIPTEN__
@@ -773,7 +784,7 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         XINPUT_STATE xs;
         if (xinput_get((DWORD)p, &xs) != ERROR_SUCCESS) {
             if (was_connected[p]) hos_log("hid: controller %d disconnected", p);
-            was_connected[p] = was_used[p] = 0;
+            was_connected[p] = was_used[p] = 0, was_down[p] = 0;
             retry[p] = now + 1000000000LL;
             continue;
         }
@@ -781,6 +792,11 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         was_connected[p] = 1;
         const WORD w = xs.Gamepad.wButtons;
         if (w && !was_used[p]) was_used[p] = 1, hos_log("hid: controller %d: its first press is read (buttons %04x)", p, w);
+        if (w & (WORD)~was_down[p]) {   /* (hos_pad_counts) */
+            __atomic_fetch_add(&xinput_presses, 1, __ATOMIC_RELAXED);
+            __atomic_store_n(&xinput_press_ns, now, __ATOMIC_RELAXED);
+        }
+        was_down[p] = w;
         for (unsigned i = 0; i < sizeof map / sizeof *map; i++)
             if (w & map[i].x) raw |= 1ULL << map[i].b;
         if (xs.Gamepad.bLeftTrigger > 64) raw |= 1ULL << HOS_PAD_LTRIGGER;
@@ -1597,6 +1613,8 @@ static void npad_states(Ctx *c) {
     }
     if (connected) oc_track(word);   /* (the note buttons of the try, for the songs: game-core's ocarina) */
     game_menu_input(word);
+    if (connected && (word & ~__atomic_load_n(&hos_hid_given, __ATOMIC_RELAXED)))
+        __atomic_fetch_add(&presses_given, 1, __ATOMIC_RELAXED);   /* (hos_pad_counts) */
     if (connected) __atomic_store_n(&hos_hid_given, word, __ATOMIC_RELAXED);   /* (read as an AtomicU64: host-sys's buttons_given) */
     int64_t s = ++sampling;
     for (int i = 0; i < count; i++) {

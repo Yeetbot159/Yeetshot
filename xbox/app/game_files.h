@@ -30,6 +30,7 @@ std::filesystem::path module_path(const std::filesystem::path& drive);   // <dri
 // (its picture's window, the controller, its log) is in the module, so an update of the app changes it only with a new Build.
 std::filesystem::path built_with_path(const std::filesystem::path& drive);   // <drive>\Longshot\game\built_with.txt
 std::string built_with(const std::filesystem::path& drive);                   // "" when no finished build wrote it
+std::string built_with_text(const std::filesystem::path& drive);              // the same for the log, said in words then
 // What to tell the player before the module starts: "" when this version built it
 std::string old_module_note(const std::string& built, const std::string& version);
 // The folder of the renderer's shader cache. Not the package's own, which most consoles keep read-only

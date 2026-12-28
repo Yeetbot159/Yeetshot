@@ -23,6 +23,7 @@
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.System.Display.h>
+#include <winrt/Windows.System.Profile.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 
@@ -43,6 +44,7 @@
 #include "optimise_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
+#include "last_run.h"
 #include "launcher_log.h"
 #include "modules.h"
 #include "platform.h"
@@ -141,18 +143,23 @@ struct State {
     lx::OptimiseProgress optimise;   // (of Optimise ROMFS, the same)
     std::vector<std::string> notes;   // (the panel under the rows)
     std::string version = "?";        // (the package's, "v4.0.42.0")
+    std::string system = "?";         // (the console's own version, "10.0.26100.1")
     lx::LauncherLog file;
 
-    void note(const std::string& s) {
+    void note(const std::string& s) { write(s, true); }
+    void log(const std::string& s) { write(s, false); }   // (launcher.log alone: what a report needs and the page does not)
+
+private:
+    void write(const std::string& s, bool show) {
         // (the Activity's own log: on the ROMFS drive's Longshot\launcher.log while a ROMFS is selected, else in the
         // LocalState; a tester can copy it off the console. Written past the lock: the window takes it for every frame it draws)
         fs::path log;
         std::string about;
         {
             std::lock_guard lk(m);
-            notes.push_back(s);
+            if (show) notes.push_back(s);
             if (notes.size() > 14) notes.erase(notes.begin());
-            about = "Longshot " + version + ", " + lx::model_name(model) + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
+            about = "Longshot " + version + ", " + lx::model_name(model) + ", system " + system + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
                     lx::modules::renderer_display_name(renderer) + ", " + lx::mode_key(mode);
             if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
                 log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
@@ -168,6 +175,24 @@ struct State {
 };
 
 State S;
+lx::LastRun g_last_run;   // (its file: Run)
+
+// "2026-12-28 09:14, 784.0 MB" of a file, in the console's own time, or "not there"
+std::string file_facts(const fs::path& p) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    SYSTEMTIME utc{}, t{};
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) || !FileTimeToSystemTime(&a.ftLastWriteTime, &utc)) return "not there";
+    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &t)) t = utc;
+    char b[64];
+    snprintf(b, sizeof b, "%04u-%02u-%02u %02u:%02u, %.1f MB", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+             double(uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow) / (1 << 20));
+    return b;
+}
+std::string free_space(const fs::path& p) {
+    std::error_code ec;
+    const auto s = fs::space(p, ec);
+    return ec ? "unknown (" + ec.message() + ")" : mb(s.available);
+}
 
 // The end of the work S.work was set for, however its function is left: an exception kept every row refused as busy until the app was
 // started again
@@ -325,6 +350,9 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
                ? "No game folders found. Expected Longshot\\game\\romfs and "
                  "Longshot\\game\\ExeFS\\main; press A to rescan."
                : "Found " + std::to_string(romfs_count) + " ROMFS and " + std::to_string(exefs_count) + " ExeFS folder(s).");
+    // (now, not at the app's start: launcher.log is on the drive the scan found)
+    if (!g_playing)
+        if (const std::string before = g_last_run.before(); !before.empty()) S.note(before);
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
 }
 
@@ -700,6 +728,7 @@ void run_or_measure_build() {
         mingw_dir = drive_tools / "llvm-mingw";
     }
     if (!romfs_folder.empty() && !exefs_folder.empty() && !builder.empty() && fs::exists(builder, ec)) {
+        const uint64_t build_since = GetTickCount64();
         S.note(std::string("Building from selected ROMFS and ExeFS on console in ") + p.name + " mode (" +
                std::to_string(p.compile_jobs) + " job(s))...");
         fs::path out = lx::game_out(base);
@@ -717,6 +746,9 @@ void run_or_measure_build() {
             }
         }
 
+        S.log("Build: ROMFS " + narrow(romfs_folder.wstring()) + ", ExeFS " + narrow(exefs_folder.wstring()) + ", into " +
+              narrow(out.wstring()) + " (" + free_space(base) + " free), tools " + narrow(builder.wstring()) + "; the game there now: " +
+              file_facts(lx::module_path(base)) + ", built by " + lx::built_with_text(base) + ".");
         SetEnvironmentVariableW(L"LONGSHOT_XBOX", L"1");
         SetEnvironmentVariableW(L"LONGSHOT_MINGW", mingw_dir.c_str());
         // (the package's own tools, not the builder's pack's copy: an AppContainer cannot execute a program unpacked
@@ -855,6 +887,8 @@ void run_or_measure_build() {
             }
         }
 
+        S.log("Build: ended with " + std::to_string(exit_code) + " after " + std::to_string((GetTickCount64() - build_since) / 60000) +
+              " min, " + free_space(base) + " free; the game there now: " + file_facts(lx::module_path(base)) + ".");
         if (exit_code != 0) {
             if (exit_code == 0xC0000135u)
                 S.note("Build failed to start: missing DLL on console (0xC0000135).");
@@ -907,6 +941,7 @@ DWORD WINAPI game_thread(void* p) {
     for (auto& a : g->args) argv.push_back(a.data());
     argv.push_back(nullptr);
     const int code = g->main(int(g->args.size()), argv.data());
+    g_last_run.ended();
     S.note("The game ended (" + std::to_string(code) + ").");
     g_playing = false;
     return 0;
@@ -942,6 +977,9 @@ void play() {
         return;
     }
     S.note("Loading " + narrow(module.wstring()) + "...");
+    S.log("Play: this game was built by " + lx::built_with_text(base) + " (its file: " + file_facts(module) + "); ROMFS " +
+          narrow(romfs_folder.wstring()) + "; " + free_space(drive) + " free on its drive, " + free_space(local_folder) +
+          " in the app's own storage.");
     // (the mode's renderer settings: in the environment the modules read (set_env), before they load and read it)
     lx::Mode mode;
     lx::modules::Renderer renderer;
@@ -960,6 +998,11 @@ void play() {
     const lx::Profile& profile = active_profile(mode, model, memory_limit);
     for (const auto& [name, value] : profile.env)
         lx::modules::set_env(widen(name).c_str(), widen(value).c_str());
+    try {
+        S.log("Play: " + std::string(profile.name) + " mode; the app has " +
+              std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsage() >> 20) + " MB in use of " +
+              std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit() >> 20) + " before the game loads.");
+    } catch (...) {}
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
     lx::modules::set_env(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
@@ -1036,6 +1079,11 @@ void play() {
     }
     const fs::path work = lx::work_folder(base);
     const fs::path game_folder = romfs_folder.parent_path();
+    lx::platform_set_log([](const std::string& s) {
+        if (s == "status: closed") return g_last_run.ended();
+        g_last_run.status(s);
+        S.log(s);
+    });
     lx::PlatformPaths paths{narrow(local_folder.wstring()), narrow(game_folder.wstring()), narrow(work.wstring())};
     const LongshotUwpPlatform* table =
         lx::platform_init(g_window, paths, uint32_t(model), memory_limit, [](const std::string& s) {
@@ -1069,11 +1117,20 @@ void play() {
     start->args.insert(start->args.end(), {"--romfs", narrow(romfs_folder.wstring()), "--user", narrow(local_folder.wstring())});
     g_start_failed = false;
     g_play_since = GetTickCount64();
+    {
+        std::string version;
+        {
+            std::lock_guard lk(S.m);
+            version = S.version;
+        }
+        g_last_run.started(version);
+    }
     g_playing = true;
     // (the game's main thread: a PC's has 8 MB reserved by the build's link; more here, as reserving costs nothing)
     HANDLE t = CreateThread(nullptr, 64u << 20, game_thread, start, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!t) {
         g_playing = false;
+        g_last_run.ended();
         S.note("The game's thread did not start.");
         delete start;
     } else {
@@ -1138,8 +1195,16 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             lx::platform_on_focus(e.WindowActivationState() != CoreWindowActivationState::Deactivated);
         });
         w.Closed([](auto&&, auto&&) { lx::platform_on_close(); });
-        CoreApplication::Suspending([](auto&&, auto&&) { lx::platform_on_suspend(); });
-        CoreApplication::Resuming([](auto&&, auto&&) { lx::platform_on_resume(); });
+        CoreApplication::Suspending([](auto&&, auto&&) {
+            lx::platform_on_suspend();
+            g_last_run.suspended(true);
+            if (g_playing) S.log("The console suspends the app.");
+        });
+        CoreApplication::Resuming([](auto&&, auto&&) {
+            lx::platform_on_resume();
+            g_last_run.suspended(false);
+            if (g_playing) S.log("The console resumes the app.");
+        });
         SystemNavigationManager::GetForCurrentView().BackRequested([](auto&&, BackRequestedEventArgs const& e) { e.Handled(true); });   // (B would leave the app)
     }
 
@@ -1172,6 +1237,14 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             std::lock_guard lk(S.m);
             S.version = text;
         } catch (...) {}
+        try {   // (the console's version, four numbers in one)
+            const uint64_t v = std::stoull(winrt::to_string(winrt::Windows::System::Profile::AnalyticsInfo::VersionInfo().DeviceFamilyVersion()));
+            char text[48];
+            snprintf(text, sizeof text, "%u.%u.%u.%u", unsigned(v >> 48), unsigned(v >> 32 & 0xffff), unsigned(v >> 16 & 0xffff), unsigned(v & 0xffff));
+            std::lock_guard lk(S.m);
+            S.system = text;
+        } catch (...) {}
+        g_last_run.place(local_folder / "last_run.txt");
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
         // (the renderer's default is the package's: a release built for the Direct3D 12 back end alone must not start on

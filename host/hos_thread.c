@@ -532,7 +532,7 @@ int hos_thread_handles(HANDLE *out, const char **names, int max) {
 
 /* (mkw-recomp) Every guest thread's name and guest registers as of its last call out of lifted code, with its
    frame chain from x29: what each thread of a stalled game waits in (mkw_glue.c, HOS_STATS_AFTER). */
-void hos_thread_dump(void) {
+static void thread_dump(int registers) {
     AcquireSRWLockShared(&threads_lock);
     for (int i = 0; i < nthreads; i++) {
         const Ctx *c = &threads[i]->ctx;
@@ -550,7 +550,7 @@ void hos_thread_dump(void) {
         bt[n] = 0;
         hos_log("thread %-24s lr %#llx sp %#llx x0 %#llx; frames%s", threads[i]->name, (unsigned long long)c->x[30],
                 (unsigned long long)c->x[31], (unsigned long long)c->x[0], bt);
-        if (hos_game_is_mkw() && c->x[30] == 0x825c6844ULL) continue;   /* (MKW's idle thread loop) */
+        if (!registers || (hos_game_is_mkw() && c->x[30] == 0x825c6844ULL)) continue;   /* (MKW's idle thread loop) */
         /* registers (current at the call out), with the text a register (or the word it points to) leads to */
         for (int r = 0; r < 29; r++) {
             uint64_t v = c->x[r], s = 0;
@@ -569,6 +569,9 @@ void hos_thread_dump(void) {
     }
     ReleaseSRWLockShared(&threads_lock);
 }
+void hos_thread_dump(void) { thread_dump(1); }
+/* (longshot) a line a thread, addresses only and none of the game's text: for a log that a player sends (host/uwp/display_uwp.c) */
+void hos_thread_dump_short(void) { thread_dump(0); }
 
 /* HOS_FP_REPORT=1 (debugging): the FPCR / FPSR of the busiest game threads, with the thread stats */
 int hos_thread_fp_report(char *out, int cap) {

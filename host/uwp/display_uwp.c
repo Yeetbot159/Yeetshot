@@ -14,8 +14,10 @@
 
 #include "../../gpu/vk/compat/longshot_env.h"
 #include "../../gpu/vk/vk_api.h"
+#include "../game_settings.h"   /* (hos_input_held) */
 #include "uwp_log.h"
 #include "uwp_platform.h"
+#include "uwp_status.h"
 
 int rx_start(void *window);
 void rx_resize(int width, int height);
@@ -120,39 +122,96 @@ void hos_renderer_wait(void) {
 /* A line of the game's log (host/hos_thread.c): the ones that say what became of the picture go into the launcher's log too */
 void hos_uwp_log_line(const char *line) {
     if (!hos_uwp || !hos_uwp->message) return;
+    /* (the run ends as it was asked to: xbox/app/last_run.h then has nothing to say of it) */
+    if (hos_uwp->log && (!strncmp(line, "stop: close work done", 21) || !strcmp(line, "svcExitProcess"))) hos_uwp->log("status: closed");
     if (uwp_log_notice(line)) hos_uwp->message(NULL, line);
     const char *advice = uwp_log_advice(line);
     if (advice) hos_uwp->message(NULL, advice);
 }
 
-/* No picture a while after the start, said in the launcher's log with how far it got: the player sees the launcher's page and hears
+/* The game as it runs, a line a minute in both logs (uwp_status.h), a picture that stands still, and:
+   no picture a while after the start, said in the launcher's log with how far it got: the player sees the launcher's page and hears
    the music, and nothing else tells a renderer still starting from a game that shows nothing. On a thread of its own, as the one
    that starts the renderer may be what is stuck. Read only: it changes nothing */
 int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *height);
 void hos_process_memory(uint64_t *private_bytes, uint64_t *working_set);
+void hos_pad_counts(uint64_t *read, uint64_t *given, int64_t *last_ns);
+int hos_xinput_pads(void);
+extern volatile int64_t hos_hid_last_read;
+void hos_thread_dump_short(void);
+
+static void status_read(UwpStatus *s, int seconds) {
+    int64_t shown = 0, draws = 0, press = 0;
+    int w = 0, h = 0;
+    uint64_t memory = 0, working_set = 0, read = 0, given = 0;
+    const unsigned long long most = s->most_mb;
+    memset(s, 0, sizeof *s);
+    s->seconds = seconds;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    snprintf(s->clock, sizeof s->clock, "%02u:%02u:%02u", t.wHour % 24u, t.wMinute % 60u, t.wSecond % 60u);
+    s->renderer = rx_control_frame_info(&shown, &draws, &w, &h);
+    s->asked = hos_present_count, s->shown = shown, s->draws = draws;
+    hos_process_memory(&memory, &working_set);
+    s->memory_mb = memory >> 20, s->limit_mb = hos_uwp->memory_limit >> 20;
+    s->most_mb = most > s->memory_mb ? most : s->memory_mb;
+    hos_pad_counts(&read, &given, &press);
+    const int64_t now = hos_now_ns(), ask = hos_hid_last_read;
+    s->pads = hos_xinput_pads(), s->read = read, s->given = given;
+    s->last_press = press ? (now - press) / 1e9 : -1, s->last_ask = ask ? (now - ask) / 1e9 : -1;
+    s->menu = hos_input_held();
+}
+
+static void status_say(const char *line) {
+    hos_log("%s", line);
+    if (hos_uwp->log) hos_uwp->log(line);   /* (launcher.log, and not on the launcher's page) */
+}
+
 static DWORD WINAPI picture_watch(void *p) {
     (void)p;
     static const int at[] = {60, 180, 600};   /* (seconds: the first start prepares the shaders and can take minutes) */
-    int s = 0;
-    for (size_t i = 0; i < sizeof at / sizeof *at; i++) {
-        for (; s < at[i]; s++) Sleep(1000);
-        int64_t shown = 0, draws = 0;
-        int w = 0, h = 0;
-        uint64_t memory = 0, working_set = 0;
-        const int up = rx_control_frame_info(&shown, &draws, &w, &h);
-        if (up && shown > 0) return 0;
-        hos_process_memory(&memory, &working_set);
-        char said[400];
-        snprintf(said, sizeof said,
-                 "No picture after %d seconds: the renderer %s, the game asked for %lld frames, %lld were shown, %lld draws; "
-                 "%llu MB of memory in use, the console gives %llu MB.",
-                 s, up ? "runs" : renderer_up && WaitForSingleObject(renderer_up, 0) == WAIT_OBJECT_0 ? "did not start" : "is still starting",
-                 (long long)hos_present_count, (long long)shown, (long long)draws, (unsigned long long)(memory >> 20),
-                 (unsigned long long)(hos_uwp->memory_limit >> 20));
-        hos_log("display: %s", said);
-        if (hos_uwp->message) hos_uwp->message(NULL, said);
+    UwpStatus now = {0}, before = {0};
+    UwpStill still = {0};
+    char said[700];
+    size_t i = 0;
+    int stops = 0;
+    for (int s = 0;;) {
+        for (int k = 0; k < 5; k++) Sleep(1000);
+        s += 5;
+        status_read(&now, s);
+        if (i < sizeof at / sizeof *at && now.renderer && now.shown > 0) i = sizeof at / sizeof *at;
+        if (i < sizeof at / sizeof *at && s >= at[i]) {
+            i++;
+            snprintf(said, sizeof said,
+                     "No picture after %d seconds: the renderer %s, the game asked for %lld frames, %lld were shown, %lld draws; "
+                     "%llu MB of memory in use, the console gives %llu MB.",
+                     s, now.renderer ? "runs" : renderer_up && WaitForSingleObject(renderer_up, 0) == WAIT_OBJECT_0 ? "did not start" : "is still starting",
+                     now.asked, now.shown, now.draws, now.memory_mb, now.limit_mb);
+            hos_log("display: %s", said);
+            if (hos_uwp->message) hos_uwp->message(NULL, said);
+        }
+        const int since = still.since, stood = uwp_still(&still, s, now.shown, now.asked);
+        if (stood && stops < 5) {   /* (a few a run: each has a line for every thread) */
+            if (stood == 1) {
+                snprintf(said, sizeof said, "status: %s, THE PICTURE STANDS STILL for %d s, at frame %lld: %s", now.clock, s - since,
+                         now.shown, uwp_still_side(&still, now.asked));
+                status_say(said);
+                hos_log("status: where each of the game's threads last called out:");
+                hos_thread_dump_short();
+                hos_log_flush();
+            } else {
+                stops++;
+                snprintf(said, sizeof said, "status: %s, the picture moves again after %d s", now.clock, s - since);
+                status_say(said);
+            }
+        }
+        if (s % 60 == 0) {
+            uwp_status_line(said, sizeof said, &now, &before);
+            status_say(said);
+            hos_log_flush();   /* (what the console ends for its memory writes nothing more) */
+            before = now;
+        }
     }
-    return 0;
 }
 
 static DWORD WINAPI display_main(void *p) {
@@ -184,6 +243,9 @@ static DWORD WINAPI display_main(void *p) {
                 hos_log("display: suspended by the console");
                 hos_log_flush();
                 break;
+            case LONGSHOT_UWP_EV_RESUME:
+                hos_log("display: resumed by the console");
+                break;
             case LONGSHOT_UWP_EV_TEXT:
                 if (hos_text_focus()) hos_text_put((uint32_t)e.a);
                 break;
@@ -199,6 +261,13 @@ void hos_display_start(void) {
         rx_start(NULL);
         return;
     }
+    int w = 0, h = 0;
+    drawable_size(NULL, &w, &h);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    hos_log("display: started at %02u:%02u:%02u, console model %u, %llu MB for the app, a %dx%d window, %d.%03d Hz", t.wHour, t.wMinute,
+            t.wSecond, (unsigned)hos_uwp->model, (unsigned long long)(hos_uwp->memory_limit >> 20), w, h, refresh_mhz(NULL) / 1000,
+            refresh_mhz(NULL) % 1000);
     renderer_up = CreateEventA(NULL, TRUE, FALSE, NULL);
     CloseHandle(CreateThread(NULL, 0, display_main, NULL, 0, NULL));
     HANDLE watch = CreateThread(NULL, 0, picture_watch, NULL, 0, NULL);

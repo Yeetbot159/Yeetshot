@@ -107,6 +107,11 @@ std::string built_with(const fs::path& drive) {
     return line.size() <= 32 ? line : std::string();
 }
 
+std::string built_with_text(const fs::path& drive) {
+    const std::string v = built_with(drive);
+    return v.empty() ? "a version before 4.0.43, or on a PC" : v;
+}
+
 std::string old_module_note(const std::string& built, const std::string& version) {
     if (version.empty() || built == version) return {};
     return (built.empty() ? "This game was built by an older version of the app" : "This game was built by " + built) +

@@ -290,6 +290,43 @@ the same network.
 | Direct3D 12 | Feature level, shader model, mesh shaders, wave ops, 64-bit atomics, enhanced barriers, bindless; importing CPU memory into the GPU with no copy (`OpenExistingHeapFromAddress`), a compute shader writing it; shaders compiled on the console by the packaged DXC; how much GPU memory can be allocated |
 | CPU commit limit | How much memory the app can commit and touch before the console refuses |
 
+## What the logs say
+
+Both are in the drive's `Longshot` folder; a report needs both, and `longshot_log_previous.txt` once Play was pressed again.
+
+| Line | Says |
+| --- | --- |
+| `launcher.log`: `Play: this game was built by ...` | the app that built the game that starts, its file's date, the ROMFS, the free space |
+| `launcher.log`: `Build: ...` | the folders and free space before, the exit code and minutes after |
+| `status: 21:14:03, 12:00 in: ...` (both, once a minute) | frames shown and asked for, memory in use and at most, the controller's presses read and those given to the game |
+| `status: ... THE PICTURE STANDS STILL` (both) | 45 s with no new picture: whether the game or the renderer stopped; `longshot_log.txt` then has a line for each game thread |
+| `longshot_log.txt`: `mem: the game is told of ... MB free` | when the game starts or stops letting go of the areas it left, and why |
+| `launcher.log`: `The last game ... stopped without being closed` | at the next start: a crash, or the console ended it, with its last status |
+
+Presses read but none given: something in the game's side holds them back (the 4.0.39 bug of issue 15). None read: the console's side.
+The status is `host/uwp/uwp_status.h`, the last run `xbox/app/last_run.h`.
+
+## What the Switch 1 port shows
+
+[Oot-GonDog](https://github.com/sthifen/Oot-GonDog) (MIT, but its `gondog/app` GPL-3.0; on Ounce2NX) runs the same build of the game
+(`e0f3ccfa`) in about 3.2 GB, so its engine addresses are ours as `main+`. The Switch 1 is ARM and runs the
+game's own code, where we translate it to x86: its runtime and its patches (ARM words written over the game's) are of no use as they are, what it
+found out about the game is, and a change of ours goes in at the translation, as a site ([hook sites](../docs/dev/reference/hooks.md)). Read on 2026-12-28 for what helps in 5 GB:
+
+| Theirs | Here |
+| --- | --- |
+| The game drops the areas it left only while it is told of less than 128 MB free (`memory_game_budget_mib`) | **Taken.** Ours was 128, which told the game that nothing is free from its 256th MB on: it let go of everything at once and loaded it again. Now 1856, theirs, and nothing free once the app has committed 4,096 MB (`host/resource_budget.h`) |
+| Shadow maps 12288 and 4096 made 3072 and 2048 | Done, smaller: `RX_D3D12_MAX_RT_DIM`, `HOS_SHADOW_RES` |
+| The 512x512x64 volume made 256x256 | Done, smaller: `RX_D3D12_MAX_VOL_DIM`, 128x128 |
+| Texture levels never drawn taken out, models' detail levels dropped, HeapDef sizes | Done: Optimise ROMFS |
+| A yield costs a 20 us sleep, left out at eleven places | Not needed: ours gives up the virtual core and does not sleep |
+| Two 4096x4096 R32F textures (128 MB) made 2048: the side is loaded at `main+0x9acd5c` | **Open.** We hold colour targets whole. Look for `4096x4096` in the log's `render targets: ... the most:` in play first |
+| Vertex shaders read one light probe of eight: 7 times less a vertex | **Open**, for speed: only if the console's GPU is what is slow |
+| The fog's 15 programs left out | **Open**, for speed. Leave out a program's reader with it: theirs once drew a white veil from a texture nobody wrote |
+| Unused memory packed with LZ4, or put on the card | Not taken: it cost them stalls of up to seconds, and we have more room |
+
+A change to the game's own code needs a run in the game before it ships: a site that does not resolve stops every player's Build.
+
 ## Building (on Windows)
 
 Visual Studio 2022 or later with the x64 C++ tools (the Build Tools are enough) and the Windows 10/11 SDK

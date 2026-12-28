@@ -15,6 +15,7 @@
 #include "../build_progress.h"
 #include "../game_files.h"
 #include "../gamepad_keys.h"
+#include "../last_run.h"
 #include "../launcher_log.h"
 #include "../modules.h"
 #include "../optimise_progress.h"
@@ -227,7 +228,7 @@ int main() {
                   memory("RX_D3D12_MAX_VOL_DIM") == "128" && memory("RX_D3D12_MAX_VOL_DEPTH") == "0" &&
                   memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
                   memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
-                  memory("HOS_RT_POOL_MB").empty() && memory("HOS_RESOURCE_BUDGET_MB") == "128" &&
+                  memory("HOS_RT_POOL_MB").empty() && memory("HOS_RESOURCE_BUDGET_MB") == "1856" && memory("HOS_RESOURCE_ROOM_MB") == "4096" &&
                   memory("HOS_SKIP_THREAD_NAMES") == "VibrationThread" && memory("HOS_DAV1D_THREADS") == "2" &&
                   memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&
@@ -310,6 +311,46 @@ int main() {
         fs::remove(dir / "file");
         lost.add(dir / "file" / "launcher.log", "y", "d", t);
         CHECK(read(dir / "file" / "launcher.log").find("==== d,") == 1, "a drive that comes back gets the line about the app too");
+        fs::remove_all(dir);
+    }
+
+    // (the game's last run: what the next start says of one that nobody closed)
+    {
+        const fs::path dir = fs::temp_directory_path() / "longshot-last-run", file = dir / "last_run.txt";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        CHECK(lx::LastRun(file).before().empty(), "no run before: nothing to say");
+        {
+            lx::LastRun run(file);
+            run.status("status: too early");
+            CHECK(!fs::exists(file), "a status with no game kept nothing");
+            run.started("v4.0.43.0");
+            run.status("status: 22:05:09, 3:00 in: 4100 MB in use");
+            CHECK(run.before().empty() && fs::exists(file), "the run that goes on is not the one before");
+        }
+        const std::string said = lx::LastRun(file).before();
+        CHECK(said.find("v4.0.43.0") != std::string::npos && said.find("4100 MB in use") != std::string::npos, "a game that just stopped is told, with its last status");
+        CHECK(lx::LastRun(file).before().empty(), "and once");
+        {
+            lx::LastRun run(file);
+            run.started("v");
+            run.suspended(true);
+        }
+        CHECK(lx::LastRun(file).before().empty(), "one the console froze first was closed as usual");
+        {
+            lx::LastRun run(file);
+            run.started("v");
+            run.suspended(true), run.suspended(false);
+        }
+        CHECK(!lx::LastRun(file).before().empty(), "but not one that went on after it");
+        {
+            lx::LastRun run(file);
+            run.started("v");
+            run.ended();
+            run.status("status: late");
+            run.suspended(false);
+        }
+        CHECK(!fs::exists(file) && lx::LastRun(file).before().empty(), "a game that ended itself leaves nothing");
         fs::remove_all(dir);
     }
 
