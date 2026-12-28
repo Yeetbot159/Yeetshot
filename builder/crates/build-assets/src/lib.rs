@@ -40,6 +40,8 @@ use std::path::{Path, PathBuf};
 
 /// The recipe of the shader list ([`cache`]).
 const CENSUS_RECIPE: &str = "census 1";
+/// How often a long shader list says how far it is.
+const SAID_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What the finish stage works with.
 pub struct Finish<'a> {
@@ -96,7 +98,16 @@ impl<'a> Finish<'a> {
             return Ok(());
         }
         self.cache.forget("census")?;
-        let c = census::census(self.romfs, self.jobs, &|_| {})?;
+        // (minutes on a console, where nothing else may be left to say: how far it is, every 20 s)
+        let said = std::sync::Mutex::new(std::time::Instant::now());
+        let progress = |f: f64| {
+            let mut last = said.lock().unwrap_or_else(|p| p.into_inner());
+            if last.elapsed() >= SAID_EVERY {
+                *last = std::time::Instant::now();
+                r.log(format!("the shader list: {:.0}% of the game's shader files read", f * 100.0));
+            }
+        };
+        let c = census::census(self.romfs, self.jobs, &progress)?;
         for s in &c.skipped {
             r.log(format!("shader list: {s}"));
         }

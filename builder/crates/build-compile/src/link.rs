@@ -11,7 +11,8 @@ use crate::state::Stat;
 use build_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// The record's format.
 const RECORD: u32 = 2;
@@ -27,6 +28,38 @@ struct Record {
 
 /// What a failed link's text ends with when [`Linked::input_left_out`]: the driver keeps the objects then.
 pub const INPUT_LEFT_OUT: &str = "the linker left out a file it was given: the objects are not at fault";
+
+/// How long a linker may run on an Xbox before it is stopped as one that hangs (it took 104 to 384 s on players' Series S), the
+/// time the console suspends the app not counted.
+const CONSOLE_LINK_LIMIT: Duration = Duration::from_secs(20 * 60);
+
+/// Waits for `child` to end; one that runs for longer than `limit` is stopped (`None`).
+fn ended(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
+    let mut ran = crate::compile::Ran::new(Instant::now());
+    loop {
+        if let Some(s) = child.try_wait()? {
+            return Ok(Some(s));
+        }
+        if ran.read(Instant::now()) > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether `output` was linked, and none of its later links was stopped or failed (a link takes its record away as it begins).
+pub fn linked_before(output: &Path) -> bool {
+    record_path(output).is_file() && output.is_file()
+}
+
+fn record_path(output: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.linkkey", output.display()))
+}
+
+/// What a link's text ends with when its linker was stopped: the driver keeps the objects then too.
+pub const HUNG: &str = "the linker did not end and was stopped as one that hangs";
 
 /// What a link said, and whether it ran.
 #[derive(Debug)]
@@ -460,7 +493,7 @@ fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<Vec<Str
 
 /// Runs a link, or nothing when everything it reads and writes is as the last successful one left it.
 pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str)) -> Result<Linked> {
-    let record_path = PathBuf::from(format!("{}.linkkey", output.display()));
+    let record_path = record_path(output);
     let mut outputs = vec![output.to_path_buf()];
     outputs.extend(link_maps(cmd));
     let key = link_key(cmd, output, compiler_id);
@@ -492,6 +525,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let direct_rsp = PathBuf::from(format!("{}.link.rsp", output.display()));
     let mut held: Option<PathBuf> = None; // (the last try's archive: there while the next is made, so theirs differ)
     let mut tries = 0;
+    let limit = if crate::pace::Pace::from_env().console() { CONSOLE_LINK_LIMIT } else { crate::compile::UNIT_LIMIT };
     let out = loop {
         tries += 1;
         let archive = PathBuf::from(format!("{}.link{tries}.a", output.display()));
@@ -540,10 +574,16 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
             .stdin(Stdio::null())
             .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
             .stderr(file);
-        let status = build_core::child::spawn(&mut command).and_then(|mut child| child.wait());
+        let status = build_core::child::spawn(&mut command).and_then(|mut child| ended(&mut child, limit));
         let said = std::fs::read_to_string(&link_log).unwrap_or_default();
         let _ = std::fs::remove_file(&link_log);
         let _ = std::fs::remove_file(&direct_rsp);
+        if let Ok(None) = status {
+            let _ = std::fs::remove_file(&archive);
+            let said = format!("{said}\n{HUNG} (after {} minutes)", limit.as_secs() / 60);
+            return Ok(Linked { ok: false, skipped: false, said: said.trim_start().to_string() });
+        }
+        let status = status.map(|s| s.expect("not stopped"));
         let failed = !status.as_ref().is_ok_and(|s| s.success());
         let left_out = || Linked { ok: false, skipped: false, said: said.clone() }.input_left_out();
         if one_file && failed && tries < TRIES && left_out() {
@@ -1087,6 +1127,31 @@ mod tests {
         assert_eq!(option_value("c:\\w\\x.exe"), None);
         assert_eq!(option_value("-Wl,--out-implib,C:/w/x.lib"), None, "a path after a comma");
         assert_eq!(option_value("/w/x.exe"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linker_that_hangs_is_stopped() {
+        let start = |script: &str| std::process::Command::new("sh").args(["-c", script]).spawn().unwrap();
+        let t = Instant::now();
+        let mut hangs = start("exec sleep 60");
+        assert_eq!(ended(&mut hangs, Duration::from_millis(300)).unwrap(), None);
+        assert!(t.elapsed() < Duration::from_secs(20) && hangs.try_wait().unwrap().is_some(), "stopped, and gone");
+        assert_eq!(ended(&mut start("exit 3"), Duration::from_secs(60)).unwrap().and_then(|s| s.code()), Some(3));
+    }
+
+    #[test]
+    fn a_game_whose_link_was_stopped_is_not_linked() {
+        let d = std::env::temp_dir().join(format!("build-compile-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let dll = d.join("game.dll");
+        assert!(!linked_before(&dll));
+        std::fs::write(&dll, b"MZ").unwrap();
+        assert!(!linked_before(&dll), "the link took its record away and never ended");
+        std::fs::write(d.join("game.dll.linkkey"), b"{}").unwrap();
+        assert!(linked_before(&dll));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

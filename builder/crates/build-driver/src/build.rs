@@ -209,7 +209,7 @@ pub fn objects_at_fault(said: &str) -> bool {
         "invalid data",
     ];
     // (issue 13: the objects, an hour's compile on a console, are good)
-    if said.contains(build_compile::link::INPUT_LEFT_OUT) {
+    if said.contains(build_compile::link::INPUT_LEFT_OUT) || said.contains(build_compile::link::HUNG) {
         return false;
     }
     let said = said.to_ascii_lowercase();
@@ -270,14 +270,24 @@ fn make_assets(
     windows: bool,
     r: &Reporter,
 ) -> Vec<(&'static str, Result<()>)> {
+    // (how long each took, where a player would notice: the finish waits for them)
+    let timed = |what: &'static str, make: &dyn Fn() -> Result<()>| {
+        let t = Instant::now();
+        let result = make();
+        let seconds = t.elapsed().as_secs_f64();
+        if seconds >= 10.0 {
+            r.log(format!("{what}: {seconds:.0} s"));
+        }
+        (what, result)
+    };
     let mut made = vec![
-        ("the texts reworded for a PC", st.assets.texts(at, r)),
-        ("the other controllers' button prompts", st.assets.prompts(at, r)),
-        ("the shader list", st.assets.shader_list(at, r)),
-        ("the shipped pipeline lists", st.assets.pipelines(at, r)),
+        timed("the texts reworded for a PC", &|| st.assets.texts(at, r)),
+        timed("the other controllers' button prompts", &|| st.assets.prompts(at, r)),
+        timed("the shader list", &|| st.assets.shader_list(at, r)),
+        timed("the shipped pipeline lists", &|| st.assets.pipelines(at, r)),
     ];
     if !windows {
-        made.push(("the window's icon", st.assets.window_icon(at, r)));
+        made.push(timed("the window's icon", &|| st.assets.window_icon(at, r)));
     }
     made
 }
@@ -446,7 +456,7 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
         (Stage::Lift, time("lift", 57.0 * cpu)),
         // Use a full compile baseline until the compiler knows how many objects it needs.
         (Stage::Compile, compile),
-        (Stage::Finish, time("finish", if program.is_file() { 5.0 } else { 66.0 })),
+        (Stage::Finish, time("finish", finish_seconds(program.is_file(), build_compile::pace::Pace::from_env().console()))),
     ]);
     if shaders {
         // The saved shader time can be only the tail of work done during compile, or a cached read.
@@ -461,6 +471,16 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
     }
     r.plan(plan, shaders_cached);
     unpack
+}
+
+/// What the finish takes before one was timed here: the assets made beside the compile are waited for in it, which on an Xbox
+/// (one worker, the game's files on a USB drive) took 8.5 minutes when nothing was left to compile.
+fn finish_seconds(built_before: bool, console: bool) -> f64 {
+    match (console, built_before) {
+        (true, _) => 300.0,
+        (false, true) => 5.0,
+        (false, false) => 66.0,
+    }
 }
 
 /// What the player reads when switched mods, as the profile has them, make a function call or branch where no code is
@@ -711,6 +731,14 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             clock.done("compile");
             Ok(((patches, mod_list), lifted, compiled))
         })();
+        // ---- finish
+        // (begun by the wait for the assets, which can take minutes longer than a compile that had little to do)
+        if rest.is_ok() {
+            r.stage(Stage::Finish, "Putting the game folder together");
+            if !romfs.is_finished() {
+                r.log("the game's texts, button prompts and shader list are still being made");
+            }
+        }
         // (a panic there ends the process (longshot-builder's hook, an internal_error): join returns its result)
         let (placed, romfs_seconds, made) = romfs.join().expect("the romfs's thread returns or the process ends");
         let ((patches, mod_list), lifted, compiled) = rest?;
@@ -738,8 +766,6 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         compiled.units
     ));
 
-    // ---- finish
-    r.stage(Stage::Finish, "Putting the game folder together");
     let (mut files, exe) = finished_files(p, &compiled, windows)?;
     files.extend(fetched.files.iter().cloned());
     // (the assets, made beside the compile into the work folder's finish/: in with the rest, and those made no more
@@ -1362,6 +1388,12 @@ echo '@@done shaders'
     }
 
     #[test]
+    fn a_console_s_finish_is_not_said_to_take_seconds() {
+        assert!(finish_seconds(true, true) >= 240.0 && finish_seconds(false, true) >= 240.0);
+        assert_eq!((finish_seconds(true, false), finish_seconds(false, false)), (5.0, 66.0));
+    }
+
+    #[test]
     fn a_link_forgets_the_objects_only_when_they_are_what_failed() {
         assert!(objects_at_fault("ld.lld: error: undefined symbol: f_80000020"));
         assert!(objects_at_fault("lld-link: error: obj/a.o: is not a COFF file"));
@@ -1372,6 +1404,7 @@ echo '@@done shaders'
             "ld.lld: error: undefined symbol: f_80bcce80\n{}",
             build_compile::link::INPUT_LEFT_OUT
         )));
+        assert!(!objects_at_fault(&format!("ld.lld: error: undefined symbol: a\n{}", build_compile::link::HUNG)));
         assert!(!objects_at_fault("clang: error: unable to execute command: Killed"));
         assert!(!objects_at_fault("ld.lld: error: failed to write output 'longshot': No space left on device"));
         assert!(!objects_at_fault("clang: error: linker command failed due to signal (use -v to see invocation)"));

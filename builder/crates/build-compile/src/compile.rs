@@ -277,7 +277,7 @@ pub const CONSOLE_UNIT_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long a compiler has run, read every few hundred ms. A stretch the builder itself was not running in (the console
 /// suspends an app the player leaves, a PC sleeps) counts as one reading: the compiler stood still then too, and one that did
 /// for an hour was stopped as one that hangs, the build with it.
-struct Ran {
+pub(crate) struct Ran {
     at: Instant,
     total: Duration,
 }
@@ -286,11 +286,11 @@ impl Ran {
     /// The most one reading adds: they are 200 ms apart and what they measure, on a busy PC some seconds.
     const READING: Duration = Duration::from_secs(10);
 
-    fn new(now: Instant) -> Ran {
+    pub(crate) fn new(now: Instant) -> Ran {
         Ran { at: now, total: Duration::ZERO }
     }
 
-    fn read(&mut self, now: Instant) -> Duration {
+    pub(crate) fn read(&mut self, now: Instant) -> Duration {
         self.total += now.saturating_duration_since(self.at).min(Ran::READING);
         self.at = now;
         self.total

@@ -671,8 +671,9 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
 
     // ---- the links
     let t_link = Instant::now();
+    let linked_before = link::linked_before(&l.out.join(UWP_GAME_DLL));
     let linked = links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?;
-    if linked.is_ok() && compiled + retried > 0 {
+    if linked.is_ok() && (compiled + retried > 0 || !linked_before) {
         state.set_seconds(LINK_TIME, compile::since(t_link));
     }
     let _ = state.save();
@@ -814,12 +815,12 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
     }
     let eta_workers = s.gate.map_or(jobs, |g| g.expected(jobs, 1500));
     let mut pending: HashMap<usize, f64> = work.iter().map(|&i| (i, expect[i])).collect();
-    // (at the pace of the units compiled so far; a console's link of the game too, minutes there where a PC's is seconds)
-    let link = if pace.console() && !work.is_empty() && units.iter().any(|u| u.module == Module::Game) {
-        state.seconds(LINK_TIME).unwrap_or(pace::CONSOLE_LINK)
-    } else {
-        0.0
-    };
+    // (at the pace of the units compiled so far; and a console's link of the game)
+    let linked = s.compdb.is_some_and(|(out, _)| link::linked_before(&out.join(UWP_GAME_DLL)));
+    let link = pace.link(
+        state.seconds(LINK_TIME),
+        units.iter().any(|u| u.module == Module::Game) && (!work.is_empty() || !linked),
+    );
     let eta = |pending: &HashMap<usize, f64>, pace: &pace::Pace| {
         let v: Vec<f64> = pending.iter().map(|(&i, e)| e * pace.factor(class[i])).collect();
         (schedule::eta(&v, eta_workers) + link).round() as u64
@@ -1424,6 +1425,9 @@ fn link_uwp_module(
     ]);
     cmd.extend(threads.iter().cloned());
     let t = Instant::now();
+    if !link::linked_before(dll) {
+        r.log(format!("linking the game's {} files into one: some minutes on a console", objs.len()));
+    }
     let res = link::run(&cmd, dll, cc_id, &log)?;
     if !res.ok {
         // (the link's whole output beside the DLL: the log keeps only its first error line and end; the rest may

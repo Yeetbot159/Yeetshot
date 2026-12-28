@@ -78,6 +78,13 @@ impl Pace {
         if self.console { seconds * console } else { seconds }
     }
 
+    /// The seconds the links after the compile take: a console's link of the game is minutes, where a PC's is seconds. `last`: the
+    /// one timed there before. `needed`: a unit is compiled now, or the game was not linked since the last one was (a build
+    /// stopped before its link ended has every object and says no unit is left: its link is still to come).
+    pub fn link(&self, last: Option<f64>, needed: bool) -> f64 {
+        if self.console && needed { last.unwrap_or(CONSOLE_LINK) } else { 0.0 }
+    }
+
     /// The compile is expected to take this long in all: a fiftieth of it measured is trusted as much as what was expected.
     pub fn begin(&mut self, total: f64) {
         self.trust = (total * 0.02).max(1.0);
@@ -153,6 +160,14 @@ mod tests {
             assert!((v[0].0 - v[0].1).abs() > 0.3 * v[0].1, "nothing to correct: {v:?}");
             assert!(v[3..].iter().all(|&(left, real)| (left - real).abs() < 0.25 * real), "{v:?}");
         }
+    }
+
+    #[test]
+    fn a_console_s_link_is_still_to_come_when_every_unit_is_compiled() {
+        let console = Pace::new(true);
+        assert_eq!((console.link(None, true), console.link(Some(384.0), true)), (CONSOLE_LINK, 384.0));
+        assert_eq!(console.link(Some(384.0), false), 0.0, "linked already");
+        assert_eq!(Pace::new(false).link(Some(9.0), true), 0.0, "a PC's: the forecast's own seconds for it");
     }
 
     #[test]
