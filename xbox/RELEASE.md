@@ -39,6 +39,10 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **Optimise ROMFS on a full drive:** it deleted your earlier optimised copies even when that did not make room for the new one. It now
   deletes only as many as it needs, the oldest first, and none when the new one would not fit anyway.
 
+## When the graphics driver stops (issues 19 and 21)
+- **It no longer looks like a freeze.** The launcher did say "Graphics device lost: close the app and start it again", but on its own page,
+  under the game's last picture. The page now comes to the front and shows it. This does not stop the driver from failing.
+
 ## The game's menu
 - "GPU and memory" (Graphics tab) no longer ends in a title with nothing under it, and its text is translated again.
 - "Texture budget" there says where the Xbox's is set: Tex budget, on the launcher's Graphics tab.

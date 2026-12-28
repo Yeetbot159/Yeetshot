@@ -82,4 +82,8 @@ inline bool start_failed(const std::string& line) {
     return line.find("renderer did not start") != std::string::npos || line.find("device lost") != std::string::npos;
 }
 
+/// Whether the launcher's page takes the window back from the game (it runs, failed: start_failed said so, its picture is up): the
+/// picture stands still for good then, and what the player can do is said on the page under it
+inline bool page_takes_over(bool playing, bool failed, bool picture_up) { return playing && failed && picture_up; }
+
 }  // namespace longshot_xbox

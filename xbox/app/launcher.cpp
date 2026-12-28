@@ -1491,6 +1491,11 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
             keep_awake();
             look_for_drive(wanted_romfs, wanted_exefs);
+            // (the graphics driver stopped, issues 19 and 21: the message was on the page, under a picture that never moves again)
+            if (lx::page_takes_over(g_playing, g_start_failed, lx::present::game_shown())) {
+                S.log("The game's picture is taken away: no more will come.");
+                lx::present::set_game(nullptr);
+            }
             draw();
         }
     }
@@ -1869,8 +1874,9 @@ private:
         D2D1_FACTORY_OPTIONS fo{};
         D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fo, d2f_.put_void());
         com_ptr<ID2D1Device> d2dev;
-        d2f_->CreateDevice(dxgi_dev.get(), d2dev.put());
-        d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, ctx_.put());
+        if (!d2f_ || FAILED(d2f_->CreateDevice(dxgi_dev.get(), d2dev.put())) ||
+            FAILED(d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, ctx_.put())))
+            return;
         com_ptr<IDXGISurface> surf;
         swap_->GetBuffer(0, __uuidof(IDXGISurface), surf.put_void());
         D2D1_BITMAP_PROPERTIES1 bp{{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}, 96, 96,
@@ -1928,6 +1934,29 @@ private:
         }
         width_ = float(sd.Width);
         height_ = float(sd.Height);
+    }
+
+    /// The page as it was drawn, shown. A driver that stops for the game can take the launcher's device with it
+    void show_page() {
+        const HRESULT drawn = ctx_->EndDraw(), shown = swap_->Present(1, 0);
+        if (drawn == D2DERR_RECREATE_TARGET || shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET) graphics_lost_ = true;
+    }
+    /// Made anew after that, tried once a second
+    void graphics_again() {
+        const uint64_t now = GetTickCount64();
+        if (now - graphics_tried_ < 1000) return;
+        graphics_tried_ = now;
+        S.log("The launcher's graphics device was lost: making a new one.");
+        for (auto* brush : {&fg_, &value_brush_, &dim_, &quiet_, &accent_, &panel_, &tile_, &selected_, &edge_, &edge_focused_, &play_fill_, &play_focused_})
+            *brush = nullptr;
+        for (auto* format : {&title_, &subtitle_, &section_, &text_, &value_, &label_, &small_, &hint_}) *format = nullptr;
+        bg_grad_ = nullptr, logo_ = nullptr, target_ = nullptr, ctx_ = nullptr, swap_ = nullptr, d3d_ = nullptr, d2f_ = nullptr, dw_ = nullptr;
+        try {
+            init_graphics();
+        } catch (...) {
+            ctx_ = nullptr;
+        }
+        graphics_lost_ = !ctx_;
     }
 
     void load_logo() {
@@ -2161,6 +2190,7 @@ private:
     }
 
     void draw() {
+        if (graphics_lost_ && !lx::present::game_shown()) graphics_again();
         if (!ctx_ || lx::present::game_shown()) { Sleep(16); return; }   // (under the game's picture: nothing to draw)
         const float width_scale = width_ / 1920.0f, height_scale = height_ / 1080.0f;
         ui_ = width_scale < height_scale ? width_scale : height_scale;
@@ -2220,8 +2250,7 @@ private:
         if (install) {
             draw_install(margin, 136.0f * scale, width_ - 2 * margin, footer_y - 14 * scale - 136.0f * scale);
             footer(margin, footer_y, width_ - 2 * margin, footer_h, true);
-            ctx_->EndDraw();
-            swap_->Present(1, 0);
+            show_page();
             return;
         }
         draw_tabs(margin, 128.0f * scale, width_ - 2 * margin);
@@ -2338,8 +2367,7 @@ private:
             }
         }
         footer(margin, footer_y, width_ - 2 * margin, footer_h);
-        ctx_->EndDraw();
-        swap_->Present(1, 0);
+        show_page();
     }
 
     CoreWindow window_{nullptr};
@@ -2366,6 +2394,8 @@ private:
     uint64_t module_asked_at_ = 0;
     uint64_t suspended_at_ = 0;
     lx::PageKeys keys_;
+    bool graphics_lost_ = false;   // (show_page)
+    uint64_t graphics_tried_ = 0;
     uint64_t looked_at_ = 0;   // (look_for_drive)
     lx::MovingBar bar_;   // (the status line's)
     bool has_module_ = false;

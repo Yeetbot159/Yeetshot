@@ -45,6 +45,7 @@ wuc::CompositionBrush brush_for(IUnknown* swapchain) {
 }  // namespace
 
 void init(winrt::Windows::UI::Core::CoreWindow const& window) {
+    if (g_compositor) return;   // (again for the launcher's new graphics: the window has one tree)
     g_window = window;
     g_compositor = wuc::Compositor();
     g_target = g_compositor.CreateTargetForCurrentView();

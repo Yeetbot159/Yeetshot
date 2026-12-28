@@ -25,6 +25,7 @@
 #include "../settings.h"
 #include "../update.h"
 #include "../waited_call.h"
+#include "../../../host/uwp/uwp_log.h"
 
 namespace fs = std::filesystem;
 namespace lx = longshot_xbox;
@@ -366,6 +367,18 @@ static void test_last_work() {
     { lx::LastWork nowhere; lx::LastWork::Going going(nowhere, What::build); }
 }
 
+// (issues 19 and 21: "Graphics device lost: ... start it again" was written on the page, and the game's last picture stood over it)
+static void test_lost_picture() {
+    const char* line = "d3d12: device lost: Present failed (0x887a0005): the device was removed (0x887a0006). Nothing more is drawn";
+    const char* advice = uwp_log_advice(line);
+    CHECK(advice && lx::start_failed(advice) && lx::start_failed(line), "what the game's window says of a lost device is taken as the end of its picture");
+    CHECK(!uwp_log_advice(line), "said once");
+    CHECK(lx::page_takes_over(true, true, true), "the page comes back over a picture that never moves again");
+    CHECK(!lx::page_takes_over(true, false, true), "not over a game that goes on");
+    CHECK(!lx::page_takes_over(true, true, false), "nor when it is the page that shows: once is enough");
+    CHECK(!lx::page_takes_over(false, true, true), "nor when no game runs");
+}
+
 // (A held on Build for half a second was "A twice", and stopped the build)
 static void test_held_keys() {
     // held for 2 s, as the window sends it: 500 ms, then every 33. told: whether it says that they are repeats
@@ -393,6 +406,7 @@ int main() {
     test_gamepad_keys();
     test_held_keys();
     test_last_work();
+    test_lost_picture();
     test_write_file();
     test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");

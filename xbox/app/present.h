@@ -7,7 +7,7 @@
 
 namespace longshot_xbox::present {
 
-// On the window's thread, once, before the others
+// On the window's thread, before the others; once is enough
 void init(winrt::Windows::UI::Core::CoreWindow const& window);
 
 // Where a picture that could not be shown is said (the Activity log), before the first set_game. Any thread calls it
