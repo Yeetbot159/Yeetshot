@@ -36,6 +36,9 @@ const LongshotUwpPlatform *hos_uwp = &table;
 static int vk_window, renderer, renderer_up;
 static int rx_start(void *w) { (void)w; return 1; }
 static void rx_resize(int w, int h) { (void)w, (void)h; }
+enum { HOS_OPT_BACKGROUND_PAUSED = 171 };
+static void rx_option_set(int id, int value) { (void)id, (void)value; }
+static void hos_background_suspended(int suspended) { (void)suspended; }
 static void rx_close_asked(void) { strcat(order, "renderer "); }
 void hos_restart_ask(void) { restart_marked = 1; }
 static void hos_window_closed_exit(void) {
