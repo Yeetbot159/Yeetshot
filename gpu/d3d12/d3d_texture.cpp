@@ -367,7 +367,14 @@ uint32_t uav_support(DXGI_FORMAT f) {
     if (const auto it = known.find((int)f); it != known.end()) return it->second;
     D3D12_FEATURE_DATA_FORMAT_SUPPORT fs{f, D3D12_FORMAT_SUPPORT1_NONE, D3D12_FORMAT_SUPPORT2_NONE};
     uint32_t r = 0;
-    if (SUCCEEDED(dev.dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof fs))) {
+    const HRESULT hr = dev.dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof fs);
+    // (a removed device answers no question: said as what it is, here, where it is first met. As "no typed UAV of that format" it
+    // led the reports of issues 21, 26 and 27 away from the hang)
+    if (FAILED(dev.dev->GetDeviceRemovedReason())) {
+        device_ok(FAILED(hr) ? hr : DXGI_ERROR_DEVICE_REMOVED, "CheckFeatureSupport");
+        return 0;
+    }
+    if (SUCCEEDED(hr)) {
         if (fs.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) r |= kUavView;
         if (fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) r |= kUavStore;
         if (fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) r |= kUavLoad;
@@ -2087,6 +2094,7 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
     // (32-bit integers into a target of another format of 32 bits: through its castable R32_UINT view, target_for)
     const bool cast_u32 = f == DXGI_FORMAT_R32_UINT && family(f) != tf.res && castable_family(tf.res);
     const uint32_t sup = uav_support(f);
+    if (dev.lost) return false;
     const uint32_t layer0 = v && v->set_layers ? v->min_layer : 0;
     const char* why = nullptr;
     if (tf.view == DXGI_FORMAT_UNKNOWN || tf.depth || tf.astc || tf.widen || tf.swap_rb) why = "its format";

@@ -47,6 +47,11 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 - `launcher.log` says every minute how much of the game's code is in memory.
 - How much this saves on a console is not measured yet. If the game still stops, please send `longshot_log.txt` and `launcher.log`.
 
+## Still open: a black screen after the opening movie, with sound (issues 26 and 27)
+- The console's graphics driver stops there ("device lost", "the device hung"), and the game goes on without a picture. **This is not fixed.**
+- The log now names the stop where it is first met. Before, lines about "no typed UAV of that format" came first and led the search the
+  wrong way.
+
 ## A build that stops with "Insufficient system resources" (issue 24)
 - **While it joins the game's files the console has almost no memory left,** and Windows then refused to open one of your ROMFS files
   (os error 1450). The build ended there, though nothing was wrong with the file. It now waits and tries again.
