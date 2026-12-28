@@ -1,6 +1,7 @@
 #include "game_files.h"
 
 #include <fstream>
+#include <mutex>
 #include <algorithm>
 #include <system_error>
 
@@ -125,9 +126,23 @@ bool unfinished_copy(const fs::path& copy) {
     return fs::exists(unfinished_mark(copy), ec);
 }
 bool write_file(const fs::path& p, const std::string& data) {
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    f << data;
-    return bool(f.flush());
+    static std::mutex one;
+    std::lock_guard lk(one);
+    fs::path part = p;
+    part += L".part";
+    auto put = [&](const fs::path& to) {
+        std::ofstream f(to, std::ios::binary | std::ios::trunc);
+        f << data;
+        f.close();
+        return !f.fail();
+    };
+    std::error_code ec;
+    if (put(part)) {
+        fs::rename(part, p, ec);
+        if (!ec) return true;
+    }
+    fs::remove(part, ec);
+    return put(p);   // (a file that takes no other in its place, as one another program has open)
 }
 std::vector<fs::path> copies_in_the_way(const fs::path& game, const fs::path& keep, std::uintmax_t available, std::uintmax_t wanted) {
     if (available >= wanted) return {};

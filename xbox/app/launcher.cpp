@@ -244,6 +244,8 @@ fs::path drive_of(const fs::path& p) {
 }
 
 void save_settings() {
+    static std::mutex one;   // (the scan's thread saves too: the last to write is the last to have read)
+    std::lock_guard saving(one);
     lx::AppSettings settings;
     {
         std::lock_guard lk(S.m);
