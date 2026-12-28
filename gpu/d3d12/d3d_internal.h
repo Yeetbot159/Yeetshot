@@ -546,6 +546,8 @@ bool pool_closing(ID3D12Resource* buf);
 void pool_closed(ID3D12Resource* buf);
 /// (d3d_present.cpp) the system memory DXGI counts the process's (its non-local segment), and its budget; false: unknown
 bool system_memory_use(uint64_t* used, uint64_t* budget);
+/// (d3d_present.cpp) the video memory DXGI counts the process's (its local segment), and its budget; false: unknown
+bool video_memory_use(uint64_t* used, uint64_t* budget);
 /// (d3d_fog.cpp) The fog the game's settings ask for, at each present
 void fog_present();
 /// (d3d_draw.cpp) guest memory's page table: its entries (null: there is none); a raw view of `bytes` of buf from `offset`, at a

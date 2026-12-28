@@ -12,6 +12,7 @@
 #include "d3d_options.h"
 #include "d3d_prepare.h"
 #include "d3d_settings.h"
+#include "d3d_stats.h"
 #include "d3d_temporal.h"
 #include "d3d_ui.h"
 
@@ -134,6 +135,7 @@ void api_finish() {
 }
 void api_present(const nvn_tex* t, const int crop[4]) {
     mkwvk::fps_presented();   // (the FPS counter: the game's frame ends here, on its presenting thread)
+    stats_present();          // (and its numbers, for what is asked)
     mkwvk::FpsRender fr;
     fog_present();
     present(t, crop);
@@ -232,10 +234,10 @@ int api_renderer_action(const LsRendererAction*) { return 0; }
 int api_renderer_effects(const char*, LsEffectStatus*, int) { return 0; }
 int api_output_preview(int, uint32_t, uint32_t) { return 0; }
 int api_startup_view(LsStartupView*) { return 0; }
-int api_frame_stats(LsFrameStats*, int) { return 0; }
+int api_frame_stats(LsFrameStats* out, int detail) { return frame_stats(out, detail); }
 int api_turf_stats(MkwVkTurfStats*) { return 0; }
 int api_shot_full(const char*, void (*)(void*, int64_t, int), void*) { return 0; }
-int api_frame_samples(LsStatsColumn*, int, int64_t) { return 0; }
+int api_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns) { return frame_samples(out, cap, since_ns); }
 int api_nvn_skip_tail_wait(uint64_t, uint64_t) { return -1; }   // (-1: the caller waits as before)
 int api_pipeline_list(LsPipelineList*) { return 0; }
 int api_display_refresh_mhz() { return 0; }

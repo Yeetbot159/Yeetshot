@@ -30,6 +30,7 @@
 #include "d3d_pipeline.h"
 #include "d3d_settings.h"
 #include "d3d_temporal.h"
+#include "../vk/upscale_route.h"
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
 
@@ -5816,6 +5817,11 @@ bool upscale_stub(const State& s) {
     D3D12_RESOURCE_BARRIER b{};   // (its stores before what reads the image next)
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     l->ResourceBarrier(1, &b);
+    if (gameplay && mkwvk::upscale_route::wanted_fast() && mkwvk::upscale_route::wanted()) {   // (the FPS counter's render lines)
+        namespace ur = mkwvk::upscale_route;
+        ur::publish({stretch ? ur::Route::Stretch : ur::Route::StandIn, mkwvk::upscaler_rows::GAME, !stretch, in.t.d.width,
+                     in.t.d.height, w, h});
+    }
     if (!stub.told) {
         stub.told = true;
         logf("d3d12: a compute pass that does not run here (program %llu, an upscale network) is %s: %ux%u to %ux%u",

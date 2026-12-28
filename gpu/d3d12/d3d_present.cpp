@@ -551,15 +551,17 @@ void present_resize(int, int) {}   // (DXGI stretches the buffers to the window:
 
 HWND present_window() { return window; }
 
-bool system_memory_use(uint64_t* used, uint64_t* budget) {
+static bool memory_use(DXGI_MEMORY_SEGMENT_GROUP group, uint64_t* used, uint64_t* budget) {
     Ref<IDXGIAdapter3> a3;
     DXGI_QUERY_VIDEO_MEMORY_INFO m{};
     if (!dev.adapter || FAILED(dev.adapter->QueryInterface(IID_PPV_ARGS(a3.put()))) ||
-        FAILED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &m)) || !m.Budget)
+        FAILED(a3->QueryVideoMemoryInfo(0, group, &m)) || !m.Budget)
         return false;
     *used = m.CurrentUsage, *budget = m.Budget;
     return true;
 }
+bool system_memory_use(uint64_t* used, uint64_t* budget) { return memory_use(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, used, budget); }
+bool video_memory_use(uint64_t* used, uint64_t* budget) { return memory_use(DXGI_MEMORY_SEGMENT_GROUP_LOCAL, used, budget); }
 
 void present(const nvn_tex* t, const int crop[4]) {
     static FrameTrace trace = frame_trace_open();   // (RX_VK_FRAME_TRACE: replay_mu)

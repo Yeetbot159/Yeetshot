@@ -235,7 +235,7 @@ def own_headers(spirv_headers):
                                           "scene_camera.h", "dlss_math.h", "dlss_checks.h", "temporal_jitter.h",
                                           "vk_fps.h", "fps_stats.h", "perf_report.h", "perf_report_schema.h",
                                           "ui_draw.h", "vk_ui_keys.h", "vk_ui_fonts.h", "vk_game_font.h",
-                                          "upscaler_rows.h")]
+                                          "upscaler_rows.h", "upscale_route.h")]
     out += [os.path.join(VK, "settings", "fog_settings.h"), os.path.join(ROOT, "game", "settings_abi.h"),
             os.path.join(ROOT, "game", "settings_caps.h")]   # (d3d_fog.cpp, d3d_settings.h)
     out += tree(ZSTD) + tree(os.path.join(ROOT, "third_party", "stb"))

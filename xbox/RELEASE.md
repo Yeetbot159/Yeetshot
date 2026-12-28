@@ -37,6 +37,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   raise Render resolution. Auto still draws at 100 %: the console does not change the size as it runs. Not yet measured on a console.
 - **Anti-aliasing did nothing on the console:** Off leaves the game's own anti-aliasing out now, at once.
 - **Upscaler acted as Off whatever it said:** Game's own smooths the edges of the enlarged picture again; Off is the plain stretch.
+- **The FPS counter showed nothing on the console.** It shows the frame rate, the graph and the times now; with its hardware lines on,
+  also the size the 3D is drawn at.
 - **The Mods tab could stop working:** opening it takes the console a little over the 5 ms a mod may use at once, and three times in a
   minute stops the mod. The game's own menu mods have 8 ms now. Mods you add keep 5 ms.
 
