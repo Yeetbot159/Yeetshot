@@ -861,7 +861,7 @@ void run_or_measure_build() {
                         if (!line_buf.empty()) {
                             {
                                 std::lock_guard lk(S.m);
-                                S.build.line(line_buf);
+                                S.build.line(line_buf, GetTickCount64());
                             }
                             const std::string type = lx::json_text(line_buf, "type");
                             if (type == "stage") {
@@ -1428,6 +1428,7 @@ private:
                 if (folders.size() > 1) value += "  |  " + std::to_string(selected + 1) + "/" + std::to_string(folders.size());
                 return value;
             };
+            const std::string left = S.build.left(GetTickCount64());
             return {
                 {"Console", console},
                 {"Mode", "<  " + mode + "  >"},
@@ -1436,7 +1437,7 @@ private:
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
                 {"Build storage", std::string("<  ") + (S.tuning.build_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
-                {"Build", S.work == Work::build ? "Building on console..." : "Compile on this console", false, false, false, true},
+                {"Build", S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch Longshot", false, false, true, true},
             };
         }
@@ -1736,7 +1737,17 @@ private:
         panel(x, y, w, h, h / 2, edge_.get(), nullptr, 0);
         if (!moving) return;
         if (fraction >= 0) {
-            panel(x, y, (std::max)(h, w * float(fraction)), h, h / 2, accent_.get(), nullptr, 0);
+            const float done = (std::max)(h, w * float(fraction));
+            panel(x, y, done, h, h / 2, accent_.get(), nullptr, 0);
+            // (a light that runs along what is done: the console works, however long the step it is at takes)
+            const float light = (std::min)(done, 90 * ui_);
+            const float at = float(GetTickCount64() % 1800) / 1800.0f * (done + light) - light;
+            const float from = (std::max)(0.0f, at), to = (std::min)(done, at + light);
+            if (to - from > h) {
+                fg_->SetOpacity(0.35f);
+                panel(x + from, y, to - from, h, h / 2, fg_.get(), nullptr, 0);
+                fg_->SetOpacity(1.0f);
+            }
             return;
         }
         const float segment = w * 0.26f;
@@ -1933,11 +1944,12 @@ private:
             const bool starting = g_playing && !g_start_failed;
             bool moving = starting;
             double fraction = -1;
+            const uint64_t now = GetTickCount64();
             std::string words = starting ? lx::start_words((GetTickCount64() - g_play_since) / 1000) : std::string();
             {
                 std::lock_guard lk(S.m);
                 moving |= S.work != Work::none;
-                if (S.work == Work::build) fraction = S.build.fraction, words = S.build.words();
+                if (S.work == Work::build) fraction = S.build.reached(now), words = S.build.words(now);
                 if (S.work == Work::optimise) fraction = S.optimise.fraction, words = S.optimise.words();
             }
             if (!words.empty()) {
@@ -1947,7 +1959,7 @@ private:
             text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 38 * scale,
                  left_w - 48 * scale, status_h - 60 * scale);
             progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 8 * scale, moving,
-                     fraction);
+                     bar_.at(moving ? fraction : -1, now));
         }
         // (the guide on the right: what the focused row is, and the figures its row has no room for)
         const float guide_h = 286 * scale;
@@ -2024,6 +2036,7 @@ private:
     bool awake_ = false, display_held_ = false;
     fs::path module_asked_;         // (the game module draw() last looked for, when, and whether it was there)
     uint64_t module_asked_at_ = 0;
+    lx::MovingBar bar_;   // (the status line's)
     bool has_module_ = false;
 };
 

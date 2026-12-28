@@ -130,23 +130,43 @@ int main() {
 
     {   // (the build's progress bar, from longshot-builder's own lines)
         lx::BuildProgress b;
-        CHECK(b.fraction < 0 && b.words().empty(), "no bar before the builder says anything");
-        b.line(R"({"v":1,"type":"progress","stage":"read","fraction":0.5,"overall":0.075})");
-        CHECK(b.words() == "7%", "the build's share, not the step's, before the forecast");
-        b.line(R"({"v":1,"type":"compile_plan","changed":2,"total":3})");
-        b.line(R"({"v":1,"type":"unit","name":"lifted_1.ll","seconds":0.0,"result":"cached"})");
-        b.line(R"({"v":1,"type":"unit","name":"lifted_2.ll","seconds":4.0,"result":"failed"})");
-        b.line(R"({"v":1,"type":"unit","name":"lifted_2.ll","seconds":9.0,"result":"retried"})");
-        b.line(R"({"v":1,"type":"build_progress","fraction":0.42,"seconds":1061})");
-        CHECK(b.words() == "42%  |  2 of 3 files  |  about 18 min left", "the share, the files and the time left");
-        b.line(R"({"v":1,"type":"progress","stage":"compile","fraction":0.9,"overall":0.8})");
-        b.line(R"({"v":1,"type":"build_progress","fraction":0.40,"seconds":7500})");
-        CHECK(b.words() == "42%  |  2 of 3 files  |  about 2 h 5 min left", "the bar follows the forecast and never goes back");
-        b.line(R"({"v":1,"type":"build_progress","fraction":1.0,"seconds":0})");
+        const uint64_t t = 1000;   // (ms)
+        CHECK(b.fraction < 0 && b.words(t).empty() && b.left(t).empty(), "no bar before the builder says anything");
+        b.line(R"({"v":1,"type":"progress","stage":"read","fraction":0.5,"overall":0.075})", t);
+        CHECK(b.words(t) == "7.5%  |  working out the time left" && b.reached(t + 60000) == b.fraction,
+              "the build's share, not the step's, before the forecast, and no pace made up");
+        b.line(R"({"v":1,"type":"compile_plan","changed":2,"total":3})", t);
+        b.line(R"({"v":1,"type":"unit","name":"lifted_1.ll","seconds":0.0,"result":"cached"})", t);
+        b.line(R"({"v":1,"type":"unit","name":"lifted_2.ll","seconds":4.0,"result":"failed"})", t);
+        b.line(R"({"v":1,"type":"unit","name":"lifted_2.ll","seconds":9.0,"result":"retried"})", t);
+        const uint64_t u = t + 12 * 60000;
+        b.line(R"({"v":1,"type":"build_progress","fraction":0.42,"seconds":1061})", u);
+        CHECK(b.words(u) == "42.0%  |  2 of 3 files  |  12 min so far  |  about 18 min left", "the share, the files and the times");
+        // (nothing said for 5 minutes, as while the game links: the bar and the time go on, neither to its end)
+        CHECK(b.left(u + 300000) == "about 13 min left" && b.reached(u + 300000) > 0.57 && b.reached(u + 300000) < 0.60,
+              "both go on between the builder's lines");
+        CHECK(b.left(u + 9000000) == "about a minute left" && b.reached(u + 9000000) <= 0.99, "a step longer than thought is not done");
+        b.line(R"({"v":1,"type":"progress","stage":"compile","fraction":0.9,"overall":0.8})", u);
+        b.line(R"({"v":1,"type":"build_progress","fraction":0.40,"seconds":7500})", u);
+        CHECK(b.words(u) == "42.0%  |  2 of 3 files  |  12 min so far  |  about 2 h 5 min left",
+              "the bar follows the forecast and never goes back");
+        b.line(R"({"v":1,"type":"build_progress","fraction":1.0,"seconds":0})", u);
         CHECK(b.fraction < 1, "not full before the build is done");
-        b.line("clang: error: not a line of JSON \"type\":");
-        b.line(R"({"v":1,"type":"done","folder":"x","seconds":812.0})");
-        CHECK(b.fraction == 1 && b.words() == "100%  |  2 of 3 files", "full when it is done");
+        b.line("clang: error: not a line of JSON \"type\":", u);
+        b.line(R"({"v":1,"type":"done","folder":"x","seconds":812.0})", u);
+        CHECK(b.fraction == 1 && b.words(u) == "100.0%  |  2 of 3 files  |  12 min so far", "full when it is done");
+
+        // (the bar drawn 60 times a second: it glides, and is where the work is within two seconds)
+        lx::MovingBar m;
+        CHECK(m.at(-1, 1) < 0 && m.at(0.5, 1000) == 0, "it starts at its left");
+        double was = 0, most = 0;
+        for (uint64_t ms = 1016; ms < 3000; ms += 16) {
+            const double x = m.at(0.5, ms);
+            CHECK(x >= was, "never back");
+            most = (std::max)(most, x - was), was = x;
+        }
+        CHECK(most < 0.03 && was > 0.49 && was <= 0.5, "no jump, and it gets there");
+        CHECK(m.at(0.2, 3100) == was && m.at(-1, 3200) < 0 && m.at(0.9, 3300) == 0, "not back within one work; the next starts anew");
     }
 
     CHECK(lx::json_text(R"({"v":1,"type":"error","text":"clang: \"a.o\" in E:\\Longshot\\work\nis not for \u001bit"})", "text") ==

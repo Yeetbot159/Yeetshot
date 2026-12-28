@@ -2,6 +2,9 @@
 // src/report.rs): the bar and the words over it. Portable C++ (no WinRT), so a PC test checks it (xbox/app/test).
 #pragma once
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -29,14 +32,35 @@ inline std::string json_text(const std::string& line, const char* key) {
     return out;
 }
 
+/// A bar as it is drawn, each frame: it glides to where the work is instead of jumping there at each line, and never goes back
+struct MovingBar {
+    /// Where to draw it at now (ms); target: how far the work is, 0 to 1, or under 0 for not known (the next work's bar starts anew)
+    double at(double target, uint64_t now) {
+        if (target < 0) return last_ = 0, shown_ = -1;
+        if (shown_ < 0) shown_ = 0;
+        const double dt = last_ && now > last_ ? double(now - last_) / 1000 : 0;
+        last_ = now;
+        if (target > shown_) shown_ += (target - shown_) * (1 - std::exp(-dt / 0.4));
+        if (target - shown_ < 0.0002 && target > shown_) shown_ = target;
+        return shown_;
+    }
+
+private:
+    double shown_ = -1;
+    uint64_t last_ = 0;
+};
+
 struct BuildProgress {
-    double fraction = -1;       // of the whole build, 0 to 1; under 0: nothing said yet
-    unsigned seconds_left = 0;  // the builder's estimate; 0: none yet
+    double fraction = -1;       // of the whole build as last said, 0 to 1; under 0: nothing said yet
+    unsigned seconds_left = 0;  // the builder's estimate as last said; 0: none yet
     unsigned files_done = 0, files = 0;
 
-    /// A line of the builder's. The bar never goes back: the builder's estimate does when a step takes longer than it thought
-    void line(const std::string& s) {
+    /// A line of the builder's, read at now (ms). The bar never goes back: the builder's estimate does when a step takes longer
+    /// than it thought
+    void line(const std::string& s, uint64_t now) {
+        if (!began_) began_ = now;
         const std::string type = json_text(s, "type");
+        if (type == "build_progress" || type == "done") said_ = now;
         double v = 0;
         if (type == "build_progress") {
             forecast_ = true;
@@ -53,21 +77,39 @@ struct BuildProgress {
         }
     }
 
-    /// "42%  |  312 of 623 files  |  about 18 min left"; empty while nothing is known
-    std::string words() const {
+    /// How far it is at now: between two lines (a file, or the link, can take minutes) it goes on at the pace the time left says
+    double reached(uint64_t now) const {
+        if (fraction < 0 || fraction >= 1 || !seconds_left) return fraction;
+        const double gone = (std::min)(since(said_, now), double(seconds_left));
+        return (std::max)(fraction, (std::min)(0.99, fraction + (1 - fraction) * gone / seconds_left));
+    }
+
+    /// "about 18 min left", counting down between the builder's lines; empty before the builder says anything, and once it is done
+    std::string left(uint64_t now) const {
+        if (fraction < 0 || fraction >= 1) return {};
+        if (!seconds_left) return "working out the time left";
+        const unsigned s = unsigned((std::max)(0.0, double(seconds_left) - since(said_, now)));
+        if (s >= 3600) return "about " + std::to_string(s / 3600) + " h " + std::to_string(s % 3600 / 60) + " min left";
+        return s > 60 ? "about " + std::to_string((s + 59) / 60) + " min left" : "about a minute left";
+    }
+
+    /// "42.3%  |  312 of 623 files  |  12 min so far  |  about 18 min left"; empty while nothing is known
+    std::string words(uint64_t now) const {
         if (fraction < 0) return {};
-        std::string s = std::to_string(int(fraction * 100)) + "%";
+        char share[16];
+        std::snprintf(share, sizeof share, "%.1f%%", std::floor(reached(now) * 1000) / 10);
+        std::string s = share;
         if (files) s += "  |  " + std::to_string((std::min)(files_done, files)) + " of " + std::to_string(files) + " files";
-        if (seconds_left >= 3600) {
-            s += "  |  about " + std::to_string(seconds_left / 3600) + " h " + std::to_string(seconds_left % 3600 / 60) + " min left";
-        } else if (seconds_left) {
-            s += "  |  about " + std::to_string((seconds_left + 59) / 60) + " min left";
-        }
-        return s;
+        if (const unsigned minutes = unsigned(since(began_, now) / 60)) s += "  |  " + std::to_string(minutes) + " min so far";
+        const std::string l = left(now);
+        return l.empty() ? s : s + "  |  " + l;
     }
 
 private:
     bool forecast_ = false;
+    uint64_t began_ = 0, said_ = 0;   // (ms: the first line read, the last that said how far)
+
+    static double since(uint64_t then, uint64_t now) { return then && now > then ? double(now - then) / 1000 : 0; }
 
     void reach(double v) {
         if (v >= 0 && v <= 1) fraction = (std::max)(fraction, (std::min)(v, 0.99));   // (all of it: the builder's "done" alone)
