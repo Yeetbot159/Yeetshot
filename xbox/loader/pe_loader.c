@@ -95,11 +95,16 @@ typedef struct {
     uint8_t *lo, *hi;     /* the section, whole pages; NULL when the module was loaded whole */
     uint64_t file_at;     /* its bytes in the file: of lo, and how many (zeros after them) */
     size_t file_size;
-    uint8_t *have;        /* a byte a chunk: read */
-    size_t read;          /* bytes read so far */
+    uint8_t *have;        /* a byte a chunk: kNone, ... */
+    size_t read;          /* bytes read so far, a chunk read again counted again */
+    size_t held;          /* bytes in memory now */
+    size_t hand;          /* pel_demand_trim's place, a chunk's index */
     DWORD protect;        /* what a chunk is once read: writable during the load, for the relocations */
     PVOID handler;
 } demand;
+
+/* A chunk: not in memory; in it; in it with no access, so that its next use is seen (pel_demand_trim); in it for good */
+enum { kNone, kHere, kAsked, kKept };
 
 struct pel_module {
     uint8_t *base;
@@ -137,14 +142,26 @@ static uint8_t g_demand_chunk[PEL_CHUNK];   /* (under the lock: a chunk is whole
 static uint8_t *chunk_start(uint8_t *p) { return (uint8_t *)((uintptr_t)p & ~(uintptr_t)(PEL_CHUNK - 1)); }
 static size_t chunk_index(const demand *d, uint8_t *p) { return (size_t)(chunk_start(p) - chunk_start(d->lo)) / PEL_CHUNK; }
 
-/* The chunk holding p, read if it was not (under the lock). */
-static int demand_chunk(demand *d, uint8_t *p) {
-    const size_t i = chunk_index(d, p);
-    if (d->have[i]) return 1;
+/* The chunk holding p: its first address in the section, and its size there */
+static uint8_t *chunk_span(const demand *d, uint8_t *p, size_t *size) {
     uint8_t *lo = chunk_start(p), *hi = lo + PEL_CHUNK;
     if (lo < d->lo) lo = d->lo;
     if (hi > d->hi) hi = d->hi;
-    const size_t size = (size_t)(hi - lo), at = (size_t)(lo - d->lo);
+    *size = (size_t)(hi - lo);
+    return lo;
+}
+
+/* The chunk holding p, read if it was not, and with its access back if it had none (under the lock). */
+static int demand_chunk(demand *d, uint8_t *p) {
+    const size_t i = chunk_index(d, p);
+    size_t size;
+    uint8_t *lo = chunk_span(d, p, &size);
+    if (d->have[i] == kAsked) {
+        if (!mem_protect(lo, size, d->protect)) return 0;
+        d->have[i] = kHere;
+    }
+    if (d->have[i]) return 1;
+    const size_t at = (size_t)(lo - d->lo);
     size_t want = at < d->file_size ? d->file_size - at : 0;
     if (want > size) want = size;
     memset(g_demand_chunk, 0, size);
@@ -166,8 +183,41 @@ static int demand_chunk(demand *d, uint8_t *p) {
     if (d->protect != PAGE_READWRITE && !mem_protect(lo, size, d->protect)) return 0;
     if (sys.flush_icache) sys.flush_icache(GetCurrentProcess(), lo, size);
     d->read += size;
-    d->have[i] = 1;
+    d->held += size;
+    /* (read during the load: the loader writes the relocations into it, which the file does not have) */
+    d->have[i] = d->protect == PAGE_READWRITE ? kKept : kHere;
     return 1;
+}
+
+size_t pel_demand_trim(pel_module *m, size_t chunks) {
+    if (!m || m != g_demand || !m->attached) return 0;
+    demand *d = &m->code;
+    const size_t all = chunk_index(d, d->hi - 1) + 1;
+    size_t freed = 0;
+    for (size_t seen = 0; seen < all && chunks; ++seen) {
+        AcquireSRWLockExclusive(&g_demand_lock);   /* (one chunk at a time: a thread whose code is not here waits for the lock) */
+        const size_t i = d->hand++ % all;
+        size_t size;
+        uint8_t *lo = chunk_span(d, chunk_start(d->lo) + i * PEL_CHUNK, &size);
+        if (d->have[i] == kHere) {
+            --chunks;
+            if (mem_protect(lo, size, PAGE_NOACCESS)) d->have[i] = kAsked;
+        } else if (d->have[i] == kAsked) {   /* (not used since the hand was here) */
+            --chunks;
+            if (sys.free_(lo, size, MEM_DECOMMIT)) {
+                d->have[i] = kNone;
+                d->held -= size;
+                freed += size;
+            }
+        }
+        ReleaseSRWLockExclusive(&g_demand_lock);
+    }
+    return freed;
+}
+
+/* The chunk holding p, read now and never given back (under the lock) */
+static void demand_keep(demand *d, uint8_t *p) {
+    if (demand_chunk(d, p)) d->have[chunk_index(d, p)] = kKept;
 }
 
 /* The module's own handlers it asked Windows to call first, called from demand_fault instead: ahead of it, one whose code
@@ -191,8 +241,8 @@ static PVOID WINAPI module_add_handler(ULONG first, PVECTORED_EXCEPTION_HANDLER 
     PVOID out = NULL;
     AcquireSRWLockExclusive(&g_demand_lock);
     /* (its code read now: it may run on the last page of a stack, with no room for a fault of its own) */
-    demand_chunk(&m->code, p);
-    if (p + PEL_CHUNK < m->code.hi) demand_chunk(&m->code, p + PEL_CHUNK);
+    demand_keep(&m->code, p);
+    if (p + PEL_CHUNK < m->code.hi) demand_keep(&m->code, p + PEL_CHUNK);
     if (first && g_nhandlers < PEL_MAX_HANDLERS) {
         g_handlers[g_nhandlers] = h;
         out = (PVOID)&g_handlers[g_nhandlers];
@@ -221,11 +271,13 @@ static LONG CALLBACK demand_fault(EXCEPTION_POINTERS *info) {
     const DWORD error = GetLastError();   /* (the code that faulted may be about to ask for it) */
     int ok;
     AcquireSRWLockExclusive(&g_demand_lock);
-    if (!m->code.have[chunk_index(&m->code, p)]) {
+    uint8_t *const have = &m->code.have[chunk_index(&m->code, p)];
+    if (*have == kNone || *have == kAsked) {
         ok = demand_chunk(&m->code, p);
     } else if (e->ExceptionInformation[0] == 1) {
         /* (a write to code: the C runtime's own relocations, in DllMain; after it, a fault like any other) */
         ok = !m->attached && mem_protect((uint8_t *)((uintptr_t)p & ~(uintptr_t)4095), 4096, PAGE_EXECUTE_READWRITE);
+        if (ok) *have = kKept;   /* (the file does not have what is written) */
     } else {
         ok = 1;   /* (another thread read it meanwhile) */
     }
@@ -663,6 +715,7 @@ void *pel_base(pel_module *m) { return m ? m->base : NULL; }
 size_t pel_size(pel_module *m) { return m ? m->size : 0; }
 size_t pel_demand_size(pel_module *m) { return m ? (size_t)(m->code.hi - m->code.lo) : 0; }
 size_t pel_demand_read(pel_module *m) { return m ? m->code.read : 0; }
+size_t pel_demand_held(pel_module *m) { return m ? m->code.held : 0; }
 
 void pel_unload(pel_module *m) {
     if (!m) return;

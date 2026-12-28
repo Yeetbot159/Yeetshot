@@ -77,6 +77,47 @@ static DWORD WINAPI far_thread(LPVOID f) {
     return (DWORD)((int0_t)f)();
 }
 
+static volatile LONG stop_trim, bad_far, far_calls;
+static DWORD WINAPI far_calls_thread(LPVOID m) {
+    int0_t f = (int0_t)pel_symbol((pel_module *)m, "mod_far2"), g = (int0_t)pel_symbol((pel_module *)m, "mod_farther");
+    while (!stop_trim) {
+        if (f() != 79 || g() != 78) InterlockedIncrement(&bad_far);
+        InterlockedIncrement(&far_calls);
+    }
+    return 0;
+}
+
+/* The code that did not run lately given back (pel_demand_trim), and read again when it runs. */
+static void trimmed(pel_module *m) {
+    ((int0_t)pel_symbol(m, "mod_far"))();
+    const int handled = ((int0_t)pel_symbol(m, "mod_handler"))();
+    const size_t held = pel_demand_held(m), read = pel_demand_read(m), was = committed(m);
+    CHECK(held && pel_demand_trim(m, 100000) == 0, "trim: the first round gives back nothing");
+    CHECK(((int0_t)pel_symbol(m, "mod_far2"))() == 79 && pel_demand_read(m) == read, "trim: code asked about runs, with no read of the file");
+    const size_t freed = pel_demand_trim(m, 100000);
+    CHECK(freed && pel_demand_held(m) == held - freed && committed(m) == was - freed, "trim: %zu KB of %zu KB given back", freed >> 10, held >> 10);
+    CHECK(((int0_t)pel_symbol(m, "mod_far2"))() == 79 && pel_demand_read(m) == read, "trim: the code that ran since stayed");
+    CHECK(((int0_t)pel_symbol(m, "mod_far"))() == 77 && pel_demand_read(m) > read, "trim: the other is read again");
+    pel_demand_trim(m, 100000);
+    pel_demand_trim(m, 100000);
+    const int again = ((int0_t)pel_symbol(m, "mod_handler"))() - handled;
+    CHECK(again == 1, "trim: the module's own exception handler, after its code was given back, called %d time(s) more", again);
+    pel_demand_trim(m, 100000);
+    pel_demand_trim(m, 100000);
+    CHECK(((int (*)(int))pel_symbol(m, "mod_throw_catch"))(5) == 6, "trim: a C++ exception goes through code given back");
+    HANDLE t[4];
+    stop_trim = bad_far = far_calls = 0;
+    for (int i = 0; i < 4; ++i) t[i] = CreateThread(NULL, 0, far_calls_thread, m, 0, NULL);
+    size_t given = 0;
+    for (int i = 0; i < 300; ++i) {
+        given += pel_demand_trim(m, 7);
+        if (i % 8 == 0) Sleep(1);
+    }
+    stop_trim = 1;
+    for (int i = 0; i < 4; ++i) WaitForSingleObject(t[i], INFINITE), CloseHandle(t[i]);
+    CHECK(!bad_far && far_calls > 0, "trim: 4 threads ran the code %ld times while %zu KB of it went, %ld wrong", far_calls, given >> 10, bad_far);
+}
+
 /* The code read as it is used: the same module, its 4 MB that never runs never held. */
 static void on_demand(const wchar_t *path, int avoid) {
     char err[512];
@@ -105,6 +146,7 @@ static void on_demand(const wchar_t *path, int avoid) {
     CloseHandle(go);
     const size_t more = pel_demand_read(m) - before;
     CHECK(right == 16 && more && more <= 0x20000, "on demand: 16 threads at two new places, %d right, %zu KB read", right, more >> 10);
+    trimmed(m);
     pel_module *second = pel_load_file(path, &opt, err, sizeof err);
     CHECK(second && !pel_demand_size(second) && ((int0_t)pel_symbol(second, "mod_far"))() == 77, "on demand: a second module is loaded whole");
     pel_unload(second);
