@@ -1,3 +1,44 @@
+# Longshot Xbox Series S and X D3D12 (v4.0.43.0) - missing text, the lost graphics device, a failed Build
+
+An experimental test build. **Not run on a console yet.** Everything in 4.0.42 is in it. It comes from the logs and the video that
+players sent in issues 15, 16, 19 and 20: thank you. Each fix has a test on a PC, with made-up files. Whether it cures what you
+saw is for your console to say.
+
+**Press Build again after installing it.** An update does not change the game you built before: only Build does. Your compiled files are
+kept, so it should be much shorter than the first time.
+
+**To get a clean title logo, run Optimise ROMFS again**, from your original folder, not from the optimised copy.
+
+On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
+
+## The picture
+- **Missing text (issue 19):** the console refused the program that draws the title screen's text, and at least seven others, because they
+  asked for 16-bit arithmetic it does not have. They do the same work in 32 bits there now.
+- **The freeze after the opening (issue 19)** may come from the same programs: seven steps of the first 3D scene were left out. That is
+  likely, not proven. If it still freezes, the new log says more.
+- **Sound but no picture (issue 16):** the graphics driver stopped right after the first pipeline was made, in every run where the
+  renderer could keep its pipeline store, and in none where it could not. The store is off on the console now.
+- Shadow maps held smaller to save memory: a copy into one could name pixels past its edge, and the whole batch of work was refused.
+
+## Start and memory
+- The shader cache is kept in the app's own folder. On most consoles it could not be written at all, so every start made every shader
+  again, a second or more for the large ones. The first start is still slow, the next ones should not be.
+
+## Build
+- **"undefined symbol: longshot_uwp_..." (issue 15):** the linker mistook the bundle of compiled files for one it had read, and left it
+  out. The bundle goes first now, and if a file is still left out, the link is tried again.
+- That error also threw away everything compiled so far. It is kept.
+
+## The launcher
+- It says when the game was built by an older version, and after a failed Build that Play still starts the old one.
+- When the graphics device is lost it says so, and what to send. It used to say "the first picture" with nothing on the screen.
+- `longshot_log.txt` names what a refused program needs that the console does not have.
+
+## Optimise ROMFS
+- **The blocky title logo:** interface pictures are made smaller by averaging their pixels. Before, 3 of 4 squares of the picture, or 15
+  of 16, were dropped. The memory they take is the same.
+- Message windows keep their size, as in the PC version, for about 8 MB more: smaller ones draw their borders wrong.
+
 # Longshot Xbox Series S D3D12 (v4.0.42.0) - the game's settings, Optimise ROMFS, the progress bar
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.41 is in it. The optimiser's fixes have tests that failed
