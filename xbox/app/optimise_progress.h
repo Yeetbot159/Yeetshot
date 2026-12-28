@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace longshot_xbox {
@@ -24,8 +25,15 @@ struct OptimiseProgress {
     /// A line of an optimiser's (scripts/romfs-optimise/console_progress.py): true for one that says how far it is, for the bar and
     /// not for the messages
     bool line(const std::string& s) {
-        unsigned long long done = 0, total = 0;
-        if (std::sscanf(s.c_str(), "progress: %llu/%llu", &done, &total) != 2) return false;
+        static const std::string head = "progress: ";
+        if (s.compare(0, head.size(), head) != 0) return false;
+        const char* at = s.c_str() + head.size();
+        char* end = nullptr;
+        const unsigned long long done = std::strtoull(at, &end, 10);
+        if (end == at || *end != '/') return false;
+        at = end + 1;
+        const unsigned long long total = std::strtoull(at, &end, 10);
+        if (end == at) return false;
         bytes(done, total);
         return true;
     }
@@ -53,6 +61,10 @@ private:
         fraction = (std::max)(fraction, from + (end[step_] - from) * part);
     }
 };
+
+/// A line of the packaged Python's own that is no optimiser's message: in an app's container it cannot follow its own path to the drive
+/// ("Failed to find real location of S:\...\python.exe"), says so at each start, and works
+inline bool python_noise(const std::string& line) { return line.find("Failed to find real location of") != std::string::npos; }
 
 /// The game's start as the status line says it, until its first picture: "Starting the game  |  2 min 05 s". Nothing knows how long a
 /// start takes, so no share of it

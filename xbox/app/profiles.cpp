@@ -95,10 +95,15 @@ uint32_t renderer_memory_cap_mb(const Profile& profile, uint64_t expected_limit_
     return static_cast<uint32_t>(std::min<uint64_t>(profile.renderer_memory_mb, half_expected_mb));
 }
 
-std::string game_settings(const Profile& p, const std::string& output_res) {
+std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language, const std::string& overlay) {
     std::string out;
     for (const auto& [key, value] : p.options) out += key + "=" + value + "\n";
-    return out + "output_res=" + output_res + "\n";
+    out += "output_res=" + output_res + "\n";
+    // (the keys of the system mods' settings: system/interface's Game language, system/fps-counter's two)
+    if (!game_language.empty()) out += "game_language=" + game_language + "\n";
+    if (!overlay.empty())
+        out += std::string("fps_counter=") + (overlay == "off" ? "0" : "1") + "\nfps_counter_load=" + (overlay == "full" ? "1" : "0") + "\n";
+    return out;
 }
 
 std::string forget_game_settings(const std::string& toml) {

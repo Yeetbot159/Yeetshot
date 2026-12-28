@@ -395,7 +395,7 @@ static DWORD run_python_tool(const fs::path& py_exe, const fs::path& script, con
             std::lock_guard lk(S.m);
             progress = S.optimise.line(line_buf);
         }
-        if (!progress && !line_buf.empty() &&
+        if (!progress && !line_buf.empty() && !lx::python_noise(line_buf) &&
             (!hide_skipped || line_buf.find("skipped:") == std::string::npos))
             S.note(line_buf);
         line_buf.clear();
@@ -1049,7 +1049,7 @@ void play() {
                ", vol " + std::to_string(tuning.max_vol_dim) + "x" + std::to_string(tuning.max_vol_depth) + ".");
     }
     fs::create_directories(game_settings_folder(), ec);
-    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res));
+    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res, tuning.game_language, tuning.overlay));
     lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
     lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
     lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
@@ -1155,7 +1155,7 @@ void play() {
 // ---- the window ----
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
-enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kOptimise, kBuild, kPlay, kPlayRows };
+enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kPlay, kPlayRows };
 enum GfxRow { kOutRes, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
@@ -1355,6 +1355,19 @@ private:
                     S.tuning.build_storage = S.tuning.build_storage == "internal" ? "external" : "internal";
                 }
                 save_settings();
+            } else if (row_ == kLanguage || row_ == kOverlay) {
+                {
+                    std::lock_guard lk(S.m);
+                    if (row_ == kLanguage) {
+                        const auto& all = lx::game_languages();
+                        int at = 0;
+                        while (at < int(all.size()) && S.tuning.game_language != all[at].code) ++at;
+                        S.tuning.game_language = all[(at + int(all.size()) + dir) % int(all.size())].code;
+                    } else {
+                        cycle_choice<std::string>(S.tuning.overlay, {"", "off", "fps", "full"}, dir);
+                    }
+                }
+                save_settings();
             }
             return;
         }
@@ -1388,7 +1401,7 @@ private:
 
     void activate() {
         if (tab_ == kTabPlay) {
-            if (row_ == kMode || row_ == kRenderer || row_ == kBuildStorage) change(1);
+            if (row_ == kMode || row_ == kRenderer || row_ == kBuildStorage || row_ == kLanguage || row_ == kOverlay) change(1);
             if (row_ == kRomfs || row_ == kExefs) {
                 std::string wanted_romfs, wanted_exefs;
                 {
@@ -1436,6 +1449,8 @@ private:
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
                 {"Build storage", std::string("<  ") + (S.tuning.build_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
+                {"Game language", std::string("<  ") + lx::language_name(S.tuning.game_language) + "  >"},
+                {"Overlay", std::string("<  ") + lx::overlay_name(S.tuning.overlay) + "  >"},
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch Longshot", false, false, true, true},
@@ -1500,6 +1515,13 @@ private:
                 return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  Needs a main file; may be on another drive."};
             case kBuildStorage:
                 return {"Build storage", "Where Build writes the game folder, work folder and build cache: Internal = the app's local storage on the console's internal drive, External = the ROMFS drive (USB). Play loads the module from the chosen storage."};
+            case kLanguage:
+                return {"Game language", "The language of the game's text, from the next Play on. \"As set in the game\" leaves the game's own "
+                                         "Game language setting (its menu, Gameplay tab) as it is. The voices have a setting of their own there."};
+            case kOverlay:
+                return {"Performance overlay", "In a corner of the game: the frame rate, and with \"FPS, CPU, GPU, RAM, VRAM\" how busy the "
+                                               "console is and the memory in use, once a second. It takes next to none of the shared "
+                                               "memory. \"As set in the game\" leaves the game's FPS counter setting (Debug tab) as it is."};
             case kOptimise:
                 return {"Optimise ROMFS", "Runs the console optimiser: 5 texture mip drops, single-mip UI downscale, "
                                           "1-LOD BFRES model reduction, and HeapDef trim (Actor 300 MB, "

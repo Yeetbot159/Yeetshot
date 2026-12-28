@@ -41,6 +41,8 @@ with the controller (D-pad, A):
 | ROMFS folder | Cycle through detected `romfs\` folders on removable storage, including `Longshot\game\romfs`; press A to rescan |
 | ExeFS folder | Independently cycle through detected `exefs\` folders containing `main`, including `Longshot\game\ExeFS` |
 | Build storage | **External (USB)** = the ROMFS drive's `Longshot\game` / `Longshot\work` / `Longshot\cache`; **Internal** = the app's local storage (`LocalState\Longshot\...`) on the console's internal drive. Build writes the game folder, work folder and the builder's cache to the chosen storage |
+| Game language | **As set in the game** (nothing is written), or one of the game's 16 languages: `game_language=` in `launcher.ini`, from the next Play on |
+| Overlay | **As set in the game**, **Off**, **FPS**, or **FPS, CPU, GPU, RAM, VRAM**: `fps_counter=` and `fps_counter_load=` in `launcher.ini` (the mod `system/fps-counter`) |
 | Optimise ROMFS | Makes a smaller copy of the selected ROMFS (`Longshot\game\romfs-optimised`) for the console's 5 GB, then selects it. A copy that was not finished is not offered, and the next run removes it |
 | Build | Compiles from the selected folders on-console into the chosen Build storage; estimates the build when its tools are unavailable |
 | Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS |

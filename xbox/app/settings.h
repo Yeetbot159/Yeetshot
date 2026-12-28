@@ -3,6 +3,7 @@
 // launcher saves (xbox/app/test/test_app.cpp).
 #pragma once
 #include <string>
+#include <vector>
 
 #include "modules.h"
 #include "profiles.h"
@@ -16,6 +17,11 @@ struct AppSettings {
     std::string exefs;
     std::string legacy_game;  // (launcher.ini's old game= line: one folder whose romfs/ and exefs/ were used)
     std::string build_storage = "external";  // "external": the ROMFS drive (USB); "internal": the app's local storage (console internal drive)
+
+    // The game's own settings the launcher offers too; empty: as set in the game, and nothing is written for them (profiles.h
+    // game_settings). Reset defaults leaves both.
+    std::string game_language;   // (a code of game_languages(): "fr", "pt-BR")
+    std::string overlay;         // ("off", "fps" the FPS counter, "full" with the CPU, GPU, RAM and VRAM lines)
 
     // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S/X Dev Mode profile).
     std::string output_res = "1280x720";
@@ -33,6 +39,16 @@ struct AppSettings {
     bool split_sparse = true;
     bool vram_log = false;
 };
+
+// The game's languages (romfs/Mals), by the code its Game language setting is kept as, and as the row shows them: English names, which
+// the launcher's font has whatever the console's language. The first is "": as set in the game.
+struct Language {
+    const char *code, *name;
+};
+const std::vector<Language>& game_languages();
+const char* language_name(const std::string& code);
+// "off" ... as the Performance overlay row shows it
+const char* overlay_name(const std::string& overlay);
 
 // Reset only the tuning fields back to the verified <5 GB Series S profile (preserving mode, renderer, and folders).
 void reset_tuning_defaults(AppSettings& s);

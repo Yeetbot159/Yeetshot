@@ -51,10 +51,11 @@ const Profile& series_x();
 const Profile& profile_for(Mode mode, Model console);
 uint32_t renderer_memory_cap_mb(const Profile& profile, uint64_t expected_limit_bytes);
 
-// The text of the game's settings/launcher.ini (longshot-game settings_file::LAUNCHER_FILE): the profile's lines and the
-// Output resolution row. The game sets a line over its own settings.toml only when it is another than at its last start, so
+// The text of the game's settings/launcher.ini (longshot-game settings_file::LAUNCHER_FILE): the profile's lines, the
+// Output resolution row, and the Game language and Performance overlay rows' (settings.h; no line for an empty one: as set in the game). The game sets a line over its own settings.toml only when it is another than at its last start, so
 // what the player chose in the game's menu stays until they change the mode here.
-std::string game_settings(const Profile& p, const std::string& output_res);
+std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language = {},
+                          const std::string& overlay = {});
 // settings.toml without the game's record of those lines, so its next start sets each of them again (Reset defaults).
 std::string forget_game_settings(const std::string& toml);
 

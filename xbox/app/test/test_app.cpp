@@ -182,13 +182,16 @@ int main() {
         o.begin(lx::OptimiseProgress::mips);   // (the downscaler was not in the package)
         CHECK(o.words() == "30%  |  step 3 of 6", "a step left out is behind it");
         CHECK(o.line("progress: 100/200") && o.words() == "47%  |  step 3 of 6  |  100 of 200 files", "an optimiser's own line moves it");
-        CHECK(!o.line("  500 mip-dropped, 0 skipped") && !o.line("progress: soon") && !o.line(""), "its other lines are messages");
+        CHECK(!o.line("  500 mip-dropped, 0 skipped") && !o.line("progress: soon") && !o.line("progress: 5") && !o.line("progress: 5/x") && !o.line(""), "its other lines are messages");
         o.begin(lx::OptimiseProgress::sizes);
         CHECK(o.line("progress: 0/0") && o.line("progress: 9/3") && o.fraction == 1, "never past the end");
         const double at = o.fraction;
         o.begin(lx::OptimiseProgress::copy);
         CHECK(o.fraction == at, "nor back");
     }
+    CHECK(lx::python_noise("Failed to find real location of S:\\Program Files\\WindowsApps\\Longshot\\python\\python.exe") &&
+              !lx::python_noise("Traceback (most recent call last):"),
+          "Python's word on its own path is not shown as the optimiser's");
     CHECK(lx::start_words(7) == "Starting the game  |  7 s" && lx::start_words(125) == "Starting the game  |  2 min 05 s",
           "how long the game's start has taken");
     CHECK(lx::start_failed("The Direct3D 12 renderer did not start, so the game has sound and no picture.") &&
@@ -288,6 +291,27 @@ int main() {
               "frame_rate_cap=0\nhandheld_profile=0\nanisotropic_filtering=0\noutput_res=1920x1080\n",
           "the game gets the mode's settings and the Output resolution row's");
     CHECK(lx::game_settings(lx::series_x(), "1280x720").find("quality_preset=2\n") == 0, "another mode, another preset");
+    {
+        const auto ends = [](const std::string& s, const std::string& with) {
+            return s.size() >= with.size() && s.compare(s.size() - with.size(), with.size(), with) == 0;
+        };
+        CHECK(ends(lx::game_settings(lx::series_s(), "1280x720", "pt-BR", "full"),
+                   "output_res=1280x720\ngame_language=pt-BR\nfps_counter=1\nfps_counter_load=1\n") &&
+                  ends(lx::game_settings(lx::series_s(), "1280x720", "", "fps"), "1280x720\nfps_counter=1\nfps_counter_load=0\n") &&
+                  ends(lx::game_settings(lx::series_s(), "1280x720", "ja", "off"), "ja\nfps_counter=0\nfps_counter_load=0\n"),
+              "the game gets the language and the overlay chosen in the launcher, and no line for one left to the game");
+        lx::AppSettings s;
+        s.game_language = "es-419", s.overlay = "full";
+        const lx::AppSettings back = lx::parse_settings(lx::format_settings(s));
+        CHECK(back.game_language == "es-419" && back.overlay == "full", "both are kept");
+        const lx::AppSettings junk = lx::parse_settings("game_language=xx\noverlay=loud\n");
+        CHECK(junk.game_language.empty() && junk.overlay.empty(), "a language the game has not, or no overlay, is as set in the game");
+        lx::reset_tuning_defaults(s);
+        CHECK(s.game_language == "es-419" && s.overlay == "full", "Reset defaults leaves both");
+        CHECK(lx::game_languages().size() == 17 && std::string(lx::language_name("zh-Hans")) == "Chinese (Simplified)" &&
+                  std::string(lx::language_name("")) == "As set in the game",
+              "the game's 16 languages");
+    }
     CHECK(profile_env(lx::series_s(), "RX_VK_AUTO_PRESET") == "0" && profile_env(lx::series_x(), "RX_VK_AUTO_PRESET") == "0",
           "a first start's Auto does not take the mode's place");
     {

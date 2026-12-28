@@ -31,6 +31,28 @@ bool parse_bool(const std::string& s, bool fallback) {
 
 }  // namespace
 
+const std::vector<Language>& game_languages() {
+    static const std::vector<Language> all = {
+        {"", "As set in the game"},      {"en-US", "English (US)"},       {"en-GB", "English (UK)"},
+        {"fr", "French (France)"},       {"fr-CA", "French (Canada)"},    {"de", "German"},
+        {"it", "Italian"},               {"es", "Spanish (Spain)"},       {"es-419", "Spanish (Latin America)"},
+        {"pt-BR", "Portuguese (Brazil)"}, {"nl", "Dutch"},                {"pl", "Polish"},
+        {"ru", "Russian"},               {"ja", "Japanese"},              {"ko", "Korean"},
+        {"zh-Hans", "Chinese (Simplified)"}, {"zh-Hant", "Chinese (Traditional)"},
+    };
+    return all;
+}
+
+const char* language_name(const std::string& code) {
+    for (const Language& l : game_languages())
+        if (code == l.code) return l.name;
+    return game_languages().front().name;
+}
+
+const char* overlay_name(const std::string& overlay) {
+    return overlay == "off" ? "Off" : overlay == "fps" ? "FPS" : overlay == "full" ? "FPS, CPU, GPU, RAM, VRAM" : "As set in the game";
+}
+
 void reset_tuning_defaults(AppSettings& s) {
     const AppSettings d;
     s.output_res = d.output_res;
@@ -63,6 +85,14 @@ AppSettings parse_settings(const std::string& ini) {
         else if (line.rfind("build_storage=", 0) == 0) {
             const std::string v = line.substr(14);
             if (v == "internal" || v == "external") s.build_storage = v;
+        }
+        else if (line.rfind("game_language=", 0) == 0) {
+            for (const Language& l : game_languages())
+                if (line.substr(14) == l.code) s.game_language = l.code;
+        }
+        else if (line.rfind("overlay=", 0) == 0) {
+            const std::string v = line.substr(8);
+            if (v == "off" || v == "fps" || v == "full") s.overlay = v;
         }
         else if (line.rfind("output_res=", 0) == 0) {
             const std::string v = line.substr(11);
@@ -105,6 +135,8 @@ std::string format_settings(const AppSettings& s) {
     if (s.reclaim_zero != d.reclaim_zero) out += std::string("reclaim_zero=") + (s.reclaim_zero ? "1\n" : "0\n");
     if (s.split_sparse != d.split_sparse) out += std::string("split_sparse=") + (s.split_sparse ? "1\n" : "0\n");
     if (s.vram_log != d.vram_log) out += std::string("vram_log=") + (s.vram_log ? "1\n" : "0\n");
+    if (!s.game_language.empty()) out += "game_language=" + s.game_language + "\n";
+    if (!s.overlay.empty()) out += "overlay=" + s.overlay + "\n";
     if (s.build_storage != d.build_storage) out += "build_storage=" + s.build_storage + "\n";
     return out;
 }
