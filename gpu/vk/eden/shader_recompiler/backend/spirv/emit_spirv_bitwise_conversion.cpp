@@ -3,6 +3,7 @@
 
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/backend/spirv/unpack_half.h"   // (longshot)
 
 namespace Shader::Backend::SPIRV {
 
@@ -51,7 +52,7 @@ Id EmitPackHalf2x16(EmitContext& ctx, Id value) {
 }
 
 Id EmitUnpackHalf2x16(EmitContext& ctx, Id value) {
-    return ctx.OpUnpackHalf2x16(ctx.F32[2], value);
+    return UnpackHalfPair(ctx, value);   // (longshot)
 }
 
 Id EmitPackDouble2x32(EmitContext& ctx, Id value) {

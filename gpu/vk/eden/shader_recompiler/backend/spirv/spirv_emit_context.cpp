@@ -23,6 +23,7 @@
 #include "shader_recompiler/backend/spirv/guest_page_fast32.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/backend/spirv/unpack_half.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
 #include "longshot_env.h"
 #endif
@@ -461,7 +462,7 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     const bool is_u32{value_type.value == ctx.U32[1].value};
     const auto from_word{[&](Id word) {
         if (packed_half) {
-            return ctx.OpUnpackHalf2x16(ctx.F32[2], word);
+            return UnpackHalfPair(ctx, word);   // (longshot)
         }
         return is_u32 ? word : ctx.OpBitcast(value_type, word);
     }};
