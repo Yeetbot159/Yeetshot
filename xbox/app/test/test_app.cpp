@@ -339,10 +339,25 @@ static void test_write_file() {
 
 // (A held on Build for half a second was "A twice", and stopped the build)
 static void test_held_keys() {
-    for (unsigned vk : {0xC3u, 0xC4u, 0xC6u, 0xC7u, 0xC8u, 0x0Du, 0x09u, 0x52u})   // A, B, Y, the shoulders; Enter, Tab, R
-        CHECK(lx::page_takes_key(vk, false) && !lx::page_takes_key(vk, true), "a button held is pressed once");
-    for (unsigned vk : {0xCBu, 0xCCu, 0xCDu, 0xCEu, 0xD3u, 0xD4u, 0xD5u, 0xD6u, 0x25u, 0x26u, 0x27u, 0x28u})   // the D-pad, the left stick, the arrows
-        CHECK(lx::page_takes_key(vk, false) && lx::page_takes_key(vk, true), "a direction held goes on through the rows");
+    // held for 2 s, as the window sends it: 500 ms, then every 33. told: whether it says that they are repeats
+    auto held = [](unsigned vk, bool told) {
+        lx::PageKeys keys;
+        int taken = keys.takes(vk, false, 5000);
+        for (uint64_t t = 5500; t < 7000; t += 33) taken += keys.takes(vk, told, t);
+        return taken;
+    };
+    for (bool told : {true, false}) {
+        for (unsigned vk : {0xC3u, 0xC4u, 0xC6u, 0xC7u, 0xC8u, 0x0Du, 0x09u, 0x52u})   // A, B, Y, the shoulders; Enter, Tab, R
+            CHECK(held(vk, told) == 1, "a button held is pressed once");
+        for (unsigned vk : {0xCBu, 0xCCu, 0xCDu, 0xCEu, 0xD3u, 0xD4u, 0xD5u, 0xD6u, 0x25u, 0x26u, 0x27u, 0x28u})   // the D-pad, the left stick, the arrows
+            CHECK(held(vk, told) > 40, "a direction held goes on through the rows");
+    }
+    lx::PageKeys keys;
+    CHECK(keys.takes(0xC3, false, 1000), "a press");
+    keys.released(0xC3);
+    CHECK(keys.takes(0xC3, false, 1100), "a quick second press counts");
+    CHECK(keys.takes(0xC4, false, 1120), "and another button beside it");
+    CHECK(keys.takes(0xC3, false, 9000), "a press after one whose release went elsewhere counts");
 }
 
 int main() {

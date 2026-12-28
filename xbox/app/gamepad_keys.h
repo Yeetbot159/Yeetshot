@@ -13,11 +13,26 @@ namespace longshot_xbox {
 inline constexpr unsigned kGamepadKeyFirst = 0xC3, kGamepadKeyLast = 0xDA;   // (VK_GAMEPAD_A to VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT)
 inline bool is_gamepad_key(unsigned vk) { return vk >= kGamepadKeyFirst && vk <= kGamepadKeyLast; }
 
-// Whether the launcher's page takes a key press. repeated: the window's own, many a second while a key or button is held
-inline bool page_takes_key(unsigned vk, bool repeated) {
-    (void)vk, (void)repeated;
-    return true;
-}
+// The presses the launcher's page takes: a direction held goes on through the rows, any other button held is one press ("A twice"
+// stops a build). Its repeats are told by the window (was_down), and by themselves: another press with no release between them, the
+// window's documents not saying a controller's are told. One long after the last is a new press: its release went elsewhere
+class PageKeys {
+public:
+    bool takes(unsigned vk, bool was_down, uint64_t now) {
+        const bool direction = (vk >= 0x25 && vk <= 0x28) || (vk >= 0xCB && vk <= 0xCE) || (vk >= 0xD3 && vk <= 0xD6);
+        if (vk >= 256) return !was_down;
+        const bool held = down_[vk] && now - at_[vk] < 1000;
+        down_[vk] = true, at_[vk] = now;
+        return direction || (!was_down && !held);
+    }
+    void released(unsigned vk) {
+        if (vk < 256) down_[vk] = false;
+    }
+
+private:
+    bool down_[256]{};
+    uint64_t at_[256]{};
+};
 
 // The keys held (by virtual-key code, 1 while down) as a controller's reading: a stick is all the way or at rest
 inline LongshotUwpGamepad gamepad_from_keys(const volatile uint8_t* keys) {

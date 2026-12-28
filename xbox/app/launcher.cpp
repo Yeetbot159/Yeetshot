@@ -49,6 +49,7 @@
 #include "optimise_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
+#include "gamepad_keys.h"
 #include "last_run.h"
 #include "launcher_log.h"
 #include "modules.h"
@@ -1360,9 +1361,12 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         g_window = w;
         w.KeyDown([this](auto&&, KeyEventArgs const& e) {
             lx::platform_on_key(unsigned(e.VirtualKey()), true);
-            if (!g_playing && lx::page_takes_key(unsigned(e.VirtualKey()), e.KeyStatus().WasKeyDown)) key(e.VirtualKey());
+            if (!g_playing && keys_.takes(unsigned(e.VirtualKey()), e.KeyStatus().WasKeyDown, GetTickCount64())) key(e.VirtualKey());
         });
-        w.KeyUp([](auto&&, KeyEventArgs const& e) { lx::platform_on_key(unsigned(e.VirtualKey()), false); });
+        w.KeyUp([this](auto&&, KeyEventArgs const& e) {
+            lx::platform_on_key(unsigned(e.VirtualKey()), false);
+            keys_.released(unsigned(e.VirtualKey()));
+        });
         w.CharacterReceived([](auto&&, CharacterReceivedEventArgs const& e) { lx::platform_on_char(e.KeyCode()); });
         w.SizeChanged([](auto&&, WindowSizeChangedEventArgs const& e) {
             const float scale = float(winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel());
@@ -2354,6 +2358,7 @@ private:
     fs::path module_asked_;         // (the game module draw() last looked for, when, and whether it was there)
     uint64_t module_asked_at_ = 0;
     uint64_t suspended_at_ = 0;
+    lx::PageKeys keys_;
     uint64_t looked_at_ = 0;   // (look_for_drive)
     lx::MovingBar bar_;   // (the status line's)
     bool has_module_ = false;
