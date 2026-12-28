@@ -1246,8 +1246,10 @@ pub fn win_id(path: &str, key: &str, last: bool) -> Option<u16> {
 #[cfg(all(windows, not(feature = "xbox-console")))]
 pub use win::{Dev, Sys};
 
+/// (the console has no HID devices to open: none is ever made)
 #[cfg(all(windows, feature = "xbox-console"))]
 pub struct Dev;
+/// (the console's HID devices: none)
 #[cfg(all(windows, feature = "xbox-console"))]
 pub struct Sys;
 #[cfg(all(windows, feature = "xbox-console"))]

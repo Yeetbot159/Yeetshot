@@ -380,18 +380,20 @@ pub fn reconnect(slot: &str) -> Result<u64, String> {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod os {
+    #[cfg(not(feature = "xbox-console"))]
+    use super::CONTAINER;
     use super::{
-        Access, CONTAINER, GrantFailed, Record, above_any, grant_failed, loader_status, note_lines, path_norm,
-        quote_arg, same,
+        Access, GrantFailed, Record, above_any, grant_failed, loader_status, note_lines, path_norm, quote_arg, same,
     };
     use std::ffi::OsString;
     use std::io::{Read, Write};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    #[cfg(not(feature = "xbox-console"))]
+    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
     use windows_sys::Win32::Foundation::{
-        ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NOT_SUPPORTED,
-        ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
-        SetHandleInformation,
+        ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
+        ERROR_SUCCESS, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, SetHandleInformation,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo,
@@ -794,10 +796,12 @@ mod os {
             }
         }
         if failed == 0 {
-            let name = wide(CONTAINER);
-            // SAFETY: a NUL-ended name living across the call.
             #[cfg(not(feature = "xbox-console"))]
-            unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+            {
+                let name = wide(CONTAINER);
+                // SAFETY: a NUL-ended name living across the call.
+                unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+            }
         }
         println!(
             "@@sandbox {taken} grants taken back, {failed} not, {skipped} left (at or above the player's own folders)"
@@ -2009,8 +2013,11 @@ mod os {
     /// the builder's own folder first and copied there. crash::store names them after the record. Local only, never
     /// sent.
     pub(crate) mod dump {
-        use std::os::windows::io::{AsRawHandle, OwnedHandle};
+        #[cfg(not(feature = "xbox-console"))]
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::io::OwnedHandle;
         use std::path::{Path, PathBuf};
+        #[cfg(not(feature = "xbox-console"))]
         use windows_sys::Win32::Foundation::HANDLE;
         #[cfg(not(feature = "xbox-console"))]
         use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -2156,6 +2163,7 @@ mod os {
 
         /// `path` made new (`CREATE_NEW`: never one already there, a link's or a hard link's) and not through a link
         /// at its end (`FILE_FLAG_OPEN_REPARSE_POINT`).
+        #[cfg(not(feature = "xbox-console"))]
         fn create_new(path: &Path) -> Option<std::fs::File> {
             use std::os::windows::fs::OpenOptionsExt;
             use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
@@ -2169,6 +2177,7 @@ mod os {
         }
 
         /// `b` written whole at `offset` of `file`.
+        #[cfg(not(feature = "xbox-console"))]
         fn write_at(file: &std::fs::File, mut b: &[u8], mut offset: u64) -> bool {
             use std::os::windows::fs::FileExt;
             while !b.is_empty() {
@@ -2183,6 +2192,7 @@ mod os {
             true
         }
 
+        #[cfg(not(feature = "xbox-console"))]
         fn new_file(path: &Path, bytes: &[u8]) -> bool {
             use std::io::Write;
             create_new(path).is_some_and(|mut f| f.write_all(bytes).is_ok())

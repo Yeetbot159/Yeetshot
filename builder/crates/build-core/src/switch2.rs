@@ -747,6 +747,7 @@ pub fn switches(game: &[(String, String)]) -> (bool, bool) {
 #[cfg(all(windows, not(feature = "xbox-console")))]
 pub use os::start as start_driver;
 
+/// (the console: the app reads the controllers, and the builder drives none)
 #[cfg(all(windows, feature = "xbox-console"))]
 pub fn start_driver(_sdl: &crate::pads::Sdl, _game: &[(String, String)]) {}
 
