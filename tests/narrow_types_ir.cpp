@@ -2,7 +2,13 @@
 // without them, the Xbox's: the second module may hold no 8 or 16-bit type and ask for none of their capabilities. A DXIL
 // shader with one is flagged "native 16-bit operations", and the console refuses every pipeline with it (a title screen
 // without its text, compute passes left out). spirv-val checks the modules afterwards. Built by tests/narrow_types.
+//
+// A word's two half floats unpacked too: Mesa makes UnpackHalf2x16 a native 16-bit operation, which left the scene's lit
+// surfaces out there. The module without 16-bit types may not have it, and what it has instead is worked out here for every
+// half float there is.
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +16,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <spirv/unified1/spirv.hpp>
@@ -42,7 +49,7 @@ struct TestEnvironment final : Environment {
 struct Case {
     const char* name;
     Opcode op;
-    enum { kCbuf, kLoad, kStore, kSharedLoad, kSharedStore, kSelect16, kToInt16, kFromInt } kind;
+    enum { kCbuf, kLoad, kStore, kSharedLoad, kSharedStore, kSelect16, kToInt16, kFromInt, kHalfLow, kHalfHigh } kind;
 };
 
 static std::vector<u32> emit(const Case& c, bool narrow) {
@@ -83,6 +90,10 @@ static std::vector<u32> emit(const Case& c, bool narrow) {
     }
     case Case::kToInt16: result = add(c.op, {add(Opcode::BitCastF32U32, {offset})}); break;
     case Case::kFromInt: result = add(Opcode::BitCastU32F32, {add(c.op, {offset})}); break;
+    case Case::kHalfLow: case Case::kHalfHigh:
+        result = add(Opcode::BitCastU32F32, {add(Opcode::CompositeExtractF32x2,
+                                                 {add(c.op, {offset}), ir.Imm32(c.kind == Case::kHalfHigh ? 1 : 0)})});
+        break;
     }
     add(Opcode::WriteStorage32, {ir.Imm32(0), ir.Imm32(16), result});
     ir.Epilogue();
@@ -103,7 +114,7 @@ static std::vector<u32> emit(const Case& c, bool narrow) {
     return Backend::SPIRV::EmitSPIRV(profile, program);
 }
 
-/// How many 8 and 16-bit types the module makes and capabilities for them it asks for
+/// How many 8 and 16-bit types the module makes, capabilities for them it asks for, and halves it has the driver unpack
 static int narrow_uses(const std::vector<u32>& words) {
     int n = 0;
     for (size_t at = 5; at < words.size();) {
@@ -116,9 +127,75 @@ static int narrow_uses(const std::vector<u32>& words) {
             case spv::CapabilityStorageBuffer16BitAccess: case spv::CapabilityUniformAndStorageBuffer16BitAccess:
                 n++;
             }
+        if (op == spv::OpExtInst && words[at + 4] == 62) n++;   // (GLSL.std.450's UnpackHalf2x16)
         at += count;
     }
     return n;
+}
+
+/// The word a module's last store writes, worked out from the word its loads read (the modules here: no control flow between them)
+struct Evaluated {
+    std::unordered_map<u32, size_t> made;   // (an id: where its instruction is)
+    const std::vector<u32>& words;
+    u32 stored = 0;
+    u32 input = 0;
+    bool known = true;
+
+    explicit Evaluated(const std::vector<u32>& w) : words{w} {
+        for (size_t at = 5; at < w.size() && (w[at] >> 16); at += w[at] >> 16) {
+            const u32 op = w[at] & 0xffff;
+            if (op == spv::OpStore) stored = w[at + 2];
+            else if (op == spv::OpConstant || (op >= spv::OpLoad && op <= spv::OpBitCount && op != spv::OpStore &&
+                                               op != spv::OpDecorate && op != spv::OpMemberDecorate))
+                made[w[at + 2]] = at;
+        }
+    }
+    u32 of(u32 id) {
+        const auto it = made.find(id);
+        if (it == made.end()) return known = false, 0;
+        const u32* const i = &words[it->second];
+        const auto a = [&](int n) { return of(i[3 + n]); };
+        const auto f = [&](int n) { return std::bit_cast<float>(of(i[3 + n])); };
+        switch (i[0] & 0xffff) {
+        case spv::OpConstant: return i[3];
+        case spv::OpLoad: return input;
+        case spv::OpBitcast: return a(0);
+        case spv::OpBitwiseAnd: return a(0) & a(1);
+        case spv::OpBitwiseOr: return a(0) | a(1);
+        case spv::OpShiftLeftLogical: return a(0) << a(1);
+        case spv::OpShiftRightLogical: return a(0) >> a(1);
+        case spv::OpIAdd: return a(0) + a(1);
+        case spv::OpULessThan: return a(0) < a(1);
+        case spv::OpUGreaterThanEqual: return a(0) >= a(1);
+        case spv::OpSelect: return a(0) ? a(1) : a(2);
+        case spv::OpConvertUToF: return std::bit_cast<u32>((float)a(0));
+        case spv::OpFMul: return std::bit_cast<u32>(f(0) * f(1));
+        case spv::OpCompositeExtract: {   // (of a pair just made)
+            const auto pair = made.find(i[3]);
+            if (pair == made.end() || (words[pair->second] & 0xffff) != spv::OpCompositeConstruct) return known = false, 0;
+            return of(words[pair->second + 3 + i[4]]);
+        }
+        default: return known = false, 0;
+        }
+    }
+};
+
+/// Whether the module makes of each half float the float it is
+static bool halves_right(const std::vector<u32>& words, bool high) {
+    Evaluated e{words};
+    for (u32 h = 0; h < 0x10000; h++) {
+        const u32 exponent = h >> 10 & 31, fraction = h & 0x3ff;
+        const float size = exponent ? std::ldexp(1.0f + (float)fraction / 1024.0f, (int)exponent - 15)
+                                    : std::ldexp((float)fraction, -24);
+        const u32 want = (h & 0x8000) << 16 | (exponent == 31 ? 0x7f800000u | fraction << 13 : std::bit_cast<u32>(size));
+        e.input = high ? h << 16 | 0x5a5a : 0xa5a5u << 16 | h;   // (the other half: not to be taken)
+        const u32 got = e.of(e.stored);
+        if (e.known && got == want) continue;
+        std::printf(e.known ? "FAIL: the half float %04x is made %08x, not %08x\n" : "FAIL: %04x: an operation this check does not know\n",
+                    h, got, want);
+        return false;
+    }
+    return true;
 }
 
 int main(int argc, char** argv) {
@@ -141,6 +218,7 @@ int main(int argc, char** argv) {
         {"f32_to_u16", Opcode::ConvertU16F32, Case::kToInt16}, {"f32_to_s16", Opcode::ConvertS16F32, Case::kToInt16},
         {"u8_to_f32", Opcode::ConvertF32U8, Case::kFromInt},  {"s8_to_f32", Opcode::ConvertF32S8, Case::kFromInt},
         {"u16_to_f32", Opcode::ConvertF32U16, Case::kFromInt}, {"s16_to_f32", Opcode::ConvertF32S16, Case::kFromInt},
+        {"half_low", Opcode::UnpackHalf2x16, Case::kHalfLow}, {"half_high", Opcode::UnpackHalf2x16, Case::kHalfHigh},
     };
     int bad = 0, seen = 0;
     for (const Case& c : cases) {
@@ -151,6 +229,7 @@ int main(int argc, char** argv) {
             const int n = narrow_uses(words);
             if (narrow) seen += n != 0;
             else if (n) bad++, std::printf("FAIL: %s: %d uses of 8 and 16-bit types on a device without them\n", c.name, n);
+            else if ((c.kind == Case::kHalfLow || c.kind == Case::kHalfHigh) && !halves_right(words, c.kind == Case::kHalfHigh)) bad++;
         }
     }
     if (!seen) bad++, std::printf("FAIL: no module uses a narrow type where it may: the check sees none\n");
