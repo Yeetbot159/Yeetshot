@@ -796,6 +796,94 @@ mod tests {
         );
     }
 
+    /// A COFF object: `sections` (name, size, COMDAT selection or 0), `symbols` (name, section from 1, storage class),
+    /// with a section symbol and its definition for each section, as clang writes them.
+    fn coff(sections: &[(&str, u32, u8)], symbols: &[(&str, i16, u8)]) -> Vec<u8> {
+        let (mut strings, mut table) = (Vec::new(), Vec::new());
+        let mut symbol = |name: &str, section: i16, class: u8, aux: Option<(u32, u8)>| {
+            if name.len() <= 8 {
+                table.extend(format!("{name:\0<8}").bytes());
+            } else {
+                table.extend([0; 4]);
+                table.extend((4 + strings.len() as u32).to_le_bytes());
+                strings.extend(name.bytes().chain([0]));
+            }
+            table.extend([0; 4]);
+            table.extend(section.to_le_bytes());
+            table.extend([0, 0, class, aux.is_some() as u8]);
+            if let Some((size, selection)) = aux {
+                table.extend(size.to_le_bytes());
+                table.extend([0; 10]);
+                table.extend([selection, 0, 0, 0]);
+            }
+        };
+        for (i, &(name, size, selection)) in sections.iter().enumerate() {
+            symbol(name, i as i16 + 1, 3, Some((size, selection)));
+        }
+        symbols.iter().for_each(|&(name, section, class)| symbol(name, section, class, None));
+        let mut o = Vec::new();
+        o.extend(0x8664u16.to_le_bytes());
+        o.extend((sections.len() as u16).to_le_bytes());
+        o.extend([0; 4]);
+        o.extend((20 + 40 * sections.len() as u32).to_le_bytes());
+        o.extend((table.len() as u32 / 18).to_le_bytes());
+        o.extend([0; 4]);
+        for &(name, size, selection) in sections {
+            o.extend(format!("{name:\0<8}").bytes());
+            o.extend([0; 8]);
+            o.extend(size.to_le_bytes());
+            o.extend([0; 16]);
+            o.extend(if selection == 0 { 0x20u32 } else { 0x1020 }.to_le_bytes());
+        }
+        o.extend(table);
+        o.extend((4 + strings.len() as u32).to_le_bytes());
+        o.extend(strings);
+        o
+    }
+
+    /// The archive's own symbol table: each symbol, and the name field of the member its offset is of.
+    fn archive_symbols(bytes: &[u8]) -> Vec<(String, String)> {
+        if &bytes[8..24] != b"/               " {
+            return Vec::new();
+        }
+        let be = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+        let n = be(68);
+        let mut names = bytes[72 + 4 * n..].split(|&b| b == 0);
+        (0..n)
+            .map(|i| {
+                let at = be(72 + 4 * i);
+                let member = String::from_utf8(bytes[at..at + 16].to_vec()).unwrap().trim().to_string();
+                (String::from_utf8(names.next().unwrap().to_vec()).unwrap(), member)
+            })
+            .collect()
+    }
+
+    /// The console's failed links (issue 15, and a player's log of 4.0.43): the linker named every export as undefined and
+    /// nothing else, three links in a row. It says just that of an archive it read but did not take whole, which it asks
+    /// the drive about a second time: with no symbol table there is then nothing in it to find.
+    #[test]
+    fn an_archive_not_taken_whole_still_gives_every_object() {
+        let d = crate::testdir("symtab");
+        let objects = [d.join("one.o"), d.join("two.o"), d.join("crtend.o")];
+        // (a name two objects may each define, a template's, finds only one of them: it is not the object's own)
+        let one = coff(&[(".text", 0, 0), (".text$a", 9, 2), (".text$b", 9, 1)], &[("shared", 2, 2), ("own_name_of_one", 3, 2)]);
+        let two = coff(&[(".text", 5, 0)], &[("gone", 0, 2), ("local", 1, 3), ("two", 1, 2)]);
+        // (the runtime's empty one: nothing in it to miss)
+        let empty = coff(&[(".text", 0, 0), (".debug$S", 156, 0)], &[]);
+        for (o, bytes) in objects.iter().zip([&one, &two, &empty]) {
+            std::fs::write(o, bytes).unwrap();
+        }
+        let archive = d.join("x.a");
+        let _ = write_archive(&archive, &objects).unwrap();
+        let found = archive_symbols(&std::fs::read(&archive).unwrap());
+        assert_eq!(found, [("own_name_of_one", "/0"), ("two", "/7")].map(|(s, m)| (s.to_string(), m.to_string())));
+        // (an object with something in it and no name of its own: no table at all, so the link says so as before,
+        // rather than a game without it)
+        std::fs::write(&objects[1], coff(&[(".ctors", 8, 0)], &[("local", 1, 3)])).unwrap();
+        let _ = write_archive(&archive, &objects).unwrap();
+        assert_eq!(archive_symbols(&std::fs::read(&archive).unwrap()), []);
+    }
+
     #[cfg(windows)]
     #[test]
     fn drive_letter_in_the_output_is_not_a_linker_option() {
