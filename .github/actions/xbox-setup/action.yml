@@ -25,8 +25,8 @@ runs:
         Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
         Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
         Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
-        # (numpy goes in the package too: the console's texture downscaler imports it, build.ps1)
-        pip install zstandard numpy
+        # (numpy and texture2ddecoder (MIT) go in the package too: the console's texture downscaler imports them, build.ps1)
+        pip install zstandard numpy texture2ddecoder==1.0.6
         if ($LASTEXITCODE) { throw "pip install failed ($LASTEXITCODE)" }
         # (the folder reaches Python through the environment: written into a '-c' string, its backslashes are escapes
         # ('\t' a tab, '\a' a bell), so Python could not open the archives and neither tar nor the build ever had a

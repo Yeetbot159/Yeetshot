@@ -156,6 +156,11 @@ if ($NoTools) {
             throw 'numpy is not installed for the build Python (pip install numpy): the console cannot fetch it (or pass -NoTools)'
         }
     }
+    # (the same downscaler's decoder: with it the interface's pictures are averaged, without it cut to squares. A small module that
+    # needs nothing but python3.dll and the C runtime above)
+    if (-not (Test-Path (Join-Path $siteOut 'texture2ddecoder'))) {
+        throw 'texture2ddecoder is not installed for the build Python (pip install texture2ddecoder==1.0.6): the console cannot fetch it (or pass -NoTools)'
+    }
     # The console's AppContainer refuses numpy's delvewheel os.add_dll_directory call on the packaged numpy.libs
     # path (WinError 87 in the tester logs). Put the .libs DLLs beside python.exe (the loader's application
     # directory, searched for every extension module's imports) and drop the delvewheel call from numpy/__init__.py.

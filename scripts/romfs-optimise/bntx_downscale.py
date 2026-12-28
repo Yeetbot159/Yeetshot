@@ -2,7 +2,7 @@
 """Vectorized single-mip Tegra block-linear BNTX downscaler (read-only from .nup via longshot_romfs.idx).
 
 Never modifies the .nup file. Writes downscaled .bntx.zs replacements into a Longshot mod romfs folder.
-UI textures are downscaled; Tex/RBake_* lightmaps are left at full size (the current game stops loading a
+UI textures are downscaled, their pixels averaged where a decoder is there (ui_shrink.py), else by blocks left out; Tex/RBake_* lightmaps are left at full size (the current game stops loading a
 save when they are downscaled).
 
     python scripts/romfs-optimise/bntx_downscale.py <longshot_romfs.idx> <out-romfs-dir> [--filter SUBSTR] [--jobs N]
@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import console_progress
+import ui_shrink
 import zstandard as zstd
 from compress_extra_assets import parse_index, read_entry
 from hookymod.zs import frame_info
@@ -113,6 +114,27 @@ def downscale_texture_data(raw_data: bytes, w: int, h: int, layers: int, bpb: in
     return nw, nh, new_bh_log2, bytes(out)
 
 
+def shrink_texture_data(raw_data: bytes, fmt: int, w: int, h: int, layers: int, bpb: int, bh_log2: int, scale: int):
+    """downscale_texture_data's result with the pixels averaged (ui_shrink.py), the format it has now first; None when it can't."""
+    bx, by = (w + 3) // 4, (h + 3) // 4
+    layer_size, src_offs = gob_offsets(bx, by, bpb, bh_log2)
+    if layer_size * layers != len(raw_data):
+        return None
+    nw, nh = w // scale, h // scale
+    nbx, nby = (nw + 3) // 4, (nh + 3) // 4
+    new_bh_log2 = pick_bh_log2(nby, bh_log2)
+    new_layer_size, dst_offs = gob_offsets(nbx, nby, bpb, new_bh_log2)
+    if new_layer_size >= layer_size:
+        return None
+    src_arr = np.frombuffer(raw_data, dtype=np.uint8)
+    out = np.zeros(new_layer_size * layers, dtype=np.uint8)
+    for l in range(layers):
+        linear = src_arr[l * layer_size : (l + 1) * layer_size][src_offs.ravel()].tobytes()
+        new_fmt, blocks = ui_shrink.shrink_layer(linear, fmt, w, h, scale)
+        out[l * new_layer_size : (l + 1) * new_layer_size][dst_offs.ravel()] = blocks.ravel()
+    return new_fmt, nw, nh, new_bh_log2, out.tobytes()
+
+
 def downscale_bntx(src: bytes, is_ui: bool):
     if len(src) < 0x40 or src[:4] != b"BNTX":
         return None, 0
@@ -125,6 +147,11 @@ def downscale_bntx(src: bytes, is_ui: bool):
 
     old_brtd_size = struct.unpack_from("<Q", src, brtd + 8)[0]
     old_brtd_end = brtd + old_brtd_size
+
+    def name_of(brti):
+        at = struct.unpack_from("<Q", src, brti + 0x60)[0]
+        n = struct.unpack_from("<H", src, at)[0] if 0 < at < len(src) - 2 else 0
+        return src[at + 2 : at + 2 + n].decode("utf-8", "replace").lower()
 
     texs = []
     for i in range(count):
@@ -169,8 +196,16 @@ def downscale_bntx(src: bytes, is_ui: bool):
                 scale = 4 if max_dim >= 1024 else (2 if max_dim >= 256 else 0)
             else:
                 scale = 4 if max_dim >= 512 else (2 if max_dim >= 128 else 0)
+            smooth = is_ui and scale >= 2 and ui_shrink.can_shrink(fmt, w, h, scale)
+            if smooth and any(k in name_of(brti) for k in ui_shrink.KEEP_SIZE):
+                scale = 0
             if scale >= 2:
-                res = downscale_texture_data(raw_data, w, h, layers, bpb, bh_log2, scale)
+                res = shrink_texture_data(raw_data, fmt, w, h, layers, bpb, bh_log2, scale) if smooth else None
+                if res is not None:
+                    fmt, *res = res
+                    struct.pack_into("<I", out_head, brti + 0x1C, fmt)
+                else:
+                    res = downscale_texture_data(raw_data, w, h, layers, bpb, bh_log2, scale)
                 if res is not None:
                     nw, nh, new_bh_log2, new_data = res
                     struct.pack_into("<I", out_head, brti + 0x24, nw)
@@ -269,6 +304,8 @@ def main():
 
     if args.limit > 0:
         todo = todo[: args.limit]
+    print("UI textures: " + ("their pixels averaged" if ui_shrink.decoder is not None
+                             else "blocks left out (no texture2ddecoder here): coarse"), flush=True)
     print(f"matched {len(todo)} .bntx.zs files (mode={'dir' if dir_mode else 'idx'}, jobs={args.jobs})", flush=True)
 
     tl = threading.local()
