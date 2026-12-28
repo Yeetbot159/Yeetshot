@@ -50,6 +50,9 @@ const Profile& series_x();
 // The mode the player chose; Auto picks by the console, and an unknown console gets the Series S's (the safer one).
 const Profile& profile_for(Mode mode, Model console);
 uint32_t renderer_memory_cap_mb(const Profile& profile, uint64_t expected_limit_bytes);
+// What to tell a player whose console gives the app the memory of an App (about 1 GB) and not of a Game (about 5 GB): "" when it is
+// enough, or not known. The two limits are the one now and the one the console expects to give (it can begin lower and grow)
+std::string app_type_note(uint64_t limit_bytes, uint64_t expected_limit_bytes);
 
 // The text of the game's settings/launcher.ini (longshot-game settings_file::LAUNCHER_FILE): the profile's lines, the
 // Output resolution row, and the Game language and Performance overlay rows' (settings.h; no line for an empty one: as set in the game). The game sets a line over its own settings.toml only when it is another than at its last start, so

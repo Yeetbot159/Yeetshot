@@ -22,6 +22,12 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **Stop a build:** press A on Build twice while it builds. What is compiled is kept: press Build again and it goes on from there.
 - **Too little room is said before the build starts**, not an hour in. A first build needs about 4.6 GB free, a later one about 3.6 GB.
 
+## Setup
+- **"App type" is checked:** when the console runs YeetShot as an App it gives it about 1 GB, and the game and the build stop without a
+  reason. The launcher says so now, and where to set it to Game.
+- **A USB drive plugged in after the app started is found by itself.** Until now you had to press A on ROMFS folder.
+- The install guide (`docs/user/xbox-install.md`) is written again for the app as it is.
+
 ## The game's menu
 - "GPU and memory" (Graphics tab) no longer ends in a title with nothing under it, and its text is translated again.
 - "Texture budget" there says where the Xbox's is set: Tex budget, on the launcher's Graphics tab.

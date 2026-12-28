@@ -95,6 +95,13 @@ uint32_t renderer_memory_cap_mb(const Profile& profile, uint64_t expected_limit_
     return static_cast<uint32_t>(std::min<uint64_t>(profile.renderer_memory_mb, half_expected_mb));
 }
 
+std::string app_type_note(uint64_t limit_bytes, uint64_t expected_limit_bytes) {
+    const uint64_t most = std::max(limit_bytes, expected_limit_bytes);
+    if (!most || most >= (4ull << 30)) return {};
+    return "The console gives YeetShot only " + std::to_string(most >> 20) + " MB, too little for the game: it runs as an App. In Dev Home "
+           "select YeetShot, press View, choose View details and set App type to Game, then start it again.";
+}
+
 std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language, const std::string& overlay) {
     std::string out;
     for (const auto& [key, value] : p.options) out += key + "=" + value + "\n";

@@ -77,6 +77,14 @@ static std::string read_qr() {
     return out;
 }
 
+static void test_app_type() {
+    const uint64_t gb = 1ull << 30;
+    CHECK(lx::app_type_note(gb, gb).find("App type to Game") != std::string::npos && lx::app_type_note(gb, gb).find("1024 MB") != std::string::npos,
+          "an app the console runs as an App is told what to set");
+    CHECK(lx::app_type_note(5 * gb, 5 * gb).empty() && lx::app_type_note(2 * gb, 5 * gb).empty() && lx::app_type_note(0, 0).empty(),
+          "not one that runs as a Game, whose limit may begin lower, nor when it is not known");
+}
+
 // The Update row: GitHub's answer, a module that is whole, and what A does
 static void test_update() {
     CHECK(read_qr() == lx::kDownload, "the QR code on the page is the newest package's link");
@@ -785,6 +793,7 @@ int main() {
         CHECK(over && *ran == 1, "a waited call still running when the wait ends finishes by itself");
     }
 
+    test_app_type();
     test_update();
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");

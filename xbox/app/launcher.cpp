@@ -285,7 +285,8 @@ lx::Model read_model() {
     return lx::model_from_device_id(info.vendorId == GAMING_DEVICE_VENDOR_ID_MICROSOFT, uint32_t(info.deviceId));
 }
 
-void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exefs) {
+// quiet: one the app makes by itself, for a drive plugged in later: said only when it finds something
+void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exefs, bool quiet = false) {
     {
         std::lock_guard lk(S.m);
         if (S.scanning) return;
@@ -328,6 +329,7 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
     auto romfs_folders = lx::find_romfs_folders(drives);
     auto exefs_folders = lx::find_exefs_folders(drives);
     const size_t romfs_count = romfs_folders.size(), exefs_count = exefs_folders.size();
+    if (quiet && !romfs_count && !exefs_count) return;
     {   // (debug: what the scan saw, for the local PC test)
         std::string dbg = "drives:";
         for (auto& d : drives) dbg += " " + narrow(d.wstring());
@@ -1388,6 +1390,19 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         return S.work == Work::build || S.work == Work::optimise;
     }
 
+    // (a USB drive plugged in, or awake, only after the app looked: it looks again every 10 s while it has found nothing)
+    void look_for_drive(const std::string& romfs, const std::string& exefs) {
+        const uint64_t now = GetTickCount64();
+        if (!looked_at_) looked_at_ = now;
+        if (now - looked_at_ < 10000 || g_playing) return;
+        looked_at_ = now;
+        {
+            std::lock_guard lk(S.m);
+            if (S.scanning || S.work != Work::none || !S.romfs_folders.empty() || !S.exefs_folders.empty()) return;
+        }
+        start_background([romfs, exefs] { scan_drives(romfs, exefs, true); });
+    }
+
     // (the console dims its screen, and may turn itself off, when nobody presses anything for a while: not while the optimiser or
     // the build works, or in the game. Windows lets go of it while the app is not in front. The window's thread)
     void keep_awake() {
@@ -1443,6 +1458,8 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         S.model = read_model();
         try { S.memory_limit = winrt::Windows::System::MemoryManager::AppMemoryUsageLimit(); } catch (...) {}
         try { S.expected_memory_limit = winrt::Windows::System::MemoryManager::ExpectedAppMemoryUsageLimit(); } catch (...) {}
+        const std::string app_type = lx::app_type_note(S.memory_limit, S.expected_memory_limit);
+        if (!app_type.empty()) S.note(app_type);
         save_settings();
         start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
         start_background(look_for_launcher);
@@ -1450,6 +1467,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
             keep_awake();
+            look_for_drive(wanted_romfs, wanted_exefs);
             draw();
         }
     }
@@ -1691,6 +1709,7 @@ private:
             };
             switch (row) {
             case kConsole:
+                if (const std::string note = lx::app_type_note(S.memory_limit, S.expected_memory_limit); !note.empty()) return {"Console profile", note};
                 return {"Console profile", console + ". Auto applies the safer of the two graphics profiles."};
             case kMode:
                 return {"Graphics profile", std::string(p.name) + ": " + p.summary + "."};
@@ -2323,6 +2342,7 @@ private:
     fs::path module_asked_;         // (the game module draw() last looked for, when, and whether it was there)
     uint64_t module_asked_at_ = 0;
     uint64_t suspended_at_ = 0;
+    uint64_t looked_at_ = 0;   // (look_for_drive)
     lx::MovingBar bar_;   // (the status line's)
     bool has_module_ = false;
 };
