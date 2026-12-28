@@ -23,6 +23,7 @@ int rx_start(void *window);
 void rx_resize(int width, int height);
 void rx_close_asked(void);
 void hos_window_closed_exit(void);
+void hos_restart_ask(void);
 void hos_input_clear_toggles(void);
 int hos_text_focus(void);
 void hos_text_put(uint32_t c);
@@ -70,8 +71,11 @@ int hos_window_menu_mouse(int free, int esc_opened) {
     (void)free, (void)esc_opened;
     return 0;
 }
-void hos_window_restart(void) {}
-void hos_window_quit(void) {}
+/* (the menu's Restart and Quit, from the game's thread: taken by display_main, which closes as when the console does. Nothing on the
+   console starts the app again: after a Restart the player opens it and presses Play) */
+static volatile LONG close_wanted;   /* (1 quit, 2 restart) */
+void hos_window_restart(void) { InterlockedExchange(&close_wanted, 2); }
+void hos_window_quit(void) { InterlockedExchange(&close_wanted, 1); }
 
 int hos_screen_primary(int *width, int *height) {
     if (hos_uwp && hos_uwp->window_size) {
@@ -226,6 +230,13 @@ static DWORD WINAPI display_main(void *p) {
     }
     SetEvent(renderer_up);
     for (;;) {
+        const LONG wanted = close_wanted;
+        if (wanted) {
+            hos_log("display: the menu's %s: the game closes", wanted == 2 ? "Restart" : "Quit");
+            if (wanted == 2) hos_restart_ask();
+            rx_close_asked();
+            hos_window_closed_exit();
+        }
         LongshotUwpEvent e;
         while (hos_uwp->poll_event(&e)) {
             switch (e.type) {

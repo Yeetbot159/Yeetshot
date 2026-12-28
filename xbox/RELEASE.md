@@ -39,6 +39,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **Upscaler acted as Off whatever it said:** Game's own smooths the edges of the enlarged picture again; Off is the plain stretch.
 - **The FPS counter showed nothing on the console.** It shows the frame rate, the graph and the times now; with its hardware lines on,
   also the size the 3D is drawn at.
+- **Quit and Restart did nothing on the console**, even once confirmed. Both close the game now, after a save being written is finished.
+  The console does not start it again by itself: after Restart, open Longshot and press Play.
 - **The Mods tab could stop working:** opening it takes the console a little over the 5 ms a mod may use at once, and three times in a
   minute stops the mod. The game's own menu mods have 8 ms now. Mods you add keep 5 ms.
 
