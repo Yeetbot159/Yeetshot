@@ -59,6 +59,7 @@ static void expect(unsigned texture_w, unsigned texture_h, unsigned picture_w, u
     CHECK(size.width == picture_w && size.height == picture_h);
 }
 
+void hos_memory_map_log(void) {}   /* (host/mkw_glue.c: the memory map, at two presents) */
 void hos_display_first_frame(void) {}   /* (host/display.c: the first frame shown, the launcher told) */
 int main(void) {
     HosControlPicture size;

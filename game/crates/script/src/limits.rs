@@ -17,7 +17,8 @@
 //!   information, at most every 10 s a mod, and never fault a mod.
 //! - **callback** 5 ms. The interpreter polls the interrupt every 10,000 steps; the watchdog (crate::watchdog) has it
 //!   poll at its next step once a call's budget has passed on the wall clock. Time in one builtin is not interrupted:
-//!   a callback that ran past its budget there is a fault when it returns.
+//!   a callback that ran past its budget there is a fault when it returns. A built-in mod's callback has the frame's
+//!   8 ms: on the Xbox the Mods tab's first drawing takes 5.1 to 5.4 ms, and three faults stopped the tab.
 //! - **mod a frame** 2 ms of one mod's script in a game frame is warned about (at most every 10 s), 8 ms faults.
 //! - **all a frame** 4 ms of every mod's script together in a frame is warned about.
 //! - **faults** 3 in a minute stop the mod for the session. One call that ran more than [`OVERRUN_STOP_NS`] of CPU past

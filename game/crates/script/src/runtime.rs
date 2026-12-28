@@ -628,6 +628,10 @@ impl ModState {
         // 8 ms, so the interrupt cuts the call that crosses it; once it is spent, the mod's callbacks are not run until
         // the next frame, with one fault for the frame. Not a worker's: its pool thread has budgets of its own)
         let mut frame_cut = false;
+        if self.system && !self.is_worker() && budget_ns == crate::limits::CALLBACK_NS {
+            // (a built-in mod is Longshot's own code: the frame's budget is its limit, warned about from 2 ms)
+            budget_ns = MOD_FRAME_FAULT_NS;
+        }
         if self.depth.get() == 0 && !self.is_worker() && !self.uncounted.get() {
             let left = MOD_FRAME_FAULT_NS - self.frame_ns.get();
             if left <= 0 {
@@ -1486,6 +1490,28 @@ mod tests {
         assert!(!call_with(&m, "(function (f) { f(); })", f));
         let e = m.last_error.borrow().clone();
         assert!(e.contains("it ran 6.0 ms of CPU, over the 5 ms a callback may"), "{e}");
+        m.destroy();
+    }
+
+    #[test]
+    fn a_built_in_mod_may_use_its_whole_frame_in_one_callback() {
+        // (the Xbox's core is slower: the Mods tab's first drawing took 5.1 to 5.4 ms there, and was a fault each time)
+        let host = RuntimeHost::for_mod(ModId::new("system/test"), "/nonexistent/longshot-script-test".into(), true);
+        let shared = Shared::new(
+            crate::bind::tables::fake::tables(Vec::new(), Vec::new()),
+            &[],
+            Box::new(ServiceHooks),
+            Arc::new(Settlements::default()),
+        );
+        let m = make(host, &Limits::default(), &shared).expect("a runtime");
+        assert!(m.system);
+        let f = clock_fn(&m, || host_sys::fake::spend_user(5_400_000));
+        assert!(call_with(&m, "(function (f) { f(); })", f), "{}", m.last_error.borrow());
+        assert_eq!(m.faults_total.get(), 0);
+        // (the frame's 8 ms still end it: 5.4 of them are spent)
+        let f = clock_fn(&m, || host_sys::fake::spend_user(5_400_000));
+        assert!(!call_with(&m, "(function (f) { f(); })", f));
+        assert!(m.last_error.borrow().contains("over 8 ms of CPU"), "{}", m.last_error.borrow());
         m.destroy();
     }
 

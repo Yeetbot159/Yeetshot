@@ -194,24 +194,19 @@ impl GameFiles for ReadStage {
                 for f in own {
                     fsx::remove_file(&staging.join(f))?;
                 }
-                // (a romfs folder already in the game folder that the builder did not make is the player's own: the
-                // links would write over its files, and the note would then take the whole folder for the builder's.
-                // The launcher's game folder is the dump's folder, though, so its romfs is the very one being built,
-                // hard-linked here and never written over: that one is not refused)
                 let dir = out.join("romfs");
-                let there = dir.symlink_metadata().is_ok();
-                let empty = std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_none()) && !dir.is_symlink();
-                if there && !empty && !crate::folder::romfs_made_here(out) && !fsx::same_file(from, &dir) {
-                    return Err(Error::player(
-                        "romfs_folder_theirs",
-                        format!(
-                            "The game folder already has a romfs folder, {}, that the builder did not make: it is \
-                             yours, and a build from your dump would write over it. Move it out of the game folder, \
-                             or choose another game folder, then build again.",
-                            dir.display()
-                        ),
-                    ));
-                }
+                let (there, empty) = match romfs_there(from, out, xbox())? {
+                    There::Kept => {
+                        let files = fsx::files_under(&dir)?.len();
+                        return Ok(RomfsPlaced {
+                            files,
+                            romfs_dir: RomfsDir::Theirs,
+                            remove: own.iter().map(|f| f.to_string()).collect(),
+                            ..RomfsPlaced::default()
+                        });
+                    }
+                    There::Link { there, empty } => (there, empty),
+                };
                 // (hard links, no copy: where a link is refused, another drive, it is a copy of 26 GB. Linked now,
                 // before the swap, as no 26 GB is staged: the player's own files, which the old build reads the same)
                 // (noted before the first link when the builder makes it from nothing: a build stopped half way
@@ -233,6 +228,57 @@ impl GameFiles for ReadStage {
             }
         }
     }
+}
+
+/// The game built is the Xbox app's module: the app names the romfs at each start, so none in the game folder is read.
+fn xbox() -> bool {
+    std::env::var("LONGSHOT_XBOX").as_deref() == Ok("1")
+}
+
+/// The `romfs` folder in the game folder of a build from a dump ([`romfs_there`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum There {
+    /// The dump is linked there: over the builder's own links, the dump itself, or nothing (`empty`: an empty folder).
+    Link { there: bool, empty: bool },
+    /// The player's own whole romfs, left as it is and read for the assets (the Xbox).
+    Kept,
+}
+
+/// What a build from the dump `from` does with the `romfs` folder of the game folder `out`.
+///
+/// One the builder did not make is the player's own: the links would write over its files, and the note would then take
+/// the whole folder for the builder's, so it is refused. The launcher's game folder is the dump's folder, though, so its
+/// romfs may be the very one being built, hard-linked and never written over: that one is not. Nor is the Xbox's
+/// (`xbox`) when it is the game's whole romfs: the player's files are in `Longshot/game/romfs` there and Optimise ROMFS
+/// puts its copy beside them, so a build from the copy always finds the original.
+fn romfs_there(from: &Path, out: &Path, xbox: bool) -> Result<There> {
+    let dir = out.join("romfs");
+    let there = dir.symlink_metadata().is_ok();
+    let empty = std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_none()) && !dir.is_symlink();
+    if !there || empty || crate::folder::romfs_made_here(out) || fsx::same_file(from, &dir) {
+        return Ok(There::Link { there, empty });
+    }
+    if xbox && checks::check_romfs_folder(&dir).is_ok() {
+        return Ok(There::Kept);
+    }
+    Err(Error::player(
+        "romfs_folder_theirs",
+        format!(
+            "The game folder already has a romfs folder, {}, that the builder did not make: it is yours, and a build from \
+             your dump would write over it. Move it out of the game folder, or choose another game folder, then build \
+             again.",
+            dir.display()
+        ),
+    ))
+}
+
+/// The romfs stage's refusals of a dump, before anything is read or compiled: the stage runs beside the compile, whose
+/// end it waited for, so a player was told after the whole build.
+pub fn check_dump_romfs(game: &GameSource, out: &Path) -> Result<()> {
+    if let GameSource::Folder { romfs: from, .. } = game {
+        romfs_there(from, out, xbox())?;
+    }
+    Ok(())
 }
 
 impl Patches {
@@ -336,6 +382,13 @@ mod tests {
         assert!(matches!(e, Error::Player { code: "romfs_folder_theirs", .. }), "{e}");
         assert_eq!(std::fs::read(out.join("romfs/Pack/ZsDic.pack.zs")).unwrap(), b"theirs");
         assert!(!crate::folder::romfs_made_here(&out), "not taken for the builder's");
+        // (said before the build reads or compiles anything, too: build.rs)
+        let e = check_dump_romfs(&game, &out).unwrap_err();
+        assert!(matches!(e, Error::Player { code: "romfs_folder_theirs", .. }), "{e}");
+        // (the Xbox: a folder that is not the whole romfs is refused as well)
+        std::fs::remove_file(out.join("romfs/Pack/ZsDic.pack.zs")).unwrap();
+        std::fs::write(out.join("romfs/Pack/other"), b"theirs").unwrap();
+        assert!(romfs_there(&dump, &out, true).is_err(), "a mod's files are not the game's romfs");
         // (none there: made, and noted the builder's; a build after links it again)
         fsx::remove_tree(&out.join("romfs")).unwrap();
         ReadStage.romfs(&game, &out, &staging, &r).unwrap();
@@ -348,6 +401,21 @@ mod tests {
         std::fs::create_dir_all(out.join("romfs")).unwrap();
         ReadStage.romfs(&game, &out, &staging, &r).unwrap();
         assert!(crate::folder::romfs_made_here(&out));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_xbox_builds_from_the_optimised_copy_beside_the_original() {
+        // (the console's layout: Longshot/game/romfs is the player's, Optimise ROMFS makes Longshot/game/romfs-optimised)
+        let d = crate::scratch("romfs-beside");
+        let out = d.join("Longshot/game");
+        let (original, copy) = (out.join("romfs"), out.join("romfs-optimised"));
+        stand_in_dump(&original);
+        stand_in_dump(&copy);
+        assert_eq!(romfs_there(&copy, &out, true).unwrap(), There::Kept);
+        assert!(romfs_there(&copy, &out, false).is_err(), "a PC's game reads the folder beside it: refused");
+        assert_eq!(romfs_there(&original, &out, true).unwrap(), There::Link { there: true, empty: false });
+        assert!(!crate::folder::romfs_made_here(&out), "still the player's");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -1661,11 +1661,13 @@ mod tests {
         assert!(check_places(&d.join("dl/Longshot"), &work, &[], &nup).is_ok());
         assert!(check_places(&d.join("dl"), &work, &[], &nup).is_err());
         assert!(check_places(&game, &d.join("dl"), &[], &nup).is_err());
-        // (a dump: either way round, the game folder or the work folder)
+        // (a dump: the work folder either way round, the game folder inside it; a game folder that holds the dump is the
+        // Xbox's and the launcher's, Longshot/game with romfs and exefs in it)
         let dump = d.join("dump");
         let folder = GameSource::Folder { romfs: dump.join("romfs"), exefs: dump.join("exefs") };
         assert!(check_places(&game, &work, &[], &folder).is_ok());
-        for (out, w) in [(&dump, &work), (&dump.join("romfs/x"), &work), (&game, &dump.join("exefs")), (&d, &work)] {
+        assert!(check_places(&dump, &work, &[], &GameSource::Folder { romfs: dump.join("romfs"), exefs: dump.join("exefs") }).is_ok());
+        for (out, w) in [(&dump.join("romfs/x"), &work), (&game, &dump.join("exefs"))] {
             assert!(
                 matches!(check_places(out, w, &[], &folder), Err(Error::Player { code: "game_files_overlap", .. })),
                 "{} {}",

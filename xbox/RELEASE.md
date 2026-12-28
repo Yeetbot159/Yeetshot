@@ -29,6 +29,10 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
   the way or at rest.
 - `launcher.log` and `longshot_log.txt` say which reader the game uses and when the first press comes.
 
+## The game's menu
+- **The Mods tab could stop working:** opening it takes the console a little over the 5 ms a mod may use at once, and three times in a
+  minute stops the mod. The game's own menu mods have 8 ms now. Mods you add keep 5 ms.
+
 ## Start and memory
 - The shader cache is kept in the app's own folder. On most consoles it could not be written at all, so every start made every shader
   again, a second or more for the large ones. The first start is still slow, the next ones should not be.
@@ -37,6 +41,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 - **"undefined symbol: longshot_uwp_..." (issue 15):** the linker mistook the bundle of compiled files for one it had read, and left it
   out. The bundle goes first now, and if a file is still left out, the link is tried again.
 - That error also threw away everything compiled so far. It is kept.
+- **Your own `romfs` folder beside `romfs-optimised` (issue 19):** the Build compiled everything and only then refused it, until you
+  renamed the folder. It uses the optimised copy now and leaves your folder as it is. A folder it can't use is refused at the start.
 
 ## The launcher
 - It says when the game was built by an older version, and after a failed Build that Play still starts the old one.

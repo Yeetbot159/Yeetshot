@@ -504,6 +504,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let menu_language = folder::menu_language(&p.out);
     disk_warnings(st, p, r);
     st.game.check_writable(&p.out)?;
+    crate::read::check_dump_romfs(&o.game, &p.out)?;
     r.log(format!(
         "building {} into {} (work {}, store {}, {} workers)",
         match &o.game {
@@ -791,7 +792,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     if !gone.is_empty() {
         r.log(format!("the game folder: {} removed (this build has none of them)", gone.join(", ")));
     }
-    if romfs.romfs_dir == crate::stages::RomfsDir::Theirs {
+    if romfs.romfs_dir == crate::stages::RomfsDir::Theirs && matches!(o.game, GameSource::Nup(_)) {
         r.warn(
             "romfs_folder_kept",
             format!(
