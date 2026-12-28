@@ -4,6 +4,7 @@
 //   Mode        Auto, Series S or Series X: the game's settings and the builder's pace for that console (profiles.h)
 //   Game files  the player's romfs and exefs folders, found on their USB drive (game_files.h)
 //   Build       uses the package's Python and llvm-mingw toolchain to build the game from them on the console
+//   Update      looks for a newer launcher on GitHub and shows how to install it, or builds what changed in the game (update.h)
 //   Play        loads the game module the build left on the drive (xbox/loader), and will start the game
 //
 // The mode's settings go to settings\launcher.ini in LocalState at each start of the game, which reads them over its own.
@@ -26,9 +27,12 @@
 #include <winrt/Windows.System.Profile.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
+#include <winrt/Windows.Web.Http.Headers.h>
+#include <winrt/Windows.Web.Http.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -53,6 +57,7 @@
 #include "present.h"
 #include "profiles.h"
 #include "settings.h"
+#include "update.h"
 
 using namespace winrt;
 using namespace winrt::Windows::ApplicationModel::Core;
@@ -146,6 +151,10 @@ struct State {
     std::vector<std::string> notes;   // (the panel under the rows)
     std::string version = "?";        // (the package's, "v4.0.42.0")
     std::string system = "?";         // (the console's own version, "10.0.26100.1")
+    lx::Release newest;       // (the newest launcher on GitHub, once it has answered: asked)
+    bool asked = false, asking = false, install_page = false;
+    lx::Game game = lx::Game::none;   // (the one in the chosen storage, and the version that built it: draw() looks)
+    std::string built;
     lx::LauncherLog file;
 
     void note(const std::string& s) { write(s, true); }
@@ -939,6 +948,107 @@ void run_or_measure_build() {
     }
 }
 
+// Asks GitHub for the newest launcher. What went wrong, "" when it answered (also with another thread asking already)
+std::string ask_github() {
+    {
+        std::lock_guard lk(S.m);
+        if (S.asking) return {};
+        S.asking = true;
+    }
+    struct Asked {
+        ~Asked() {
+            std::lock_guard lk(S.m);
+            S.asking = false;
+        }
+    } asked;
+    try {
+        winrt::Windows::Web::Http::HttpClient http;
+        // (GitHub refuses a request that names no program)
+        http.DefaultRequestHeaders().TryAppendWithoutValidation(L"User-Agent", L"YeetShot");
+        const auto get = http.GetAsync(winrt::Windows::Foundation::Uri(widen(lx::kNewestRelease)));
+        if (get.wait_for(std::chrono::seconds(20)) == winrt::Windows::Foundation::AsyncStatus::Started) {
+            get.Cancel();
+            return "no answer in 20 seconds";
+        }
+        const auto answer = get.GetResults();
+        if (!answer.IsSuccessStatusCode()) return "it answered " + std::to_string(int(answer.StatusCode()));
+        const lx::Release newest = lx::newest_release(narrow(std::wstring(answer.Content().ReadAsStringAsync().get())));
+        if (newest.version.empty()) return "its newest release is not an Xbox one";
+        S.log("Update: the newest launcher on GitHub is " + newest.version + (newest.ready ? "." : ", its package not there yet."));
+        std::lock_guard lk(S.m);
+        S.newest = newest, S.asked = true;
+        return {};
+    } catch (const winrt::hresult_error& e) {
+        char code[16];
+        snprintf(code, sizeof code, "0x%08x", unsigned(int32_t(e.code())));
+        return "no connection (" + std::string(code) + ")";
+    }
+}
+
+// (as the app starts: said only when there is something to install)
+void look_for_launcher() {
+    const std::string why = ask_github();
+    if (!why.empty()) return S.log("Update: GitHub was not asked at the start: " + why + ".");
+    std::string version;
+    lx::Release newest;
+    {
+        std::lock_guard lk(S.m);
+        version = S.version, newest = S.newest;
+    }
+    if (newest.ready && lx::newer(newest.version, version))
+        S.note("Launcher " + newest.version + " is out: choose Update to see how to install it.");
+}
+
+// The Update row's A
+void run_update() {
+    {
+        std::lock_guard lk(S.m);
+        if (S.work != Work::none || S.asking || g_playing) return;
+    }
+    if (const std::string why = ask_github(); !why.empty())
+        S.note("GitHub could not say whether there is a new launcher: " + why + ".");
+    std::string version;
+    lx::Release newest;
+    fs::path base;
+    {
+        std::lock_guard lk(S.m);
+        version = S.version, newest = S.newest;
+        if (S.tuning.build_storage == "internal") base = local_folder;
+        else if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) {
+            base = S.romfs_folders[S.romfs].drive_root;
+            if (base.empty()) base = S.romfs_folders[S.romfs].folder.root_path();
+        }
+    }
+    const std::string built = base.empty() ? std::string() : lx::built_with(base);
+    const lx::Game game = base.empty() ? lx::Game::none : lx::game_state(lx::module_path(base), built, version);
+    switch (lx::update_step(version, newest, game)) {
+    case lx::UpdateStep::install: {
+        S.log("Update: how to install " + newest.version + " is shown.");
+        std::lock_guard lk(S.m);
+        S.install_page = true;
+        return;
+    }
+    case lx::UpdateStep::build:
+        if (base.empty()) S.note("Select a ROMFS folder first: the game is on its drive.");
+        else if (game == lx::Game::damaged)
+            S.note("The game's file at " + narrow(lx::module_path(base).wstring()) + " is damaged or not all there. Press Build: it goes on "
+                   "from what is compiled already.");
+        else
+            S.note("No Build has finished in this Build storage, so there is no game to update. Press Build: it goes on from what is compiled "
+                   "already.");
+        return;
+    case lx::UpdateStep::nothing:
+        S.note("The game is up to date: " + version + " built it.");
+        return;
+    case lx::UpdateStep::game: break;
+    }
+    S.note("Updating the game from " + (built.empty() ? std::string("an older version") : built) + " to " + version + ". " +
+           (lx::compiled_files_kept(lx::work_folder(base))
+                ? "Only what changed is compiled; joining it into the game takes the most time. The game you have stays until the new one is done."
+                : "The files compiled before are gone from the work folder, so this takes as long as the first Build."));
+    run_or_measure_build();
+}
+
 // ---- the game: the module built on the drive, its main on a thread of its own ----
 
 CoreWindow g_window{nullptr};
@@ -1155,7 +1265,7 @@ void play() {
 // ---- the window ----
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
-enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kPlay, kPlayRows };
+enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPlay, kPlayRows };
 enum GfxRow { kOutRes, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
@@ -1295,6 +1405,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         try { S.expected_memory_limit = winrt::Windows::System::MemoryManager::ExpectedAppMemoryUsageLimit(); } catch (...) {}
         save_settings();
         start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
+        start_background(look_for_launcher);
         init_graphics();
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -1313,6 +1424,13 @@ private:
         const bool rb = k == VirtualKey::GamepadRightShoulder || k == VirtualKey::E || k == VirtualKey::Tab;
         const bool a = k == VirtualKey::Enter || k == VirtualKey::GamepadA;
         const bool y = k == VirtualKey::GamepadY || k == VirtualKey::R;
+        {   // (how to install a launcher: over the whole page, until it is closed)
+            std::lock_guard lk(S.m);
+            if (S.install_page) {
+                if (a || k == VirtualKey::GamepadB || k == VirtualKey::Escape) S.install_page = false;
+                return;
+            }
+        }
         if (lb || rb) {
             tab_rows_[tab_] = row_;
             tab_ = (tab_ + kTabs + (rb ? 1 : -1)) % kTabs;
@@ -1432,6 +1550,7 @@ private:
             }
             if (row_ == kOptimise) start_background(run_romfs_optimise);
             if (row_ == kBuild) start_background(run_or_measure_build);
+            if (row_ == kUpdate) start_background(run_update);
             if (row_ == kPlay) start_background(play);
             return;
         }
@@ -1459,6 +1578,12 @@ private:
                 return value;
             };
             const std::string left = S.build.left(GetTickCount64());
+            const bool no_storage = S.tuning.build_storage != "internal" && S.romfs < 0;   // (the game is on the ROMFS's drive)
+            std::string update = lx::update_row(S.version, S.newest, S.asked, S.game, S.built);
+            if (S.asking) update = "Looking for a new launcher...";
+            else if (S.work == Work::build) update = "Wait for the build to finish";
+            else if (no_storage && lx::update_step(S.version, S.newest, S.game) != lx::UpdateStep::install)
+                update = S.scanning ? "Scanning USB storage..." : "Select the ROMFS folder first";
             return {
                 {"Console", console},
                 {"Mode", "<  " + mode + "  >"},
@@ -1470,6 +1595,7 @@ private:
                 {"Overlay", std::string("<  ") + lx::overlay_name(S.tuning.overlay) + "  >"},
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
+                {"Update", update, false, false, false, true},
                 {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch Longshot", false, false, true, true},
             };
         }
@@ -1548,6 +1674,10 @@ private:
             case kBuild:
                 return {"Build on console", "Compiles the game from the selected folders into Longshot\\game: 20 minutes to 2 hours the first time. Keep "
                                             "YeetShot on the screen: the console pauses the build when you leave the app."};
+            case kUpdate:
+                return {"Update", "Looks for a newer launcher on GitHub and shows how to install it. When you have the newest, it updates the game: "
+                                  "a finished game is built again from the files compiled before, only what changed is compiled. The game "
+                                  "you have stays until the new one is done."};
             case kPlay:
                 return {"Start the game", "Loads Longshot's game module from Longshot\\game and launches with D3D12 <5 GB "
                                           "budgets plus your Graphics & Advanced tab settings."};
@@ -1826,7 +1956,7 @@ private:
     }
 
     // (the footer: the controller's hints as quiet keys, and the package's version at the right end)
-    void footer(float x, float y, float w, float h) {
+    void footer(float x, float y, float w, float h, bool install = false) {
         panel(x, y, w, h, 12 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
         const float center_y = y + h / 2;
         float cursor = x + 18 * ui_;
@@ -1839,16 +1969,66 @@ private:
             text(action, small_.get(), quiet_.get(), cursor, center_y - 12 * ui_, action_w, 24 * ui_);
             cursor += action_w + 28 * ui_;
         };
-        hint("LB / RB", "Tabs");
-        hint("D-PAD", "Navigate");
-        hint("L / R", "Change");
-        hint("A", "Select / toggle");
-        if (tab_ == kTabGraphics || tab_ == kTabAdvanced) hint("Y", "Reset defaults");
+        if (install) {
+            hint("B", "Back");
+        } else {
+            hint("LB / RB", "Tabs");
+            hint("D-PAD", "Navigate");
+            hint("L / R", "Change");
+            hint("A", "Select / toggle");
+            if (tab_ == kTabGraphics || tab_ == kTabAdvanced) hint("Y", "Reset defaults");
+        }
         if (!version_.empty()) {
             const float version_w = measure(version_, hint_.get()) + 8 * ui_;
             text(version_, hint_.get(), quiet_.get(), x + w - version_w - 18 * ui_, center_y - 12 * ui_, version_w,
                  24 * ui_);
         }
+    }
+
+    // (how to install the launcher that is out: the steps, and its package's link for a phone's camera)
+    void draw_install(float x, float y, float w, float h) {
+        std::string newest;
+        {
+            std::lock_guard lk(S.m);
+            newest = S.newest.version;
+        }
+        const float pad = 40 * ui_;
+        panel(x, y, w, h, 12 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
+        section_label("Launcher " + newest + " is out", x + pad, y + 30 * ui_, w - 2 * pad);
+        com_ptr<ID2D1SolidColorBrush> white, black;
+        ctx_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), white.put());
+        ctx_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), black.put());
+        // (whole pixels, and the four empty squares around it a camera needs)
+        const float square = (std::max)(2.0f, std::floor(12 * ui_)), side = square * (lx::kQrSize + 8);
+        const float qx = std::floor(x + w - pad - side), qy = std::floor(y + 76 * ui_);
+        ctx_->FillRectangle(D2D1_RECT_F{qx, qy, qx + side, qy + side}, white.get());
+        for (int j = 0; j < lx::kQrSize; ++j)
+            for (int i = 0; i < lx::kQrSize; ++i)
+                if (lx::qr_dark(i, j)) {
+                    const float px = qx + square * (i + 4), py = qy + square * (j + 4);
+                    ctx_->FillRectangle(D2D1_RECT_F{px, py, px + square, py + square}, black.get());
+                }
+        text("Scan to download Longshot.msix", small_.get(), dim_.get(), qx, qy + side + 14 * ui_, side, 26 * ui_);
+        const std::string steps[] = {
+            "1.  On a phone or PC in the same network as the console, scan the code to download Longshot.msix. It is also at " +
+                std::string(lx::kReleasePage) + ".",
+            "2.  There, open the console's Device Portal in the browser: the address is in Dev Home, under Remote Access. The browser warns "
+            "about its certificate, which is the console's own.",
+            "3.  Close YeetShot on the console.",
+            "4.  In Device Portal choose Add, then the downloaded Longshot.msix, and start the installation.",
+            "5.  Open YeetShot again and choose Update once more: it brings your game to the new version.",
+        };
+        const float sw = qx - x - 2 * pad;
+        float sy = y + 76 * ui_;
+        for (const std::string& step : steps) {
+            const float sh = wrapped_height(step, text_.get(), sw);
+            text(step, text_.get(), fg_.get(), x + pad, sy, sw, sh);
+            sy += sh + 20 * ui_;
+        }
+        const std::string warning = "Do not uninstall YeetShot first: that deletes its settings and saves, and your game if the Build storage is Internal.";
+        text(warning, text_.get(), accent_.get(), x + pad, sy + 6 * ui_, sw, wrapped_height(warning, text_.get(), sw));
+        text("The app cannot install it by itself: on an Xbox in Dev Mode that can leave an app that no longer opens.", small_.get(), dim_.get(),
+             x + pad, y + h - 48 * ui_, sw, 26 * ui_);
     }
 
     void draw_tabs(float x, float y, float w) {
@@ -1898,14 +2078,16 @@ private:
         const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 198.0f * scale, row_h = 48.0f * scale, row_gap = 4.0f * scale;
+        const float content_y = 198.0f * scale, row_h = (tab_ == kTabPlay ? 45.0f : 48.0f) * scale, row_gap = 4.0f * scale;
         const float radius = 12.0f * scale;
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
         auto r = rows();
         std::vector<std::string> notes;
         bool has_romfs = false, has_exefs = false, working = false;
-        fs::path module_check;
+        fs::path module_check, base_check;
+        std::string version;
+        bool install = false;
         {
             std::lock_guard lk(S.m);
             notes = S.notes;
@@ -1915,16 +2097,24 @@ private:
                 const fs::path drive = S.romfs_folders[S.romfs].drive_root.empty()
                                            ? S.romfs_folders[S.romfs].folder.root_path()
                                            : S.romfs_folders[S.romfs].drive_root;
-                // (where play() takes it from: the Build storage row's)
-                module_check = lx::module_path(S.tuning.build_storage == "internal" ? local_folder : drive);
+                base_check = drive;
             }
+            // (where play() takes it from: the Build storage row's)
+            if (S.tuning.build_storage == "internal") base_check = local_folder;
+            if (!base_check.empty()) module_check = lx::module_path(base_check);
             working = S.work != Work::none;
+            version = S.version, install = S.install_page;
         }
         // (asked for when the rows name another, and every 2 s; not while the console works: a busy drive's answer would hold
         // up the page and its bar)
         if (module_check != module_asked_ || (!working && !g_playing && GetTickCount64() - module_asked_at_ >= 2000)) {
-            std::error_code ec;
-            has_module_ = !module_check.empty() && fs::exists(module_check, ec);
+            const std::string built = base_check.empty() ? std::string() : lx::built_with(base_check);
+            const lx::Game game = base_check.empty() ? lx::Game::none : lx::game_state(module_check, built, version);
+            has_module_ = game != lx::Game::none;
+            {
+                std::lock_guard lk(S.m);
+                S.game = game, S.built = built;
+            }
             module_asked_ = module_check;
             module_asked_at_ = GetTickCount64();
         }
@@ -1936,6 +2126,13 @@ private:
         // (a hairline under the header, with the accent's segment at its left: the title area ends here)
         ctx_->FillRectangle(D2D1_RECT_F{margin, 114.0f * scale, width_ - margin, 115.0f * scale}, edge_.get());
         ctx_->FillRectangle(D2D1_RECT_F{margin, 113.0f * scale, margin + 120.0f * scale, 116.0f * scale}, accent_.get());
+        if (install) {
+            draw_install(margin, 136.0f * scale, width_ - 2 * margin, footer_y - 14 * scale - 136.0f * scale);
+            footer(margin, footer_y, width_ - 2 * margin, footer_h, true);
+            ctx_->EndDraw();
+            swap_->Present(1, 0);
+            return;
+        }
         draw_tabs(margin, 128.0f * scale, width_ - 2 * margin);
         const char* left_heading = tab_ == kTabPlay ? "GAME SETUP" : tab_ == kTabGraphics ? "GRAPHICS & BUDGETS" : "MEMORY & ADVANCED";
         section_label(left_heading, left_x, 174.0f * scale, left_w);

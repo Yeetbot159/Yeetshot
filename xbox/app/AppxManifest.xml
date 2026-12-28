@@ -28,5 +28,6 @@
     <rescap:Capability Name="expandedResources" />
     <uap:Capability Name="removableStorage" />
     <Capability Name="codeGeneration" />
+    <Capability Name="internetClient" />
   </Capabilities>
 </Package>

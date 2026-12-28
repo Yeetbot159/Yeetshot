@@ -169,7 +169,7 @@ std::string built_with_text(const fs::path& drive) {
 std::string old_module_note(const std::string& built, const std::string& version) {
     if (version.empty() || built == version) return {};
     return (built.empty() ? "This game was built by an older version of the app" : "This game was built by " + built) +
-           ", and the app is " + version + ": press Build to give it this version's fixes. It starts as it is. " +
+           ", and the app is " + version + ": choose Update to give it this version's fixes. It starts as it is. " +
            "A game built before 4.0.40 does not take the controller.";
 }
 

@@ -1,3 +1,26 @@
+# Longshot Xbox Series S and X D3D12 (v4.0.46.0) - an Update row, and builds that say when the console pauses them
+
+An experimental test build. **Not run on a console yet.** Everything in 4.0.45 is in it. Each fix has a test on a PC, with made-up files.
+
+On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
+
+## Update, a new row on the Play tab
+- **The launcher:** it looks for a newer one on GitHub when the app starts, and when you press A on Update. When one is out, it shows a code
+  to scan with your phone and the steps to install it. It asks GitHub for the newest release and sends nothing about you or your game.
+- **The app does not install it by itself.** Another app's author tried that on a Series console: it left two versions on the console, and
+  the app no longer opened. Adding the file in Device Portal is the safe way.
+- **The game:** when your game is a finished one from an older version, Update builds it again from the files compiled before. Only what
+  changed is compiled; joining it into the game still takes a while. The game you have stays until the new one is done.
+- It first checks that the game is all there. If no Build has finished, or the game's file is damaged, it says so and asks you to press Build.
+- **Do not uninstall YeetShot to update it:** that deletes its settings and saves, and your game if the Build storage is Internal.
+
+## Build (issue 22)
+- **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.
+- **A build left alone for an hour could fail when you came back:** the file it was at was taken for a hung one. The time away is not
+  counted now.
+- **A compiler that really hangs is stopped after 15 minutes**, not an hour, and the page says when nothing has been heard for some minutes.
+- Stopping a build does not lose what is compiled: press Build again and it goes on from there.
+
 # Longshot Xbox Series S and X D3D12 (v4.0.45.0) - an overlay, a language row, the build's time left
 
 An experimental test build. **Not run on a console yet.** Everything in 4.0.44 is in it. Each fix has a test on a PC, with made-up files.

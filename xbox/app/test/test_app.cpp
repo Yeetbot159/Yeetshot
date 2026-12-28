@@ -22,6 +22,7 @@
 #include "../optimise_progress.h"
 #include "../profiles.h"
 #include "../settings.h"
+#include "../update.h"
 #include "../waited_call.h"
 
 namespace fs = std::filesystem;
@@ -46,6 +47,115 @@ static std::string profile_env(const lx::Profile& p, const std::string& name) {
     for (const auto& [key, value] : p.env)
         if (key == name) return value;
     return {};
+}
+
+// The text of a version 4, level L, mask 7 QR code without errors, read as a phone does: the squares in their zigzag, unmasked
+static std::string read_qr() {
+    constexpr int n = lx::kQrSize;
+    auto fixed = [](int x, int y) {   // (the three corners with the format beside them, the timing lines, the alignment square)
+        return (x < 9 && y < 9) || (x >= n - 8 && y < 9) || (x < 9 && y >= n - 8) || x == 6 || y == 6 ||
+               (x >= n - 9 && x <= n - 5 && y >= n - 9 && y <= n - 5);
+    };
+    std::vector<int> bits;
+    bool up = true;
+    for (int right = n - 1; right > 0; right -= 2, up = !up) {
+        if (right == 6) --right;
+        for (int i = 0; i < n; ++i)
+            for (int x : {right, right - 1}) {
+                const int y = up ? n - 1 - i : i;
+                if (!fixed(x, y)) bits.push_back(int(lx::qr_dark(x, y)) ^ int(((x + y) % 2 + x * y % 3) % 2 == 0));
+            }
+    }
+    auto take = [&, at = size_t(0)](int count) mutable {
+        int v = 0;
+        while (count--) v = v << 1 | (at < bits.size() ? bits[at] : 0), ++at;
+        return v;
+    };
+    if (take(4) != 4) return "not bytes";
+    std::string out(size_t(take(8)), ' ');
+    for (char& c : out) c = char(take(8));
+    return out;
+}
+
+// The Update row: GitHub's answer, a module that is whole, and what A does
+static void test_update() {
+    CHECK(read_qr() == lx::kDownload, "the QR code on the page is the newest package's link");
+    CHECK(lx::newer("v4.0.46.0", "v4.0.45.0") && lx::newer("v4.0.100.0", "v4.0.99.0") && lx::newer("xbox-v4.1", "v4.0.99.9"),
+          "a later version is newer, by its numbers and not its letters");
+    CHECK(!lx::newer("v4.0.45.0", "v4.0.45.0") && !lx::newer("xbox-v4.0.45", "v4.0.45.0") && !lx::newer("v4.0.44.0", "v4.0.45.0"),
+          "the same version, however it is written, and an earlier one are not");
+    CHECK(!lx::newer("", "v4.0.45.0") && !lx::newer("v4.0.46.0", "?") && !lx::newer("v4..6", "v1.0") && !lx::newer("v99999999999.0", "v1.0") &&
+              !lx::newer("v4.0.46-rc1", "v1.0"),
+          "what is no version is never newer");
+
+    const std::string answer = R"({
+  "url": "https://api.github.com/repos/Yeetbot159/Yeetshot/releases/1",
+  "tag_name": "xbox-v4.0.46",
+  "assets": [{"name": "Longshot.msix",
+    "browser_download_url": "https://github.com/Yeetbot159/Yeetshot/releases/download/xbox-v4.0.46/Longshot.msix"}],
+  "body": "text"})";
+    const lx::Release out = lx::newest_release(answer);
+    CHECK(out.version == "v4.0.46.0" && out.ready, "GitHub's answer: the version and that its package is there");
+    const lx::Release early = lx::newest_release(
+        R"({"tag_name":"xbox-v4.0.46","assets":[],"body":"see \"x/releases/download/xbox-v4.0.46/Longshot.msix\" \"tag_name\":\"xbox-v9.9\""})");
+    CHECK(early.version == "v4.0.46.0" && !early.ready, "a release whose package is not made yet, whatever its text says");
+    CHECK(lx::newest_release(R"({"tag_name":"pc-v9.0.0"})").version.empty() && lx::newest_release("").version.empty() &&
+              lx::newest_release(R"({"message":"API rate limit exceeded"})").version.empty(),
+          "another kind of release, no answer and a refusal are no version");
+
+    const fs::path dir = fs::temp_directory_path() / "longshot-update", module = dir / "longshot_game.dll";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // (a Windows program of one part, 0x400 to 0x600)
+    std::string pe(0x600, '\0');
+    pe[0] = 'M', pe[1] = 'Z', pe[0x3c] = char(0x80);
+    pe[0x80] = 'P', pe[0x81] = 'E', pe[0x86] = 1, pe[0x94] = char(0xf0);
+    const size_t part = 0x80 + 24 + 0xf0;
+    pe[part + 17] = 2, pe[part + 21] = 4;
+    auto write = [&](const std::string& s) { std::ofstream(module, std::ios::binary) << s; };
+    const std::string now = "v4.0.46.0";
+    CHECK(lx::game_state(module, "", now) == lx::Game::none, "no module: no game");
+    write(pe);
+    CHECK(lx::game_state(module, now, now) == lx::Game::current, "a whole module of this version");
+    CHECK(lx::game_state(module, "v4.0.45.0", now) == lx::Game::old && lx::game_state(module, "", now) == lx::Game::old,
+          "a whole one of another version, or from before builds wrote theirs");
+    write(pe.substr(0, 0x5ff));
+    CHECK(lx::game_state(module, now, now) == lx::Game::damaged, "one that is cut short is not whole, whoever built it");
+    bool all = true;
+    for (size_t n : {0, 1, 0xff, 0x100, 0x180}) {
+        write(pe.substr(0, n));
+        all &= !lx::whole_module(module);
+    }
+    std::string far = pe;
+    far[0x3c] = far[0x3d] = far[0x3e] = far[0x3f] = char(0xff);
+    write(far), all &= !lx::whole_module(module);
+    write(std::string(0x600, 'x')), all &= !lx::whole_module(module);
+    CHECK(all, "nor one whose head is cut or is no program's");
+
+    const fs::path work = dir / "work";
+    CHECK(!lx::compiled_files_kept(work), "no work folder: everything is compiled");
+    fs::create_directories(work / "build");
+    CHECK(!lx::compiled_files_kept(work), "nor with an empty one");
+    touch(work / "build" / "a.o", 1);
+    CHECK(lx::compiled_files_kept(work), "the last build's files are there: only what is new is");
+    fs::remove_all(dir);
+
+    using lx::Game;
+    using lx::UpdateStep;
+    const std::string old = "v4.0.45.0";
+    CHECK(lx::update_step(old, out, Game::old) == UpdateStep::install && lx::update_step(old, out, Game::none) == UpdateStep::install,
+          "a newer launcher comes first: a game built by this one would be old at once");
+    CHECK(lx::update_step(old, early, Game::old) == UpdateStep::game && lx::update_step(now, out, Game::old) == UpdateStep::game &&
+              lx::update_step(old, {}, Game::old) == UpdateStep::game,
+          "else the game, also when the package is not there yet or GitHub does not answer");
+    CHECK(lx::update_step(now, out, Game::none) == UpdateStep::build && lx::update_step(now, out, Game::damaged) == UpdateStep::build,
+          "a game that was never finished, or is damaged, takes a Build and not an update");
+    CHECK(lx::update_step(now, out, Game::current) == UpdateStep::nothing, "and nothing when all is new");
+    CHECK(lx::update_row(old, out, true, Game::current, old).find("v4.0.46.0 is out") != std::string::npos &&
+              lx::update_row(old, early, true, Game::current, old).find("on its way") != std::string::npos &&
+              lx::update_row(now, out, true, Game::old, old).find(old) != std::string::npos &&
+              lx::update_row(now, {}, false, Game::current, now).find("launcher and") == std::string::npos,
+          "the row says each, and does not call a launcher new it has not asked about");
 }
 
 // The controller by the window's key events, until Windows.Gaming.Input shows a press (gamepad_keys.h)
@@ -544,7 +654,7 @@ int main() {
         CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("controller") != std::string::npos,
               "an old game's note says why the controller may do nothing");
         CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("v4.0.39.0") != std::string::npos &&
-                  lx::old_module_note("", "v4.0.43.0").find("press Build") != std::string::npos,
+                  lx::old_module_note("", "v4.0.43.0").find("choose Update") != std::string::npos,
               "an older version's module is, with what to press");
     }
     CHECK(lx::shader_cache_folder(drive) == drive / "cache" && lx::shader_cache_folder("S:/state").string().find("WindowsApps") == std::string::npos,
@@ -660,6 +770,8 @@ int main() {
         slow.join();
         CHECK(over && *ran == 1, "a waited call still running when the wait ends finishes by itself");
     }
+
+    test_update();
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;

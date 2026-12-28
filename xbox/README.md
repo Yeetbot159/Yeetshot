@@ -75,7 +75,10 @@ each; Series X allows two each. This reduces transient compiler concurrency agai
 memory limits, at the cost of slower shader preparation and first use. These are conservative settings, not a measured
 guarantee that the complete renderer stays within the app's memory ceiling.
 
-The package declares `removableStorage` for the player's USB drive. It does not declare `broadFileSystemAccess`, which
+The package declares `removableStorage` for the player's USB drive, and `internetClient` for the Update row, which asks GitHub for
+the newest release (`xbox/app/update.h`). The app does not install a package itself: Device Portal registers YeetShot for the
+console's default account while the app runs as another, and
+[an install from inside an app](https://github.com/JulianDr14/jadyx/pull/14) was seen to leave one that no longer opens. It does not declare `broadFileSystemAccess`, which
 Microsoft documents as unsupported on Xbox. ([Xbox UWP limitations](https://learn.microsoft.com/en-us/uwp/extension-sdks/uwp-limitations-on-xbox))
 
 | | Series S | Series X |

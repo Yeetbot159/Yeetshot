@@ -12,11 +12,14 @@ namespace longshot_xbox {
 
 /// The text of `key` in one of the builder's lines, its JSON escapes undone (a path's \\, a quoted name); empty when it is not there
 inline std::string json_text(const std::string& line, const char* key) {
-    const std::string want = std::string("\"") + key + "\":\"";
+    const std::string want = std::string("\"") + key + "\":";
     size_t at = line.find(want);
     if (at == std::string::npos) return {};
+    at += want.size();
+    while (at < line.size() && line[at] == ' ') ++at;   // (GitHub's answer has one)
+    if (at >= line.size() || line[at] != '"') return {};
     std::string out;
-    for (at += want.size(); at < line.size() && line[at] != '"'; ++at) {
+    for (++at; at < line.size() && line[at] != '"'; ++at) {
         if (line[at] != '\\' || at + 1 >= line.size()) {
             out += line[at];
             continue;
