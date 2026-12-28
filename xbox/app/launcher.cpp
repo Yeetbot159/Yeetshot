@@ -189,6 +189,7 @@ private:
 
 State S;
 lx::LastRun g_last_run;   // (its file: Run)
+lx::LastWork g_last_work;
 
 // "2026-12-28 09:14, 784.0 MB" of a file, in the console's own time, or "not there"
 std::string file_facts(const fs::path& p) {
@@ -382,7 +383,8 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
                : "Found " + std::to_string(romfs_count) + " ROMFS and " + std::to_string(exefs_count) + " ExeFS folder(s).");
     // (now, not at the app's start: launcher.log is on the drive the scan found)
     if (!g_playing)
-        if (const std::string before = g_last_run.before(); !before.empty()) S.note(before);
+        for (const std::string& before : {g_last_run.before(), g_last_work.before()})
+            if (!before.empty()) S.note(before);
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
 }
 
@@ -620,6 +622,7 @@ void run_romfs_optimise() {
             return;
         }
     }
+    const lx::LastWork::Going going(g_last_work, lx::LastWork::What::optimise);
     {
         S.note("Copying the selected ROMFS to " + narrow(out.wstring()) +
                " before optimising (a full playable copy)...");
@@ -776,6 +779,7 @@ void run_or_measure_build() {
     }
     if (!romfs_folder.empty() && !exefs_folder.empty() && !builder.empty() && fs::exists(builder, ec)) {
         const uint64_t build_since = GetTickCount64();
+        const lx::LastWork::Going going(g_last_work, lx::LastWork::What::build);
         S.note(std::string("Building from selected ROMFS and ExeFS on console in ") + p.name + " mode (" +
                std::to_string(p.compile_jobs) + " job(s))...");
         fs::path out = lx::game_out(base);
@@ -1379,12 +1383,14 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         CoreApplication::Suspending([this](auto&&, auto&&) {
             lx::platform_on_suspend();
             g_last_run.suspended(true);
+            g_last_work.suspended(true);
             suspended_at_ = GetTickCount64();
             if (g_playing || working()) S.log("The console suspends the app.");
         });
         CoreApplication::Resuming([this](auto&&, auto&&) {
             lx::platform_on_resume();
             g_last_run.suspended(false);
+            g_last_work.suspended(false);
             if (g_playing || working()) S.log("The console resumes the app.");
             // (a build or the optimiser stands still while the app is suspended: said, and not counted as its time)
             const uint64_t away = suspended_at_ ? GetTickCount64() - suspended_at_ : 0;
@@ -1456,6 +1462,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             S.system = text;
         } catch (...) {}
         g_last_run.place(local_folder / "last_run.txt");
+        g_last_work.place(local_folder / "last_work.txt");
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
         // (the renderer's default is the package's: a release built for the Direct3D 12 back end alone must not start on
@@ -1756,7 +1763,7 @@ private:
                                           "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
                 return {"Build on console", "Compiles the game from the selected folders into Longshot\\game: 20 minutes to 2 hours the first time. Keep "
-                                            "YeetShot on the screen: the console pauses the build when you leave the app. While it builds, A twice stops it; what "
+                                            "YeetShot on the screen: the console pauses the build when you leave the app, and may close it. While it builds, A twice stops it; what "
                                             "is compiled is kept."};
             case kUpdate:
                 return {"Update", "Looks for a newer launcher on GitHub and shows how to install it. When you have the newest, it updates the game: "

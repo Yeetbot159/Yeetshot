@@ -68,4 +68,70 @@ private:
     bool running_ = false;
 };
 
+// The launcher's own long work (Build, Optimise ROMFS) that the app's end cut short. The console suspends a game the player leaves and
+// may close it then (Microsoft's "System resources for UWP apps and games on Xbox"): the page came back empty, as if nothing had run
+class LastWork {
+public:
+    enum class What { build, optimise };
+    explicit LastWork(std::filesystem::path file = {}) : file_(std::move(file)) {}
+    void place(const std::filesystem::path& file) {
+        std::lock_guard lk(m_);
+        file_ = file;
+    }
+    // While one of these is there, the work goes on
+    class Going {
+    public:
+        Going(LastWork& w, What what) : w_(w) { w_.begin(what); }
+        ~Going() { w_.end(); }
+        Going(const Going&) = delete;
+
+    private:
+        LastWork& w_;
+    };
+    void suspended(bool on) {
+        std::lock_guard lk(m_);
+        if (running_) write(on ? "suspended" : "running");
+    }
+    // What to say of work cut short, once
+    std::string before() {
+        std::lock_guard lk(m_);
+        if (running_ || file_.empty()) return {};
+        std::string state, what;
+        {
+            std::ifstream f(file_, std::ios::binary);
+            std::getline(f, state), std::getline(f, what);
+        }
+        std::error_code ec;
+        std::filesystem::remove(file_, ec);
+        const bool build = what == "build";
+        if ((!build && what != "optimise") || (state != "running" && state != "suspended")) return {};
+        std::string text = build ? "The last build was cut short: " : "The last Optimise ROMFS was cut short: ";
+        text += state == "suspended" ? "the console closed YeetShot while you were out of it. " : "YeetShot was closed or stopped while it worked. ";
+        text += build ? "What it compiled is kept: press Build, and it goes on from there." : "Its copy is not whole: choose Optimise ROMFS again, which removes it first.";
+        return text + " Keep YeetShot on the screen until it is done.";
+    }
+
+private:
+    void begin(What what) {
+        std::lock_guard lk(m_);
+        running_ = true, what_ = what == What::build ? "build" : "optimise";
+        write("running");
+    }
+    void end() {
+        std::lock_guard lk(m_);
+        running_ = false;
+        std::error_code ec;
+        std::filesystem::remove(file_, ec);
+    }
+    void write(const char* state) {
+        if (file_.empty()) return;
+        std::ofstream f(file_, std::ios::binary | std::ios::trunc);
+        f << state << "\n" << what_ << "\n";
+    }
+    std::mutex m_;
+    std::filesystem::path file_;
+    std::string what_;
+    bool running_ = false;
+};
+
 }  // namespace longshot_xbox

@@ -337,6 +337,35 @@ static void test_write_file() {
     fs::remove_all(dir);
 }
 
+static void test_last_work() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "longshot-test-last-work.txt", kept = fs::path(file).replace_extension("kept");
+    fs::remove(file);
+    using What = lx::LastWork::What;
+    // (the app ends in the middle: the file as it was then is what the next start finds)
+    auto cut = [&](What what, bool left, bool back) {
+        {
+            lx::LastWork w(file);
+            lx::LastWork::Going going(w, what);
+            if (left) w.suspended(true);
+            if (back) w.suspended(false);
+            CHECK(w.before().empty(), "work that goes on is not said to be cut short, as by a rescan");
+            fs::copy_file(file, kept, fs::copy_options::overwrite_existing);
+        }
+        CHECK(!fs::exists(file), "work that ended leaves nothing, however it ended");
+        fs::rename(kept, file);
+        return lx::LastWork(file).before();
+    };
+    const std::string closed = cut(What::build, true, false), crashed = cut(What::build, true, true), copy = cut(What::optimise, false, false);
+    CHECK(closed.find("build was cut short: the console closed") != std::string::npos && closed.find("press Build") != std::string::npos, "a build the console closed");
+    CHECK(crashed.find("build was cut short: YeetShot was closed or stopped") != std::string::npos, "one that ended on the screen");
+    CHECK(copy.find("Optimise ROMFS was cut short") != std::string::npos && copy.find("not whole") != std::string::npos, "the optimiser's copy");
+    CHECK(lx::LastWork(file).before().empty(), "said once, and nothing when nothing ran");
+    std::ofstream(file) << "running\n";
+    CHECK(lx::LastWork(file).before().empty(), "a file that is not whole says nothing");
+    { lx::LastWork nowhere; lx::LastWork::Going going(nowhere, What::build); }
+}
+
 // (A held on Build for half a second was "A twice", and stopped the build)
 static void test_held_keys() {
     // held for 2 s, as the window sends it: 500 ms, then every 33. told: whether it says that they are repeats
@@ -363,6 +392,7 @@ static void test_held_keys() {
 int main() {
     test_gamepad_keys();
     test_held_keys();
+    test_last_work();
     test_write_file();
     test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");

@@ -21,6 +21,8 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 
 ## Build (issue 22)
 - **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.
+- **The console may also close the app while you are out of it.** The next start says that the build was cut short, and that Build goes on
+  from there. The same for Optimise ROMFS.
 - **A build left alone for an hour could fail when you came back:** the file it was at was taken for a hung one. The time away is not
   counted now.
 - **A compiler that really hangs is stopped after 15 minutes**, not an hour, and the page says when nothing has been heard for some minutes.
