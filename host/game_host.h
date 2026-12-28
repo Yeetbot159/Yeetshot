@@ -336,8 +336,10 @@ int rx_frame_stats(LsFrameStats *out, int detail);
 /* The frames presented after `since_ns` (the host's clock), oldest first, the last 4 s at most (version 87): their count, `out`
    filled up to `cap` of them (the newest). */
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns);
-int rx_menu_open(void);   /* the Insert menu is open */
-int rx_display_refresh_mhz(void);   /* the window's display's refresh in mHz, 0 not known */
+/* The Insert menu is open. */
+int rx_menu_open(void);
+/* The window's display's refresh in mHz, 0 not known. */
+int rx_display_refresh_mhz(void);
 /* A mod's screen effects (version 74): their count, `out` filled up to `cap` of them. */
 int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap);
 

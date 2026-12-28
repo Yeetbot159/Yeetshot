@@ -1110,13 +1110,15 @@ uint64_t game_clock_read_lr(void);
 // (`host/nn_vi.c`'s `fps_refresh`) counts a movie as playing for a quarter second after it. Any thread.
 int64_t game_movie_seen_ns(void);
 
-// Whether a menu of the game's is up, 1 or 0: the title screen or the file select, the pause menu or the game over
-// screen. The host runs and presents them at the display's refresh (`host/nn_vi.c`'s `fps_refresh`). Any thread.
-int game_menu_up(void);
+// Whether a menu of the game's is up, 1 or 0: the title screen or the file select ([`game_core::menus::title_up`]),
+// the pause menu or the game over screen ([`game_core::pause::MENU_TYPES`]). The host runs and presents them at the
+// display's refresh (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+int32_t game_menu_up(void);
 
-// Whether a loading screen is up, 1 or 0: a map loads (`Sequence_IsLoadingBanc`) and the title screen, on which the flag
-// stays set, is not up. The host presents it at 60 a second at most (`host/nn_vi.c`'s `present_period`). Any thread.
-int game_loading(void);
+// Whether a loading screen is up, 1 or 0: a map loads ([`game_core::session::loading`]) and the title screen is not up,
+// on which the game's flag stays set. The host presents a loading screen at 60 a second at most (`host/nn_vi.c`'s
+// `present_period`). Any thread.
+int32_t game_loading(void);
 
 // The fast-forward multiplier the host wants this frame, in percent: 100 when the Fast-forward trigger is off or not
 // held, else the Fast-forward speed setting (150 to 400). The host calls it once per present, just before
@@ -1193,6 +1195,9 @@ void game_setting_text(const char *key, int value, char *out, size_t cap);
 // `out` writable for `cap` bytes.
 void game_settings_changed(char *out, size_t cap);
 
+// Whether the Insert menu is open. Any thread.
+int game_insert_menu_open(void);
+
 // A present's start, before the renderer takes the UI's keys: the menu's keys and buttons taken and acted on
 // (`flags`: `MKW_UI_BEGIN_*`). `MKW_UI_SHELL_*`; `reserved`: eight words, a bit a virtual-key code that is the game's
 // this present.
@@ -1201,9 +1206,6 @@ void game_settings_changed(char *out, size_t cap);
 //
 // `reserved` null or writable for eight words. The renderer's presents, one at a time.
 uint32_t game_ui_begin(uint32_t flags, uint32_t *reserved);
-
-// Whether the Insert menu is open, 1 or 0. Any thread.
-int game_insert_menu_open(void);
 
 // What is up, for the control bridge's status: a JSON object into `out` (`cap` bytes; `{}` when it does not fit), its
 // length. Any thread.
@@ -1651,7 +1653,8 @@ const struct MkwUiFrame *game_ui_present(const struct MkwUiInput *input,
 // then the mods'). Any thread.
 void game_ui_theme(int theme);
 
-// A font the renderer has, for the UI's fallbacks; the bytes copied. Any thread.
+// A font the renderer has (the game's menu font), for the UI's fallbacks and the style's font "game"; the bytes
+// copied. Any thread.
 //
 // # Safety
 //

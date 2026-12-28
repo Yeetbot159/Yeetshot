@@ -102,7 +102,7 @@ unsafe extern "C" {
     pub fn hos_mouse_cam_turn_ran();
     /// host/mouse_native.c: the menu's Mouse aim sensitivity as a factor of the camera's (1 the same).
     pub fn hos_mouse_cam_aim_scale() -> c_double;
-    /// host/mouse_native.c: 1 with `HOS_MOUSE_DEBUG` on.
+    /// host/mouse_native.c: 1 with HOS_MOUSE_DEBUG on.
     pub fn hos_mouse_cam_debug() -> c_int;
     /// host/nn_hid.c: the menu's Mouse sensitivity (1 the default).
     pub fn hos_mouse_sensitivity() -> c_double;
@@ -268,6 +268,10 @@ unsafe extern "C" {
     /// The frames presented after `since_ns` (the host's clock), oldest first, the last 4 s at most (version 87): their count, `out`
     /// filled up to `cap` of them (the newest).
     pub fn rx_frame_samples(out: *mut crate::settings_link::LsStatsColumn, cap: c_int, since_ns: i64) -> c_int;
+    /// The Insert menu is open.
+    pub fn rx_menu_open() -> c_int;
+    /// The window's display's refresh in mHz, 0 not known.
+    pub fn rx_display_refresh_mhz() -> c_int;
     /// A mod's screen effects (version 74): their count, `out` filled up to `cap` of them.
     pub fn rx_renderer_effects(mod_id: *const c_char, out: *mut crate::settings_link::LsEffectStatus, cap: c_int) -> c_int;
 
