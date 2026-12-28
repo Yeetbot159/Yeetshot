@@ -95,17 +95,19 @@ struct BuildProgress {
         }
     }
 
-    /// How far it is at now: between two lines (a file, or the link, can take minutes) it goes on at the pace the time left says
+    /// How far it is at now: between two lines (a file, or the link, can take minutes) it goes on, at the pace the time left
+    /// says at first and ever slower: the time left is a guess, and one too short stood at 99% for the ten minutes it was wrong by
     double reached(uint64_t now) const {
         if (fraction < 0 || fraction >= 1 || !seconds_left) return fraction;
-        const double gone = (std::min)(since(said_, now), double(seconds_left));
-        return (std::max)(fraction, (std::min)(0.99, fraction + (1 - fraction) * gone / seconds_left));
+        return (std::max)(fraction, (std::min)(0.99, 1 - (1 - fraction) / (1 + since(said_, now) / seconds_left)));
     }
 
-    /// "about 18 min left", counting down between the builder's lines; empty before the builder says anything, and once it is done
+    /// "about 18 min left", counting down between the builder's lines, and "taking longer than expected" once it has run out; empty
+    /// before the builder says anything, and once it is done
     std::string left(uint64_t now) const {
         if (fraction < 0 || fraction >= 1) return {};
         if (!seconds_left) return "working out the time left";
+        if (since(said_, now) > seconds_left + 30.0) return "taking longer than expected";
         const unsigned s = unsigned((std::max)(0.0, double(seconds_left) - since(said_, now)));
         if (s >= 3600) return "about " + std::to_string(s / 3600) + " h " + std::to_string(s % 3600 / 60) + " min left";
         return s > 60 ? "about " + std::to_string((s + 59) / 60) + " min left" : "about a minute left";
