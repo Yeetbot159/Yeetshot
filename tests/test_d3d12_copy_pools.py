@@ -7,6 +7,8 @@ copies of them the same. Compiles the header and plays the CPU and the GPU on pl
 - a pool made beside another, in the 64 KB block both start or end in, leaves the other's copy in step;
 - a range written every frame still reaches guest memory once its pool was copied again;
 - a large range written once goes back although presents came before the GPU ran its work;
+- guest pages with no memory behind them (never touched, or freed) are not touched, so none is committed for its copy: the copy
+  reads zeros there, and what the GPU writes there still goes back; nor is guest memory looked at where the GPU wrote nothing;
 - a random run of all of it ends with both sides holding every last write. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_copy_pools.py [--cxx g++]
@@ -28,12 +30,27 @@ PROGRAM = r"""
 #include <cstdlib>
 #include <random>
 #include <thread>
+#include <sys/mman.h>
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 using namespace d3d;
 constexpr uint64_t P = 4096, LO = 0x7100000000, N = 512 * P;
 std::vector<uint8_t> G(N), C(N), D(2 * N);
 uint32_t rd(const std::vector<uint8_t>& v, uint64_t at) { uint32_t x; memcpy(&x, &v[at], 4); return x; }
 void wr(std::vector<uint8_t>& v, uint64_t at, uint32_t x) { memcpy(&v[at], &x, 4); }
+// Guest memory by page: a page that is not held faults when read or written, as a reserved one would be committed by it
+uint8_t* W;
+std::vector<char> has(512, 1);
+void hold(uint64_t from, uint64_t n, bool on) {
+    for (uint64_t i = from; i < from + n; i++) has[i] = on;
+    CHECK(!mprotect(W + from * P, n * P, on ? PROT_READ | PROT_WRITE : PROT_NONE));
+}
+uint64_t held_at(const uint8_t* p, uint64_t n, bool* held) {
+    const uint64_t at = (uint64_t)(p - W) / P;
+    uint64_t end = at;
+    while (end < 512 && has[end] == has[at]) end++;
+    *held = has[at];
+    return std::min(n, (end - at) * P);
+}
 int main() {
     {
         CopyPools s(64 << 20);
@@ -147,6 +164,37 @@ int main() {
         CHECK(rd(g, 200 * P) == 21);
         wr(c, 201 * P, 22), s.step(N);   // (and once its work has passed it is looked at no more)
         CHECK(rd(g, 201 * P) != 22);
+    }
+    {   // guest pages with no memory behind them are left alone
+        W = (uint8_t*)mmap(nullptr, N, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(W != MAP_FAILED);
+        memset(W, 5, N);
+        hold(8, 504, false);
+        CopyPools s(64 << 20, held_at);
+        std::vector<uint8_t> c(N), d(N);
+        s.add(LO, LO + N, W, c.data(), 1);
+        CHECK(c[0] == 5 && c[8 * P - 1] == 5 && c[8 * P] == 0 && c[N - 1] == 0);
+        // the GPU may write all of it and writes nothing: no page of it is looked at
+        s.mark(LO, LO + N, 1), s.mark(LO + 9 * P, LO + 10 * P, 1), s.retired(1), s.step(N), s.retired(2), s.step(N);
+        // the game comes to use a page, then frees it (decommitted, and said written)
+        hold(10, 1, true), memset(W + 10 * P, 6, P), s.collected(LO + 10 * P, LO + 12 * P);
+        CHECK(c[10 * P] == 6 && c[11 * P] == 0);
+        hold(10, 1, false), s.collected(LO + 10 * P, LO + 11 * P);
+        CHECK(c[10 * P] == 0 && c[11 * P - 1] == 0);
+        s.retired(3), s.step(N);
+        // copied again, larger or not: neither is a page nobody wrote
+        s.add(LO, LO + N, W, d.data(), 3);
+        CHECK(d[0] == 5 && d[8 * P] == 0);
+        // what the GPU does write there goes back (the page has memory from the touch on)
+        s.mark(LO + 20 * P, LO + 21 * P, 4), wr(d, 20 * P + 4, 77);
+        hold(20, 1, true), memset(W + 20 * P, 0, P), s.retired(4);
+        CHECK(!memcmp(W + 20 * P + 4, &d[20 * P + 4], 4) && W[20 * P + 4] == 77);
+        // where the GPU wrote nothing, a word the CPU wrote goes over with the collection
+        s.mark(LO, LO + P, 5), W[0] = 9, s.retired(5), s.collected(LO, LO + P);
+        CHECK(d[0] == 9 && W[0] == 9);
+        s.drop(d.data(), N), s.drop(c.data(), N);
+        CHECK(s.base_bytes() == 0);
+        munmap(W, N);
     }
     {   // the draws' thread, the retirer and the game at once, each with words of its own: every last write on both sides
         CopyPools s(64 << 20);

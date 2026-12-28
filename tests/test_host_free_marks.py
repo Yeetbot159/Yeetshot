@@ -16,6 +16,9 @@ it calls, and svc UnmapPhysicalMemory's case cut out of host/hos_svc.c. For each
 
 - imported: every page of the range reads zero, every one of them is marked, none outside it is, and each mark was made
   after its page's bytes were written (a mark the capture takes before the bytes land is a write nobody hears of);
+- copied (the Direct3D 12 back end on a console, whose GPU has a copy of the pages, not the pages: the answer 2): the pages go
+  back to the system, as nothing holds them, and are marked, so that the copy comes to read zeros too. Zeroed in place they
+  stayed committed, which counts against the console's 5 GB;
 - not imported: the pages go back to the system, nothing is written and nothing is marked.
 
 On Windows the freed region's pages took DiscardVirtualMemory with no look at the imports; the same fixture, built
@@ -149,6 +152,7 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     exit(1);
 }
 int64_t hos_now_ns(void) { return 0; }
+void hos_process_memory(uint64_t *private_bytes, uint64_t *working_set) { *private_bytes = *working_set = 0; }
 /* (the virtual core a region's discard gives up, tests/test_vcore_region_free.py's subject: here only given back) */
 static int cores_away;
 int hos_vcore_away(void) { cores_away++; return 1; }
@@ -183,6 +187,18 @@ int main(void) {
     CHECK(bytes_are(a, n, 0xAB));         /* (the stand-in discards nothing: the host wrote no byte itself) */
 #endif
 
+    /* copied: handed back to the system, and the renderer told */
+    stale(a, n);
+    imported_answer = 2, discards = 0;
+    c.x[0] = a, c.x[1] = n;
+    imp__ZN2nn2os15FreeMemoryPagesEmm(&c);
+    CHECK(c.x[0] == 0);
+    CHECK(marked_in(a, n) == 8 && marked_in_all() == 8);
+#if !defined(_WIN32)
+    CHECK(discards == 1);
+    CHECK(bytes_are(a, n, 0xAB));         /* (not zeroed here: a write would keep the pages) */
+#endif
+
     /* a freed address region (hos_region_free, discard_pages), imported: the same on every system. Windows discarded
        these pages without asking whether the GPU had them */
     const uint64_t size = 0x20000;
@@ -198,6 +214,18 @@ int main(void) {
     CHECK(!marked_before_write);
     CHECK(discards == 0);                 /* (no hole punched under the import) */
     CHECK(cores_away == 0);               /* (the core given up for the discard is taken again) */
+
+    /* copied: handed back, and marked */
+    const uint64_t rc = hos_region_alloc(size, 0x10000);
+    CHECK(rc >= WIN_BASE && rc + size <= HOS_SPACE_END);
+    stale(rc, size);
+    imported_answer = 2, discards = 0;
+    hos_region_free(rc);
+    CHECK(marked_in(rc, size) == 32 && marked_in_all() == 32);
+#if !defined(_WIN32)
+    CHECK(discards == 1);
+    CHECK(bytes_are(rc, size, 0xAB));
+#endif
 
     /* and not imported: discarded, not marked */
     const uint64_t r2 = hos_region_alloc(size, 0x10000);
@@ -287,6 +315,16 @@ int main(void) {
     CHECK(bytes_are(a, n, 0xAB));
     CHECK(marked_in_all() == 0);
 
+    stale(a, n);                          /* (copied: decommitted, and marked) */
+    imported_answer = 2;
+    c.x[0] = a, c.x[1] = n;
+    svc(&c, 0x2D);
+    CHECK(c.x[0] == R_OK);
+    CHECK(decommits == 2);
+    CHECK(bytes_are(a, n, 0xAB));
+    CHECK(marked_in(a, n) == 4 && marked_in_all() == 4);
+    imported_answer = 0, decommits = 1, memset(marks, 0, sizeof marks);
+
     CHECK(!page_change_active);
     block_page_change = 1;
     c.x[0] = a, c.x[1] = n;
@@ -335,6 +373,8 @@ def main():
                                             encoding="utf-8")
         # (hos_mem.c's host/game_settings.h: no game here, every setting its Auto)
         (tmp / "game_settings.h").write_text("#define HOS_SETTING_START(field, otherwise) (otherwise)\n", encoding="utf-8")
+        # (hos_mem.c's host/resource_budget.h, as it is: what the game is told is free, which nothing here asks)
+        (tmp / "resource_budget.h").write_text((ROOT / "host" / "resource_budget.h").read_text(encoding="utf-8"), encoding="utf-8")
         # (beside the stand-in hos.h: an include in quotes looks in the including file's folder first)
         (tmp / "hos_mem.c").write_text((ROOT / "host" / "hos_mem.c").read_text(encoding="utf-8"), encoding="utf-8")
         (tmp / "mem.c").write_text(MEM_FIXTURE, encoding="utf-8")
