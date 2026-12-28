@@ -542,7 +542,7 @@ max = 10000
 default = 0
 unit = "MB"
 label = "Game memory"
-help = "The memory the game is told it has (MB, up to 10000). Xbox <5 GB keeps 9809 MB so game heaps stay stable while Windows demand-commits pages."
+help = "How much memory the game is told it has, in MB. 0 Auto: the usual amount. A game told it has too little closes as it starts. On the Xbox the launcher sets this itself. Applies after a restart."
 store = "options"
 presetExempt = true
 abi = ["host"]
@@ -571,7 +571,7 @@ min = 0
 max = 10000
 default = 0
 label = "Working set minimum"
-help = "Windows working-set floor (MB + 1; 1: none). Xbox <5 GB uses 0 MB floor (HOS_WS_FLOOR_MB=0) with 900 MB self-trim."
+help = "The part of the game's memory Windows keeps in RAM when RAM runs short. 0 Auto: a quarter of your RAM; 1: none; above that, MB + 1. On the Xbox the launcher sets this itself. Applies after a restart."
 store = "options"
 presetExempt = true
 abi = ["host"]

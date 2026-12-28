@@ -1039,5 +1039,13 @@
  "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once.": "[실험적] 레이 트레이싱 반사가 켜져 있을 때: 장면 자체를 여전히 반사하는 가장 거친 표면입니다. 더 거친 표면은 게임의 환경 맵을 유지합니다. 높을수록 더 많은 표면(무광 금속, 돌, 젖은 땅)이 반사하며 GPU 시간이 늘어납니다: 높음과 최대는 거친 금속도 여러 광선으로 추적합니다. 낮음은 물, 유리, 광택 금속으로 제한합니다. 즉시 적용됩니다.",
  "Ultra": "울트라",
  "Ray tracing settings": "레이 트레이싱 설정",
- "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[실험적] 레이 트레이싱 설정 페이지를 엽니다: 앰비언트 오클루전, 태양과 램프 그림자, 전역 조명, 랜턴 조명, 반사를 각각 따로 설정합니다."
+ "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[실험적] 레이 트레이싱 설정 페이지를 엽니다: 앰비언트 오클루전, 태양과 램프 그림자, 전역 조명, 랜턴 조명, 반사를 각각 따로 설정합니다.",
+ "Game memory": "게임 메모리",
+ "Working set minimum": "RAM에 유지할 최소량",
+ "Texture budget": "텍스처 예산",
+ "Render target pool": "렌더 타깃 풀",
+ "How much memory the game is told it has, in MB. 0 Auto: the usual amount. A game told it has too little closes as it starts. On the Xbox the launcher sets this itself. Applies after a restart.": "게임에 알려 주는 메모리 양(MB)입니다. 0 자동: 일반적인 양. 너무 적으면 게임이 시작할 때 종료됩니다. Xbox에서는 런처가 직접 설정합니다. 재시작 후 적용됩니다.",
+ "The part of the game's memory Windows keeps in RAM when RAM runs short. 0 Auto: a quarter of your RAM; 1: none; above that, MB + 1. On the Xbox the launcher sets this itself. Applies after a restart.": "RAM이 부족할 때 Windows가 게임 메모리 중 RAM에 유지하는 양입니다. 0 자동: RAM의 4분의 1, 1: 없음, 그 이상은 MB + 1. Xbox에서는 런처가 직접 설정합니다. 재시작 후 적용됩니다.",
+ "The texture budget in MB. 0 Auto: the hardware decides. On the Xbox, set Tex budget on the launcher's Graphics tab: the D3D12 renderer takes that one. Applies after a restart.": "텍스처 예산(MB)입니다. 0 자동: 하드웨어가 결정합니다. Xbox에서는 런처의 Graphics 탭에서 Tex budget을 설정하세요. D3D12 렌더러는 그 값을 사용합니다. 재시작 후 적용됩니다.",
+ "The cap, in MB, on the pool of render targets kept for reuse. 0 Auto: the hardware decides. On the Xbox the D3D12 renderer takes the launcher's value and not this one. Applies after a restart.": "재사용하려고 남겨 두는 렌더 타깃 풀의 한도(MB)입니다. 0 자동: 하드웨어가 결정합니다. Xbox에서 D3D12 렌더러는 이 값이 아니라 런처의 값을 사용합니다. 재시작 후 적용됩니다."
 }

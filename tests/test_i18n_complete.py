@@ -55,6 +55,7 @@ NAMES = {
 # Texts some languages write the same as English (their strings file leaves them out): the languages that may.
 SAME_WORD = {
     "Handheld": {"de", "nl"},
+    "MB": {"de", "es-419", "es", "it", "ja", "ko", "nl", "pl", "pt-BR", "zh-Hans", "zh-Hant"},
     "Microphone": {"fr"},
     "Minimum (4GB)": {"de", "nl"},
     "Minus": {"de", "pl"},

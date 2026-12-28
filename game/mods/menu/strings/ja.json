@@ -1036,5 +1036,13 @@
  "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once.": "[実験的] レイトレーシング反射がオンのとき：シーンそのものを映す最も粗い面。それより粗い面はゲームの環境マップのままです。高いほど多くの面（くすんだ金属、石、濡れた地面）が映り、GPU時間が増えます：高と最大は粗い金属も複数のレイでトレースします。低は水、ガラス、磨かれた金属に限ります。すぐに適用されます。",
  "Ultra": "ウルトラ",
  "Ray tracing settings": "レイトレーシング設定",
- "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[実験的] レイトレーシング設定ページを開きます：環境光遮蔽、太陽とランプの影、グローバルイルミネーション、ランタンの光、反射をそれぞれ個別に設定します。"
+ "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[実験的] レイトレーシング設定ページを開きます：環境光遮蔽、太陽とランプの影、グローバルイルミネーション、ランタンの光、反射をそれぞれ個別に設定します。",
+ "Game memory": "ゲームのメモリ",
+ "Working set minimum": "RAMに保つ最小量",
+ "Texture budget": "テクスチャ予算",
+ "Render target pool": "レンダーターゲットのプール",
+ "How much memory the game is told it has, in MB. 0 Auto: the usual amount. A game told it has too little closes as it starts. On the Xbox the launcher sets this itself. Applies after a restart.": "ゲームに伝えるメモリ量（MB）です。0 自動: 通常の量。少なすぎるとゲームは起動時に終了します。Xboxではランチャーが自動で設定します。再起動後に反映されます。",
+ "The part of the game's memory Windows keeps in RAM when RAM runs short. 0 Auto: a quarter of your RAM; 1: none; above that, MB + 1. On the Xbox the launcher sets this itself. Applies after a restart.": "RAMが不足したときに、Windowsがゲームのメモリのうち RAM に残す量です。0 自動: RAMの4分の1、1: なし、それより上は MB + 1。Xboxではランチャーが自動で設定します。再起動後に反映されます。",
+ "The texture budget in MB. 0 Auto: the hardware decides. On the Xbox, set Tex budget on the launcher's Graphics tab: the D3D12 renderer takes that one. Applies after a restart.": "テクスチャの予算（MB）です。0 自動: ハードウェアが決めます。Xboxではランチャーの Graphics タブの Tex budget で設定してください。D3D12レンダラーはその値を使います。再起動後に反映されます。",
+ "The cap, in MB, on the pool of render targets kept for reuse. 0 Auto: the hardware decides. On the Xbox the D3D12 renderer takes the launcher's value and not this one. Applies after a restart.": "再利用のために残しておくレンダーターゲットのプールの上限（MB）です。0 自動: ハードウェアが決めます。XboxではD3D12レンダラーはこの値ではなくランチャーの値を使います。再起動後に反映されます。"
 }

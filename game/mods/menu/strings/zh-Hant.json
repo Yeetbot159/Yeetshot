@@ -1036,5 +1036,13 @@
  "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once.": "[實驗性] 開啟光線追蹤反射時：仍反射場景本身的最粗糙表面；更粗糙的表面保留遊戲的環境貼圖。越高則越多表面（霧面金屬、石頭、濕地）產生反射，更耗 GPU 時間：高和最高還會用多條光線追蹤粗糙金屬。低僅限水、玻璃和拋光金屬。立即生效。",
  "Ultra": "極高",
  "Ray tracing settings": "光線追蹤設定",
- "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[實驗性] 開啟「光線追蹤設定」頁面：環境光遮蔽、太陽和燈光陰影、全域光照、燈籠光照和反射，各自單獨設定。"
+ "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[實驗性] 開啟「光線追蹤設定」頁面：環境光遮蔽、太陽和燈光陰影、全域光照、燈籠光照和反射，各自單獨設定。",
+ "Game memory": "遊戲記憶體",
+ "Working set minimum": "RAM 中保留的最小量",
+ "Texture budget": "紋理預算",
+ "Render target pool": "算繪目標集區",
+ "How much memory the game is told it has, in MB. 0 Auto: the usual amount. A game told it has too little closes as it starts. On the Xbox the launcher sets this itself. Applies after a restart.": "告訴遊戲它擁有多少記憶體，單位 MB。0 自動：通常的數量。如果太少，遊戲會在啟動時關閉。在 Xbox 上由啟動器自行設定。重新啟動後生效。",
+ "The part of the game's memory Windows keeps in RAM when RAM runs short. 0 Auto: a quarter of your RAM; 1: none; above that, MB + 1. On the Xbox the launcher sets this itself. Applies after a restart.": "RAM 不足時，Windows 為遊戲保留在 RAM 中的記憶體量。0 自動：你的 RAM 的四分之一；1：不保留；更大的值為 MB + 1。在 Xbox 上由啟動器自行設定。重新啟動後生效。",
+ "The texture budget in MB. 0 Auto: the hardware decides. On the Xbox, set Tex budget on the launcher's Graphics tab: the D3D12 renderer takes that one. Applies after a restart.": "紋理預算，單位 MB。0 自動：由硬體決定。在 Xbox 上，請在啟動器的 Graphics 分頁設定 Tex budget：D3D12 算繪器使用那個值。重新啟動後生效。",
+ "The cap, in MB, on the pool of render targets kept for reuse. 0 Auto: the hardware decides. On the Xbox the D3D12 renderer takes the launcher's value and not this one. Applies after a restart.": "為重複使用而保留的算繪目標集區的上限，單位 MB。0 自動：由硬體決定。在 Xbox 上，D3D12 算繪器使用啟動器的值，而不是此值。重新啟動後生效。"
 }
