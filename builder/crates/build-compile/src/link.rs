@@ -81,9 +81,15 @@ impl Linked {
         let undefined = self.undefined();
         let all = |has: &str| !undefined.is_empty() && undefined.iter().all(|l| l.contains(has));
         !undefined.is_empty() && (self.said.contains("dllcrt2.o:(") || self.said.contains("dllcrt2.o):("))
-            || all("<root>: undefined symbol")
+            || self.objects_left_out()
             || all("undefined symbol: __declspec(dllimport)")
             || all("undefined symbol: __imp_")
+    }
+
+    /// The file left out is the one with all the objects: nothing is named but the exports.
+    fn objects_left_out(&self) -> bool {
+        let undefined = self.undefined();
+        !undefined.is_empty() && undefined.iter().all(|l| l.contains("<root>: undefined symbol"))
     }
 
     /// The undefined symbols it named, each once, sorted.
@@ -329,17 +335,15 @@ fn direct_objects(args: &[String], objects: &[PathBuf]) -> Vec<PathBuf> {
 /// can't start ends the linker (`thread constructor failed`, exception 0x20474343; its stack names libc++'s console
 /// writer only because that is the nearest exported name). One archive is one file and one thread.
 ///
-/// And lld reads a file once, known by its real path, or, where that can't be read, by an index that a file of another
-/// drive may share: it then takes it for one it has read and leaves it out without a word. That was all the game's
-/// objects at once when the C runtime's start-up object, on the package's drive, had come first with the index the
-/// archive has on the player's (issue 15). So the archive is the first file, with the runtime's objects in it: nothing
-/// can come before it. A library that still shares its index is seen by what is then undefined, and [`run`] links
-/// again with the archive made anew, which has another.
+/// And lld 23 leaves out a file it could not open or map, without a word: its COFF driver asks whether it knows the path
+/// before it says the error, and it does, from the first look (LLVM's later `enqueuePath` names the fault and mends it). A
+/// Series S has no resources left for a moment while it links (ERROR_NO_SYSTEM_RESOURCES, issue 24), and one file for all
+/// the objects is then all of them: the link names the module's exports as undefined and nothing else (issues 15, 21, 23).
+/// [`run`] waits ([`left_out_wait`]) and links again. A library left out so is seen by what is then undefined.
 ///
-/// Being first was not enough: a console's link named every export as undefined three times in a row (4.0.43). lld says
-/// the same of an archive it read but did not take whole: whether to is a second question about the same path, and what
-/// it does not take whole it only looks in for symbols, by a table this archive had not. So it has one, with a symbol of
-/// each object's own, and `own` ([`write_archive`]) asks for each: every object is in the link either way.
+/// The archive comes first, so that no file read before it can be taken for it (a file known by an index another drive's file
+/// may share), and has a symbol table with a symbol of each object's own, which `own` ([`write_archive`]) asks for: every
+/// object is in the link even when lld does not take the archive whole.
 fn bundled(args: &[String], objects: &[PathBuf], archive: &Path, own: &[String]) -> Vec<String> {
     let set: std::collections::HashSet<&Path> = objects.iter().map(PathBuf::as_path).collect();
     let mut out: Vec<String> = args.iter().take(1).cloned().collect();
@@ -349,8 +353,13 @@ fn bundled(args: &[String], objects: &[PathBuf], archive: &Path, own: &[String])
     out
 }
 
-/// How often a link whose linker passed over a file ([`Linked::input_left_out`]) is run, at most
-const TRIES: usize = 3;
+/// How long to wait before a link whose linker left out a file ([`Linked::input_left_out`]) runs for the next time, after
+/// `tries` of them; `None`: it has had its last. The console is short of resources then, for as long as the game's files are
+/// checked beside the link (639 s on a player's Series S), and three links in a row with no wait all failed (issue 23).
+fn left_out_wait(tries: usize, console: bool) -> Option<Duration> {
+    let waits: &[u64] = if console { &[15, 60, 120, 240, 240] } else { &[1, 3] };
+    waits.get(tries.checked_sub(1)?).map(|&s| Duration::from_secs(s))
+}
 
 /// A symbol that only this COFF object defines (`Ok(Some(name))`), or that it has nothing a link could miss (`Some("")`:
 /// the runtime's empty crtend.o); `None`: neither, or not a COFF object. A symbol another object may define as well (a
@@ -488,6 +497,8 @@ fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<Vec<Str
         }
     }
     w.flush()?;
+    // (over 1 GB not on the drive yet is memory the console lacks when the linker starts; a drive that can't say so is no fault)
+    let _ = w.get_ref().sync_data();
     Ok(own.into_iter().map(|(_, s)| s).collect())
 }
 
@@ -524,18 +535,23 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let direct = if cfg!(windows) { direct_link_command(cmd) } else { None };
     let direct_rsp = PathBuf::from(format!("{}.link.rsp", output.display()));
     let mut held: Option<PathBuf> = None; // (the last try's archive: there while the next is made, so theirs differ)
+    let mut kept: Option<(PathBuf, Vec<String>)> = None; // (the last try's archive with its symbols, for the next to use)
     let mut tries = 0;
-    let limit = if crate::pace::Pace::from_env().console() { CONSOLE_LINK_LIMIT } else { crate::compile::UNIT_LIMIT };
+    let console = crate::pace::Pace::from_env().console();
+    let limit = if console { CONSOLE_LINK_LIMIT } else { crate::compile::UNIT_LIMIT };
     let out = loop {
         tries += 1;
-        let archive = PathBuf::from(format!("{}.link{tries}.a", output.display()));
+        let last = kept.take();
+        let archive =
+            last.as_ref().map_or_else(|| PathBuf::from(format!("{}.link{tries}.a", output.display())), |k| k.0.clone());
         let mut one_file = false;
+        let mut symbols = Vec::new();
         let mut command = match &direct {
             Some(args) => {
                 let mut args = args.clone();
                 let objects = direct_objects(&args, &link_inputs(cmd, output).0);
                 if is_ld_lld(&args[0]) && objects.len() > 1 {
-                    let mut made = write_archive(&archive, &objects);
+                    let mut made = last.map_or_else(|| write_archive(&archive, &objects), |k| Ok(k.1));
                     if made.is_err()
                         && let Some(last) = held.take()
                     {
@@ -552,7 +568,9 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
                         }
                     };
                     args = bundled(&args, &objects, &archive, &own);
-                    one_file = true;
+                    (one_file, symbols) = (true, own);
+                    // (lld would not say that it can't)
+                    let _ = build_core::fsx::patient(|| std::fs::File::open(&archive));
                 }
                 let body = args[1..].iter().map(|a| response_line(a)).collect::<Vec<_>>().join("\n");
                 std::fs::write(&direct_rsp, body).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
@@ -585,10 +603,22 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         }
         let status = status.map(|s| s.expect("not stopped"));
         let failed = !status.as_ref().is_ok_and(|s| s.success());
-        let left_out = || Linked { ok: false, skipped: false, said: said.clone() }.input_left_out();
-        if one_file && failed && tries < TRIES && left_out() {
-            log("  (the linker passed over a file it was given: linking again)");
-            held = Some(archive);
+        let this = Linked { ok: !failed, skipped: false, said: said.clone() };
+        if one_file && failed && this.input_left_out()
+            && let Some(wait) = left_out_wait(tries, console)
+        {
+            log(&format!(
+                "  (the linker could not open a file, the system is short of memory or resources: linking again in {} s, try {})",
+                wait.as_secs(),
+                tries + 1
+            ));
+            std::thread::sleep(wait);
+            // (all the objects left out: this archive was not read, and is as good as another, minutes to a USB drive)
+            if this.objects_left_out() {
+                kept = Some((archive, symbols));
+            } else {
+                held = Some(archive);
+            }
             continue;
         }
         let _ = std::fs::remove_file(&archive);
@@ -891,12 +921,23 @@ mod tests {
         let linked = |said: &str| Linked { ok: false, skipped: false, said: said.into() };
         let exports = "ld.lld: error: <root>: undefined symbol: longshot_uwp_set_platform\r\n\
                        ld.lld: error: <root>: undefined symbol: longshot_uwp_main\r\n";
-        assert!(linked(exports).input_left_out());
+        assert!(linked(exports).input_left_out() && linked(exports).objects_left_out());
         assert!(!linked(&format!("{exports}ld.lld: error: undefined symbol: f_80000020\r\n")).input_left_out());
         assert!(linked("ld.lld: error: undefined symbol: _initterm\n>>> x.link1.a(dllcrt2.o):(_CRT_INIT)").input_left_out());
         assert!(linked("ld.lld: error: undefined symbol: __declspec(dllimport) CreateFile2\n>>> a.o").input_left_out());
         assert!(!linked("ld.lld: error: failed to write output: No space left on device").input_left_out());
         assert!(!linked("").input_left_out());
+    }
+
+    /// Issue 23: three links in a row failed on a console short of resources for the 10 minutes the game's files are checked.
+    #[test]
+    fn a_link_that_left_a_file_out_waits_for_the_console() {
+        let waits = |console| (1..).map_while(move |t| left_out_wait(t, console)).collect::<Vec<_>>();
+        let all: Duration = waits(true).iter().sum();
+        assert!(waits(true).len() >= 4 && all >= Duration::from_secs(639), "{all:?}");
+        assert!(waits(true).is_sorted() && waits(true)[0] <= Duration::from_secs(30), "the first soon");
+        assert!(waits(false).iter().sum::<Duration>() < Duration::from_secs(10), "a PC has room");
+        assert_eq!(left_out_wait(0, true), None);
     }
 
     #[test]
