@@ -10,7 +10,7 @@ namespace longshot_xbox {
 /// The limit the renderer is given (RX_D3D12_HARD_LIMIT_MB): the row's, and always 96 MB under what the console allows, past which
 /// an allocation fails and the graphics driver may stop. console_mb 0: not known
 inline int limit_to_keep(int chosen_mb, uint64_t console_mb) {
-    return console_mb > 1024 ? int(std::min<uint64_t>(uint64_t(std::max(chosen_mb, 0)), console_mb - 96)) : chosen_mb;
+    return console_mb > 1024 ? int(std::min<uint64_t>(uint64_t((std::max)(chosen_mb, 0)), console_mb - 96)) : chosen_mb;
 }
 
 /// How much the whole app may have committed before the game is told that nothing is free and lets go of the areas it left

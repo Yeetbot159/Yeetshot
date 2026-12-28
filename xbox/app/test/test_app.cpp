@@ -2,16 +2,37 @@
 // longshot_options.ini, the build estimate, finding game folders on a drive (a temporary folder standing in for it),
 // launcher.ini's settings round trip, and the renderer choice RX_D3D12.
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <string>
+#include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
 
+// (windows.h's two macros, which launcher.cpp has: a std::max( in a header fails here, not after the 17 minutes before the package)
+#undef min
+#undef max
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#define max(a, b) (((a) > (b)) ? (a) : (b))
 #include "../build_progress.h"
 #include "../game_files.h"
 #include "../gamepad_keys.h"
@@ -27,6 +48,8 @@
 #include "../update.h"
 #include "../waited_call.h"
 #include "../../../host/uwp/uwp_log.h"
+#undef min
+#undef max
 
 namespace fs = std::filesystem;
 namespace lx = longshot_xbox;

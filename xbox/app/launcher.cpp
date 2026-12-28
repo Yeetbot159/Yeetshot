@@ -1203,7 +1203,7 @@ void play() {
               std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsage() >> 20) + " MB in use of " +
               std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit() >> 20) + " before the game loads.");
     } catch (...) {}
-    const int limit_mb = lx::limit_to_keep(tuning.hard_limit_mb, std::max(memory_limit, expected_memory_limit) >> 20);
+    const int limit_mb = lx::limit_to_keep(tuning.hard_limit_mb, (std::max)(memory_limit, expected_memory_limit) >> 20);
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
     lx::modules::set_env(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
