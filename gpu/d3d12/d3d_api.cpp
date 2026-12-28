@@ -11,6 +11,7 @@
 #include "d3d_draw.h"
 #include "d3d_options.h"
 #include "d3d_prepare.h"
+#include "d3d_settings.h"
 #include "d3d_temporal.h"
 #include "d3d_ui.h"
 
@@ -224,6 +225,7 @@ int api_renderer_status(LsRendererStatus* out) {
     out->input_held = (mkwvk::ui_modal() || mkwvk::ui_captures_input()) ? 1 : 0;
     out->menu_open = mkwvk::ui_modal() ? 1 : 0;
     out->render_state = mkwvk::ui_modal() ? HOS_RENDER_MENU_OPEN : 0;
+    settings_status(out);   // (the 3D's scale: the Render resolution and Upscaler rows)
     return 1;
 }
 int api_renderer_action(const LsRendererAction*) { return 0; }

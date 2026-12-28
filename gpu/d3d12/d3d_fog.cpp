@@ -1,10 +1,8 @@
 // (longshot) The Fog page of the game's settings on this back end: Disable volumetric fog, its presets and its two layers. The
 // Vulkan back end's own code (gpu/vk/settings/fog_settings.h): it edits the fog the game keeps in its own memory, so no Vulkan
-// is in it. The other settings of the snapshot are not read here.
-#include <atomic>
-
+// is in it. The snapshot is d3d_settings.cpp's.
 #include "d3d_internal.h"
-#include "../../game/settings_abi.h"
+#include "d3d_settings.h"
 
 namespace {
 // (looked up: a module that names a function the console lacks does not load at all, and there would be no picture.
@@ -35,18 +33,9 @@ extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp)
 #undef WriteProcessMemory
 
 namespace d3d {
-namespace {
-std::atomic<const LsSettings*> settings_at{nullptr};
-}
-
-int settings_taken(const LsSettings* now) {
-    if (!now || now->size != sizeof(LsSettings) || now->layout != LS_SETTINGS_LAYOUT) return 0;
-    settings_at.store(now, std::memory_order_release);   // (valid for the run: vk_api.h settings_apply)
-    return 1;
-}
 
 void fog_present() {
-    const LsSettings* s = settings_at.load(std::memory_order_acquire);
+    const LsSettings* s = settings_now();
     if (!s || !host || !host->now_ns) return;
     static const LsSettings* consumed = nullptr;   // (the presenting thread's alone)
     if (s != consumed) {

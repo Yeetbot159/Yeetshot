@@ -1,0 +1,64 @@
+// (longshot) The game's settings on this back end: the snapshot the game side hands over (game/settings_abi.h), and what the
+// Upscaler, Render resolution and Anti-aliasing rows ask of the renderer and, through its status, of the host. The Fog page
+// reads the same snapshot (d3d_fog.cpp). The values' meaning is the Vulkan back end's (gpu/vk/upscaler_rows.h).
+#include <algorithm>
+#include <atomic>
+
+#include "d3d_internal.h"
+#include "d3d_settings.h"
+#include "d3d_temporal.h"
+
+namespace mkwvk {
+extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp)
+}
+
+namespace d3d {
+namespace {
+namespace ur = mkwvk::upscaler_rows;
+std::atomic<const LsSettings*> settings_at{nullptr};
+}  // namespace
+
+int settings_taken(const LsSettings* now) {
+    if (!now || now->size != sizeof(LsSettings) || now->layout != LS_SETTINGS_LAYOUT) return 0;
+    const LsSettings* before = settings_at.exchange(now, std::memory_order_acq_rel);   // (valid for the run: vk_api.h settings_apply)
+    if (!before || before->dlss != now->dlss || before->resolution != now->resolution || before->game_aa != now->game_aa) {
+        const int share = settings_scale(*now);
+        logf("d3d12: settings: the 3D at %d.%02d %% of the output (Render resolution %d, Upscaler %d)%s; the game's own "
+             "anti-aliasing %s",
+             share / 100, share % 100, (int)now->resolution, (int)now->dlss,
+             ur::percent(now->resolution) ? "" : ", Auto: no dynamic resolution here", now->game_aa ? "off" : "on");
+    }
+    return 1;
+}
+
+const LsSettings* settings_now() { return settings_at.load(std::memory_order_acquire); }
+
+bool game_aa_off() {
+    const LsSettings* s = settings_now();
+    return s && s->game_aa != 0;
+}
+
+bool options_upscaler_off() {
+    const LsSettings* s = settings_now();
+    return s && s->dlss == ur::OFF;
+}
+
+void settings_status(LsRendererStatus* out) {
+    const LsSettings* s = settings_now();
+    if (!s) {   // (none yet: the host's own answer to no status, the game's dynamic resolution)
+        out->dynres = 1;
+        return;
+    }
+    out->dynres = 0;
+    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s);
+    static_assert(LS_RES_VALUES == ur::kValues, "LsRendererStatus.render_size: one per Render resolution value");
+    uint32_t ow = 0, oh = 0;
+    if (mkwvk::host && mkwvk::host->output_picture) mkwvk::host->output_picture(&ow, &oh);
+    for (int v = 0; v < LS_RES_VALUES; v++) {   // (the row's notes: the 3D's size at each value)
+        uint32_t w = 0, h = 0;
+        ur::render_size(upscaler_here(s->dlss), v, ow, oh, w, h);
+        out->render_size[v][0] = (uint16_t)std::min(w, 65535u), out->render_size[v][1] = (uint16_t)std::min(h, 65535u);
+    }
+}
+
+}  // namespace d3d

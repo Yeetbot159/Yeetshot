@@ -28,6 +28,7 @@
 #include "d3d_draw.h"
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
+#include "d3d_settings.h"
 #include "d3d_temporal.h"
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
@@ -6303,6 +6304,39 @@ uint64_t dispatch_args_from(ID3D12GraphicsCommandList* l, ID3D12Resource* src, u
 
 static uint64_t dispatch_key;   // (the program dispatch_one took: the logs name its key)
 
+/// (longshot) The menu's Anti-aliasing row Off: the game's own anti-aliasing left out as the Vulkan back end leaves it out
+/// (gpu/vk/vk_draw.cpp game_aa_left_out, whose program keys are this back end's too). Of its three programs, 26fe0c70ab9fc547
+/// finds the edges, 685adb41edc19de7 makes the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the
+/// upscale takes: the weights' dispatch is replaced by a clear of its image, so the third passes the picture through. The edges
+/// are still found, so a weights dispatch that is not replaced always has this frame's. true: the dispatch is left out
+static bool game_aa_left_out(const State& s, const Program& p) {
+    if (p.key != 0x685adb41edc19de7ull || !game_aa_off()) return false;
+    if (p.stages.empty() || p.stages[0].info.image_descriptors.size() != 1) return false;
+    const Stage& st = p.stages[0];
+    nvn_tex t;
+    nvn_view v;
+    bool has_view = false;
+    const uint32_t h = handle_of(s, st, st.info.image_descriptors[0], 0);
+    if (!h || !texture_of((int)(h & 0xFFFFF), &t, &v, &has_view) || t.d.format != NVN_FORMAT_RGBA8)
+        return false;   // (not the image this was written for: the pass runs as the game has it)
+    Target* out = target_for(&t);
+    if (!out || out->depth) return false;
+    const Attachment a = target_view(out, has_view ? &v : nullptr);
+    if (!a.t) return false;
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return false;
+    // (cleared at each frame's weights dispatch: whatever an earlier frame with the pass on left there would be blended)
+    target_level_state(out, a.level, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    out->e5 = false, out->drawn = true;   // (the GPU's content from here on, as after the dispatch's stores)
+    target_rendered(out);
+    const float none[4]{};
+    l->ClearRenderTargetView(a.view, none, 0, nullptr);
+    static bool told;
+    if (!told) told = true, logf("d3d12: the game's own anti-aliasing is left out (the Anti-aliasing row is Off)");
+    return true;
+}
+
+
 static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     dispatch_key = 0;
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -6313,6 +6347,7 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     // end's is (a pass over the scene, it shows a frame later). RX_D3D12_COMPUTE_WAIT=1: waited for too)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
+    if (translated && game_aa_left_out(s, *p)) return st_drawn++, left_why = "the Anti-aliasing row is Off", true;
     static const bool gate_compute_env = env_on("RX_D3D12_GATE_COMPUTE");
     const bool gate_compute = narrow_wave() || gate_compute_env;
     if (translated && gate_compute && program_uses_guest_warps(*p) && !p->compute_emulated) {

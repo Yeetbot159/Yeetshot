@@ -32,6 +32,11 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 ## The game's menu
 - **The Fog page did nothing on the console:** Disable volumetric fog, the presets and the two layers work now. Without the fog the
   Switch 1 port ran 2 to 4 fps faster in open areas; on a console it is not measured.
+- **Render resolution did nothing on the console:** the 3D was always drawn at 100 %, also in the launcher's modes, which ask for 50 %
+  on Series S and 75 % on Series X. The row and the modes work now: less work for the GPU, and a softer picture. For a sharper one,
+  raise Render resolution. Auto still draws at 100 %: the console does not change the size as it runs. Not yet measured on a console.
+- **Anti-aliasing did nothing on the console:** Off leaves the game's own anti-aliasing out now, at once.
+- **Upscaler acted as Off whatever it said:** Game's own smooths the edges of the enlarged picture again; Off is the plain stretch.
 - **The Mods tab could stop working:** opening it takes the console a little over the 5 ms a mod may use at once, and three times in a
   minute stops the mod. The game's own menu mods have 8 ms now. Mods you add keep 5 ms.
 

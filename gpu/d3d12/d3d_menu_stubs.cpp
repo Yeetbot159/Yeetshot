@@ -15,7 +15,6 @@ int options_setting_set(const char*, int, MkwVkSetting*) { return 0; }
 std::string options_summary() { return std::string(); }
 bool options_xess() { return false; }
 bool options_xess_native() { return false; }
-bool options_upscaler_off() { return true; }
 int options_framegen() { return 0; }
 void options_vsync_present(int, const char*, bool, unsigned* sync, bool* tear) {
     if (sync) *sync = 1;

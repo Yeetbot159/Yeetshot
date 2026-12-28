@@ -320,6 +320,11 @@ clean. The other engines keep the pass: how they hold up in motion without it ha
 `RX_VK_DLSS_GAME_AA=1` runs the pass under DLSS too; the row's Off holds over it. The row is the game's pass alone: an
 upscaler's own smoothing stays, the FXAA of the gameplay network's stand-in with it (`RX_VK_TAAU_FXAA`).
 
+The Direct3D 12 back end does the same for the row's Off (`game_aa_left_out` in `gpu/d3d12/d3d_draw.cpp`); no engine leaves
+the pass out there. It reads the Upscaler, Render resolution and Anti-aliasing rows in `d3d_settings.cpp`. Its Upscaler
+knows Off (a plain linear stretch), and every other value draws with the stand-in's FXAA. Its Render resolution takes a
+fixed share as here, and at Auto the 3D is drawn at 100 %: the dynamic resolution's steps (`gpu/vk/drs.h`) are not in it.
+
 ## Camera jitter
 
 The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in game/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)

@@ -1,0 +1,38 @@
+// (longshot) The game's settings on this back end (d3d_settings.cpp): the snapshot, and the rules the rows follow here. No
+// Direct3D in it: tests/test_d3d12_render_resolution.py compiles it.
+#pragma once
+
+#include "../../game/settings_abi.h"
+#include "../../game/settings_caps.h"
+#include "../vk/upscaler_rows.h"
+
+namespace d3d {
+
+/// The Upscaler value whose Render resolution steps are drawn: Off's and MAKO Scaler's their own; every other one's network does
+/// not run from the row here, so the game's own draws and its steps hold (a saved DLAA does not ask for the full size)
+inline int upscaler_here(int upscaler) {
+    namespace ur = mkwvk::upscaler_rows;
+    return upscaler == ur::OFF || upscaler == ur::MAKO ? upscaler : ur::GAME;
+}
+
+/// The 3D's share of the output the rows ask for, in 1/10000: its twelfth, as the Vulkan back end gives it (vk_drs.cpp
+/// effective_resolution_scale). Auto: the full size (nothing here steps the size as the GPU's time asks, gpu/vk/drs.h)
+inline int settings_scale(const LsSettings& s) {
+    namespace ur = mkwvk::upscaler_rows;
+    const int percent = ur::percent(ur::snap_render(upscaler_here(s.dlss), s.resolution));
+    if (!percent) return 10000;
+    return (int)((float)ur::twelfths((float)percent / 100.0f) * 10000.0f / 12.0f + 0.5f);
+}
+
+/// The game's settings snapshot taken (0: another layout's, refused; the one before stays), and the one now (null: none yet)
+int settings_taken(const LsSettings* now);
+const LsSettings* settings_now();
+/// The Anti-aliasing row's Off: the game's own anti-aliasing left out (d3d_draw.cpp game_aa_left_out)
+bool game_aa_off();
+/// The Upscaler row's Off: no upscaler at all, a plain linear stretch (d3d_temporal.cpp temporal_stretch)
+bool options_upscaler_off();
+/// The status's part the rows decide: the 3D's scale, which the host gives the game (host/nn_vi.c realtime_step), and the 3D's
+/// size at each Render resolution value
+void settings_status(LsRendererStatus* out);
+
+}  // namespace d3d
