@@ -209,7 +209,7 @@ pub fn objects_at_fault(said: &str) -> bool {
         "invalid data",
     ];
     // (issue 13: the objects, an hour's compile on a console, are good)
-    if said.contains(build_compile::link::LIBRARY_LEFT_OUT) {
+    if said.contains(build_compile::link::INPUT_LEFT_OUT) {
         return false;
     }
     let said = said.to_ascii_lowercase();
@@ -1368,7 +1368,7 @@ echo '@@done shaders'
         assert!(objects_at_fault("obj/a.o: multiple definition of `f_80000020'; obj/b.o: first defined here"));
         assert!(!objects_at_fault(&format!(
             "ld.lld: error: undefined symbol: f_80bcce80\n{}",
-            build_compile::link::LIBRARY_LEFT_OUT
+            build_compile::link::INPUT_LEFT_OUT
         )));
         assert!(!objects_at_fault("clang: error: unable to execute command: Killed"));
         assert!(!objects_at_fault("ld.lld: error: failed to write output 'longshot': No space left on device"));

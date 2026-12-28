@@ -1410,8 +1410,8 @@ fn link_uwp_module(
         let link_log = dll.with_extension("link.log");
         let _ = std::fs::write(&link_log, &res.said);
         let mut text = compile::short(&res.said, 3000);
-        if res.library_left_out() {
-            text = format!("{}\n{}", text.trim_end(), link::LIBRARY_LEFT_OUT);
+        if res.input_left_out() {
+            text = format!("{}\n{}", text.trim_end(), link::INPUT_LEFT_OUT);
         }
         r.log(format!("the Xbox module's link FAILED ({:.0}s)", compile::since(t)));
         r.log(text.as_str());

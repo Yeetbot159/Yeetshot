@@ -25,8 +25,8 @@ struct Record {
     inputs: Vec<(PathBuf, Stat)>,
 }
 
-/// What a failed link's text ends with when [`Linked::library_left_out`]: the driver keeps the objects then.
-pub const LIBRARY_LEFT_OUT: &str = "the linker left out a library it was given: the objects are not at fault";
+/// What a failed link's text ends with when [`Linked::input_left_out`]: the driver keeps the objects then.
+pub const INPUT_LEFT_OUT: &str = "the linker left out a file it was given: the objects are not at fault";
 
 /// What a link said, and whether it ran.
 #[derive(Debug)]
@@ -40,10 +40,17 @@ pub struct Linked {
 }
 
 impl Linked {
-    /// The C runtime's own start-up object lacks its symbols (issue 13): the linker did not read the toolchain's
-    /// libraries, whatever else it then names.
-    pub fn library_left_out(&self) -> bool {
-        self.said.contains("undefined symbol") && self.said.contains("dllcrt2.o:(")
+    /// The linker passed over one of the files it was given, taking it for one it had read ([`bundled`]):
+    /// the C runtime's own start-up object lacks its symbols (issue 13: a library of the toolchain), nothing is named
+    /// but the exports themselves (issue 15: all the game's objects; with one of them read, what it calls would be
+    /// named), or nothing but imports (an import library).
+    pub fn input_left_out(&self) -> bool {
+        let undefined = self.undefined();
+        let all = |has: &str| !undefined.is_empty() && undefined.iter().all(|l| l.contains(has));
+        !undefined.is_empty() && (self.said.contains("dllcrt2.o:(") || self.said.contains("dllcrt2.o):("))
+            || all("<root>: undefined symbol")
+            || all("undefined symbol: __declspec(dllimport)")
+            || all("undefined symbol: __imp_")
     }
 
     /// The undefined symbols it named, each once, sorted.
@@ -270,28 +277,41 @@ fn is_ld_lld(program: &str) -> bool {
     name == "ld.lld" || name == "ld.lld.exe"
 }
 
-/// `args` with its objects (`objects`, in their order) given as one archive taken whole, `archive`.
+/// The objects of a direct linker command: `objects` (the response file's), and those the compiler adds of its own (the C
+/// runtime's start-up, dllcrt2.o), in the command's order.
+fn direct_objects(args: &[String], objects: &[PathBuf]) -> Vec<PathBuf> {
+    let set: std::collections::HashSet<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    let runtime = |a: &str| a.ends_with(".o") && !a.starts_with('-') && Path::new(a).is_file();
+    // (after -o: the output, whatever its name)
+    (1..args.len())
+        .filter(|&i| args[i - 1] != "-o" && (set.contains(Path::new(&args[i])) || runtime(&args[i])))
+        .map(|i| PathBuf::from(&args[i]))
+        .collect()
+}
+
+/// `args` with its objects ([`direct_objects`]) given as one archive taken whole, `archive`, ahead of every other file.
 ///
 /// lld's COFF linker starts a thread for every file on its command line (`std::async` in `createFutureForFile`), each
 /// with a 16 MB stack and its file open. The game is over 600 objects, and an Xbox app has not the room: a thread that
 /// can't start ends the linker (`thread constructor failed`, exception 0x20474343; its stack names libc++'s console
-/// writer only because that is the nearest exported name), and a file whose real path can't be read is known by an
-/// index that others may share, so lld takes it for one it has read and leaves it out without a word (undefined symbols
-/// that the C runtime or an object plainly has). One archive is one file and one thread.
+/// writer only because that is the nearest exported name). One archive is one file and one thread.
+///
+/// And lld reads a file once, known by its real path, or, where that can't be read, by an index that a file of another
+/// drive may share: it then takes it for one it has read and leaves it out without a word. That was all the game's
+/// objects at once when the C runtime's start-up object, on the package's drive, had come first with the index the
+/// archive has on the player's (issue 15). So the archive is the first file, with the runtime's objects in it: nothing
+/// can come before it. A library that still shares its index is seen by what is then undefined, and [`run`] links
+/// again with the archive made anew, which has another.
 fn bundled(args: &[String], objects: &[PathBuf], archive: &Path) -> Vec<String> {
     let set: std::collections::HashSet<&Path> = objects.iter().map(PathBuf::as_path).collect();
-    let mut out = Vec::new();
-    let mut placed = false;
-    for a in args {
-        if !set.contains(Path::new(a)) {
-            out.push(a.clone());
-        } else if !placed {
-            placed = true;
-            out.extend(["--whole-archive".into(), archive.display().to_string(), "--no-whole-archive".into()]);
-        }
-    }
+    let mut out: Vec<String> = args.iter().take(1).cloned().collect();
+    out.extend(["--whole-archive".into(), archive.display().to_string(), "--no-whole-archive".into()]);
+    out.extend(args.iter().skip(1).filter(|a| !set.contains(Path::new(a))).cloned());
     out
 }
+
+/// How often a link whose linker passed over a file ([`Linked::input_left_out`]) is run, at most
+const TRIES: usize = 3;
 
 /// Writes `objects` as an archive (`ar`'s format, GNU's long names, no symbol table: it is taken whole). The objects are
 /// copied through a small buffer, never held in memory: a console's build has 5 GB for everything.
@@ -356,46 +376,71 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     full.extend(trace.iter().flatten().cloned());
     // (the linker's output goes to a file in the build folder, read back for the caller's log)
     let link_log = PathBuf::from(format!("{}.link.out", output.display()));
-    let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
     // (on Windows the linker is run itself, so its objects can go to it as one file: `bundled`)
     let direct = if cfg!(windows) { direct_link_command(cmd) } else { None };
     let direct_rsp = PathBuf::from(format!("{}.link.rsp", output.display()));
-    let archive = PathBuf::from(format!("{}.link.a", output.display()));
-    let mut command = match direct {
-        Some(mut args) => {
-            let objects = link_inputs(cmd, output).0;
-            if is_ld_lld(&args[0]) && objects.len() > 1 {
-                match write_archive(&archive, &objects) {
-                    Ok(()) => args = bundled(&args, &objects, &archive),
-                    Err(e) => {
+    let mut held: Option<PathBuf> = None; // (the last try's archive: there while the next is made, so theirs differ)
+    let mut tries = 0;
+    let out = loop {
+        tries += 1;
+        let archive = PathBuf::from(format!("{}.link{tries}.a", output.display()));
+        let mut one_file = false;
+        let mut command = match &direct {
+            Some(args) => {
+                let mut args = args.clone();
+                let objects = direct_objects(&args, &link_inputs(cmd, output).0);
+                if is_ld_lld(&args[0]) && objects.len() > 1 {
+                    let mut made = write_archive(&archive, &objects);
+                    if made.is_err()
+                        && let Some(last) = held.take()
+                    {
+                        // (no room for two)
+                        let _ = std::fs::remove_file(&archive);
+                        let _ = std::fs::remove_file(&last);
+                        made = write_archive(&archive, &objects);
+                    }
+                    if let Err(e) = made {
                         let _ = std::fs::remove_file(&archive);
                         return Err(Error::tool(&args[0], format!("{}: {e}", archive.display())));
                     }
+                    args = bundled(&args, &objects, &archive);
+                    one_file = true;
                 }
+                let body = args[1..].iter().map(|a| response_line(a)).collect::<Vec<_>>().join("\n");
+                std::fs::write(&direct_rsp, body).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+                let mut c = crate::toolchain::clang(&args[0]);
+                c.arg(format!("@{}", direct_rsp.display()));
+                c
             }
-            let body = args[1..].iter().map(|a| response_line(a)).collect::<Vec<_>>().join("\n");
-            std::fs::write(&direct_rsp, body).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
-            let mut c = crate::toolchain::clang(&args[0]);
-            c.arg(format!("@{}", direct_rsp.display()));
-            c
+            None => {
+                let mut c = crate::toolchain::clang(&full[0]);
+                c.args(&full[1..]);
+                c
+            }
+        };
+        if let Some(last) = held.take() {
+            let _ = std::fs::remove_file(last);
         }
-        None => {
-            let mut c = crate::toolchain::clang(&full[0]);
-            c.args(&full[1..]);
-            c
+        let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+        command
+            .stdin(Stdio::null())
+            .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
+            .stderr(file);
+        let status = build_core::child::spawn(&mut command).and_then(|mut child| child.wait());
+        let said = std::fs::read_to_string(&link_log).unwrap_or_default();
+        let _ = std::fs::remove_file(&link_log);
+        let _ = std::fs::remove_file(&direct_rsp);
+        let failed = !status.as_ref().is_ok_and(|s| s.success());
+        let left_out = || Linked { ok: false, skipped: false, said: said.clone() }.input_left_out();
+        if one_file && failed && tries < TRIES && left_out() {
+            log("  (the linker passed over a file it was given: linking again)");
+            held = Some(archive);
+            continue;
         }
+        let _ = std::fs::remove_file(&archive);
+        let status = status.map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
+        break std::process::Output { status, stdout: said.into_bytes(), stderr: Vec::new() };
     };
-    command
-        .stdin(Stdio::null())
-        .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
-        .stderr(file);
-    let status = build_core::child::spawn(&mut command).and_then(|mut child| child.wait());
-    let _ = std::fs::remove_file(&archive);
-    let status = status.map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
-    let said = std::fs::read_to_string(&link_log).unwrap_or_default();
-    let _ = std::fs::remove_file(&link_log);
-    let _ = std::fs::remove_file(&direct_rsp);
-    let out = std::process::Output { status, stdout: said.into_bytes(), stderr: Vec::new() };
     let (so, se) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let (mut read, said) = if trace.is_some() {
         let (f1, r1) = traced_files(&so);
@@ -680,9 +725,24 @@ mod tests {
             said: "ld.lld: error: undefined symbol: f\n  x undefined symbol: g\n".into(),
         };
         assert_eq!(l.undefined().len(), 2);
-        assert!(!l.library_left_out());
+        assert!(!l.input_left_out());
         let said = "ld.lld: error: undefined symbol: _initterm\n>>>    S:/lib/dllcrt2.o:(_CRT_INIT)\n".into();
-        assert!(Linked { said, ..l }.library_left_out());
+        assert!(Linked { said, ..l }.input_left_out());
+    }
+
+    /// Issue 15: with every object passed over, the linker names the module's exports and nothing else. With an object
+    /// read, what the object lacks is named too, and then the objects may be at fault.
+    #[test]
+    fn a_link_without_its_objects_is_not_the_objects_fault() {
+        let linked = |said: &str| Linked { ok: false, skipped: false, said: said.into() };
+        let exports = "ld.lld: error: <root>: undefined symbol: longshot_uwp_set_platform\r\n\
+                       ld.lld: error: <root>: undefined symbol: longshot_uwp_main\r\n";
+        assert!(linked(exports).input_left_out());
+        assert!(!linked(&format!("{exports}ld.lld: error: undefined symbol: f_80000020\r\n")).input_left_out());
+        assert!(linked("ld.lld: error: undefined symbol: _initterm\n>>> x.link1.a(dllcrt2.o):(_CRT_INIT)").input_left_out());
+        assert!(linked("ld.lld: error: undefined symbol: __declspec(dllimport) CreateFile2\n>>> a.o").input_left_out());
+        assert!(!linked("ld.lld: error: failed to write output: No space left on device").input_left_out());
+        assert!(!linked("").input_left_out());
     }
 
     #[test]
@@ -721,13 +781,18 @@ mod tests {
         assert_eq!(members[1..], [("/0", "one"), ("/5", "four"), ("/10", "sixsix")].map(|(n, b)| (n.into(), b.into())));
 
         let word = |p: &Path| p.display().to_string();
-        let args: Vec<String> =
-            ["ld.lld", "crt.o", &word(&objects[0]), &word(&objects[1]), &word(&objects[2]), "-lucrt"]
-                .map(String::from)
-                .to_vec();
+        // (the runtime's own object goes in too, and no file comes before the archive: issue 15)
+        let crt = d.join("dllcrt2.o");
+        std::fs::write(&crt, b"crt").unwrap();
+        let out = d.join("b/a.o"); // (an output named as an object is none)
+        let args = ["ld.lld", "-o", &word(&out), &word(&crt), "-Ldir", &word(&objects[0]), &word(&objects[2]), "gone.o", "-lucrt"]
+            .map(String::from);
+        let all = direct_objects(&args, &[objects[0].clone(), objects[2].clone()]);
+        assert_eq!(all, [crt, objects[0].clone(), objects[2].clone()]);
+        let archive = word(&archive);
         assert_eq!(
-            bundled(&args, &objects, &archive),
-            ["ld.lld", "crt.o", "--whole-archive", &word(&archive), "--no-whole-archive", "-lucrt"]
+            bundled(&args[..], &all, Path::new(&archive)),
+            ["ld.lld", "--whole-archive", &archive, "--no-whole-archive", "-o", &word(&out), "-Ldir", "gone.o", "-lucrt"]
         );
     }
 
