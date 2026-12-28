@@ -92,6 +92,17 @@ static void pause_clock(int64_t from, int64_t to) {   /* (a hold begins: from; i
     ReleaseSRWLockExclusive(&pause_time_lock);
 }
 
+/* (xbox) The console suspends the app, its sound with it (1), and lets it go on (0): that time is a hold to a movie's clock too.
+   Told at both ends (host/uwp/display_uwp.c), so the clock stands before the app is frozen and until the resume is known. A hold
+   of the row's under way keeps its own end */
+void hos_background_suspended(int suspended) {
+    AcquireSRWLockExclusive(&pause_time_lock);
+    const int64_t now = hos_now_ns();
+    if (suspended && !pause_from_ns) pause_from_ns = now;
+    else if (!suspended && pause_from_ns && !pause_held) pause_total_ns += now - pause_from_ns, pause_from_ns = 0;
+    ReleaseSRWLockExclusive(&pause_time_lock);
+}
+
 static int game_window_in_front(void) {   /* (the main thread's only: its own state, not game_in_front's) */
     static int last_normal_was_us = 1;
     DWORD pid = 0;

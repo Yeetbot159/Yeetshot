@@ -14,6 +14,7 @@
 
 #include "../../gpu/vk/compat/longshot_env.h"
 #include "../../gpu/vk/vk_api.h"
+#include "../background_pause.h"   /* (hos_background_suspended) */
 #include "../game_settings.h"   /* (hos_input_held) */
 #include "uwp_log.h"
 #include "uwp_platform.h"
@@ -22,6 +23,7 @@
 int rx_start(void *window);
 void rx_resize(int width, int height);
 void rx_close_asked(void);
+void rx_option_set(int id, int value);
 void hos_window_closed_exit(void);
 void hos_restart_ask(void);
 void hos_input_clear_toggles(void);
@@ -251,10 +253,13 @@ static DWORD WINAPI display_main(void *p) {
                 if (!e.a) hos_input_clear_toggles();
                 break;
             case LONGSHOT_UWP_EV_SUSPEND:
+                hos_background_suspended(1);
                 hos_log("display: suspended by the console");
                 hos_log_flush();
                 break;
             case LONGSHOT_UWP_EV_RESUME:
+                rx_option_set(HOS_OPT_BACKGROUND_PAUSED, 1);   /* (the FPS counter: the time away is no frame) */
+                hos_background_suspended(0);
                 hos_log("display: resumed by the console");
                 break;
             case LONGSHOT_UWP_EV_TEXT:

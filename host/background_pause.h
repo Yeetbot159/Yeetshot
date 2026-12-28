@@ -13,6 +13,8 @@ int hos_background_paused(void);
 /* The time the game has been held so far, ns, the hold going on included: a clock that leaves the holds out is
    hos_now_ns() less it (host/nn_video.c, a movie's) */
 int64_t hos_background_held_ns(void);
+/* (xbox) The console suspends the app (1), or it goes on (0): a hold to a movie's clock */
+void hos_background_suspended(int suspended);
 /* Waits at most ms for the game to go on; 1 when it has */
 int hos_background_pause_wait(unsigned ms);
 /* The window's focus or its minimised state changed (host/display.c, host/posix/display_sdl.c): a held game looks again */
