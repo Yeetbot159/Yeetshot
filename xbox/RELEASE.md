@@ -1,6 +1,8 @@
-# YeetShot Xbox Series S and X D3D12 (v4.1.0.0) - smaller shaders
+# YeetShot Xbox Series S and X D3D12 (v4.1.0.0) - Precompile, a sharper picture, AMD FSR 3.1
 
-An experimental test build. **Not run on a console yet.** Everything in [4.0.46](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.0.46) is in it, so its notes say what else is new.
+An experimental build. **No player has confirmed on a console yet that Kokiri Forest shows and stays open with it.** Its test builds ran on a
+Series S and a Series X, and what their logs and photos showed is fixed below, but the last of those fixes were only tested on a PC with the
+console's limits. If something goes wrong, the last section says what to send. Everything in [4.0.46](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.0.46) is in it.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, and your game if the Build storage is Internal.
