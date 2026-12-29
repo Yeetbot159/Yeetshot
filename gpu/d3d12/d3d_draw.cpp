@@ -3589,7 +3589,8 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     d.DSVFormat = dsv;
     d.SampleDesc.Count = (UINT)std::max(samples, 1);
     // (one the driver never finished: no job and no pipeline, which its draws are left out for)
-    if (!program_endless(pkey)) pe->job = job_push([pe, d, pkey] {
+    if (!program_endless(pkey) && !shaders_stopped(pkey, d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength))
+        pe->job = job_push([pe, d, pkey] {
         const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3605,7 +3606,8 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
             pe->pso.reset();
-            if (there && !device_there()) pipeline_lost(pkey, ns);
+            if (there && !device_there())
+                pipeline_lost(pkey, ns, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: draws: program %016llx: no pipeline (%#lx): %u inputs, %u targets (first format %d), depth format %d, "
@@ -3663,7 +3665,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
     const int nvn_stage = st.nvn_stage;
     pe->program = key;
     pe->bytes = st.dxil.size();
-    if (program_endless(key)) return made;   // (the driver never finished it: no pipeline, which its dispatches are left out for)
+    if (program_endless(key) || shaders_stopped(key, st.dxil.data(), st.dxil.size())) return made;   // (the driver never finished it: no pipeline, which its dispatches are left out for)
     static const int most_kb = env_int("RX_D3D12_COMPUTE_MOST_KB", 0);
     if (compute_too_large(d.CS.BytecodeLength, most_kb)) {   // (left out as well: one of them may take the picture with it for good)
         logf("d3d12: dispatches: program %016llx (NVN stage %d) is left out: its %zu bytes of DXIL are more than this driver's compiler "
@@ -3694,7 +3696,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         }
         if (FAILED(hr)) {
             pe->pso.reset();
-            if (there && !device_there()) pipeline_lost(key, ns);
+            if (there && !device_there()) pipeline_lost(key, ns, shaders_mark(d.CS.pShaderBytecode, d.CS.BytecodeLength));
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: dispatches: program %016llx (NVN stage %d): no pipeline (%#lx)", (unsigned long long)key, nvn_stage,
@@ -3757,7 +3759,9 @@ size_t pipelines_slow() { return roots_ready() ? warm_open(root_compute.get(), r
 
 JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made) {
     static const int most_kb = env_int("RX_D3D12_COMPUTE_MOST_KB", 0);
-    if (st.dxil.empty() || p->failed || program_endless(p->key) || program_hung(p->key) || compute_too_large(st.dxil.size(), most_kb)) return nullptr;
+    if (st.dxil.empty() || p->failed || program_endless(p->key) || program_hung(p->key) || compute_too_large(st.dxil.size(), most_kb) ||
+        shaders_stopped(p->key, st.dxil.data(), st.dxil.size()))
+        return nullptr;
     const uint64_t key = p->key;
     return job_push([p = std::move(p), &st, key, made] {
         D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
@@ -3767,7 +3771,7 @@ JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const s
         const int64_t t0 = work_clock();
         const MadeAhead a = warm_make(pipe_key(d), d);
         const int64_t ns = work_clock() - t0;
-        if (a == MadeAhead::kLost && there) pipeline_lost(key, ns);
+        if (a == MadeAhead::kLost && there) pipeline_lost(key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
         if (ns >= 1'000'000'000)
             logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
                  (unsigned long long)key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());

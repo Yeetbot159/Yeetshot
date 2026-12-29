@@ -103,6 +103,17 @@ inline bool pipeline_blamed(size_t blamed) { return blamed == 0; }
 /// 181,504 and more took five minutes: such a one holds a worker, not the picture (d3d_jobs.cpp), and is not the limit's
 inline bool compute_too_large(uint64_t bytes, int most_kb) { return most_kb > 0 && bytes > (uint64_t)most_kb * 1024; }
 
+/// A mark of one shader's bytes, or of two (FNV-1a over both and their lengths; never 0)
+inline uint64_t shaders_mark(const void* a, size_t an, const void* b = nullptr, size_t bn = 0) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const auto more = [&h](const void* p, size_t n) {
+        for (size_t i = 0; i < n; i++) h = (h ^ static_cast<const uint8_t*>(p)[i]) * 0x100000001b3ull;
+    };
+    const uint64_t lengths[2] = {an, bn};
+    more(lengths, sizeof lengths), more(a, an), more(b, bn);
+    return h ? h : 1;
+}
+
 /// The programs that hung the GPU, by the build they did it in: a line each, "<build> <key>", the build with no spaces
 class HungPrograms {
 public:
@@ -216,7 +227,11 @@ void endless_add(uint64_t key, const char* how);
 void endless_drop(uint64_t key);
 /// (any thread) This program's pipeline failed after ns, and the device that was there as it began is gone: when the driver stopped
 /// in it, it is said and left out from the next start on, as an endless one is
-void pipeline_lost(uint64_t key, int64_t ns);
+/// shaders: their mark (shaders_mark). While the memory was not running out it is kept for every later build as well: the same bytes stop
+/// the same driver again, and each update lost the device once more. A build that writes the shader otherwise tries it, as a new driver does
+void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders);
+/// (any thread) Shaders of these very bytes stopped this driver in an earlier run, of any build: they are not given to it
+bool shaders_stopped(uint64_t key, const void* a, size_t an, const void* b = nullptr, size_t bn = 0);
 
 /// (replay_mu) The operations recorded while it lives are this program's
 struct CrumbFor {

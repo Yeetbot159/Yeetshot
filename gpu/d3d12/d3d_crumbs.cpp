@@ -3,6 +3,7 @@
 
 #include "d3d_cachefile.h"
 #include "d3d_internal.h"
+#include "d3d_pressure.h"
 
 #include <mutex>
 
@@ -17,6 +18,7 @@ namespace {
 const char* const kHungFile = "d3d12_hung_programs.txt";
 const char* const kEndlessFile = "d3d12_endless_programs.txt";
 const char* const kSlowFile = "d3d12_slow_programs.txt";
+const char* const kStoppedFile = "d3d12_stopped_shaders.txt";   // (by the driver, not the build: shaders_mark)
 constexpr uint64_t kBytes = 64 << 10, kArgsAt = 4096, kArgsBytes = 256 * 24;   // (d3d_draw.cpp's ring of indirect arguments)
 
 std::mutex mu;   // (the ring: the replay writes it, whichever thread finds the device lost reads it)
@@ -40,10 +42,10 @@ std::string read_file(const std::string& path) {
 }
 
 template <class Programs>
-bool write_programs(const char* file, const Programs& p) {
+bool write_programs(const char* file, const Programs& p, const std::string& by = HungPrograms::build_word(mkwvk_version())) {
     FILE* f = fopen(cache_file(file).c_str(), "wb");
     if (!f) return false;
-    const std::string t = p.text(HungPrograms::build_word(mkwvk_version()));
+    const std::string t = p.text(by);
     const bool ok = fwrite(t.data(), 1, t.size(), f) == t.size();
     return fclose(f) == 0 && ok;
 }
@@ -55,6 +57,8 @@ struct Endless {
     const bool on = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
     HungPrograms p;
     SlowPrograms slow;
+    HungPrograms stopped;   // (the marks of the shaders this driver stopped in, in any build)
+    const std::string driver = HungPrograms::build_word(("driver:" + dev.driver).c_str());
     HungPrograms known;   // (RX_D3D12_LEAVE_OUT: what the files forget with each new build, whose first run then lost the device again)
     Endless() {
         known.read_keys(getenv("RX_D3D12_LEAVE_OUT"));
@@ -62,7 +66,8 @@ struct Endless {
             logf("d3d12: %zu programs stop this driver whatever the build and are never given to it: something may be missing from the picture "
                  "(RX_D3D12_LEAVE_OUT, empty: tries them)", known.size());
         const std::string build = HungPrograms::build_word(mkwvk_version());
-        if (on) p.read(read_file(cache_file(kEndlessFile)), build), slow.read(read_file(cache_file(kSlowFile)), build);
+        if (on) p.read(read_file(cache_file(kEndlessFile)), build), slow.read(read_file(cache_file(kSlowFile)), build),
+                stopped.read(read_file(cache_file(kStoppedFile)), driver);
         if (p.size())
             logf("d3d12: the driver did not finish the pipelines of %zu programs in earlier runs: they are left out, and something may be "
                  "missing from the picture (%s; RX_D3D12_SKIP_HUNG=0 tries them again)", p.size(), kEndlessFile);
@@ -196,7 +201,22 @@ void endless_drop(uint64_t key) {
         logf("d3d12: program %016llx's pipeline is made after all: it is not left out", (unsigned long long)key);
 }
 
-void pipeline_lost(uint64_t key, int64_t ns) {
+bool shaders_stopped(uint64_t key, const void* a, size_t an, const void* b, size_t bn) {
+    {
+        std::lock_guard<std::mutex> g(endless_mu);
+        if (!endless().stopped.size()) return false;
+    }
+    const uint64_t mark = shaders_mark(a, an, b, bn);
+    std::lock_guard<std::mutex> g(endless_mu);
+    if (!endless().stopped.holds(mark)) return false;
+    static int told;
+    if (told++ < 24)
+        logf("d3d12: program %016llx is left out: this driver stopped in the same shader in an earlier run (%s; RX_D3D12_SKIP_HUNG=0 tries it)",
+             (unsigned long long)key, kStoppedFile);
+    return true;
+}
+
+void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders) {
     if (!key || !crumbs_on) return;
     {
         std::lock_guard<std::mutex> g(mu);
@@ -210,6 +230,9 @@ void pipeline_lost(uint64_t key, int64_t ns) {
     if (endless().on && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
         logf("d3d12: device lost: program %016llx is left out from the next start on, so that the game may go past it",
              (unsigned long long)key);
+    // (as the memory ran out the driver may have stopped in any: each build tries that one again)
+    if (endless().on && !pressure_blames(process_memory_mb(), memory_limit_mb()) && endless().stopped.add(shaders))
+        write_programs(kStoppedFile, endless().stopped, endless().driver);
 }
 
 void crumbs_tell() {

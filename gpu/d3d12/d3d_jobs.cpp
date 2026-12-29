@@ -35,6 +35,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <system_error>
 #include <thread>
 
 namespace d3d {
@@ -108,13 +109,28 @@ bool job_ended(const JobRef& j) {
     return ends;
 }
 
+/// A thread of run, on its own. false: the system had no room for one (std::thread throws then, which closed the app)
+template <class Run>
+bool thread_started(Run run) {
+    try {
+        std::thread(std::move(run)).detach();
+        return true;
+    } catch (const std::system_error& e) {
+        static std::atomic<int> told{0};
+        if (told++ < 8) logf("d3d12: the system gives no thread for a worker (%s): the others go on", e.what());
+        return false;
+    }
+}
+
 /// (jobs_mu held) A thread for j alone, which is queued: one more than the workers, so counted as one started in a stuck one's place
 void run_apart(const JobRef& j) {
-    queue.erase(std::find(queue.begin(), queue.end(), j));
+    const auto at = std::find(queue.begin(), queue.end(), j);
+    if (at == queue.end()) return;
+    queue.erase(at);
     apart = true;
     j->replaced = true, replaced++;
     job_begins(j, nullptr);   // (at the priority a thread starts with, the game's threads': the replay waits for it)
-    std::thread([j] {
+    const bool started = thread_started([j] {
         thread_named(L"worker");
         run_here(*j);
         (void)job_ended(j);
@@ -123,7 +139,13 @@ void run_apart(const JobRef& j) {
             apart = false;
         }
         queued_cv.notify_all();   // (it counted as one being made)
-    }).detach();
+    });
+    if (started) return;
+    apart = false, making--, replaced--;   // (the next free worker's, as before)
+    running.pop_back();
+    j->replaced = false;
+    j->state.store(0, std::memory_order_relaxed);
+    queue.push_front(j);
 }
 
 void worker() {
@@ -196,7 +218,9 @@ int workers_wanted() {
 void workers_start() {
     if (workers >= 0) return;
     workers = workers_wanted();
-    for (int i = 0; i < workers; i++) std::thread(worker).detach();
+    int started = 0;
+    while (started < workers && thread_started(worker)) started++;
+    workers = started;   // (none: each job is made where it is pushed)
     logf("d3d12: %d workers make programs' DXIL and pipelines while the replay goes on (RX_D3D12_WORKERS)", workers);
 }
 
@@ -322,8 +346,8 @@ void jobs_tick() {
             if (!j->stuck || j->replaced ||
                 !pressure_replaces(used_mb, limit_mb, stuck, workers + replaced - stuck, replaced))
                 continue;
+            if (!thread_started(worker)) break;   // (asked for again in a second)
             j->replaced = true, replaced++;
-            std::thread(worker).detach();
             told.push_back({j->program, j->seconds, Told::another});
         }
     }
@@ -360,10 +384,9 @@ void job_workers_set(int n) {
         n = n > 0 ? std::min(n, 64) : workers_wanted();
         for (; workers < n; workers++) {
             if (leaving > 0) leaving--;
-            else std::thread(worker).detach();
+            else if (!thread_started(worker)) break;
         }
-        leaving += workers - n;
-        workers = n;
+        if (workers > n) leaving += workers - n, workers = n;
     }
     queued_cv.notify_all();
 }

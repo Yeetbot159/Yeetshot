@@ -72,12 +72,18 @@ need(make.index("compute_too_large(") < make.index("job_push("), "a compute shad
 crumbs = source("d3d_crumbs.cpp")
 known = block(crumbs, "bool program_endless(uint64_t key)")
 need("known.holds(key)" in known and "read_keys(getenv(\"RX_D3D12_LEAVE_OUT\"))" in crumbs, "RX_D3D12_LEAVE_OUT leaves nothing out")
-need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"),
+need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders)"),
      "every pipeline being made as the device went is left out, not only the one that took it")
 need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key, const char* how)"),
      "a pipeline a lost device never finishes is left out for good")
 need("slow.drop(key)" in block(crumbs, "void endless_drop(uint64_t key)"), "a slow pipeline that was made is held against it")
-need("slow" not in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"), "one that takes the device with it gets another try")
+need("slow" not in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders)"), "one that takes the device with it gets another try")
+lost = block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders)")
+need(re.search(r"!pressure_blames\(.*stopped\.add\(shaders\)", lost), "a shader is kept out of every build for a driver that stopped as the memory ran out")
+need('"driver:" + dev.driver' in crumbs and "endless().driver)" in lost, "the shaders a driver stopped in are not known by that driver")
+for make in ("std::unique_ptr<Pipe> compute_pipe_make(", "Pipe* graphics_pipeline_keyed(", "JobRef pipeline_ahead("):
+    part = draw[draw.index(make):]
+    need(part.index("shaders_stopped(") < part.index("job_push("), make + ") gives the driver a shader it stopped in, in another build")
 
 TEST = r'''
 #include "d3d_crumbs.h"
@@ -148,6 +154,16 @@ int main() {
     NEED(known.size() == 0 && !known.holds(0));
     known.read_keys("78ccf14779ec3efb, 685ADB41EDC19DE7;78ccf14779ec3efb");
     NEED(known.size() == 2 && known.holds(0x78ccf14779ec3efbull) && known.holds(0x685adb41edc19de7ull));
+    // (d3d12_stopped_shaders.txt: the shader's bytes and the driver, whatever the build)
+    const char one[] = "a shader", other[] = "a shaper";
+    const uint64_t mark = shaders_mark(one, 8);
+    NEED(mark && mark == shaders_mark(one, 8) && mark != shaders_mark(other, 8) && mark != shaders_mark(one, 7));
+    NEED(shaders_mark(one, 4, one + 4, 4) != mark && shaders_mark(one, 4, one + 4, 4) != shaders_mark(one, 5, one + 5, 3));
+    HungPrograms stopped, later, updated;
+    const std::string driver = HungPrograms::build_word("driver:10.0.26100.9691");
+    NEED(stopped.add(mark));
+    later.read(stopped.text(driver), driver), updated.read(stopped.text(driver), HungPrograms::build_word("driver:10.0.26100.9999"));
+    NEED(later.holds(mark) && updated.size() == 0);
     for (uint64_t k = 1; k < 100; k++) again.add(k);
     NEED(again.size() == HungPrograms::kMost);
 

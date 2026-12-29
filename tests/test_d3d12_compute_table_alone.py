@@ -57,7 +57,7 @@ for make in ("compute_pipe_make(", "Pipe* graphics_pipeline_keyed("):
     part = draw[at:draw.index("job_push([pe, d", at)]
     need("program_endless(" in part, make + " asks for a pipeline the driver never finished")
 need(len(re.findall(r"job_push\(\[pe, d", draw)) == 2, "another pipeline made on a worker: is it left out too?")
-need(len(re.findall(r"if \(there && !device_there\(\)\) pipeline_lost\(p?key, ns\);", draw)) == 2,
+need(len(re.findall(r"if \(there && !device_there\(\)\)\s+pipeline_lost\(p?key, ns, shaders_mark\(", draw)) == 2,
      "a pipeline that took the driver with it is not named, nor left out at the next start")
 # (their writes: the search of the single storage buffers in a loop, compute stages' alone, the registers told so as well)
 need('{"RX_D3D12_SSBO_LOOP", "1"}' in modules, "each write's search written out buffer by buffer")
