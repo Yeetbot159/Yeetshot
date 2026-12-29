@@ -51,7 +51,18 @@ bool options_fsr3() {
         return e && *e ? atoi(e) : -1;
     }();
     const LsSettings* s = settings_now();
-    return env >= 0 ? env > 0 : s && s->dlss == ur::FSR3;
+    if (env >= 0) return env > 0;
+    // (frame generation takes its depth and motion from FSR 3.1's upscale: with it the game's own row is FSR 3.1 too)
+    return s && (s->dlss == ur::FSR3 || (s->dlss == ur::GAME && options_fsr3_framegen()));
+}
+
+bool options_fsr3_framegen() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_FSR_FG");
+        return e && *e ? atoi(e) : -1;
+    }();
+    const LsSettings* s = settings_now();
+    return env >= 0 ? env > 0 : s && s->frame_generation > 0;
 }
 
 bool options_upscaler_off() {

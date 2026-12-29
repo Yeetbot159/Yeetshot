@@ -195,7 +195,7 @@ options = [
 ]
 # The file is named outright rather than composed: AMD's optical-flow v5 passes end "_pass_v5.glsl" and the
 # interpolation pass itself is just "ffx_frameinterpolation_pass.glsl", so a composed name is wrong for four of the
-# eighteen.
+# eighteen. The _nowave variants, of the single-pass downsamplers, are the Direct3D 12 back end's (gpu/d3d12/d3d_fsr3fi.cpp).
 variants = [
     { name = "fi_setup", source = "ffx_frameinterpolation_setup_pass.glsl" },
     { name = "fi_reconstruct_previous_depth", source = "ffx_frameinterpolation_reconstruct_previous_depth_pass.glsl" },
@@ -204,7 +204,9 @@ variants = [
     { name = "fi_optical_flow_vector_field", source = "ffx_frameinterpolation_optical_flow_vector_field_pass.glsl" },
     { name = "fi_disocclusion_mask", source = "ffx_frameinterpolation_disocclusion_mask_pass.glsl" },
     { name = "fi_game_vector_field_inpainting_pyramid", source = "ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass.glsl" },
+    { name = "fi_game_vector_field_inpainting_pyramid_nowave", source = "ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass.glsl", defines = ["FFX_SPD_NO_WAVE_OPERATIONS=1"] },
     { name = "fi_inpainting_pyramid", source = "ffx_frameinterpolation_compute_inpainting_pyramid_pass.glsl" },
+    { name = "fi_inpainting_pyramid_nowave", source = "ffx_frameinterpolation_compute_inpainting_pyramid_pass.glsl", defines = ["FFX_SPD_NO_WAVE_OPERATIONS=1"] },
     { name = "fi_interpolate", source = "ffx_frameinterpolation_pass.glsl" },
     { name = "fi_inpainting", source = "ffx_frameinterpolation_inpainting_pass.glsl" },
 ]
@@ -219,6 +221,7 @@ options = [
 variants = [
     { name = "of_prepare_luma", source = "ffx_opticalflow_prepare_luma_pass.glsl" },
     { name = "of_luminance_pyramid", source = "ffx_opticalflow_compute_luminance_pyramid_pass.glsl" },
+    { name = "of_luminance_pyramid_nowave", source = "ffx_opticalflow_compute_luminance_pyramid_pass.glsl", defines = ["FFX_SPD_NO_WAVE_OPERATIONS=1"] },
     { name = "of_generate_scd_histogram", source = "ffx_opticalflow_generate_scd_histogram_pass.glsl" },
     { name = "of_compute_scd_divergence", source = "ffx_opticalflow_compute_scd_divergence_pass.glsl" },
     { name = "of_compute_optical_flow_v5", source = "ffx_opticalflow_compute_optical_flow_advanced_pass_v5.glsl" },
@@ -253,7 +256,24 @@ variants = [
 #     wherever nothing was drawn over the picture, so any difference is the HUD or an effect drawn after the upscale (the
 #     fairy's glow): AMD's factor took its faint parts (soft edges, a glow's fall-off) at a fraction, the scene behind them
 #     shown instead, and the made frames had a cut edge around them. Taken whole, they are this frame's.
+#  5. A packed vector's halves read without 16-bit types: unpackHalf2x16 becomes 16-bit arithmetic in Mesa's DXIL, which an
+#     Xbox's driver has not (gpu/d3d12/d3d_fsr3fi.cpp). The same value: 2^112 puts a half's exponent right.
 # (`count`: how many times `old` is in the header; 1 when not said)
+
+[[fsr3.patches]]
+file = "ffx_frameinterpolation_common.h"
+old = '''
+    vfElement.fMotionVector.x = ffxUnpackF32(packed.x).x;
+    vfElement.fMotionVector.y = ffxUnpackF32(packed.y).x;
+'''
+new = '''
+    // (longshot) without 16-bit types (recipes.toml's patches, 5)
+    const FfxUInt32x2 uHalves = packed & FfxUInt32x2(0x7FFFu, 0x7FFFu);
+    vfElement.fMotionVector.x = ffxAsFloat(uHalves.x << 13) * ffxAsFloat(0x77800000u);
+    vfElement.fMotionVector.y = ffxAsFloat(uHalves.y << 13) * ffxAsFloat(0x77800000u);
+    if ((packed.x & 0x8000u) != 0u) vfElement.fMotionVector.x = -vfElement.fMotionVector.x;
+    if ((packed.y & 0x8000u) != 0u) vfElement.fMotionVector.y = -vfElement.fMotionVector.y;
+'''
 
 [[fsr3.patches]]
 file = "ffx_frameinterpolation_inpainting.h"

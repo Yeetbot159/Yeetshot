@@ -212,7 +212,7 @@ BuiltinPass* builtin_pass(const char* name, const uint32_t* spv, size_t words, u
 /// (a UAV barrier). Taking the views may send the open list to the GPU: cmd() is another list after it. false: not recorded
 bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_DESCRIPTOR_HANDLE* at)>& views,
                       const D3D12_SAMPLER_DESC* samplers, const void* push, uint32_t push_bytes, uint32_t gx, uint32_t gy,
-                      const void* const* constants = nullptr, const uint32_t* constant_bytes = nullptr);
+                      const void* const* constants = nullptr, const uint32_t* constant_bytes = nullptr, uint32_t gz = 1);
 /// (d3d_draw.cpp, any thread) A pass with constant buffers and samplers of their own, as AMD's: made here and now, for its caller to
 /// keep; null when it cannot be. builtin_dispatch draws it, given what is in its constant buffers
 BuiltinPass* builtin_make(const char* name, const uint32_t* spv, size_t words, uint32_t cbvs, uint32_t srvs, uint32_t uavs,

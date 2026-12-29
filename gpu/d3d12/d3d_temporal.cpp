@@ -96,6 +96,8 @@ struct Scene {
 
 struct Chain {
     Scene scene;
+    TemporalScene drawn;   // (temporal_scene: of last_frame, where the engine was FSR 3.1)
+    int64_t drawn_at = -1;
     uint32_t out_w = 0, out_h = 0;   // the gameplay upscale's output, as last seen (the scene's draws are 1 to 3 times smaller)
     Image color, depth, motion, output;
     std::vector<std::pair<uint64_t, ID3D12Resource*>> retired;   // (images made again: let go once the GPU is past the value)
@@ -471,6 +473,11 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
         flush_barriers(l, b);
     }
     // (the history goes on whatever the out pass did: XeSS drew this frame)
+    if (run == kFsr3) {
+        s.drawn.depth = &s.depth, s.drawn.motion = &s.motion, s.drawn.camera = camera, s.drawn.reset = reset;
+        s.drawn.jitter[0] = jitter[0], s.drawn.jitter[1] = jitter[1];
+        s.drawn_at = now;
+    }
     s.last_frame = now, s.last_out = out.gpu;
     std::memcpy(s.last_vp, k.cam.current, sizeof s.last_vp);
     s.last_jitter[0] = k.cam.jitter[0], s.last_jitter[1] = k.cam.jitter[1];
@@ -494,6 +501,11 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
              (unsigned long long)program);
     }
     return true;
+}
+
+const TemporalScene* temporal_scene(int64_t now) {
+    const Chain& s = st();
+    return temporal_on && engine.load() == kFsr3 && s.drawn_at == now && s.depth.res && s.motion.res ? &s.drawn : nullptr;
 }
 
 MkwVkJitter temporal_jitter_sample() {

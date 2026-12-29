@@ -30,6 +30,7 @@
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
 #include "d3d_settings.h"
+#include "d3d_framegen.h"
 #include "d3d_temporal.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
@@ -5859,6 +5860,7 @@ bool upscale_stub(const State& s) {
     const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
     if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
         sharpen_upscale(out.t, out_view);
+        framegen_scene(out.t);
         return true;
     }
     if (off) return false;
@@ -5868,6 +5870,7 @@ bool upscale_stub(const State& s) {
         diag_dispatch("the edge-following upscale for program", s.prog.serial);
         if (easu_upscale(in.t, in_view, out.t, out_view)) {
             sharpen_upscale(out.t, out_view);
+            if (framegen_still()) framegen_scene(out.t);
             if (mkwvk::upscale_route::wanted_fast() && mkwvk::upscale_route::wanted()) {
                 namespace ur = mkwvk::upscale_route;
                 ur::publish({ur::Route::StandIn, mkwvk::upscaler_rows::GAME, false, in.t.d.width, in.t.d.height, out.t.d.width, out.t.d.height});
@@ -5962,9 +5965,28 @@ struct BuiltinPass {
 };
 
 /// b's shader translated and its pipeline made, on any thread once roots_ready. false: it does not, or its registers are others
+/// SPIR-V without its NonWritable decorations: Mesa makes a read-only storage buffer an SRV, and the back end's programs
+/// take every storage buffer as a UAV (rebind). The ASTC decoder's blocks are a readonly buffer in its GLSL,
+/// and frame generation's counters in one of its passes
+static std::vector<uint32_t> without_non_writable(const uint32_t* spirv, size_t words) {
+    enum : uint32_t { OpDecorate = 71, OpMemberDecorate = 72, NonWritable = 24 };
+    if (words < 5) return {};
+    std::vector<uint32_t> w(spirv, spirv + 5);
+    for (size_t i = 5; i < words;) {
+        const uint32_t n = spirv[i] >> 16, op = spirv[i] & 0xFFFF;
+        if (!n || i + n > words) return {};
+        const bool drop = (op == OpDecorate && n >= 3 && spirv[i + 2] == NonWritable) ||
+                          (op == OpMemberDecorate && n >= 4 && spirv[i + 3] == NonWritable);
+        if (!drop) w.insert(w.end(), spirv + i, spirv + i + n);
+        i += n;
+    }
+    return w;
+}
+
 static bool builtin_build(BuiltinPass& b, const uint32_t* spv, size_t words) {
     std::string why;
-    if (!builtin_program(spv, words, b.p, why)) {
+    const std::vector<uint32_t> code = without_non_writable(spv, words);
+    if (!builtin_program(code.data(), code.size(), b.p, why)) {
         logf("d3d12: %s does not translate: %s", b.name.c_str(), why.c_str());
         return false;
     }
@@ -6005,7 +6027,7 @@ BuiltinPass* builtin_pass(const char* name, const uint32_t* spv, size_t words, u
 
 bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_DESCRIPTOR_HANDLE* at)>& fill,
                       const D3D12_SAMPLER_DESC* samplers, const void* push, uint32_t push_bytes, uint32_t gx, uint32_t gy,
-                      const void* const* constants, const uint32_t* constant_bytes) {
+                      const void* const* constants, const uint32_t* constant_bytes, uint32_t gz) {
     if (!b || !b->pso || push_bytes > kPushWords * 4 || b->srvs + b->uavs > 16 || !gx || !gy || (b->cbvs && (!constants || !constant_bytes)))
         return false;
     if (!setup()) return false;
@@ -6044,17 +6066,22 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
     l->SetComputeRoot32BitConstants(0, kPushWords, words, 0);
     {
         dxil_spirv_compute_runtime_data rt{};
-        rt.group_count_x = gx, rt.group_count_y = gy, rt.group_count_z = 1;
+        rt.group_count_x = gx, rt.group_count_y = gy, rt.group_count_z = gz;
         uint32_t rw[kRuntimeWords]{};
         std::memcpy(rw, &rt, sizeof rt);
         l->SetComputeRoot32BitConstants(1, kRuntimeWords, rw, 0);
     }
     set_tables(l, true, b->p, &t);
     const CrumbFor crumb(b->name.c_str(), 0);
-    l->Dispatch(gx, gy, 1);
+    l->Dispatch(gx, gy, gz);
     D3D12_RESOURCE_BARRIER u{};   // (its stores before what reads them next)
     u.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     l->ResourceBarrier(1, &u);
+    static const bool one_by_one = env_on("RX_D3D12_PASS_SYNC");
+    if (one_by_one) {   // (one that stops the device, or the process with it, is the last one named)
+        logf("d3d12: pass: %s, %u x %u x %u groups", b->name.c_str(), gx, gy, gz);
+        gpu_wait(cmd_flush());
+    }
     return true;
 }
 
@@ -6088,22 +6115,6 @@ struct AstcDecoder {
     bool tried = false;
 } astc;
 
-/// SPIR-V without its NonWritable decorations: Mesa makes a read-only storage buffer an SRV, and the back end's programs
-/// take every storage buffer as a UAV (rebind). The decoder's blocks are a readonly buffer in its GLSL
-std::vector<uint32_t> without_non_writable(const uint32_t* spirv, size_t words) {
-    enum : uint32_t { OpDecorate = 71, OpMemberDecorate = 72, NonWritable = 24 };
-    if (words < 5) return {};
-    std::vector<uint32_t> w(spirv, spirv + 5);
-    for (size_t i = 5; i < words;) {
-        const uint32_t n = spirv[i] >> 16, op = spirv[i] & 0xFFFF;
-        if (!n || i + n > words) return {};
-        const bool drop = (op == OpDecorate && n >= 3 && spirv[i + 2] == NonWritable) ||
-                          (op == OpMemberDecorate && n >= 4 && spirv[i + 3] == NonWritable);
-        if (!drop) w.insert(w.end(), spirv + i, spirv + i + n);
-        i += n;
-    }
-    return w;
-}
 }  // namespace
 
 // doc: docs/d3d12.md#83-astc-on-the-gpu

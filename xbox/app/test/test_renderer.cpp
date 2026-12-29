@@ -45,6 +45,38 @@ void out(const char* s) { printf("%s\n", s), fflush(stdout); }
     TerminateProcess(GetCurrentProcess(), UINT(code));
     for (;;) Sleep(1000);
 }
+/// Where the process stopped, and what called it, each as a module and the place in it: a crash on the build machine says no more
+LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
+    const auto place = [](const char* what, DWORD64 at) {
+        MEMORY_BASIC_INFORMATION m{};
+        VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m);
+        char name[MAX_PATH]{};
+        if (m.Type == MEM_IMAGE) GetModuleFileNameA(static_cast<HMODULE>(m.AllocationBase), name, MAX_PATH);
+        const char* end = strrchr(name, '\\');
+        printf("%s %s+%#llx\n", what, end ? end + 1 : name[0] ? name : m.Protect & 0xF0 ? "code made at run time" : "no code",
+               (unsigned long long)(at - reinterpret_cast<DWORD64>(m.AllocationBase)));
+    };
+    const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+    printf("CRASHED: %#lx, thread %lu", r.ExceptionCode, GetCurrentThreadId());
+    if (r.NumberParameters >= 2) printf(", %s %#llx", r.ExceptionInformation[0] ? "writing" : "reading", (unsigned long long)r.ExceptionInformation[1]);
+    printf("\n");
+    CONTEXT c = *e->ContextRecord;
+    for (int i = 0; i < 24 && c.Rip; i++) {
+        place(i ? "  from" : "  at", c.Rip);
+        DWORD64 base = 0, frame = 0;
+        void* data = nullptr;
+        if (RUNTIME_FUNCTION* f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) {
+            RtlVirtualUnwind(0, base, c.Rip, f, &c, &data, &frame, nullptr);
+        } else {   // (a function that keeps no frame: its return address is at the stack's top)
+            MEMORY_BASIC_INFORMATION m{};
+            if (!VirtualQuery(reinterpret_cast<void*>(c.Rsp), &m, sizeof m) || m.State != MEM_COMMIT) break;
+            c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp), c.Rsp += 8;
+        }
+    }
+    fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), r.ExceptionCode);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 #define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 #define NEED(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); stop(1); } } while (0)
 
@@ -111,6 +143,7 @@ bool own_swapchain = false;
 ID3D12CommandQueue* queue;       // (the renderer's, as it makes its swapchain with it)
 std::atomic<int> presents{0}, handed{0};
 uint32_t last_pixel[2];          // (the last present's: at its middle and in its last corner)
+uint32_t before_pixel[2];        // (the present's before it)
 D3D12_RESOURCE_DESC last_desc;
 
 template <class F>
@@ -175,6 +208,7 @@ void buffer_read(IDXGISwapChain3* s) {
     }
     const uint8_t* p = nullptr;
     NEED(SUCCEEDED(rb->Map(0, nullptr, (void**)&p)));
+    memcpy(before_pixel, last_pixel, sizeof last_pixel);
     memcpy(&last_pixel[0], p + (bd.Height / 2) * foot.Footprint.RowPitch + bd.Width / 2 * 4, 4);
     memcpy(&last_pixel[1], p + (bd.Height - 1) * foot.Footprint.RowPitch + (bd.Width - 1) * 4, 4);
     last_desc = bd;
@@ -489,6 +523,7 @@ int settings() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    SetUnhandledExceptionFilter(crashed);
     if (argc == 2 && !strcmp(argv[1], "--settings")) stop(settings());
     if (argc < 2) return out("the folder with the renderer?"), 2;
     own_swapchain = argc > 2 && !strcmp(argv[2], "--own-swapchain");
@@ -499,7 +534,7 @@ int main(int argc, char** argv) {
     // no format casting
     for (const auto& [name, value] : lx::modules::renderer_memory_env(lx::modules::Renderer::d3d12))
         set_env(name.c_str(), value.c_str());
-    for (const auto& [name, value] : {std::pair{"RX_D3D12", "1"}, {"RX_D3D12_FAKE_SHADER_MODEL", "4"}, {"RX_D3D12_NO_GPU_UPLOAD", "1"},
+    for (const auto& [name, value] : {std::pair{"RX_D3D12", "1"}, {"RX_D3D12_FAKE_SHADER_MODEL", "4"}, {"RX_D3D12_FRAMEGEN_STILL", "1"}, {"RX_D3D12_NO_GPU_UPLOAD", "1"},
                                       {"RX_D3D12_COPY_POOLS", "1"}, {"RX_D3D12_FAKE_WAVES", "32"}, {"RX_D3D12_NO_CASTING", "1"}})
         set_env(name, value);
     dxgi_hook();
@@ -694,7 +729,7 @@ int main(int argc, char** argv) {
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {
-        static LsSettings rows[3]{};   // (read for the rest of the run)
+        static LsSettings rows[4]{};   // (read for the rest of the run)
         const uint8_t none[16]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
         MadeUp m(1);
         const uint32_t bytes = sizeof none;
@@ -761,6 +796,47 @@ int main(int argc, char** argv) {
             const bool offered = s.r->capabilities(&caps) == 1 && caps.size == sizeof caps && (caps.has & LS_CAP_FSR3);
             if (ready && offered) printf("AMD FSR 3.1: ready\n");
             else printf("FAILED: AMD FSR 3.1: %s, %s\n", ready ? "ready" : refused ? "refused" : "no answer", offered ? "offered" : "not offered"), failures++;
+
+            // the Frame generation row: each frame is presented twice, a made one first. The scene stands still, with a HUD (red)
+            // drawn into its last corner after the upscale: both presents have the scene in the middle and the HUD in the corner
+            const nvn_tex hud = texture(kPool + (40u << 20), 64, 64, NVN_FORMAT_R11G11B10F, ++serial);
+            const uint32_t red = 0x3C0;
+            for (uint64_t i = 0; i < hud.L.size / 4; i++) memcpy(guest + hud.gpu + i * 4, &red, 4);
+            Commands with_hud;
+            with_hud.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+            with_hud.add(NOP_BIND_TEX, t), with_hud.add(NOP_BIND_IMG, i);
+            with_hud.add(NOP_DISPATCH, nvn_p_dispatch{160, 90, 1, 0});
+            nvn_p_copy_tt over{};
+            over.src = &hud, over.dst = &out_, over.sr = {0, 0, 0, 64, 64, 1}, over.dr = {1280 - 64, 720 - 64, 0, 64, 64, 1};
+            nvn_p_copy_tt whole_ = x;   // (near enough texel for texel: a copy between formats is a scaled one)
+            whole_.sr = {1, 1, 0, 1279, 719, 1};
+            with_hud.add(NOP_COPY_T2T, over), with_hud.add(NOP_COPY_T2T, whole_);
+            with_hud.end();
+            const uint64_t hud_handle = uint64_t(uintptr_t(with_hud.bytes.data()));
+            rows[3] = rows[2], rows[3].frame_generation = 2;
+            CHECK(s.r->settings_apply(&rows[3], &rows[3]) == 1);
+            ready = refused = false;
+            bool made = false, apart = false;
+            for (int go = 0; go < 1500 && !made && !refused; go++) {
+                const int was = presents;
+                s.r->nvn_submit_q(&hud_handle, 1, 1);
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                Sleep(20);
+                std::lock_guard g(said_mu);
+                for (const std::string& l : said) {
+                    ready |= l.find("AMD FSR 3.1 frame generation: ready") != std::string::npos;
+                    refused |= l.find("AMD FSR 3.1 frame generation does not run here") != std::string::npos;
+                    apart |= l.find("(1280x720, the HUD apart;") != std::string::npos;
+                }
+                made = ready && apart && presents == was + 2;
+            }
+            const auto corner = [](uint32_t p) { return (p & 255) >= 254 && (p >> 8 & 255) <= 1 && (p >> 16 & 255) <= 1; };
+            const bool same = right(before_pixel[0]) && right(last_pixel[0]) && corner(before_pixel[1]) && corner(last_pixel[1]);
+            if (made && same) printf("AMD FSR 3.1's frame generation: a made frame %08x %08x, the game's %08x %08x\n", before_pixel[0], before_pixel[1], last_pixel[0], last_pixel[1]);
+            else printf("FAILED: AMD FSR 3.1's frame generation: %s, %s, the made frame shows %08x and %08x, the game's %08x and %08x\n",
+                        refused ? "refused" : ready ? "ready" : "no answer", made ? "made" : "none made", before_pixel[0], before_pixel[1],
+                        last_pixel[0], last_pixel[1]), failures++;
         }
     }
     int64_t shown = 0, draws = 0;

@@ -3,6 +3,7 @@
 // picture's size and format and DXGI stretches them to the window; the scaling pass (black bars, the aspect ratio, HDR) comes
 // with the first shaders (M2).
 #include "d3d_draw.h"
+#include "d3d_framegen.h"
 #include "d3d_options.h"
 #include "d3d_recorder.h"
 #include "d3d_ui.h"
@@ -588,6 +589,33 @@ static bool memory_use(DXGI_MEMORY_SEGMENT_GROUP group, uint64_t* used, uint64_t
 bool system_memory_use(uint64_t* used, uint64_t* budget) { return memory_use(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, used, budget); }
 bool video_memory_use(uint64_t* used, uint64_t* budget) { return memory_use(DXGI_MEMORY_SEGMENT_GROUP_LOCAL, used, budget); }
 
+/// The made frame on the screen for `refreshes` of it, the menu's overlays over it as over the game's own. false: not shown
+static bool present_between(pass_image::Image& im, const mkwvk::PresentSourceRect& r, unsigned refreshes, int64_t* blocked) {
+    const UINT i = swap->GetCurrentBackBufferIndex();
+    ID3D12GraphicsCommandList* c = cmd();
+    if (!c || !buffers[i]) return false;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    pass_image::to(im, D3D12_RESOURCE_STATE_COPY_SOURCE, b), pass_image::flush_barriers(c, b);
+    barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
+    c->CopyResource(buffers[i].get(), im.res.get()), list_copied();
+    barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+    menu_frame(buffers[i].get(), buffer_views[i], sw_format, sw_w, sw_h, r.w, r.h);
+    const uint64_t gpu = cmd_flush();
+    rec::settle();
+    ui_sent(gpu);
+    if (dev.lost) return false;
+    const int64_t at = work_clock();
+    HRESULT hr;
+    {
+        mkwvk::FpsWait fw(mkwvk::fps_stats::kPace);
+        const Waiting why("the console's present of a made frame");
+        hr = swap->Present(refreshes, 0);
+    }
+    *blocked = work_clock() - at;
+    if (hr != DXGI_STATUS_OCCLUDED) device_ok(hr, "IDXGISwapChain::Present (a made frame)");
+    return true;
+}
+
 void present(const nvn_tex* t, const int crop[4]) {
     static FrameTrace trace = frame_trace_open();   // (RX_VK_FRAME_TRACE: replay_mu)
     xell_present_begins();   // (XeLL: the frame's simulation ends, its submission starts)
@@ -628,13 +656,22 @@ void present(const nvn_tex* t, const int crop[4]) {
         const DXGI_FORMAT family = src ? swap_format_for(src->format) : DXGI_FORMAT_UNKNOWN;
         const bool picture = src && r.w && r.h && family != DXGI_FORMAT_UNKNOWN;
         diag_pass(Pass::present);
+        FramegenPace pace;
+        bool between = false;   // (a made frame was presented before the game's)
+        int64_t blocked = 0;    // (the time the frame's presents waited)
         ID3D12Resource* drawn_over = nullptr;   // (RX_D3D12_SHOT_MENU: the buffer the picture and the overlays went to)
         if (swap && !dev.lost) {
             if (picture && (r.w != sw_w || r.h != sw_h || family != sw_format)) swap_resize(r.w, r.h, family);
+            const bool shown = picture && r.w == sw_w && r.h == sw_h && family == sw_format;
+            // (frame generation: the frame half way between the one before and this one is presented first, d3d_framegen.cpp)
+            if (pass_image::Image* const half = framegen_frame(shown ? src : nullptr, r, number - 1, &pace)) {
+                between = present_between(*half, r, pace.made, &blocked);
+                diag_pass(Pass::present);
+            }
             const UINT i = swap->GetCurrentBackBufferIndex();
             ID3D12GraphicsCommandList* c = cmd();
             if (c && buffers[i]) {
-                if (picture && r.w == sw_w && r.h == sw_h && family == sw_format) {
+                if (shown) {
                     target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
                     barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
                     D3D12_TEXTURE_COPY_LOCATION to{}, from{};
@@ -653,10 +690,9 @@ void present(const nvn_tex* t, const int crop[4]) {
                 }
             }
             // (the Insert menu: its keys, then the start-up screen, the menu and the FPS counter over the buffer, d3d_menu_stubs.cpp)
-            const bool shown = picture && r.w == sw_w && r.h == sw_h && family == sw_format;
             const int64_t menu_at = work_clock();   // (the frame trace's menu_ms)
             menu_frame(c && buffers[i] ? buffers[i].get() : nullptr, buffer_views[i], sw_format, sw_w, sw_h, shown ? r.w : 0,
-                       shown ? r.h : 0);
+                       shown ? r.h : 0, between);
             work_add(kWorkMenu, work_clock() - menu_at);
             static const bool shot_menu = env_on("RX_D3D12_SHOT_MENU");
             if (shot_menu && shown && c) drawn_over = buffers[i].get();
@@ -691,12 +727,15 @@ void present(const nvn_tex* t, const int crop[4]) {
             unsigned sync = 0;
             bool tear = false;
             options_vsync_now(dev.tearing && !uwp && !xefg_proxy(), &sync, &tear);
+            if (between) sync = pace.game, tear = false;   // (the screen's refreshes keep the two apart evenly)
             HRESULT hr;
+            const int64_t present_at = work_clock();
             {
                 mkwvk::FpsWait fw(mkwvk::fps_stats::kPace);   // (the FPS counter's Breakdown: the present itself)
                 const Waiting why("the console's present");
                 hr = swap->Present(sync, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
             }
+            framegen_presented(blocked + work_clock() - present_at);
             xell_present_ends();
             xefg_presented();
             if (hr != DXGI_STATUS_OCCLUDED) device_ok(hr, "IDXGISwapChain::Present");

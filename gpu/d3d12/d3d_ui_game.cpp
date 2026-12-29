@@ -996,9 +996,9 @@ void ui_target(ID3D12Resource*, D3D12_CPU_DESCRIPTOR_HANDLE, DXGI_FORMAT) {}
 void ui_sent(uint64_t gpu) { mkwvk::ui::sent(gpu); }
 
 void menu_frame(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMAT format, uint32_t w, uint32_t h,
-                uint32_t, uint32_t) {
+                uint32_t, uint32_t, bool again) {
     mkwvk::ui_w = w, mkwvk::ui_h = h;
-    mkwvk::ui_tick();
+    if (!again) mkwvk::ui_tick();
     if (mkwvk::ui_shown()) {
         if (mkwvk::ui::begin(w, h)) {
             mkwvk::ui_draw(mkwvk::ui::frame_list());

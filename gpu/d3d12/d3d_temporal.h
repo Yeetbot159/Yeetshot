@@ -3,6 +3,9 @@
 // (d3d_xess.cpp) drawing the game's gameplay upscale with them
 #pragma once
 
+#include "d3d_pass_image.h"
+#include "../vk/fsr3_math.h"
+
 #include <atomic>
 
 #include "d3d_internal.h"
@@ -58,6 +61,16 @@ void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t widt
 /// from in (the network's input, the scene as it samples it) into out (its picture). false: not this time (the reason is
 /// logged), the stand-in draws it
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view);
+
+/// What frame generation takes of a frame AMD FSR 3.1 drew (d3d_framegen.cpp): its depth, reversed, and its motion to the frame before
+struct TemporalScene {
+    pass_image::Image *depth = nullptr, *motion = nullptr;
+    float jitter[2]{};
+    mkwvk::fsr3_math::Camera camera;
+    bool reset = false;
+};
+/// (replay_mu) That of the game's frame `now` (the presents before it), or null: FSR 3.1 did not draw it
+const TemporalScene* temporal_scene(int64_t now);
 
 /// (any thread: the host's, once a frame) The camera jitter the host gives the game's projection (host/rx_backend.c
 /// hos_dlss_jitter_clip): the scene's size and the sequence's length while XeSS draws the upscale; none otherwise

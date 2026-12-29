@@ -10,6 +10,7 @@ renderer. --wine <command>: run by it, with a swapchain of the test's own (Wine 
 none for composition); d3d12.dll and d3d12core.dll (vkd3d-proton) are then taken from --d3d12 <folder>.
 """
 import argparse
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -59,6 +60,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def test(args, what):
         r = subprocess.run(program + args, cwd=d, capture_output=True, text=True, errors="replace", timeout=400)
         print(r.stdout.strip())
+        if (r.returncode & 0xF0000000) == 0xC0000000:   # (it crashed: once more, the GPU waited for after each pass, to name the one)
+            again = subprocess.run(program + args, cwd=d, capture_output=True, text=True, errors="replace", timeout=400,
+                                   env={**os.environ, "RX_D3D12_PASS_SYNC": "1"})
+            print("---- once more, one pass at a time:\n" + "\n".join(again.stdout.strip().splitlines()[-60:]))
         if r.returncode or not r.stdout.strip().endswith("ok"):
             raise SystemExit("%s (exit code %#x) %s" % (what, r.returncode & 0xFFFFFFFF, r.stderr.strip()[-2000:]))
 
