@@ -81,6 +81,7 @@ bool hud_images(Hud& h, uint32_t w, uint32_t ht) {
     ok = ok && make(h.fit, DXGI_FORMAT_R16G16B16A16_FLOAT, w, ht, what);
     if (!ok) return failed_at = now_ns(), hud_tidy(h, true), false;
     h.w = w, h.h = ht;
+    logf("d3d12: frame generation: the HUD's images made, %ux%u", w, ht);
     return true;
 }
 
@@ -187,7 +188,9 @@ void framegen_scene(const nvn_tex& out) {
     const uint32_t w = std::max(1u, (uint32_t)out.d.width), ht = std::max(1u, (uint32_t)out.d.height);
     Target* const t = target_for(&out);
     Hud& h = hud();
-    if (!holds(t, w, ht, DXGI_FORMAT_R11G11B10_FLOAT) || !hud_images(h, w, ht)) return;
+    // (the images are the size of the picture shown, made by framegen_frame. An upscale of another size is not split from its HUD
+    // (hud_split), and its images made here were made again there: twice a frame)
+    if (h.w != w || h.h != ht || !holds(t, w, ht, DXGI_FORMAT_R11G11B10_FLOAT)) return;
     int64_t now = 0;
     frame_info(&now, nullptr, nullptr, nullptr);
     if (h.at != now) h.last = h.at, h.k ^= 1;   // (a later pass into the same frame's picture: copied again over the first)

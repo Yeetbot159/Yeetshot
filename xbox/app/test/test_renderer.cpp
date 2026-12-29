@@ -837,6 +837,26 @@ int main(int argc, char** argv) {
             else printf("FAILED: AMD FSR 3.1's frame generation: %s, %s, the made frame shows %08x and %08x, the game's %08x and %08x\n",
                         refused ? "refused" : ready ? "ready" : "no answer", made ? "made" : "none made", before_pixel[0], before_pixel[1],
                         last_pixel[0], last_pixel[1]), failures++;
+
+            // a picture shown smaller than the upscale's: its images are made once for it, not again in each frame
+            const auto images_made = [&] {
+                std::lock_guard g(said_mu);
+                int n = 0;
+                for (const std::string& l : said) n += l.find("frame generation: the HUD's images made") != std::string::npos;
+                return n;
+            };
+            const int before_smaller = images_made(), smaller[4] = {0, 0, 1200, 700};
+            for (int go = 0; go < 12; go++) {
+                s.r->nvn_submit_q(&hud_handle, 1, 1);
+                s.r->nvn_present(&shown, smaller);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            }
+            const int again = images_made() - before_smaller;
+            s.r->nvn_submit_q(&hud_handle, 1, 1);
+            s.r->nvn_present(&shown, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            if (again == 1) printf("frame generation: a smaller picture's images made once\n");
+            else printf("FAILED: frame generation: a smaller picture's images made %d times in 12 frames\n", again), failures++;
         }
     }
     int64_t shown = 0, draws = 0;
