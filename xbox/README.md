@@ -358,7 +358,7 @@ GPU memory every two seconds, the sum the console counts against its limit. Resu
 | The app (`xbox/app`) | Runs on Series S and Series X |
 | Building on the console | Works on both |
 | Host layer, module and loader | Run on both: the built game loads and starts |
-| Direct3D 12 | Draws the title, the menus, the movies and the start of Kokiri Forest. Running out of memory and a stopped graphics driver there: changed in 4.0.44, 4.0.45 and 4.0.46 (a subgroup's float adds to a word are one add, `CombinedF32Add`), not confirmed on a console |
+| Direct3D 12 | Draws the title, the menus, the movies and the start of Kokiri Forest. Running out of memory and a stopped graphics driver there: changed in 4.0.44, 4.0.45 and 4.0.46 (a subgroup's float adds to a word are one add, `CombinedF32Add`; no wait for a pipeline or the GPU without end, `d3d_stall.h`; nothing made past the limit, `memory_room`), not confirmed on a console |
 | Vulkan over Dozen | Not in the releases. Never shown to draw on a console: shader model 6.4 is below what Dozen needs for buffer device addresses |
 | Probe | Reports from a Series S only |
 

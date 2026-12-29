@@ -2,6 +2,7 @@
 // docs/d3d12.md, sections 6 and 10. The debug layer, DRED, markers and the capture tools are d3d_diag.cpp's.
 #include "d3d_internal.h"
 #include "d3d_recorder.h"
+#include "d3d_stall.h"
 
 #include "../vk/perf_report.h"   // (a lost device's event: the performance summary's last)
 #include "../vk/vk_fps.h"   // (the FPS counter's Breakdown: its GPU waits and GPU time)
@@ -98,6 +99,11 @@ int env_int(const char* name, int otherwise) {
 int env_int_lean(const char* name, int otherwise) { return env_int(name, otherwise); }
 void thread_named(const wchar_t* what) {
     SetThreadDescription(GetCurrentThread(), (std::wstring(L"mkw_vk d3d12 ") + what).c_str());
+}
+void* thread_handle() {
+    HANDLE h = nullptr;
+    return DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h, 0, FALSE, DUPLICATE_SAME_ACCESS)
+               ? h : nullptr;
 }
 std::string narrow(const wchar_t* text) {
     const int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
@@ -364,6 +370,7 @@ uint64_t cmd_flush() {
 void gpu_wait(uint64_t value, bool slot) {
     if (!dev.fence || dev.fence->GetCompletedValue() >= value) return;
     const int64_t t0 = !slot && mkwvk::fps_breakdown_on() ? mkwvk::fps_clock() : 0;
+    const Waiting why("a wait for the GPU to finish list", value);
     dev.fence->SetEventOnCompletion(value, nullptr);   // (no event: blocks until then; a removed device ends it)
     if (t0) mkwvk::fps_wait(mkwvk::fps_gpu_wait_kind(), mkwvk::fps_clock() - t0);   // (the FPS counter's Breakdown)
 }

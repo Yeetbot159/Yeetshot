@@ -3,7 +3,10 @@ d3d_jobs.cpp). A Series S went from 4,324 MB to its limit of 5,024 in the first 
 making a large shader, and its graphics driver stopped. The workers' own code, with a made-up memory level:
 - with room, three jobs run at once; near the limit never two, and every job is done all the same;
 - a level that falls while jobs wait lets the others go on;
-- the memory is counted more often near the limit than far from it.
+- the memory is counted more often near the limit than far from it;
+- what is made between two counts is held against the limit too, by the larger of the process's count and the console's;
+- a wait for a job that never ends (a driver's compiler) ends after its seconds, the later ones sooner, and the jobs after it are
+  still made; a wait raises the worker that runs its job, which goes back below the game's threads after it.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pressure.py [--cxx g++]
@@ -28,10 +31,12 @@ HEADER = r"""
 #include <memory>
 #include <mutex>
 #include <vector>
-#define THREAD_PRIORITY_BELOW_NORMAL 0
-#define THREAD_PRIORITY_LOWEST 0
-inline int GetCurrentThread() { return 0; }
-inline void SetThreadPriority(int, int) {}
+#define THREAD_PRIORITY_NORMAL 0
+#define THREAD_PRIORITY_BELOW_NORMAL -1
+#define THREAD_PRIORITY_LOWEST -2
+inline thread_local std::atomic<int> priority{0};
+inline void* GetCurrentThread() { return &priority; }
+inline void SetThreadPriority(void* t, int p) { *static_cast<std::atomic<int>*>(t) = p; }
 namespace d3d {
 struct Job;
 using JobRef = std::shared_ptr<Job>;
@@ -42,6 +47,8 @@ int memory_level();
 JobRef job_push(std::function<void()> run, bool urgent = false);
 void job_push_idle(std::function<void()> run);
 void job_wait(const JobRef& j);
+bool job_wait_most(const JobRef& j, int seconds);
+inline void* thread_handle() { return GetCurrentThread(); }
 bool job_done(const JobRef& j);
 }
 """
@@ -89,6 +96,68 @@ int main() {
     const JobRef waited = job_push(work);   // (the thread that waits makes it itself)
     job_wait(waited);
     CHECK(job_done(waited));
+
+    MemoryCount m;
+    constexpr uint64_t MB = 1 << 20, limit = 5024 * MB;
+    CHECK(m.fits(9000 * MB, 0) && m.fits(limit, limit) && !m.fits(limit + 1, limit));
+    m.count(MemoryCount::kOwn, [&] { return 4900 * MB; });
+    CHECK(m.fits(100 * MB, limit));
+    m.add(100 * MB);
+    CHECK(m.now() == 5000 * MB && !m.fits(100 * MB, limit));   // (three of 100 between two counts: the second is refused)
+    m.count(MemoryCount::kOwn, [&] {
+        m.add(10 * MB);   // (made while the count runs: in it or not, it stays held)
+        return 4800 * MB;
+    });
+    CHECK(m.now() == 4810 * MB);
+    m.count(MemoryCount::kConsole, [&] { return 5000 * MB; });   // (the console counts the game's code too)
+    CHECK(m.now() == 5000 * MB && !m.fits(25 * MB, limit) && m.fits(24 * MB, limit));
+    m.count(MemoryCount::kConsole, [&] { return 0; });   // (it does not say: as it was)
+    CHECK(m.now() == 5000 * MB);
+    m.count(MemoryCount::kConsole, [&] { return 3000 * MB; });
+    CHECK(m.now() == 4810 * MB);
+    m.add(50 * MB);
+    std::vector<std::thread> counters;   // (counted by several threads at once: what was made goes once, never below none)
+    for (int i = 0; i < 6; i++)
+        counters.emplace_back([&] { for (int n = 0; n < 20000; n++) m.count(MemoryCount::kOwn, [&] { return 100 * MB; }); });
+    for (int n = 0; n < 20000; n++) m.add(1);
+    for (auto& c : counters) c.join();
+    m.count(MemoryCount::kOwn, [&] { return 100 * MB; });
+    m.count(MemoryCount::kConsole, [&] { return 90 * MB; });
+    CHECK(m.now() == 100 * MB);
+
+    level = 0;
+    std::atomic<bool> in{false}, release{false};
+    std::atomic<int> raised{-9}, after{-9};
+    const JobRef slow = job_push([&] {   // (raised by the thread that waits for it)
+        in = true;
+        for (int t = 0; t < 300 && priority != 0; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        raised = priority.load();
+    });
+    while (!in) std::this_thread::yield();
+    CHECK(job_wait_most(slow, 20) && raised == 0);
+    std::vector<JobRef> next;
+    for (int i = 0; i < 9; i++) next.push_back(job_push([&] { if (priority > after) after = priority.load(); work(); }));
+    done = 0;
+    for (int t = 0; !job_done(next.back()) && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(job_done(next.back()) && after == -1);
+    in = false;
+    const JobRef stuck = job_push([&] {
+        in = true;
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    });
+    while (!in) std::this_thread::yield();
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(!job_wait_most(stuck, 3));
+    const auto t1 = std::chrono::steady_clock::now();
+    CHECK(!job_wait_most(stuck, 20));   // (known to be able to not end: 2 s then)
+    const auto t2 = std::chrono::steady_clock::now();
+    CHECK(t1 - t0 > std::chrono::milliseconds(2900) && t2 - t1 < std::chrono::seconds(4));
+    const std::thread::id here = std::this_thread::get_id();
+    std::thread::id by;
+    const JobRef later = job_push([&] { by = std::this_thread::get_id(); });
+    CHECK(job_wait_most(later, 20) && by != here);   // (not made on the thread that waits any more)
+    release = true;
+    CHECK(job_wait_most(stuck, 0));
     puts("ok");
     fflush(stdout);
     _Exit(0);
@@ -105,4 +174,4 @@ with tempfile.TemporaryDirectory() as t:
     r = subprocess.run([str(t / "t")], capture_output=True, text=True, timeout=60)
     if r.returncode or r.stdout.strip() != "ok":
         raise SystemExit("the renderer's workers near the memory limit: " + (r.stdout + r.stderr).strip())
-print("near the memory limit the renderer makes one shader at a time")
+print("near the memory limit the renderer makes one shader at a time, and a shader that never ends holds up nothing for long")

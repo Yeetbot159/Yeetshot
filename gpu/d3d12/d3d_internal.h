@@ -553,6 +553,9 @@ bool video_memory_use(uint64_t* used, uint64_t* budget);
 uint64_t process_memory_mb();
 /// (d3d_texture.cpp; any thread) how near the process is to RX_D3D12_HARD_LIMIT_MB, 0 to 3 (d3d_pressure.h pressure_level)
 int memory_level();
+/// (d3d_texture.cpp; replay_mu) Before something that large is made: whether it stays within RX_D3D12_HARD_LIMIT_MB, what the
+/// renderer only keeps in case let go first; counted as made when it does. what: for the log. Always, with no limit set
+bool memory_room(uint64_t bytes, const char* what);
 /// (d3d_fog.cpp) The fog the game's settings ask for, at each present
 void fog_present();
 /// (d3d_draw.cpp) guest memory's page table: its entries (null: there is none); a raw view of `bytes` of buf from `offset`, at a
@@ -740,6 +743,9 @@ JobRef job_push(std::function<void()> run, bool urgent = false);
 void job_push_idle(std::function<void()> run);
 bool job_done(const JobRef& j);           // it has run: what it made can be read (null: a job of none, done)
 void job_wait(const JobRef& j);           // done when it returns: run here if no worker has started it
+/// As job_wait, so many seconds at most (0: without end): whether it is done
+bool job_wait_most(const JobRef& j, int seconds);
+void* thread_handle();                    // (d3d_device.cpp) this thread's own handle, which other threads may use
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's

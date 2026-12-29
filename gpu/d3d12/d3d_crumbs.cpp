@@ -138,6 +138,16 @@ bool program_hung(uint64_t key) {
     return true;
 }
 
+void crumbs_tell() {
+    if (!crumbs_on) return;
+    std::lock_guard<std::mutex> g(mu);
+    look();
+    const CrumbRing::Stopped s = ring.stopped(kept_began, kept_done);
+    const Crumb* const c = s.known ? s.culprit() : nullptr;
+    logf("d3d12: standing still: the GPU began operation %u and finished %u, of %u recorded%s%s", kept_began, kept_done, ring.newest(),
+         c ? "; it is in " : "", c ? said(*c).c_str() : "");
+}
+
 void crumbs_report() {
     if (!crumbs_on) return;
     std::lock_guard<std::mutex> g(mu);

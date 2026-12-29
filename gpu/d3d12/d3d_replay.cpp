@@ -11,6 +11,7 @@
 //    the work before it, by the retire thread, in fence order; then the fence value counts as replayed. Counter reports and
 //    render conditions are read and written in stream order, as the Vulkan back end does (the game gates clears with them).
 #include "d3d_draw.h"
+#include "d3d_stall.h"
 
 #include "../vk/hold_gpu.h"   // (the Vulkan back end's rule for queues stopped past hold_ms: overdue)
 #include "../vk/vk_fps.h"     // (the FPS counter's Breakdown: the game's fence waits, a held present)
@@ -1180,6 +1181,7 @@ void watcher() {
 void replay_start() {
     std::thread(retirer).detach();
     std::thread(watcher).detach();
+    stall_start();
 }
 
 uint64_t push_value() { return pushed.fetch_add(1) + 1; }
@@ -1277,6 +1279,7 @@ void submit(const uint64_t* handles, int n, uint64_t queue) {
         last_values[queue] = p.value;
     }
     q.pending.push_back(std::move(p));
+    const Waiting why("the replay of the game's submit");
     if (q.pending.size() == 1) run(q, false);   // (a queue stopped at a wait keeps its later submits behind it)
     if (parked_count > 0) settle();       // (this submit's signals may be what another queue waits for)
     work_report();

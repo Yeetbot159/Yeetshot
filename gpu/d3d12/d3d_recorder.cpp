@@ -5,6 +5,7 @@
 #include "d3d_recorder.h"
 
 #include "d3d_crumbs.h"
+#include "d3d_stall.h"
 
 #include <immintrin.h>
 
@@ -80,6 +81,7 @@ void recorder_main() {
             continue;
         }
         const int64_t t0 = work_clock();
+        const Waiting why("the recorder making the driver's calls");
         while (r != w) {
             const auto* p = reinterpret_cast<const rec::Packet*>(prod.base + (r & (kRingBytes - 1)));
             if (p->run) p->run(p);
@@ -657,6 +659,11 @@ void rec::publish() {
         wake_by_address(reinterpret_cast<PVOID>(&handed));
         st.wakes++;
     }
+}
+
+bool recorder_caught_up() {
+    const uint64_t to = handed.load(std::memory_order_acquire);
+    return made.load(std::memory_order_acquire) == to;
 }
 
 void rec::settle() {

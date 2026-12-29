@@ -1129,14 +1129,29 @@ DWORD WINAPI game_thread(void* p) {
     return 0;
 }
 
+// (what the console counts of the app's memory: for the renderer, which keeps under the limit by it)
+uint64_t console_memory() {
+    try { return winrt::Windows::System::MemoryManager::AppMemoryUsage(); } catch (...) { return 0; }
+}
+
 // (while the game runs: its code that did not run lately goes back to the console near the limit, and launcher.log says every
 // minute how much of it is in memory. A thread of its own: the page's stands still in a load)
 void watch_code(pel_module* m, uint64_t limit_mb) {
     uint64_t given = 0, last_given = 0;
+    bool told = false;
     for (int n = 1; g_playing; ++n) {
         Sleep(lx::kCodeTrimEveryMs);
-        uint64_t used = 0;
-        try { used = winrt::Windows::System::MemoryManager::AppMemoryUsage() >> 20; } catch (...) {}
+        if (!told)   // (the game loads the renderer)
+            if (HMODULE r = GetModuleHandleW(L"longshot_d3d12.dll"))
+                if (auto asks = (void (*)(uint64_t (*)()))(void*)GetProcAddress(r, "longshot_d3d12_memory_asks")) {
+                    asks(console_memory);
+                    told = true;
+                }
+        if (!pel_demand_size(m)) {
+            if (told) return;
+            continue;
+        }
+        const uint64_t used = console_memory() >> 20;
         if (const size_t look = lx::code_to_look_at(used, limit_mb)) given += pel_demand_trim(m, look);
         if (n % (60000 / lx::kCodeTrimEveryMs)) continue;
         S.log("status: the game's code: " + std::to_string(pel_demand_held(m) >> 20) + " MB in memory, " +
@@ -1337,7 +1352,7 @@ void play() {
         delete start;
     } else {
         CloseHandle(t);
-        if (pel_demand_size(m)) std::thread(watch_code, m, uint64_t(limit_mb)).detach();
+        std::thread(watch_code, m, uint64_t(limit_mb)).detach();
     }
     // (the module stays loaded: the game runs in it until the app ends)
 }

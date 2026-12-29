@@ -134,6 +134,8 @@ void recorder_memo_forget(ID3D12GraphicsCommandList* proxy);
 ID3D12GraphicsCommandList* recorder_real(ID3D12GraphicsCommandList* l);
 /// (replay_mu) The recorder's line for the replay's 5 s report: empty while it took no list
 std::string recorder_line();
+/// (any thread) It made everything handed to it: the lists closed so far are on the queue
+bool recorder_caught_up();
 
 /// (replay_mu) The descriptor writes: packed while the recorder is on, else made at once
 inline void view_cbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {

@@ -2,7 +2,10 @@
 // an allocation fails, and the graphics driver may stop): how near it is, and how many shaders are made at once then. No Windows
 // call here: tests/test_d3d12_pressure.py runs it.
 #pragma once
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 
 namespace d3d {
 
@@ -23,5 +26,37 @@ inline int pressure_workers(int level, int workers) { return level >= 1 && worke
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {
     return limit_mb && used_mb + 900 >= limit_mb ? 500 : 2000;
 }
+
+/// The memory in use now, from two counts, each some time old: the process's own (its private memory, which takes some 50 ms) and
+/// the console's, the one its limit is held to, which has the game's code in it too. What the renderer made since a count is
+/// added to it, and the larger counts: three textures made between two counts went past the limit unseen. Any thread
+class MemoryCount {
+public:
+    enum Of { kOwn, kConsole };
+    /// A count, in bytes, by ask() (0: it does not say, nothing changes). What was made before it is in it; what is made while it
+    /// runs may be or not, and stays added. One at a time: two that took back the same bytes would have made it less than none
+    template <class Ask>
+    void count(Of i, Ask&& ask) {
+        std::lock_guard<std::mutex> one(at_[i].counting);
+        const uint64_t before = at_[i].made.load(std::memory_order_relaxed);
+        const uint64_t bytes = ask();
+        if (!bytes) return;
+        at_[i].bytes.store(bytes, std::memory_order_relaxed);
+        at_[i].made.fetch_sub(before, std::memory_order_relaxed);
+    }
+    void add(uint64_t bytes) {
+        for (Count& c : at_) c.made.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    uint64_t now() const { return (std::max)(sum(at_[kOwn]), sum(at_[kConsole])); }
+    /// Whether that many more stay within the limit (0: none is set)
+    bool fits(uint64_t bytes, uint64_t limit) const { return !limit || now() + bytes <= limit; }
+
+private:
+    struct Count {
+        std::atomic<uint64_t> bytes{0}, made{0};
+        std::mutex counting;
+    } at_[2];
+    static uint64_t sum(const Count& c) { return c.bytes.load(std::memory_order_relaxed) + c.made.load(std::memory_order_relaxed); }
+};
 
 }  // namespace d3d

@@ -466,6 +466,7 @@ void dump_note(const Target* t) {
 // thread, through the kernel, and let go a few presents later. One taken from here is cleared to 0 as a new one is. Kept
 // kPoolPresents presents at most, the oldest let go first past the most
 namespace {
+D3D12_RESOURCE_ALLOCATION_INFO allocation_of(const D3D12_RESOURCE_DESC& rd);   // (with the sampled textures')
 constexpr uint64_t kPoolPresents = 60;   // (as kSameStartUnused: a shape a few presents apart is taken again)
 struct Pooled {
     D3D12_RESOURCE_DESC asked{};
@@ -706,6 +707,8 @@ Target* target_for(const nvn_tex* t) {
     // then to RENDER_TARGET for its first clear)
     x->asked = rd;   // (a dead target's resource asked the same, pooled, takes the place of a new one: pool_take)
     const bool pooled = pool_take(rd, format, *x);
+    if (!pooled)
+        if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target")) return nullptr;
     HRESULT hr = pooled ? S_OK : E_FAIL;
     if (!pooled && dev.caps.relaxed_casting && samples == 1 && (rd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) && castable_family(rd.Format)) {
         // (a list names every format the resource is viewed in, its own family's too: the debug layer refuses any other view)
@@ -1063,6 +1066,7 @@ bool heap_take(TexRanges& h, uint64_t bytes, uint64_t align, uint64_t* at) {
 /// A heap of tex_heap_bytes for sampled textures, not zeroed where the runtime takes that (each texture placed is written whole
 /// before a draw reads it: tex_refresh uploads it, a copy writes all of it (held_for), or it is a moved one's copy)
 bool tex_heap_create(Ref<ID3D12Heap>& out) {
+    if (!memory_room(tex_heap_bytes(), "a heap of sampled textures")) return false;
     static bool not_zeroed = true;   // (CREATE_NOT_ZEROED: refused by runtimes before Windows 10 2004's)
     D3D12_HEAP_DESC hd{};
     hd.SizeInBytes = tex_heap_bytes();
@@ -1689,6 +1693,11 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
     if (tex_heaps_on() && tex_place_res(rd, x->res, &heap, &at, &span, &align)) {   // (8 MB or less: in a heap, docs/d3d12.md 8.7)
         x->heap = (int32_t)heap, x->at = at, x->span = x->bytes = span, x->align = align;
     } else {
+        const uint64_t takes = allocation_of(rd).SizeInBytes;
+        if (takes != ~0ull && !memory_room(takes, "a sampled texture")) {
+            slot.reset();   // (nothing kept of it: asked for again, it is tried again)
+            return nullptr;
+        }
         D3D12_HEAP_PROPERTIES hp{};
         hp.Type = D3D12_HEAP_TYPE_DEFAULT;
         if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
@@ -2593,7 +2602,14 @@ uint64_t private_commit_bytes() {
     return total;
 }
 
-std::atomic<uint64_t> latest_mb{0};   // (private_commit_bytes as hard_limit_level's thread last read it)
+MemoryCount memory;                                      // (what is in use, as last counted and made since)
+std::atomic<uint64_t (*)()> console_bytes{nullptr};       // (longshot_d3d12_memory_asks: what the console counts)
+
+/// What the console counts of the app, asked now (some microseconds); nothing on a PC
+void console_count() {
+    if (uint64_t (*const ask)() = console_bytes.load(std::memory_order_acquire)) memory.count(MemoryCount::kConsole, ask);
+}
+void own_count() { memory.count(MemoryCount::kOwn, private_commit_bytes); }
 
 /// The heaps' memory that was freed and is kept for the next allocation, given back to the system: a shader's conversion frees
 /// tens of MB that way, which count against the limit still. The process's every heap (HeapOptimizeResources; Windows 8.1)
@@ -2623,8 +2639,9 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
             int64_t gave_at = 0;
             bool said = false;
             for (;;) {
-                const uint64_t mb = private_commit_bytes() >> 20;
-                latest_mb.store(mb, std::memory_order_relaxed);
+                own_count();
+                console_count();
+                const uint64_t mb = memory.now() >> 20;
                 const int64_t now = work_clock();
                 if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
                     heaps_give_back();
@@ -2635,13 +2652,16 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                              (unsigned long long)(private_commit_bytes() >> 20));
                     said = true;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(pressure_count_ms(mb, hard_limit_mb())));
+                for (int ms = pressure_count_ms(mb, hard_limit_mb()); ms > 0; ms -= 100) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    console_count();
+                }
             }
         }).detach();
         return true;
     }();
     (void)started;
-    const uint64_t last_mb = latest_mb.load(std::memory_order_relaxed);
+    const uint64_t last_mb = memory.now() >> 20;
     if (out_priv_mb) *out_priv_mb = last_mb;
     return pressure_level(last_mb, limit_mb);
 }
@@ -2649,7 +2669,37 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
 }  // namespace
 
 int memory_level() { return hard_limit_level(); }
-uint64_t process_memory_mb() { return latest_mb.load(std::memory_order_relaxed); }
+uint64_t process_memory_mb() { return hard_limit_mb() ? memory.now() >> 20 : 0; }
+
+bool memory_room(uint64_t bytes, const char* what) {
+    const uint64_t limit = hard_limit_mb() << 20;
+    if (!limit) return true;
+    hard_limit_level();   // (its thread counts from the first call on)
+    if (!memory.fits(bytes, limit)) {
+        pool_trim(0);   // (the resources kept for the next targets first)
+        static int64_t own_at = 0, console_at = 0;
+        const int64_t now = work_clock();
+        if (!own_at || now - own_at > 250'000'000) own_at = now, own_count();   // (some 50 ms: not for each)
+        if (!console_at || now - console_at > 5'000'000) console_at = now, console_count();
+    }
+    if (!memory.fits(bytes, limit)) {
+        static int64_t refused = 0;
+        if (++refused <= 16 || refused % 1000 == 0)
+            logf("d3d12: no room for %s of %.1f MB: %llu MB in use, the limit is %llu (RX_D3D12_HARD_LIMIT_MB); left out until there is "
+                 "(%lld so far)", what, (double)bytes / 1048576.0, (unsigned long long)(memory.now() >> 20),
+                 (unsigned long long)(limit >> 20), (long long)refused);
+        return false;
+    }
+    memory.add(bytes);
+    return true;
+}
+
+// For the launcher (xbox/app/launcher.cpp), by name: what the console counts of the app's memory, in bytes, 0 when it does not say.
+// Asked on any thread, until the process ends
+extern "C" __declspec(dllexport) void longshot_d3d12_memory_asks(uint64_t (*used_bytes)()) {
+    console_bytes.store(used_bytes, std::memory_order_release);
+    console_count();
+}
 
 void ws_trim_present(uint64_t present) {
     // (RX_D3D12_WS_CAP_MB: after shader preparation, when the first frames present, make the working set's quota a hard

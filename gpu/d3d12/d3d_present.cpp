@@ -7,6 +7,7 @@
 #include "d3d_recorder.h"
 #include "d3d_ui.h"
 #include "d3d_xefg.h"
+#include "d3d_stall.h"
 #include "d3d_xell.h"
 
 #include "../vk/vk_fps.h"     // (the FPS counter's Breakdown: the present's waits)
@@ -693,6 +694,7 @@ void present(const nvn_tex* t, const int crop[4]) {
             HRESULT hr;
             {
                 mkwvk::FpsWait fw(mkwvk::fps_stats::kPace);   // (the FPS counter's Breakdown: the present itself)
+                const Waiting why("the console's present");
                 hr = swap->Present(sync, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
             }
             xell_present_ends();

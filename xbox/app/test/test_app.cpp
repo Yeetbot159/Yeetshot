@@ -429,6 +429,8 @@ static void test_held_keys() {
 static void test_memory_limit() {
     CHECK(lx::limit_to_keep(5024, 5120) == 5024 && lx::limit_to_keep(5120, 5120) == 5024 && lx::limit_to_keep(4600, 5120) == 4600,
           "the game's limit stays under the console's, whatever the row says");
+    CHECK(lx::limit_to_keep(5120, 0) == 5024 && lx::limit_to_keep(0, 5120) == 5024 && lx::limit_to_keep(-1, 0) == 5024,
+          "nor is there ever none, with a console that does not say or a row that is no number");
     CHECK(lx::limit_to_keep(5024, 0) == 5024 && lx::limit_to_keep(5024, 13312) == 5024, "and is the row's own where that is less or not known");
     CHECK(lx::room_for_game(5024) == 4096 && lx::room_for_game(4600) == 3672, "a lower limit has the game let go of areas sooner");
     CHECK(lx::code_to_look_at(2000, 5024) == 0 && lx::code_to_look_at(4100, 0) == 0, "with room the game's code stays in memory");
@@ -620,6 +622,7 @@ int main() {
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
                   memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" &&
                   memory("RX_D3D12_COMPUTE_WAIT") == "1" && memory("RX_D3D12_CRUMBS") == "1" && memory("RX_D3D12_SKIP_HUNG") == "1" &&
+                  memory("RX_D3D12_PIPE_WAIT_S") == "20" && memory("RX_D3D12_STALL_S") == "20" &&
                   memory("RX_D3D12_WS_TRIM_MB") == "0",
               "the Direct3D 12 low-memory profile sets the verified <5 GB Series S caps, sparse split, zero reclaim, rings and tight caches");
         CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");

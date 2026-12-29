@@ -125,6 +125,10 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  the GPU stopped in; and the program it stopped in is left out from the next start on)
         {"RX_D3D12_CRUMBS", "1"},
         {"RX_D3D12_SKIP_HUNG", "1"},
+        // (a pipeline the driver does not finish in 20 s takes its draws, not the picture; a GPU that does nothing for 20 s is
+        //  given up, so that what it stopped in is known and left out from the next start on)
+        {"RX_D3D12_PIPE_WAIT_S", "20"},
+        {"RX_D3D12_STALL_S", "20"},
     };
 }
 

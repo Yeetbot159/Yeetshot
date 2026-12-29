@@ -317,6 +317,7 @@ CopyPools& copies() {
 /// (copy_pools) A buffer of n bytes both the CPU and the GPU read and write: cached system memory, as the CPU reads what the GPU
 /// wrote (an UPLOAD heap takes no UAV, and reads of a write-combined one take many times as long)
 HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {
+    if (!memory_room(n, "a copy of the game's memory")) return E_OUTOFMEMORY;
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_CUSTOM;
     hp.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, hp.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
@@ -837,7 +838,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     work_add(kWorkPoolOpen, std::chrono::duration_cast<std::chrono::nanoseconds>(took).count(), (int64_t)(o->hi - o->lo));
     static int told;
     if (why) {
-        open_refused[lo] = hi;
+        if (hr != E_OUTOFMEMORY) open_refused[lo] = hi;   // (no room: tried again at its next use)
         if (told++ < 32)
             logf("d3d12: pool %#llx (%.1f MB) is not opened in place: %s (%#lx); its storage buffers are copies",
                  (unsigned long long)lo, (double)(hi - lo) / 1048576.0, why, (unsigned long)hr);

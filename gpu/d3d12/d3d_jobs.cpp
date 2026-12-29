@@ -13,6 +13,8 @@
 // a time, at the lowest priority: the graphics pipelines made again from their shaders after the pipeline store's blob made
 // them (docs/d3d12.md section 3.7), some of which the driver compiles for seconds.
 //
+// job_wait_most waits so many seconds at most: a driver's compiler that never comes back takes one draw, not the picture.
+//
 // Near the console's memory limit (d3d_pressure.h) one worker makes something at a time: three large shaders at once took the
 // hundreds of MB that were left.
 #include "d3d_internal.h"
@@ -29,6 +31,7 @@ namespace d3d {
 struct Job {
     std::function<void()> run;
     std::atomic<int> state{0};   // 0 queued, 1 running, 2 done (release: what it made is there)
+    void* worker = nullptr;      // (jobs_mu) while a worker runs it: that thread's handle, for a wait to raise it
 };
 
 namespace {
@@ -41,6 +44,7 @@ int workers = -1;                    // (jobs_mu) started at the first push
 std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not started, oldest first
 int idle_running = 0;                     // (jobs_mu)
 int making = 0;                           // (jobs_mu) the workers making something
+bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's ended without its job
 constexpr int kIdleMost = 2;              // (the idle lane's work running at once: the other workers stay free for jobs)
 
 void run_here(Job& j) {
@@ -48,6 +52,7 @@ void run_here(Job& j) {
     j.run = nullptr;   // (what it holds let go here, not when the last reference goes)
     {
         std::lock_guard<std::mutex> g(jobs_mu);
+        j.worker = nullptr;
         j.state.store(2, std::memory_order_release);
     }
     done_cv.notify_all();
@@ -57,6 +62,7 @@ void worker() {
     thread_named(L"worker");
     // (below the game's threads: a wait for a job a worker runs is the rare case, the game's frames are not)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    void* const self = thread_handle();
     for (;;) {
         JobRef j;
         std::function<void()> low;
@@ -72,6 +78,7 @@ void worker() {
                 j = std::move(queue.front());
                 queue.pop_front();
                 j->state.store(1, std::memory_order_relaxed);
+                j->worker = self;
             } else {
                 low = std::move(idle.front());
                 idle.pop_front();
@@ -80,6 +87,7 @@ void worker() {
         }
         if (j) {
             run_here(*j);
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);   // (a wait may have raised it: hurry_worker)
             std::lock_guard<std::mutex> g(jobs_mu);
             making--;
             continue;
@@ -94,6 +102,12 @@ void worker() {
         }
         queued_cv.notify_one();   // (the next of the idle lane's, when no job is queued)
     }
+}
+
+/// (jobs_mu held) A thread waits for j, which a worker runs: at the game's threads' priority until it is done. Below it, the
+/// game's threads, more of them than a console has processors, kept it from running while the picture waited for it
+void hurry_worker(const Job& j) {
+    if (j.worker) SetThreadPriority(j.worker, THREAD_PRIORITY_NORMAL);
 }
 
 /// RX_D3D12_WORKERS, else half the CPU's threads, 8 at most (the game's own threads take the rest)
@@ -150,10 +164,11 @@ bool job_done(const JobRef& j) {
 
 static thread_local int ran_in_wait = 0;   // (job_wait running the job it waits for on this thread)
 
-void job_wait(const JobRef& j) {
-    if (job_done(j)) return;
+bool job_wait_most(const JobRef& j, int seconds) {
+    if (job_done(j)) return true;
     std::unique_lock<std::mutex> lk(jobs_mu);
-    if (j->state.load(std::memory_order_relaxed) == 0) {   // (no worker has it: taken out of the queue and run here)
+    const auto done = [&] { return j->state.load(std::memory_order_relaxed) == 2; };
+    if (j->state.load(std::memory_order_relaxed) == 0 && !(gave_up && seconds > 0)) {   // (no worker has it: taken out of the queue and run here)
         const auto at = std::find(queue.begin(), queue.end(), j);
         if (at != queue.end()) queue.erase(at);
         j->state.store(1, std::memory_order_relaxed);
@@ -161,10 +176,21 @@ void job_wait(const JobRef& j) {
         ran_in_wait++;
         run_here(*j);
         ran_in_wait--;
-        return;
+        return true;
     }
-    done_cv.wait(lk, [&] { return j->state.load(std::memory_order_relaxed) == 2; });
+    hurry_worker(*j);
+    if (const auto at = std::find(queue.begin(), queue.end(), j); at != queue.end() && at != queue.begin())
+        queue.erase(at), queue.push_front(j);   // (the next free worker's: this thread does not make it)
+    if (seconds <= 0) return done_cv.wait(lk, done), true;
+    // (once one never came back, the next are not made on this thread, and are waited for a shorter time. In whole seconds: a
+    // console that stops the app stops this thread too, and the time it was stopped is one of them at most)
+    for (int s = gave_up ? std::min(seconds, 2) : seconds; s > 0; s--)
+        if (done_cv.wait_for(lk, std::chrono::seconds(1), done)) return true;
+    gave_up = true;
+    return false;
 }
+
+void job_wait(const JobRef& j) { (void)job_wait_most(j, 0); }
 
 bool job_run_in_wait() { return ran_in_wait > 0; }
 

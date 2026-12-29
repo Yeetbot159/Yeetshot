@@ -143,6 +143,8 @@ void crumb_end(ID3D12GraphicsCommandList* l, uint32_t seq);
 void crumb_args(ID3D12GraphicsCommandList* l, ID3D12Resource* src, uint64_t off, uint32_t bytes, uint64_t slot);
 /// (a lost device) What the GPU was in, into the log, and the program that hung it into the file
 void crumbs_report();
+/// (d3d_stall.cpp: the GPU stands still, the device is not lost) What it is in, into the log
+void crumbs_tell();
 /// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
 bool program_hung(uint64_t key);
 

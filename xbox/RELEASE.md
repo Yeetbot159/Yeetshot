@@ -42,6 +42,11 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
   the app. This can cost a short stutter; with enough memory free nothing is given back.
 - **A read of that code the console refuses is made again,** for up to five seconds. One refused read (error 1450) stopped the game.
 - **One shader is made at a time,** not three at once, and memory that was freed goes back to the console right away.
+- **The renderer makes nothing that would pass the limit.** It now goes by the memory the console itself counts, asked ten times a
+  second and again before anything large is made, and adds what it made since. Without room for a texture, a render target or a copy
+  of the game's memory, it first lets go of what it keeps in reserve, then leaves that one out until there is room. Something can be
+  missing from the picture for a moment there, where the app was closed before. The game's own memory is not refused: the 96 MB
+  kept free are for that.
 - **The limit the game aims for is always under the console's,** whatever "5 GB limit" on the Graphics tab says. A lower one there makes the
   game let go of areas you left sooner.
 - `launcher.log` says every minute how much of the game's code is in memory.
@@ -50,11 +55,14 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 ## A black screen after the opening movie, with sound (issues 27 to 29)
 - The console's graphics driver stops at the first picture of Kokiri Forest ("device lost", "the device hung"), and the game goes on
   without a picture. All the logs we have stop at that same place, on Series S and X.
-- **A likely cause is found and fixed.** A shader that adds up the light of the sky, first used outdoors, let every one of its threads
-  wait in line to change the same few numbers, in a loop with no end of its own. The driver resets a graphics chip that is busy for
-  about five seconds, and three of the logs show a stop of that length. The shader now adds up a whole group of 64 threads first and changes each number
-  once, which is up to 64 times fewer waits, and the loop always ends. That also makes it faster.
-- **It is not confirmed:** nobody has run this on a console yet. On a PC, 4,096 threads at once gave every sum right.
+- **The cause is found, and changed.** A player's log from a nightly named the shader the graphics chip stopped in: the one that adds
+  up the light of the sky, first used outdoors. Its threads took turns to change the same few numbers, in a loop that did not end
+  on the console. The new one adds up a whole group of 64 threads first, changes each number once, and always ends.
+- **It is not confirmed:** nobody has run the new shader on a console yet. On a PC, 4,096 threads at once gave every sum right.
+- **A second stop is not explained yet.** With that shader left out, the same player's next run stood still, black, without a lost
+  device, and the log could not say what it waited for. From this version on the log names it. A shader the driver does not finish in
+  20 seconds no longer holds up the picture, and a graphics chip that does nothing for 20 seconds is given up, so that
+  what it stopped in is left out at the next start.
 - You do not have to build the game again for this fix. It is in the app.
 - **The log now says what the graphics chip was doing.** The console's driver cannot tell, so the renderer keeps its own notes.
 - **The next start leaves out what it stopped in,** so that the game may get past it. It can take a few starts, and something may be

@@ -44,6 +44,7 @@
 #include "d3d_retry.h"
 
 #include "spirv_to_dxil.h"   // (third_party/mesa-spirv-to-dxil: the DLL's interface)
+#include "d3d_stall.h"
 #include "d3d_fragment_wrap.h"   // (longshot: the fragment-to-compute wrapper for the compute rasteriser)
 
 // (collect_shader_info_pass.cpp: NVN2 compute's storage buffer table for the program translated on this thread, and where its c0
@@ -1993,7 +1994,10 @@ void translate_into(Program& p, const State& s, const Code* vsc, const Code* fsc
     }
     back->front_ns = work_clock() - t0;
     Program* pp = &p;   // (it stays where it is: programs keeps it for the run)
-    p.making = job_push([pp, back] { translate_back(*pp, *back); });
+    p.making = job_push([pp, back] {
+        const Waiting why("the translation of program", pp->key);
+        translate_back(*pp, *back);
+    });
 }
 
 // ---------------------------------------------------------------- mesh programs (Eden's compute fallback)
@@ -2318,7 +2322,10 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
     }
     back->front_ns = work_clock() - t0;
     Program* pp = &p;   // (it stays where it is: programs keeps it for the run)
-    p.making = job_push([pp, back] { translate_mesh_back(*pp, *back); });
+    p.making = job_push([pp, back] {
+        const Waiting why("the translation of mesh program", pp->key);
+        translate_mesh_back(*pp, *back);
+    });
 }
 
 }  // namespace
@@ -2723,6 +2730,7 @@ bool program_made(const Program& p) {
 void program_wait(const Program& p) {
     if (job_done(p.making)) return;
     const int64_t t0 = work_clock();
+    const Waiting why("the replay waits for the translation of program", p.key);
     job_wait(p.making);
     work_add(kWorkWaitProgram, work_clock() - t0);
 }

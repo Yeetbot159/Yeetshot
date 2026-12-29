@@ -88,6 +88,7 @@ struct Host { int (*ab_value)(const char*, int); }* host = nullptr;
 int mode_now = 1;
 int env_int(const char*, int) { return mode_now; }
 bool device_ok(HRESULT hr, const char*) { return hr >= 0; }
+inline bool memory_room(uint64_t, const char*) { return true; }
 template <class... A> void logf(const char*, A...) {}
 template <class... A> void name_object(A...) {}
 """

@@ -31,6 +31,7 @@
 #include "d3d_pipeline.h"
 #include "d3d_settings.h"
 #include "d3d_temporal.h"
+#include "d3d_stall.h"
 #include "d3d_unwritten.h"
 #include "../vk/upscale_route.h"
 
@@ -3305,6 +3306,8 @@ bool push_block(const Program& p, uint32_t width, uint32_t height, uint32_t out[
 /// A pipeline, made on a worker or where a draw waits for it first (d3d_jobs.cpp)
 struct Pipe {
     JobRef job;                          // its making: pso is read once it is done (pipe_made)
+    uint64_t program = 0;                // (its program's key, for the log)
+    bool late = false;                   // (replay_mu) waited for as long as may be, and not made: not waited for again
     Ref<ID3D12PipelineState> pso;        // (null: the device refused it)
     D3D12_INPUT_ELEMENT_DESC e[16]{};    // (a graphics pipeline's input elements, for the worker)
 };
@@ -3531,6 +3534,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     if (const auto it = pipelines.find(key); it != pipelines.end()) return it->second.get();
     auto made = std::make_unique<Pipe>();
     Pipe* pe = made.get();
+    pe->program = pkey;
     std::copy(il.e, il.e + il.n, pe->e);   // (their SemanticName: input_layout's literal)
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_graphics.get();
@@ -3548,6 +3552,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     d.DSVFormat = dsv;
     d.SampleDesc.Count = (UINT)std::max(samples, 1);
     pe->job = job_push([pe, d, pkey] {
+        const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
@@ -3616,7 +3621,9 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
     d.pRootSignature = root;
     d.CS = {st.dxil.data(), st.dxil.size()};
     const int nvn_stage = st.nvn_stage;
+    pe->program = key;
     pe->job = job_push([pe, d, key, nvn_stage] {
+        const Waiting why("the driver makes the compute pipeline of program", key);
         const int64_t t0 = work_clock();
         bool stored = false;
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
@@ -3702,12 +3709,22 @@ Pipe* compute_pipeline(const Program& p, bool* fresh) { return stage_pipeline(p.
 
 bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 
-/// Done when it returns (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline
-void pipe_wait(const Pipe& pe) {
-    if (job_done(pe.job)) return;
+/// Waited for (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline. false: not made in
+/// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end), and what asks for it is left out until it is. The console's driver
+/// took over 2 s for some, and one run stood still for good while the first scene's were made (issue 29)
+bool pipe_wait(Pipe& pe) {
+    if (job_done(pe.job)) return true;
+    if (pe.late) return false;
+    static const int most = env_int("RX_D3D12_PIPE_WAIT_S", 0);
+    const Waiting why("the replay waits for the pipeline of program", pe.program);
     const int64_t t0 = work_clock();
-    job_wait(pe.job);
+    const bool made = job_wait_most(pe.job, most);
     work_add(kWorkWaitPipeline, work_clock() - t0);
+    if (made) return true;
+    pe.late = true;
+    logf("d3d12: the pipeline of program %016llx is not made after %d s (RX_D3D12_PIPE_WAIT_S): what draws with it is left out until "
+         "it is", (unsigned long long)pe.program, most);
+    return false;
 }
 
 // doc: docs/d3d12.md#36-workers
@@ -3715,9 +3732,9 @@ void pipe_wait(const Pipe& pe) {
 /// dispatch and fallback_pipelines_ready have it: the one that started it (fresh) waits up to 50 ms for it, which covers a
 /// quick one (the driver's cache), without making it here; it and later ones are left out while it is made. wait: waited for
 /// instead, made here if no worker has started it
-bool compute_pipe_ready(const Pipe& pe, bool fresh, bool wait) {
+bool compute_pipe_ready(Pipe& pe, bool fresh, bool wait) {
     if (pipe_made(pe)) return true;
-    if (wait) return pipe_wait(pe), true;
+    if (wait) return pipe_wait(pe);
     if (!fresh) return false;
     const int64_t t0 = work_clock();
     const bool made = job_wait_for(pe.job, 50);
@@ -4176,7 +4193,7 @@ bool may_leave_out(const DrawTargets& g, const Program& p) {
 /// started). The task and mesh stages' as a dispatch's (compute_pipe_ready, as the Vulkan back end's fallback_pipelines_ready:
 /// the draw is left out while they are made), the draw's own as a draw's (may_leave_out, else waited for). RX_D3D12_PIPE_SKIP=0:
 /// every one waited for
-bool mesh_pipes_ready(const DrawTargets& g, const Program& p, const Pipe& pipe, Pipe* const cpipe[2], const bool fresh[2]) {
+bool mesh_pipes_ready(const DrawTargets& g, const Program& p, Pipe& pipe, Pipe* const cpipe[2], const bool fresh[2]) {
     static const bool wait_all = env_int("RX_D3D12_PIPE_SKIP", 1) == 0;
     bool made = true;
     for (size_t k = 0; k < p.mesh_cs.size() && k < 2; k++)
@@ -4184,8 +4201,7 @@ bool mesh_pipes_ready(const DrawTargets& g, const Program& p, const Pipe& pipe, 
     if (!made) return false;
     if (pipe_made(pipe)) return true;
     if (may_leave_out(g, p)) return false;
-    pipe_wait(pipe);
-    return true;
+    return pipe_wait(pipe);
 }
 
 /// A mesh draw's part in its culled list, for the hold below (the Vulkan back end's fallback_role_of): Colour when it writes a
@@ -5153,8 +5169,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     }
     Pipe* pipe = graphics_pipeline(*p, fx, il, tg.rtv, tg.nrt, tg.dsv, tg.samples);
     if (!pipe_made(*pipe)) {
-        if (skippable()) return left_pending("its pipeline is being made");
-        pipe_wait(*pipe);
+        if (skippable() || !pipe_wait(*pipe)) return left_pending("its pipeline is being made");
     }
     ID3D12PipelineState* pso = pipe->pso.get();
     if (!pso) return left(st_no_pipeline, "no pipeline");
@@ -5251,7 +5266,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (!taken) return left(st_other, "the rings (indices, vertices, views)");
     if (depth_read) {   // (bound read-only: a pipeline that writes neither depth nor stencil, made here the first time)
         Pipe* ro = read_only_depth_pipe(*p, fx, il, tg, pipe);
-        pipe_wait(*ro);
+        if (!pipe_wait(*ro)) return left_pending("its pipeline is being made");
         if (!(pso = ro->pso.get())) return left(st_no_pipeline, "no pipeline");
     }
     // (its push block, whose answer picks the pipeline with RX_D3D12_GP_TABLE=4: S's for a draw that must search, made the first
@@ -5264,8 +5279,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             Pipe* sp = graphics_pipeline(*p, fx, il, tg.rtv, tg.nrt, tg.dsv, tg.samples, true);
             if (depth_read) sp = read_only_depth_pipe(*p, fx, il, tg, sp, true);
             if (!pipe_made(*sp)) {
-                if (skippable()) return left_pending("its search's pipeline is being made");
-                pipe_wait(*sp);
+                if (skippable() || !pipe_wait(*sp)) return left_pending("its search's pipeline is being made");
             }
             if (!(pso = sp->pso.get())) return left(st_no_pipeline, "no pipeline");
             st_gp_searching++;
@@ -7927,11 +7941,9 @@ void mesh_batch_emit() {
                 if (!gp_two(*x.p) || (!x.spipe && !x.scpipe[0] && !x.scpipe[1])) continue;
                 // (4: S's pipelines, asked for as it joined: waited for here where not made yet, as a batch leaves no member out;
                 // T's where the device refused one, as there is no other)
-                if (x.spipe) pipe_wait(*x.spipe);
-                if (x.spipe && x.spipe->pso) x.pso = x.spipe->pso.get();
+                if (x.spipe && pipe_wait(*x.spipe) && x.spipe->pso) x.pso = x.spipe->pso.get();
                 for (size_t k = 0; k < 2; k++) {
-                    if (x.scpipe[k]) pipe_wait(*x.scpipe[k]);
-                    if (x.scpipe[k] && x.scpipe[k]->pso) x.cs[k] = x.scpipe[k]->pso.get();
+                    if (x.scpipe[k] && pipe_wait(*x.scpipe[k]) && x.scpipe[k]->pso) x.cs[k] = x.scpipe[k]->pso.get();
                 }
                 st_gp_searching++;
             }
