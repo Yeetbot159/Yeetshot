@@ -16,6 +16,7 @@ namespace {
 
 const char* const kHungFile = "d3d12_hung_programs.txt";
 const char* const kEndlessFile = "d3d12_endless_programs.txt";
+const char* const kSlowFile = "d3d12_slow_programs.txt";
 constexpr uint64_t kBytes = 64 << 10, kArgsAt = 4096, kArgsBytes = 256 * 24;   // (d3d_draw.cpp's ring of indirect arguments)
 
 std::mutex mu;   // (the ring: the replay writes it, whichever thread finds the device lost reads it)
@@ -38,7 +39,8 @@ std::string read_file(const std::string& path) {
     return t;
 }
 
-bool write_programs(const char* file, const HungPrograms& p) {
+template <class Programs>
+bool write_programs(const char* file, const Programs& p) {
     FILE* f = fopen(cache_file(file).c_str(), "wb");
     if (!f) return false;
     const std::string t = p.text(HungPrograms::build_word(mkwvk_version()));
@@ -52,8 +54,10 @@ HungPrograms killers;   // (endless_mu) those the driver stopped in this run
 struct Endless {
     const bool on = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
     HungPrograms p;
+    SlowPrograms slow;
     Endless() {
-        if (on) p.read(read_file(cache_file(kEndlessFile)), HungPrograms::build_word(mkwvk_version()));
+        const std::string build = HungPrograms::build_word(mkwvk_version());
+        if (on) p.read(read_file(cache_file(kEndlessFile)), build), slow.read(read_file(cache_file(kSlowFile)), build);
         if (p.size())
             logf("d3d12: the driver did not finish the pipelines of %zu programs in earlier runs: they are left out, and something may be "
                  "missing from the picture (%s; RX_D3D12_SKIP_HUNG=0 tries them again)", p.size(), kEndlessFile);
@@ -172,12 +176,17 @@ bool program_endless(uint64_t key) {
 void endless_add(uint64_t key) {
     if (!device_there()) return;   // (a driver that is gone finishes nothing: 7650519f was left out for good so, issue 30)
     std::lock_guard<std::mutex> g(endless_mu);
-    if (endless().on && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
-        logf("d3d12: program %016llx's pipeline is not made after a minute: it is left out from the next start on", (unsigned long long)key);
+    if (!endless().on) return;
+    const SlowPrograms::Say say = endless().slow.add(key);
+    if (say == SlowPrograms::Say::again && write_programs(kSlowFile, endless().slow))
+        logf("d3d12: program %016llx's pipeline is not made after a minute: it is tried once more at the next start", (unsigned long long)key);
+    if (say == SlowPrograms::Say::leave_out && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
+        logf("d3d12: program %016llx's pipeline is not made after a minute, in two runs: it is left out from the next start on", (unsigned long long)key);
 }
 void endless_drop(uint64_t key) {
     std::lock_guard<std::mutex> g(endless_mu);
     if (killers.holds(key)) return;   // (it ended with the device)
+    if (endless().on && endless().slow.drop(key)) write_programs(kSlowFile, endless().slow);
     if (endless().on && endless().p.drop(key) && write_programs(kEndlessFile, endless().p))
         logf("d3d12: program %016llx's pipeline is made after all: it is not left out", (unsigned long long)key);
 }

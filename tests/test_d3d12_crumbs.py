@@ -6,6 +6,7 @@ gpu/d3d12/d3d_crumbs.h decides from the two numbers the GPU writes:
 - with draws that are not numbered before it, nothing is blamed, only told;
 - numbers that make no sense blame nothing; they may go round past 2^32;
 - a pipeline is blamed when the driver went with it after a while, and the GPU had nothing left to do;
+- a pipeline that is only slow is tried in a second run before it is left out, and forgiven once it is made;
 - one pipeline is blamed for a lost device, the first that came back, and none is called endless once the device is gone;
 - the file holds one build's programs: another build's are passed over, and so is a line that is none.
 And the recorder numbers every draw and dispatch, the renderer's own passes are not taken for the program they run in the middle
@@ -71,6 +72,8 @@ need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint
      "every pipeline being made as the device went is left out, not only the one that took it")
 need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key)"),
      "a pipeline a lost device never finishes is left out for good")
+need("slow.drop(key)" in block(crumbs, "void endless_drop(uint64_t key)"), "a slow pipeline that was made is held against it")
+need("slow" not in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"), "one that takes the device with it gets another try")
 
 TEST = r'''
 #include "d3d_crumbs.h"
@@ -110,6 +113,23 @@ int main() {
     s = w.stopped(1, ~0u);
     NEED(s.known && s.in.size() == 1 && s.culprit() && s.culprit()->key == 2);
 
+    {   // (a run is one SlowPrograms: what it leaves in the file, the next one reads)
+        using Say = SlowPrograms::Say;
+        const std::string b = "build", other = "newer";
+        SlowPrograms first;
+        NEED(first.add(7) == Say::again && first.add(7) == Say::nothing);   // (two pipelines of one program: one run)
+        NEED(first.add(8) == Say::again && first.drop(8) && !first.drop(8));
+        SlowPrograms second;
+        second.read(first.text(b), b);
+        NEED(second.add(8) == Say::again && second.add(7) == Say::leave_out);
+        NEED(second.text(b).find("7\n") != std::string::npos && second.drop(7) && second.drop(8) && second.text(b).empty());
+        SlowPrograms unseen, third;   // (a run that does not come to it forgets nothing)
+        unseen.read(first.text(b), b), third.read(unseen.text(b), b);
+        NEED(third.add(7) == Say::leave_out);
+        SlowPrograms updated;
+        updated.read(first.text(b), other);
+        NEED(updated.add(7) == Say::again);
+    }
     HungPrograms h;
     const std::string b = HungPrograms::build_word("v4.0.46 (source 12)");
     NEED(b.find(' ') == std::string::npos && HungPrograms::build_word(nullptr) == "unknown");

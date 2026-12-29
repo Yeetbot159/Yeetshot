@@ -21,7 +21,8 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
   still for six minutes, and then the driver stopped as it made the same shader, at each start. If one still does it, the log names it and the
   next start goes past it; something may be missing from the picture. Only that one: others that were being made as the driver stopped, or that
   a stopped driver never finished, were left out too, for nothing. One that did it within 20 seconds was not named the first time, so that
-  it took two black pictures; now one is enough.
+  it took two black pictures; now one is enough. A shader that is only slow, over a minute, is left out no more because you closed YeetShot
+  before it was made: it is tried again at the next start, and left out only if that run does not get it made either.
 
 ## Other fixes
 - **The page after the graphics driver stopped answers.** The game played on behind it, heard and steered, and no button did anything (issue

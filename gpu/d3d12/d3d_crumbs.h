@@ -154,6 +154,28 @@ private:
     std::vector<uint64_t> keys;
 };
 
+/// The programs whose pipeline was not made after a minute, once: tried again at the next start, and left out from the one after only
+/// when it is not made then either. Slow is not endless: a Series S took five minutes for some, and one closed before that would have
+/// had them missing from the picture for as long as it kept the build. One more try holds a worker, not the picture (d3d_jobs.cpp)
+class SlowPrograms {
+public:
+    enum class Say { nothing, again, leave_out };
+    void read(const std::string& text, const std::string& build) { before.read(text, build); }
+    Say add(uint64_t key) {
+        if (before.holds(key)) return Say::leave_out;
+        return now.add(key) ? Say::again : Say::nothing;
+    }
+    /// It was made after all. true when it was there
+    bool drop(uint64_t key) {
+        const bool a = before.drop(key), b = now.drop(key);
+        return a || b;
+    }
+    std::string text(const std::string& build) const { return before.text(build) + now.text(build); }
+
+private:
+    HungPrograms before, now;   // (of the runs before, of this one)
+};
+
 // ---- d3d_crumbs.cpp ----
 
 extern bool crumbs_on;   // (set once, as the device is made)
@@ -175,8 +197,8 @@ void crumbs_tell();
 /// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
 bool program_hung(uint64_t key);
 /// (any thread) The driver's compiler did not finish this program's pipeline in an earlier run of this build, or in this one: it is
-/// not asked for again, and what uses it is left out. add: it is one, in the file for the next runs (RX_D3D12_SKIP_HUNG); drop: it
-/// did finish
+/// not asked for again, and what uses it is left out. add: it is not made after a minute, which the second run it happens in writes
+/// down for the next ones (SlowPrograms; RX_D3D12_SKIP_HUNG); drop: it did finish
 bool program_endless(uint64_t key);
 void endless_add(uint64_t key);
 void endless_drop(uint64_t key);
