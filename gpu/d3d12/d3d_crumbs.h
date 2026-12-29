@@ -1,0 +1,161 @@
+// (longshot) Which draw or dispatch the GPU stopped in (RX_D3D12_CRUMBS), where DRED cannot say: the Xbox's driver answers
+// DXGI_ERROR_UNSUPPORTED to its breadcrumbs. The GPU writes each marked operation's number as it begins it and once it is done
+// with it, into memory the CPU reads after the device is gone. What it began and did not finish is what it stopped in.
+// The program that hung it is written to a file, and the next start leaves that program out (RX_D3D12_SKIP_HUNG), so that the
+// same scene does not hang the GPU again at each start. The file is one build's: a new one tries them all again.
+// The part without Direct3D is here (tests/test_d3d12_crumbs.py); the buffer and the report are d3d_crumbs.cpp's.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+struct ID3D12GraphicsCommandList;
+struct ID3D12Resource;
+
+namespace d3d {
+
+enum class CrumbOp : uint8_t { dispatch, indirect, draw };   // (indirect: a dispatch, or a mesh draw's last step)
+
+struct Crumb {
+    uint64_t key = 0;             // (the program, 0: a pass of the renderer's own)
+    const char* what = "";        // (a literal: the kind of work)
+    uint32_t seq = 0;             // (its number: 1 on)
+    uint32_t loose = 0;           // (the operations recorded between the one before and this, which the GPU does not number)
+    uint32_t n[3] = {};           // (groups, or {count, instances})
+    int32_t args = -1;            // (an indirect one's arguments: their offset in the ring of them)
+    CrumbOp op = CrumbOp::dispatch;
+};
+
+/// The last operations recorded that the GPU numbers, and what its two numbers say of them. The numbers go round after 2^32:
+/// compared by their difference
+class CrumbRing {
+public:
+    explicit CrumbRing(uint32_t keep = 0, uint32_t from = 0) : v(keep), last(from) {}   // (keep: a power of two)
+
+    uint32_t put(Crumb c) {
+        if (v.empty()) return 0;
+        if (!++last) ++last, round = true;   // (0: none)
+        c.seq = last, c.loose = loose, loose = 0;
+        v[last % v.size()] = c;
+        return last;
+    }
+    /// An operation the GPU does not number
+    void pass() { loose++; }
+    uint32_t newest() const { return last; }
+
+    /// Whether they can be the two numbers: the one begun last, the one done last
+    bool sane(uint32_t began, uint32_t done) const {
+        if (!round && (began > last || done > last)) return false;   // (all ones: memory that went with the device)
+        return last && !after(began, last) && !after(done, began) && last - done < v.size();   // (else the oldest are gone)
+    }
+
+    struct Stopped {
+        std::vector<Crumb> in;   // (began and not finished, oldest first)
+        uint32_t loose = 0;      // (operations with no number, after the last one done, that it may have stopped in instead)
+        bool known = false;      // (the numbers make sense)
+        /// The one it stopped in, when there is no doubt: the oldest it began and did not finish, nothing unnumbered before it
+        const Crumb* culprit() const { return in.empty() || loose ? nullptr : &in.front(); }
+    };
+    Stopped stopped(uint32_t began, uint32_t done) const {
+        Stopped s;
+        if (!sane(began, done)) return s;
+        s.known = true;
+        s.loose = loose;   // (all done: those since)
+        bool first = true;
+        for (uint32_t q = done + 1; !after(q, last); q++) {
+            const Crumb& c = v[q % v.size()];
+            if (!q || c.seq != q) continue;
+            if (first) s.loose = c.loose, first = false;
+            if (after(q, began)) break;   // (the GPU has not come to it, nor to anything after it)
+            s.in.push_back(c);
+        }
+        return s;
+    }
+
+private:
+    static bool after(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
+    std::vector<Crumb> v;
+    uint32_t last = 0, loose = 0;
+    bool round = false;   // (past 2^32 once)
+};
+
+/// The programs that hung the GPU, by the build they did it in: a line each, "<build> <key>", the build with no spaces
+class HungPrograms {
+public:
+    static constexpr size_t kMost = 24;   // (more than this is no program's fault: none is added)
+
+    static std::string build_word(const char* build) {
+        std::string b = build && *build ? build : "unknown";
+        for (char& c : b)
+            if ((unsigned char)c <= ' ') c = '_';
+        return b;
+    }
+    static std::string line(const std::string& build, uint64_t key) {
+        char k[24];
+        snprintf(k, sizeof k, " %016llx\n", (unsigned long long)key);
+        return build + k;
+    }
+    /// The file's text; another build's lines, and what is no line, are passed over
+    void read(const std::string& text, const std::string& build) {
+        for (size_t at = 0; at < text.size();) {
+            const size_t end = std::min(text.find('\n', at), text.size());
+            const std::string l = text.substr(at, end - at);
+            at = end + 1;
+            const size_t sp = l.find(' ');
+            unsigned long long k = 0;
+            if (sp == std::string::npos || l.compare(0, sp, build) || sscanf(l.c_str() + sp, "%llx", &k) != 1) continue;
+            add(k);
+        }
+    }
+    /// true when it is new
+    bool add(uint64_t key) {
+        if (!key || holds(key) || keys.size() >= kMost) return false;
+        keys.push_back(key);
+        return true;
+    }
+    bool holds(uint64_t key) const { return std::find(keys.begin(), keys.end(), key) != keys.end(); }
+    size_t size() const { return keys.size(); }
+    std::string text(const std::string& build) const {
+        std::string t;
+        for (const uint64_t k : keys) t += line(build, k);
+        return t;
+    }
+
+private:
+    std::vector<uint64_t> keys;
+};
+
+// ---- d3d_crumbs.cpp ----
+
+extern bool crumbs_on;   // (set once, as the device is made)
+
+/// (diag_device_made) The buffer, the switches and the programs left out. lost_last: the last run lost its device: the draws are
+/// marked too, not the dispatches alone
+void crumbs_make(bool lost_last);
+/// (replay_mu) An operation about to be recorded: its number, 0 when the GPU is not to write it. args: an indirect one's slot
+uint32_t crumb_put(CrumbOp op, uint32_t a, uint32_t b, uint32_t c, int32_t args = -1);
+/// (on the real list) around the operation of this number
+void crumb_begin(ID3D12GraphicsCommandList* l, uint32_t seq);
+void crumb_end(ID3D12GraphicsCommandList* l, uint32_t seq);
+/// (replay_mu) The arguments the GPU will read at `slot` of their ring, copied for the report too: src is a copy's source now
+void crumb_args(ID3D12GraphicsCommandList* l, ID3D12Resource* src, uint64_t off, uint32_t bytes, uint64_t slot);
+/// (a lost device) What the GPU was in, into the log, and the program that hung it into the file
+void crumbs_report();
+/// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
+bool program_hung(uint64_t key);
+
+/// (replay_mu) The operations recorded while it lives are this program's
+struct CrumbFor {
+    CrumbFor(const char* what, uint64_t key);
+    ~CrumbFor();
+    CrumbFor(const CrumbFor&) = delete;
+    CrumbFor& operator=(const CrumbFor&) = delete;
+
+private:
+    const char* what_;
+    uint64_t key_;
+};
+
+}  // namespace d3d

@@ -1,0 +1,170 @@
+// (longshot) d3d_crumbs.h's buffer, report and file: which draw or dispatch the GPU stopped in, where DRED has no breadcrumbs
+#include "d3d_crumbs.h"
+
+#include "d3d_cachefile.h"
+#include "d3d_internal.h"
+
+#include <mutex>
+
+const char* mkwvk_version();   // (gpu/vk/vk_version.cpp)
+
+namespace d3d {
+
+bool crumbs_on = false;
+
+namespace {
+
+const char* const kHungFile = "d3d12_hung_programs.txt";
+constexpr uint64_t kBytes = 64 << 10, kArgsAt = 4096, kArgsBytes = 256 * 24;   // (d3d_draw.cpp's ring of indirect arguments)
+
+std::mutex mu;   // (the ring: the replay writes it, whichever thread finds the device lost reads it)
+CrumbRing ring;
+Ref<ID3D12Resource> buf;                    // (a readback buffer: [0] the operation begun last, [1] the last done)
+const volatile uint32_t* seen = nullptr;    // (its memory, mapped for good)
+uint32_t kept_began = 0, kept_done = 0;     // (mu) as they were read last: the memory may go with the device
+bool draws_marked = false, skip_hung = false;
+const char* what_now = "a pass of the renderer's own";
+uint64_t key_now = 0;
+HungPrograms hung;   // (set as the device is made, then read by the replay alone)
+
+std::string read_file(const std::string& path) {
+    std::string t;
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        char b[4096];
+        for (size_t n; t.size() < 65536 && (n = fread(b, 1, sizeof b, f)) > 0;) t.append(b, n);
+        fclose(f);
+    }
+    return t;
+}
+
+void look() {   // (mu)
+    const uint32_t done = seen[1], began = seen[0];   // (done first: it is never past began)
+    if (ring.sane(began, done)) kept_began = began, kept_done = done;
+}
+
+std::string said(const Crumb& c) {
+    char b[240];
+    const bool draw = c.op == CrumbOp::draw;
+    char how[120];
+    if (c.args >= 0 && (uint64_t)c.args + 16 <= kArgsBytes) {
+        const volatile uint32_t* a = seen + (kArgsAt + (uint64_t)c.args) / 4;
+        snprintf(how, sizeof how, "indirect, its arguments %u %u %u %u", a[0], a[1], a[2], a[3]);
+    } else {
+        snprintf(how, sizeof how, draw ? "%u vertices, %u instances" : "%ux%ux%u groups", c.n[0], c.n[1], c.n[2]);
+    }
+    if (c.key)
+        snprintf(b, sizeof b, "%s of program %016llx (%s)", c.what, (unsigned long long)c.key, how);
+    else
+        snprintf(b, sizeof b, "%s: a %s (%s)", c.what, draw ? "draw" : "dispatch", how);
+    return b;
+}
+
+}  // namespace
+
+CrumbFor::CrumbFor(const char* what, uint64_t key) : what_(what_now), key_(key_now) { what_now = what, key_now = key; }
+CrumbFor::~CrumbFor() { what_now = what_, key_now = key_; }
+
+void crumbs_make(bool lost_last) {
+    const int mode = env_int("RX_D3D12_CRUMBS", 0);   // (0 off; 1 the dispatches, and after a lost device the draws; 2 both)
+    if (mode <= 0 || !dev.dev) return;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = kBytes;
+    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    void* p = nullptr;
+    const D3D12_RANGE all{0, (SIZE_T)kBytes};
+    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                    IID_PPV_ARGS(buf.put())),
+                   "CreateCommittedResource (the breadcrumbs)") ||
+        !device_ok(buf->Map(0, &all, &p), "ID3D12Resource::Map (the breadcrumbs)")) {
+        buf.reset();
+        return;
+    }
+    name_object(buf.get(), "the breadcrumbs");
+    memset(p, 0, (size_t)kBytes);
+    seen = static_cast<const volatile uint32_t*>(p);
+    draws_marked = mode >= 2 || lost_last;
+    ring = CrumbRing(draws_marked ? 32768 : 8192);   // (what is recorded ahead of a GPU that has stopped: 1.5 or 0.4 MB)
+    crumbs_on = true;
+    skip_hung = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
+    logf("d3d12: breadcrumbs of our own: the GPU says which %s it is in (RX_D3D12_CRUMBS)%s",
+         draws_marked ? "draw or dispatch" : "dispatch", lost_last ? "; the last run lost its device" : "");
+    if (!skip_hung) return;
+    hung.read(read_file(cache_file(kHungFile)), HungPrograms::build_word(mkwvk_version()));
+    if (hung.size())
+        logf("d3d12: %zu programs hung the GPU in earlier runs and are left out: something may be missing from the picture (%s; "
+             "RX_D3D12_SKIP_HUNG=0 runs them)", hung.size(), kHungFile);
+}
+
+uint32_t crumb_put(CrumbOp op, uint32_t a, uint32_t b, uint32_t c, int32_t args) {
+    if (!crumbs_on) return 0;
+    if (op == CrumbOp::draw && !draws_marked) return ring.pass(), 0;   // (the replay's alone, but for a lost device's report)
+    Crumb k;
+    k.key = key_now, k.what = what_now, k.op = op, k.args = args;
+    k.n[0] = a, k.n[1] = b, k.n[2] = c;
+    std::lock_guard<std::mutex> g(mu);
+    const uint32_t seq = ring.put(k);
+    if ((seq & 63) == 0) look();
+    return seq;
+}
+
+static void crumb_write(ID3D12GraphicsCommandList* l, uint32_t word, uint32_t seq, D3D12_WRITEBUFFERIMMEDIATE_MODE mode) {
+    const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER w{buf->GetGPUVirtualAddress() + 4ull * word, seq};
+    static_cast<ID3D12GraphicsCommandList6*>(l)->WriteBufferImmediate(1, &w, &mode);
+}
+void crumb_begin(ID3D12GraphicsCommandList* l, uint32_t seq) {
+    if (seq) crumb_write(l, 0, seq, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN);
+}
+void crumb_end(ID3D12GraphicsCommandList* l, uint32_t seq) {
+    if (seq) crumb_write(l, 1, seq, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT);
+}
+
+void crumb_args(ID3D12GraphicsCommandList* l, ID3D12Resource* src, uint64_t off, uint32_t bytes, uint64_t slot) {
+    if (crumbs_on && slot + bytes <= kArgsBytes) l->CopyBufferRegion(buf.get(), kArgsAt + slot, src, off, bytes);
+}
+
+bool program_hung(uint64_t key) {
+    if (!hung.size() || !hung.holds(key)) return false;
+    static int told;
+    if (told++ < 8) logf("d3d12: program %016llx is left out: it hung the GPU in an earlier run", (unsigned long long)key);
+    return true;
+}
+
+void crumbs_report() {
+    if (!crumbs_on) return;
+    std::lock_guard<std::mutex> g(mu);
+    look();
+    const CrumbRing::Stopped s = ring.stopped(kept_began, kept_done);
+    logf("d3d12: device lost: the GPU began operation %u and finished %u, of %u recorded", kept_began, kept_done, ring.newest());
+    if (!s.known) return;
+    if (s.loose)
+        logf("d3d12: device lost: it may have stopped in one of %u draws after operation %u, which are not numbered (they are at the "
+             "next start)", s.loose, kept_done);
+    else if (s.in.empty())
+        logf("d3d12: device lost: no draw or dispatch was unfinished: it stopped in something else, a copy or a clear");
+    const Crumb* const c = s.culprit();
+    int n = 0;
+    for (const Crumb& x : s.in) {
+        if (n++ >= 8) break;
+        logf("d3d12: device lost: %s %s", n == 1 && c ? "it stopped in" : c ? "  begun after it:" : "or in",
+             said(x).c_str());
+    }
+    if (s.in.size() > 8) logf("d3d12: device lost:   and %zu more", s.in.size() - 8);
+    // (a file of this build's alone; not a run that only might have been the program's)
+    if (!c || !skip_hung) return;
+    HungPrograms now = hung;
+    if (!now.add(c->key)) return;
+    if (FILE* f = fopen(cache_file(kHungFile).c_str(), "wb")) {
+        const std::string t = now.text(HungPrograms::build_word(mkwvk_version()));
+        const bool ok = fwrite(t.data(), 1, t.size(), f) == t.size();
+        if (fclose(f) == 0 && ok)
+            logf("d3d12: device lost: program %016llx is left out from the next start on, so that the game may go past it",
+                 (unsigned long long)c->key);
+    }
+}
+
+}  // namespace d3d

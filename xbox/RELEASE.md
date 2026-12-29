@@ -47,8 +47,14 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 - `launcher.log` says every minute how much of the game's code is in memory.
 - How much this saves on a console is not measured yet. If the game still stops, please send `longshot_log.txt` and `launcher.log`.
 
-## Still open: a black screen after the opening movie, with sound (issues 26 and 27)
-- The console's graphics driver stops there ("device lost", "the device hung"), and the game goes on without a picture. **This is not fixed.**
+## Still open: a black screen after the opening movie, with sound (issues 26 to 29)
+- The console's graphics driver stops at the first picture of Kokiri Forest ("device lost", "the device hung"), and the game goes on
+  without a picture. The seven logs we have all stop at that same place, on Series S and X. **The cause is not found yet.**
+- **The log now says what the graphics chip was doing.** The console's driver cannot tell, so the renderer keeps its own notes.
+- **The next start leaves out what it stopped in,** so that the game may get past it. It can take a few starts, and something may be
+  missing from the picture. This has not run on a console yet.
+- **Please do this:** when the picture goes black, close the app, start it again and load the same place, up to four times. Then send
+  `longshot_log.txt`, `longshot_log_previous.txt` and `launcher.log`.
 - The log now names the stop where it is first met. Before, lines about "no typed UAV of that format" came first and led the search the
   wrong way.
 
@@ -58,6 +64,9 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 - **It also opens far fewer files.** A check that opened all 186,583 of them one by one now reads the folder lists alone.
 - What you compiled is kept: install this version and press Build again.
 - **Writes and copies wait the same way,** also when the finished game is put in its place after the link.
+
+## The overlay showed only the FPS (issue 28)
+- **"FPS, CPU, GPU, RAM, VRAM" on the launcher never reached the game,** which did not know the two settings when it read them. It does now.
 
 ## Build (issue 22)
 - **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.

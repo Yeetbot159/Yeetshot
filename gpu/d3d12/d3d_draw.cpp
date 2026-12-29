@@ -19,6 +19,7 @@
 //    vertex stage made for them.
 //
 // Everything a draw takes from the rings it takes before it records anything: taking may send the open list to the GPU.
+#include "d3d_crumbs.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"   // (the push block's layout)
 
 #include "d3d_shader.h"
@@ -5006,6 +5007,8 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (p->mesh) return left(st_other, "a mesh program's draw that is no mesh draw");
+    if (program_hung(p->key)) return left(st_other, "it hung the GPU in an earlier run");
+    const CrumbFor crumb("a draw", p->key);
     static const char* const only_draw_key = getenv("RX_D3D12_ONLY_DRAW_KEY");
     if (only_draw_key && *only_draw_key && p->key != strtoull(only_draw_key, nullptr, 16))
         return left(st_other, "diagnostic draw key filter");
@@ -5823,6 +5826,7 @@ bool upscale_stub(const State& s) {
         l->SetComputeRoot32BitConstants(1, kRuntimeWords, words, 0);
     }
     set_tables(l, true, *p, &t);
+    const CrumbFor crumb("the upscale stand-in", 0);
     l->Dispatch(gx, gy, 1);
     D3D12_RESOURCE_BARRIER b{};   // (its stores before what reads the image next)
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -5917,6 +5921,7 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
         l->SetComputeRoot32BitConstants(1, kRuntimeWords, rw, 0);
     }
     set_tables(l, true, b->p, &t);
+    const CrumbFor crumb(b->name.c_str(), 0);
     l->Dispatch(gx, gy, 1);
     D3D12_RESOURCE_BARRIER u{};   // (its stores before what reads them next)
     u.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -6058,6 +6063,7 @@ bool astc_decode(ID3D12Resource* res, ID3D12Resource* buf, uint64_t offset, uint
         std::memcpy(words, &rt, sizeof rt);
         l->SetComputeRoot32BitConstants(1, kRuntimeWords, words, 0);
         set_tables(l, true, astc.p, &t);
+        const CrumbFor crumb("the ASTC decoder", 0);
         l->Dispatch(a.groups[0], a.groups[1], layers);
     }
     diag_aside_end();
@@ -6188,6 +6194,7 @@ void back_diffs(ID3D12GraphicsCommandList* l, const std::vector<LiveRange>& out,
         l->SetComputeRootDescriptorTable(3, view_gpu_at(0));
         l->SetComputeRootDescriptorTable(4, {view_gpu.ptr + slot * view_step});
         l->SetComputeRootDescriptorTable(5, samp_gpu);
+        const CrumbFor crumb("the write-back's compare", 0);
         l->Dispatch(gx, gy, 1);
         diffed[i] = 1, any = true;
         st_diffed_bytes += (int64_t)n;
@@ -6312,6 +6319,7 @@ uint64_t dispatch_args_from(ID3D12GraphicsCommandList* l, ID3D12Resource* src, u
     buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_COPY_DEST);
     l->CopyBufferRegion(indirect_args.get(), slot, src, off, 12);
     l->CopyBufferRegion(indirect_args.get(), slot + 12, src, off, 12), list_copied();
+    crumb_args(l, src, off, 12, slot);
     buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     buffer_use(l, src, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     return slot;
@@ -6407,6 +6415,8 @@ static bool dispatch_one(const State& s, uint64_t indirect = 0) {
     // each took 0.3 to 1.5 s: 127 left out in one frame)
     if (p) program_wait_ahead(*p), dispatch_key = p->key, log_global_memory(*p);
     const bool translated = p && !p->failed && p->compute && !p->stages.empty();
+    if (translated && program_hung(p->key)) return left(st_other, "it hung the GPU in an earlier run");
+    const CrumbFor crumb("a dispatch", p ? p->key : 0);
     if (translated && game_aa_left_out(s, *p)) return gone.settled(), st_drawn++, left_why = "the Anti-aliasing row is Off", true;
     static const bool gate_compute_env = env_on("RX_D3D12_GATE_COMPUTE");
     const bool gate_compute = narrow_wave() || gate_compute_env;
@@ -7952,6 +7962,7 @@ void mesh_batch_emit() {
         // writes its slot there in its part of the payload buffer's map
         for (const MeshMember& x : ms) {
             if (!x.p->mesh_task) continue;
+            const CrumbFor crumb("a mesh draw", x.p->key);
             set_pso(l, x.cs[0]);
             set_stage_tables(l, true, 0, x.ct[0]);
             l->SetComputeRoot32BitConstants(0, kPushWords, x.push, 0);
@@ -7986,6 +7997,7 @@ void mesh_batch_emit() {
     }
     // 4. the mesh stages: the workgroups each task stage started, or the draw's
     for (const MeshMember& x : ms) {
+        const CrumbFor crumb("a mesh draw", x.p->key);
         set_pso(l, x.cs[x.p->mesh_task ? 1 : 0]);
         set_stage_tables(l, true, 0, x.ct[x.p->mesh_task ? 1 : 0]);
         l->SetComputeRoot32BitConstants(0, kPushWords, x.push, 0);
@@ -8022,6 +8034,7 @@ void mesh_batch_emit() {
         graphics_root_at = flushes;
     }
     for (const MeshMember& x : ms) {
+        const CrumbFor crumb("a mesh draw", x.p->key);
         set_pso(l, x.pso);
         set_topology(l, x.topology);
         D3D12_VIEWPORT vp[16];
@@ -8057,6 +8070,8 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (!p->mesh || p->mesh_cs.size() != (p->mesh_task ? 2u : 1u)) return left(st_other, "a mesh draw of a program with no mesh stage");
+    if (program_hung(p->key)) return left(st_other, "it hung the GPU in an earlier run");
+    const CrumbFor crumb("a mesh draw", p->key);
     if (narrow_wave()) {
         bool need_raster = false;
         for (const Stage& st : p->stages)
@@ -8282,6 +8297,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
         buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_COPY_DEST);
         for (const uint64_t at : {slot, slot + 12}) l->CopyBufferRegion(indirect_args.get(), at, args, arg_off, 4), list_copied();
         im.ones(indirect_args.get(), slot), im.send(l);
+        crumb_args(l, args, arg_off, 8, slot);   // ({count, first})
         buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
         buffer_use(l, args, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         return slot;
@@ -8325,6 +8341,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     buffer_use(l, records, D3D12_RESOURCE_STATE_COPY_SOURCE);
     buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_COPY_DEST);
     l->CopyBufferRegion(indirect_args.get(), draw_slot, records, MESH_FALLBACK_DRAW_WORD * 4, 16), list_copied();
+    crumb_args(l, records, MESH_FALLBACK_DRAW_WORD * 4, 16, draw_slot);
     buffer_use(l, indirect_args.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     buffer_use(l, records, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (graphics_root_at != flushes) {

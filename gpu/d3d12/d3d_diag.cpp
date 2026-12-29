@@ -12,6 +12,7 @@
 // No tool is a dependency: each is loaded when a switch asks for it, and one that is missing is logged and left out.
 #include "d3d_cachefile.h"   // (cache_file: the lost device's mark)
 #include "d3d_internal.h"
+#include "d3d_crumbs.h"
 #include "d3d_recorder.h"
 #include "../vk/vk_paths.h"   // (cache_path: the mark a lost device leaves)
 
@@ -369,6 +370,8 @@ void dred_mark_lost() {
     if (FILE* f = fopen(cache_file(kDredMark).c_str(), "wb")) fclose(f);
 }
 
+bool lost_last = false;   // (dred_settings) the last run lost its device: its mark was there
+
 void dred_settings() {
     if (!dred_on()) {
         logf("d3d12: RX_D3D12_DRED=0: DRED is off (a removed device says only that it was)");
@@ -378,6 +381,7 @@ void dred_settings() {
     // around them, the passes when RX_D3D12_MARKERS is on; the page faults: the allocations at and near the address)
     const bool marked = dred_mode() == 2 && remove(cache_file(kDredMark).c_str()) == 0;   // (this start only)
     const bool all = dred_mode() == 1 || marked;
+    lost_last = marked;
     const D3D12_DRED_ENABLEMENT crumbs = all ? D3D12_DRED_ENABLEMENT_FORCED_ON : D3D12_DRED_ENABLEMENT_FORCED_OFF;
     const char* const why = dred_mode() == 1 ? "RX_D3D12_DRED=1" : "the last run lost its device";
     Ref<ID3D12DeviceRemovedExtendedDataSettings1> s1;
@@ -475,6 +479,7 @@ void spans_around(uint64_t va) {
 }  // namespace
 
 void dred_report() {
+    crumbs_report();   // (our own breadcrumbs, whatever DRED is set to)
     if (!dev.dev || !dred_on()) return;
     dred_mark_lost();   // (the next start with the breadcrumbs, to say which operation)
     Ref<ID3D12DeviceRemovedExtendedData2> d2;
@@ -1119,6 +1124,7 @@ void diag_device_made() {
     // to ~15 fps, and the crash it was for did not come)
     const char* key = getenv("RX_D3D12_MARKERS") ? strchr(getenv("RX_D3D12_MARKERS"), ':') : nullptr;
     if (markers >= 3 && key) marks_key = strtoull(key + 1, nullptr, 16);
+    crumbs_make(lost_last);
     timers_make();
     pass_tracking = markers > 0 || times_every > 0;
     if (markers)

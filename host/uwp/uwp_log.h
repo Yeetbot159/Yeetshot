@@ -53,6 +53,7 @@ static inline const char *uwp_log_advice(const char *line) {
     if (told || strncmp(line, "d3d12: device lost: ", 20)) return NULL;
     told = 1;
     return "Graphics device lost: the console's graphics driver stopped, so no more pictures will come. Close the app and start it "
-           "again. If it happens again, send longshot_log.txt and launcher.log from the drive's Longshot folder.";
+           "again: where the log says what the driver stopped in, the next start leaves that out. If it still happens after a "
+           "few starts, send longshot_log.txt and launcher.log from the drive's Longshot folder.";
 }
 #endif

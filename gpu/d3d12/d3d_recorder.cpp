@@ -4,6 +4,8 @@
 // on the real list at once, the recorder settled first, and counted in the 5 s line
 #include "d3d_recorder.h"
 
+#include "d3d_crumbs.h"
+
 #include <immintrin.h>
 
 #include <thread>
@@ -294,15 +296,18 @@ public:
     }
     void STDMETHODCALLTYPE DrawInstanced(UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) override {
         ID3D12GraphicsCommandList6* l = real;
-        Pack(0).call([l, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation] { l->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation); });
+        const uint32_t crumb = crumb_put(CrumbOp::draw, VertexCountPerInstance, InstanceCount, 0);
+        Pack(0).call([l, crumb, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation] { crumb_begin(l, crumb), l->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation), crumb_end(l, crumb); });
     }
     void STDMETHODCALLTYPE DrawIndexedInstanced(UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation) override {
         ID3D12GraphicsCommandList6* l = real;
-        Pack(0).call([l, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation] { l->DrawIndexedInstanced(IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation); });
+        const uint32_t crumb = crumb_put(CrumbOp::draw, IndexCountPerInstance, InstanceCount, 0);
+        Pack(0).call([l, crumb, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation] { crumb_begin(l, crumb), l->DrawIndexedInstanced(IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation), crumb_end(l, crumb); });
     }
     void STDMETHODCALLTYPE Dispatch(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) override {
         ID3D12GraphicsCommandList6* l = real;
-        Pack(0).call([l, ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ] { l->Dispatch(ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ); });
+        const uint32_t crumb = crumb_put(CrumbOp::dispatch, ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
+        Pack(0).call([l, crumb, ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ] { crumb_begin(l, crumb), l->Dispatch(ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ), crumb_end(l, crumb); });
     }
     void STDMETHODCALLTYPE CopyBufferRegion(ID3D12Resource *pDstBuffer, UINT64 DstOffset, ID3D12Resource *pSrcBuffer, UINT64 SrcOffset, UINT64 NumBytes) override {
         ID3D12GraphicsCommandList6* l = real;
@@ -535,7 +540,8 @@ public:
     void STDMETHODCALLTYPE ExecuteIndirect(ID3D12CommandSignature *pCommandSignature, UINT MaxCommandCount, ID3D12Resource *pArgumentBuffer, UINT64 ArgumentBufferOffset, ID3D12Resource *pCountBuffer, UINT64 CountBufferOffset) override {
         memo.forget();
         ID3D12GraphicsCommandList6* l = real;
-        Pack(0).call([l, pCommandSignature, MaxCommandCount, pArgumentBuffer, ArgumentBufferOffset, pCountBuffer, CountBufferOffset] { l->ExecuteIndirect(pCommandSignature, MaxCommandCount, pArgumentBuffer, ArgumentBufferOffset, pCountBuffer, CountBufferOffset); });
+        const uint32_t crumb = crumb_put(CrumbOp::indirect, 0, 0, 0, (int32_t)ArgumentBufferOffset);
+        Pack(0).call([l, crumb, pCommandSignature, MaxCommandCount, pArgumentBuffer, ArgumentBufferOffset, pCountBuffer, CountBufferOffset] { crumb_begin(l, crumb), l->ExecuteIndirect(pCommandSignature, MaxCommandCount, pArgumentBuffer, ArgumentBufferOffset, pCountBuffer, CountBufferOffset), crumb_end(l, crumb); });
     }
     void STDMETHODCALLTYPE AtomicCopyBufferUINT(ID3D12Resource *pDstBuffer, UINT64 DstOffset, ID3D12Resource *pSrcBuffer, UINT64 SrcOffset, UINT Dependencies, ID3D12Resource *const *ppDependentResources, const D3D12_SUBRESOURCE_RANGE_UINT64 *pDependentSubresourceRanges) override {
         memo.forget();

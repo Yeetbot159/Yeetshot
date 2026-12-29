@@ -121,6 +121,10 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         // (a dispatch waits for its pipeline: left out meanwhile, it leaves the group counts it was to write as they were, and the
         //  GPU hung on what the memory held. A first visit takes some seconds longer, a later one has them made)
         {"RX_D3D12_COMPUTE_WAIT", "1"},
+        // (the console's driver has no breadcrumbs of its own: the renderer's say which dispatch, and after a lost device which draw,
+        //  the GPU stopped in; and the program it stopped in is left out from the next start on)
+        {"RX_D3D12_CRUMBS", "1"},
+        {"RX_D3D12_SKIP_HUNG", "1"},
     };
 }
 
