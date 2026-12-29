@@ -6,6 +6,7 @@ gpu/d3d12/d3d_warm.h, run here with threads:
 - one the game asks for before its turn is the game's to make, and the idle lane passes it over;
 - one the driver refused is the game's to make; what is not on the list costs nothing;
 - only what took one second to a minute is worth it.
+- near the memory limit the game's own are not held up behind the one being made (d3d_jobs.cpp as it is, with its workers).
 And where it is used: the console alone has it on, a shader kept is good for one driver and one translator, only the game's root
 signature counts, and a lost device clears the list. No GPU, driver or game file:
 
@@ -115,4 +116,79 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread", f"-I{D3D}", str(src), "-o", str(exe)], check=True)
     r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
     need(r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr)
+
+# d3d_jobs.cpp as it is, its includes replaced by stand-ins: near the memory limit one job is made at a time, and the idle lane's
+# 20 s of a slow pipeline are not that one (the game's own waited behind it)
+JOBS = r'''
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include "d3d_pressure.h"
+constexpr int THREAD_PRIORITY_BELOW_NORMAL = -1, THREAD_PRIORITY_LOWEST = -2, THREAD_PRIORITY_NORMAL = 0;
+int GetCurrentThread() { return 0; }
+template <class T> void SetThreadPriority(T, int) {}
+namespace d3d {
+struct Job;
+using JobRef = std::shared_ptr<Job>;
+std::atomic<int> level{0};
+int memory_level() { return level; }
+void thread_named(const wchar_t*) {}
+void* thread_handle() { static thread_local int me; return &me; }
+int env_int(const char* name, int d) { return std::string(name) == "RX_D3D12_WORKERS" ? 3 : d; }
+void logf(const char*, ...) {}
+void endless_add(uint64_t) {}
+void endless_drop(uint64_t) {}
+bool job_done(const JobRef&);
+JobRef job_push(std::function<void()>, bool urgent = false, uint64_t program = 0);
+bool job_wait_for(const JobRef&, int);
+}
+JOBS_CPP
+using namespace d3d;
+#define NEED(x) do { if (!(x)) { printf("FAIL: line %d: %s\n", __LINE__, #x); fflush(stdout); std::_Exit(1); } } while (0)
+int main() {
+    std::atomic<bool> go{false}, slow_on{false}, slow_done{false};
+    std::atomic<int> now{0}, most{0};
+    const auto until = [](auto&& f) { for (int i = 0; i < 5000 && !f(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1)); return f(); };
+    job_push_idle([&] { slow_on = true; until([&] { return go.load(); }); slow_done = true; });
+    NEED(until([&] { return slow_on.load(); }));
+    level = 1;
+    std::vector<JobRef> made;
+    for (int i = 0; i < 20; i++)
+        made.push_back(job_push([&] {
+            int n = ++now, m = most;
+            while (n > m && !most.compare_exchange_weak(m, n)) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            now--;
+        }));
+    for (const JobRef& j : made) NEED(job_wait_for(j, 4000));   // (while the slow one is being made)
+    NEED(!slow_done && most == 1);
+    std::atomic<bool> second{false};
+    job_push_idle([&] { second = true; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    NEED(!second);                                              // (near the limit the lane's own are one at a time too)
+    go = true;
+    NEED(until([&] { return second.load(); }));
+    puts("ok");
+    fflush(stdout);
+    std::_Exit(0);
+}
+'''
+jobs = re.sub(r'#include "[^"]*"\n', "", (D3D / "d3d_jobs.cpp").read_text(encoding="utf-8"))
+with tempfile.TemporaryDirectory() as d:
+    src, exe = Path(d) / "j.cpp", Path(d) / "j.exe"
+    src.write_text(JOBS.replace("JOBS_CPP", jobs), encoding="utf-8")
+    subprocess.run([a.cxx, "-std=c++20", "-O1", "-pthread", f"-I{D3D}", str(src), "-o", str(exe)], check=True)
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    need(r.returncode == 0 and "ok" in r.stdout, "the workers: " + r.stdout + r.stderr)
 print("PASS: slow compute pipelines are made ahead once each, waited for while they are made, and never beside the game's own")

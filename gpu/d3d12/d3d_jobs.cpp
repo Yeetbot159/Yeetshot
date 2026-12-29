@@ -54,7 +54,7 @@ std::deque<JobRef> queue;            // (jobs_mu) the jobs no thread has started
 int workers = -1;                    // (jobs_mu) started at the first push
 std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not started, oldest first
 int idle_running = 0;                     // (jobs_mu)
-int making = 0;                           // (jobs_mu) the workers making something
+int making = 0;                           // (jobs_mu) the workers making a job's
 bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's ended without its job
 std::vector<JobRef> running;              // (jobs_mu) the jobs workers run
 int replaced = 0;                         // (jobs_mu) the workers started in place of one that is stuck, at once
@@ -86,11 +86,12 @@ void worker() {
             std::unique_lock<std::mutex> lk(jobs_mu);
             for (;;) {
                 queued_cv.wait(lk, [] { return !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
-                if (making < pressure_workers(memory_level(), workers)) break;
+                // (a job does not count the idle lane's: near the limit it waited for the one pipeline made ahead, up to 23 s)
+                if ((queue.empty() ? making + idle_running : making) < pressure_workers(memory_level(), workers)) break;
                 queued_cv.wait_for(lk, std::chrono::milliseconds(100));   // (until the one ends, or there is room again)
             }
-            making++;
             if (!queue.empty()) {
+                making++;
                 j = std::move(queue.front());
                 queue.pop_front();
                 j->state.store(1, std::memory_order_relaxed);
@@ -123,7 +124,7 @@ void worker() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         {
             std::lock_guard<std::mutex> g(jobs_mu);
-            idle_running--, making--;
+            idle_running--;
         }
         queued_cv.notify_one();   // (the next of the idle lane's, when no job is queued)
     }
