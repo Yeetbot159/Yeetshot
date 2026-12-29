@@ -3600,7 +3600,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         work_add(stored ? kWorkStored : kWorkPipeline, ns);
         if (ns >= 250'000'000) {
             static std::atomic<int> told{0};
-            if (told++ < 30) logf("d3d12: program %016llx's pipeline took %.0f ms to make", (unsigned long long)pkey, (double)ns / 1e6);
+            if (told++ < 30) logf("d3d12: program %016llx's pipeline took %.0f ms to make, %zu bytes of DXIL", (unsigned long long)pkey, (double)ns / 1e6, pe->bytes);
         }
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
