@@ -10,6 +10,8 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
   an Xbox. This one is in the game, not in the launcher: press **Update** on the Play tab to get it. The game plays the same without it.
 - **The renderer:** the small culling shaders of 4.0.46 are no longer told about a search they do not have. It made no difference on the
   consoles seen so far.
+- **Memory:** near the console's limit, a shader the console cannot finish no longer gets a new worker beside it, unless every worker is stuck.
+- **Optimise ROMFS:** a stray file with a name in, say, Japanese in the ROMFS's `System\Resource` folder no longer closes the launcher.
 
 ## If the picture still freezes
 Send `longshot_log.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with "standing still", "a worker has made

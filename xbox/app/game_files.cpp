@@ -179,8 +179,8 @@ static std::string size_table(const fs::path& romfs) {
     std::error_code ec;
     for (fs::directory_iterator it(romfs / "System" / "Resource", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
          it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        if (name.rfind("ResourceSizeTable.", 0) || it->path().extension() != ".zs") continue;
+        // (not string(): it throws on Windows for a name the system's code page cannot write)
+        if (!prefixed(it->path(), L"resourcesizetable.") || it->path().extension() != ".zs") continue;
         std::ifstream f(it->path(), std::ios::binary);
         return {std::istreambuf_iterator<char>(f), {}};
     }

@@ -930,6 +930,8 @@ int main() {
         touch(table(source), 300);
         touch(table(copy), 300);
         touch(table(drive / "games" / "copy2" / "romfs"), 200);   // (another game's)
+        for (const fs::path& r : {source, copy})   // (a name that Windows' own code page cannot write: string() threw for it)
+            touch(r / "System" / "Resource" / fs::path(L"\u30bc\u30eb\u30c0 \u017b.zs"), 10);
         CHECK(lx::original_of(copy, found) == source, "an optimised copy's original is found by its size table");
         CHECK(lx::original_of(copy, {copy, drive / "games" / "copy2" / "romfs"}).empty(), "and is not guessed when it is not there");
         touch(table(copy), 290);
