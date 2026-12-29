@@ -63,11 +63,9 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 - **The cause is found, and changed.** A player's log from a nightly named the shader the graphics chip stopped in: the one that adds
   up the light of the sky, first used outdoors. Its threads took turns to change the same few numbers, in a loop that did not end
   on the console. The new one adds up a whole group of 64 threads first, changes each number once, and always ends.
-- **It is not confirmed:** nobody has run the new shader on a console yet. On a PC, 4,096 threads at once gave every sum right.
-- **A second stop is not explained yet.** With that shader left out, the same player's next run stood still, black, without a lost
-  device, and the log could not say what it waited for. From this version on the log names it. A shader the driver does not finish in
-  20 seconds no longer holds up the picture, and a graphics chip that does nothing for 20 seconds is given up, so that
-  what it stopped in is left out at the next start.
+- **One player has run it on a Series X:** in two runs the driver did not stop any more. On a PC, 4,096 threads at once gave every sum
+  right.
+- A graphics chip that does nothing for 20 seconds is given up, so that what it stopped in is left out at the next start.
 - You do not have to build the game again for this fix. It is in the app.
 - **The launcher's page stood still after such a stop,** because the driver refused it a new device each second. After two refusals it
   now draws without the graphics chip, so that you can read what to do. Not seen on a console yet.
