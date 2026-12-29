@@ -27,6 +27,12 @@ int main() {
     NEED(!held_smaller(1024, 2048, 2048, false, false) && !held_smaller(1024, 4096, 4096, false, false));
     NEED(!held_smaller(1024, 1536, 864, true, false) && !held_smaller(0, 4096, 4096, true, true));
     NEED(held_smaller(1024, 1536, 864, false, true) && held_smaller(1024, 1536, 864, true, true));
+    // a texture of zeros: small, its shape kept, room for its levels, whole blocks
+    const auto zero = [](uint32_t w, uint32_t h, uint32_t levels, uint32_t b) { zero_size(w, h, levels, b, b); return (uint64_t)w << 32 | h; };
+    const auto wh = [](uint64_t w, uint64_t h) { return w << 32 | h; };
+    NEED(zero(12288, 12288, 1, 1) == wh(96, 96) && zero(4096, 1024, 1, 1) == wh(64, 16) && zero(64, 64, 1, 1) == wh(64, 64));
+    NEED(zero(4096, 4096, 13, 1) == wh(4096, 4096) && zero(4096, 4096, 10, 1) == wh(512, 512) && zero(4097, 4096, 1, 1) == wh(4097, 4096));
+    NEED(zero(8192, 8, 1, 4) == wh(4096, 4) && zero(6144, 6144, 1, 4) == wh(96, 96));
     // a target of its own size: the region as asked, cut at the edge
     uint32_t x = 100, w = 50;
     NEED(scaled_span(2048, 2048, x, w) && x == 100 && w == 50);
@@ -84,4 +90,19 @@ for name, call, copy in (("copy_b2t", "side_held(at, h.rd)", "CopyTextureRegion(
         raise SystemExit("FAIL: %s copies without asking where its region lies in the target held" % name)
 if "held_smaller(max_rt_dim, rd.Width, rd.Height, depth, clamp_all)" not in source:
     raise SystemExit("FAIL: d3d_texture.cpp makes render targets smaller by another rule than held_smaller")
-print("PASS: copies stay inside a render target held smaller, and the colour ones are held whole")
+def body(name):
+    at = source.index(name)
+    return source[at:source.index("\n}\n", at)]
+
+
+# (sampled textures of zeros held small, zero_size: made anew, not in a heap that holds what was there; at their own size for what
+# is written there and for a copy, which names its texels)
+make, refresh, held = body("Tex* tex_make("), body("bool tex_refresh("), body("bool held_for(")
+for ok, why in (("!whole && memory_limit_mb()" in make, "a texture of zeros is held small with no console limit, or for a copy"),
+                ("!x->zeros && tex_heaps_on()" in make, "a texture of zeros is placed where another one's texels are"),
+                (make.index("zeros_at = memory_generation()") < make.index("storage_all_zero("), "what is written as it is looked at is missed"),
+                (0 < refresh.find("!tex_whole(x)) return false") < refresh.index("upload_texels("), "an upload into the small one"),
+                ("tex_make(t, h.f, slot, true)" in held and "x->zeros && !tex_whole(x)" in held, "a copy into the small one")):
+    if not ok:
+        raise SystemExit("FAIL: " + why)
+print("PASS: copies stay inside a render target held smaller, and the colour ones are held whole; a texture of zeros is held small")

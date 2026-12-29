@@ -19,15 +19,21 @@ inline int pressure_level(uint64_t used_mb, uint64_t limit_mb) {
     return 0;
 }
 
-/// How many of `workers` threads may make a program's DXIL or a pipeline at once: each takes tens of MB, a large one some
-/// hundred, while it does. One near the limit: never none, as the replay waits for some of them
-inline int pressure_workers(int level, int workers) { return level >= 1 && workers > 1 ? 1 : workers; }
+/// How many of `workers` threads may make a program's DXIL or a pipeline at once, by the room left: each takes tens of MB, a large
+/// one two hundred and more, for as long as it does (kMakingMb), the `slow` ones that are stuck too. Three to five at once took the
+/// last 800 MB in a player's two runs, from 4,200 MB on, where the level is still 0. Never none, as the replay waits for some
+constexpr uint64_t kMakingMb = 250;
+inline int pressure_workers(uint64_t used_mb, uint64_t limit_mb, int slow, int workers) {
+    if (!limit_mb || workers <= 1) return workers;
+    const uint64_t held = used_mb + 96 + kMakingMb * (uint64_t)(std::max)(slow, 0);
+    return held >= limit_mb ? 1 : (int)std::clamp<uint64_t>((limit_mb - held) / kMakingMb, 1, (uint64_t)workers);
+}
 
 /// How many pipelines count against one more: those the game asked for (`making`), and those made ahead (`ahead`) when nothing else
-/// is asked for. With less than 150 MB left all of them count, the ones that take long too (`slow`, not those known to never end):
+/// is asked for. Near the limit the ones that take long do too (`slow`, not those known to never end), with less than 150 MB left all:
 /// two large ones at once went past what the console allows, and it closes the app then
 inline int pressure_making(int level, bool asked, int making, int ahead, int slow) {
-    return level >= 2 ? making + ahead + slow : asked ? making : making + ahead;
+    return making + (level >= 2 || !asked ? ahead : 0) + (level >= 1 ? slow : 0);
 }
 
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count

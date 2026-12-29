@@ -28,6 +28,14 @@ inline bool held_smaller(uint32_t most, uint64_t w, uint64_t h, bool depth, bool
     return most && (all || (depth && w == h)) && (w > most || h > most);
 }
 
+/// The size a sampled 2D texture whose storage is all zero is held at while it is: every texel of it reads the same, and the game's
+/// 12288 x 12288 shadow map, sampled before anything drew it, took 288 MB of the console's memory for zeros. Halved, its shape
+/// kept, down to 64 texels, whole blocks (bw x bh) and room for its `levels`
+inline void zero_size(uint32_t& w, uint32_t& h, uint32_t levels, uint32_t bw, uint32_t bh) {
+    const uint32_t least = std::max(64u, levels > 1 ? 1u << std::min(levels - 1, 31u) : 1u);
+    while (std::max(w, h) / 2 >= least && !(w & 1) && !(h & 1) && (w / 2) % bw == 0 && (h / 2) % bh == 0) w /= 2, h /= 2;
+}
+
 /// Whether a copy between these regions is a pass of the back end's own (scaled_copy.comp): of other sizes, or, of one size, of
 /// other texel sizes. One size and one texel size is a copy of the bits, also between formats, as the Vulkan back end's
 inline bool scaled_pass(uint32_t sw, uint32_t sh, int s_bytes, uint32_t dw, uint32_t dh, int d_bytes) {

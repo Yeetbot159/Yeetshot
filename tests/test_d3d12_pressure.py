@@ -1,7 +1,7 @@
 """Near the console's memory limit (RX_D3D12_HARD_LIMIT_MB) the renderer makes one shader at a time (gpu/d3d12/d3d_pressure.h,
 d3d_jobs.cpp). A Series S went from 4,324 MB to its limit of 5,024 in the first load of Kokiri Forest, with three threads each
 making a large shader, and its graphics driver stopped. The workers' own code, with a made-up memory level:
-- with room, three jobs run at once; near the limit never two, and every job is done all the same;
+- with room, three jobs run at once, fewer as it shrinks; near the limit never two, and every job is done all the same;
 - a level that falls while jobs wait lets the others go on;
 - the memory is counted more often near the limit than far from it;
 - a copy there was no room for is tried again after 100 ms, not at each draw (210,000 tries in one player's log), a smaller one at once;
@@ -9,9 +9,8 @@ making a large shader, and its graphics driver stopped. The workers' own code, w
 - a wait for a job that never ends (a driver's compiler) ends after its seconds, the later ones sooner, and the jobs after it are
   still made; a wait raises the worker that runs its job, which goes back below the game's threads after it;
 - a wait with an end never makes its job on the thread that waits, not even the first one (the replay stood in the compiler);
-- jobs that never end take no worker: with all three held, three others make the rest, near the limit too, and once the held ones
-  end there are three again. Near the limit one takes the place of all three, the others once there is room; with
-  less than 150 MB left none begins beside one that takes long, until that one is known to never end (60 s). A program not done after a minute is told, and told again when it ends after all.
+- jobs that never end take no worker: with all three held, three others make the rest, and once the held ones end
+  there are three again. Near the limit none begins beside one that takes long, until that one is known to never end (60 s). A program not done after a minute is told, and told again when it ends after all.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pressure.py [--cxx g++]
@@ -91,11 +90,15 @@ void all(int n) {
 int main() {
     CHECK(pressure_level(9000, 0) == 0 && pressure_level(4600, 5024) == 0 && pressure_level(4624, 5024) == 1);
     CHECK(pressure_level(4874, 5024) == 2 && pressure_level(5058, 5024) == 3);
-    CHECK(pressure_workers(0, 3) == 3 && pressure_workers(1, 3) == 1 && pressure_workers(3, 1) == 1 && pressure_workers(3, 0) == 0);
+    CHECK(pressure_workers(2000, 5024, 0, 3) == 3 && pressure_workers(4700, 5024, 0, 3) == 1 && pressure_workers(5100, 5024, 0, 3) == 1);
+    CHECK(pressure_workers(5100, 5024, 0, 0) == 0 && pressure_workers(5100, 0, 2, 3) == 3 && pressure_workers(5100, 5024, 9, 1) == 1);
+    // (a player's console went from 4,198 and 4,504 MB past its limit with three to five at once)
+    CHECK(pressure_workers(4198, 5024, 0, 3) == 2 && pressure_workers(4198, 5024, 1, 3) == 1 && pressure_workers(4504, 5024, 0, 3) == 1);
+    CHECK(pressure_workers(3000, 5024, 2, 3) == 3 && pressure_workers(3900, 5024, 2, 3) == 2);
     CHECK(pressure_replaces(2000, 5024, 1, 2, 7) && !pressure_replaces(2000, 5024, 3, 0, 8) && pressure_replaces(9000, 0, 1, 2, 0));
     CHECK(!pressure_replaces(4700, 5024, 1, 2, 0) && pressure_replaces(5024, 5024, 3, 0, 0));
     CHECK(pressure_replaces(4100, 5024, 1, 2, 0) && !pressure_replaces(4300, 5024, 1, 2, 0));   // (room for all three's memory yet?)
-    CHECK(pressure_making(1, true, 0, 1, 1) == 0 && pressure_making(0, false, 1, 1, 1) == 2 && pressure_making(2, true, 0, 1, 1) == 2);
+    CHECK(pressure_making(1, true, 0, 1, 1) == 1 && pressure_making(0, false, 1, 1, 1) == 2 && pressure_making(2, true, 0, 1, 1) == 2);
     CHECK(pressure_limit_mb(5024, 0) == 5024 && pressure_limit_mb(5024, 1) == 4928 && pressure_limit_mb(0, 1) == 0);
     CHECK(pressure_count_ms(4324, 5024) < pressure_count_ms(2000, 5024) && pressure_count_ms(4324, 0) == 2000);
     for (int i = 0; i < 12; i++) job_push(work);
@@ -193,9 +196,9 @@ int main() {
     done = 0, most = 0, level = 1;
     for (int i = 0; i < 6; i++) job_push(work);
     jobs_tick(), jobs_tick(), jobs_tick(), jobs_tick();
-    all(6);
-    level = 0, done = 0, most = 0;   // (near the limit one took the place of the three, not three: each would hold a compiler's memory)
-    for (int i = 0; i < 6; i++) job_push(work);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(done == 0);   // (near the limit none begins beside the three, whose compilers may each take more memory yet)
+    level = 0;          // (there is room again: one took the place of the three, not three, while there was none)
     all(6);
     CHECK(most == 1);
     jobs_tick();   // (there is room again: the other two)
@@ -221,11 +224,7 @@ int main() {
     jobs_tick();
     all(12);
     CHECK(most == 3);
-    level = 1, done = 0, most = 0;
-    for (int i = 0; i < 6; i++) job_push(work);
-    all(6);
-    CHECK(most == 1);
-    level = 2, done = 0, most = 0;   // (150 MB left: none beside the three that take long, until they are known to never end)
+    level = 1, done = 0, most = 0;   // (near the limit: none beside the three that take long, until they are known to never end)
     CHECK(jobs_running() == 3);
     for (int i = 0; i < 6; i++) job_push(work);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));

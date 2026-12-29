@@ -1257,6 +1257,8 @@ struct Tex {
     uint32_t vmap_seen = 0;            // (the mappings' generation that was last checked)
     uint64_t gpu_wrote = 0;            // (when the GPU last copied into it, as use_count counts: newer than a target's use, it is current)
     bool uploaded = false;
+    bool zeros = false;        // (its storage is all zero, and it is held small while it is: zero_size, tex_whole)
+    bool zeros_over = false;   // (something was written there since, and there was no room for it at its own size yet)
     bool astc_gpu = false;     // (made with unordered access: its ASTC blocks are decoded on the GPU, upload_astc)
     uint64_t bytes = 0;        // (its VRAM)
     uint64_t used_frame = 0;   // (the presents counted when a draw, a copy or an upload last took it: textures_frame's age)
@@ -1654,8 +1656,10 @@ bool upload_texels(ID3D12Resource* res, uint64_t gpu, const nvn_texdesc& d, cons
     return true;
 }
 
-/// A texture's resource made (null: none; logged)
-Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot) {
+bool storage_all_zero(uint64_t gpu, uint64_t size);
+
+/// A texture's resource made (null: none; logged). whole: at its own size, though its storage is all zero (a copy's side)
+Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot, bool whole = false) {
     slot = std::make_unique<Tex>();
     Tex* x = slot.get();
     x->d = t->d, x->L = t->L, x->gpu = t->gpu, x->f = f;
@@ -1701,6 +1705,13 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
     uint32_t full = 1;   // (the most levels a texture of its size has)
     for (uint32_t m = std::max({w, h, depth}); m > 1; m >>= 1) full++;
     const uint32_t levels = std::min(std::max(1u, t->d.levels), full);
+    // (under a console's memory limit; an ASTC block of zeros is no zero texel)
+    const uint32_t zeros_at = memory_generation();   // (before its storage is read: what is written meanwhile is seen after)
+    if (!whole && memory_limit_mb() && rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && !f.astc) {
+        uint32_t sw = w, sh = h;
+        zero_size(sw, sh, levels, (uint32_t)bw, (uint32_t)bh);
+        if (sw != w && storage_all_zero(t->gpu, t->L.size)) w = sw, h = sh, x->zeros = true;
+    }
     rd.Width = w;
     rd.Height = h;
     rd.DepthOrArraySize = (UINT16)(rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? depth : layers);
@@ -1713,7 +1724,7 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
     if (x->astc_gpu) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     uint32_t heap = 0;
     uint64_t at = 0, span = 0, align = 0;
-    if (tex_heaps_on() && tex_place_res(rd, x->res, &heap, &at, &span, &align)) {   // (8 MB or less: in a heap, docs/d3d12.md 8.7)
+    if (!x->zeros && tex_heaps_on() && tex_place_res(rd, x->res, &heap, &at, &span, &align)) {   // (8 MB or less: in a heap, docs/d3d12.md 8.7)
         x->heap = (int32_t)heap, x->at = at, x->span = x->bytes = span, x->align = align;
     } else {
         const uint64_t takes = allocation_of(rd).SizeInBytes;
@@ -1745,7 +1756,34 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
     x->levels = levels;
     x->layers = rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : layers;
     st_textures++;
+    if (x->zeros) {   // (a new committed resource holds zeros: current with no upload)
+        x->uploaded = true;
+        x->upload_gen = x->checked_gen = zeros_at;
+        x->mapping = storage_mapping(x->gpu, x->L.size), x->vmap_seen = vmap_generation();
+        static int told;
+        if (told++ < 8)
+            logf("d3d12: a texture of %ux%u whose storage is all zero is held at %ux%u until something is written there: %.1f MB, not "
+                 "%.1f", t->d.width, t->d.height, w, h, (double)x->bytes / 1048576.0, (double)t->L.size / 1048576.0);
+    }
     return x;
+}
+
+/// A texture held small while its storage was all zero (zero_size) made at its own size, for what is written now: x stays where it
+/// is, what found it holds it. false: no room for it (x stays as it was)
+bool tex_whole(Tex* x) {
+    nvn_tex t{};
+    t.d = x->d, t.L = x->L, t.gpu = x->gpu;
+    std::unique_ptr<Tex> made;
+    if (!tex_make(&t, x->f, made, true) || !made->res) return false;
+    tex_bytes -= std::min(tex_bytes, x->bytes);
+    tex_graves.emplace_back();   // (the small one: the list open now may read it)
+    tex_graves.back().value = dev.signaled + 1;
+    tex_graves.back().res.p = x->res.p, x->res.p = made->res.p, made->res.p = nullptr;
+    x->state = made->state, x->bytes = made->bytes, x->levels = made->levels, x->layers = made->layers, x->astc_gpu = made->astc_gpu;
+    x->heap = made->heap, x->at = made->at, x->span = made->span, x->align = made->align, made->heap = -1;
+    x->srvs.e.clear(), x->srvs.next = 0;   // (views of the small one)
+    x->uploaded = x->zeros = x->zeros_over = false;
+    return true;
 }
 
 // (the SRVs make_srv made of render targets and textures, in a CPU-only heap: one made again for the same view of the same
@@ -1924,9 +1962,10 @@ bool tex_refresh(Tex* x) {
         }
     }
     if (!stale) return true;
+    if (x->zeros && (x->zeros_over = x->zeros_over || !storage_all_zero(x->gpu, x->L.size)) && !tex_whole(x)) return false;
     // (a new committed one of all-zero storage: the resource is zero already. The 12288 x 12288 D16 shadow map's 288 MB, fresh
     // and zero, are more than the upload ring holds. One placed in a heap holds what was there before it: always written)
-    if (x->uploaded || x->heap >= 0 || !storage_all_zero(x->gpu, x->L.size)) {
+    if (!x->zeros && (x->uploaded || x->heap >= 0 || !storage_all_zero(x->gpu, x->L.size))) {
         if (x->astc_gpu) {
             transition(x->res.get(), x->state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (!upload_astc(x)) return false;
@@ -2342,8 +2381,8 @@ bool held_for(const nvn_tex* t, bool all, Held& h) {
         h.target = rt, h.res = rt->res.get();
     } else {
         auto& slot = sampled[key_of(t, h.f.res)];
-        Tex* x = slot ? slot.get() : tex_make(t, h.f, slot);
-        if (!x || !x->res) return false;
+        Tex* x = slot ? slot.get() : tex_make(t, h.f, slot, true);
+        if (!x || !x->res || (x->zeros && !tex_whole(x))) return false;   // (a copy names its texels: at its own size)
         tex_used(x);
         // (a copy that writes all of a new one: not uploaded first. Current once the copy is recorded, Held::written; a copy
         // left out after this leaves it to be uploaded at its next use)

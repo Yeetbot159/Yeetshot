@@ -21,8 +21,8 @@
 // was made after them. A job of a program that is not done after a minute is told to endless_add (d3d_crumbs.h): the next runs of
 // this build do not ask for it.
 //
-// Near the console's memory limit (d3d_pressure.h) one worker makes something at a time: three large shaders at once took the
-// hundreds of MB that were left.
+// As many workers make something at a time as the console's memory limit leaves room for (d3d_pressure.h), one near it: three
+// large shaders at once took the hundreds of MB that were left.
 #include "d3d_crumbs.h"
 #include "d3d_internal.h"
 #include "d3d_pressure.h"
@@ -93,7 +93,9 @@ void worker() {
                 queued_cv.wait(lk, [] { return !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
                 // (a job does not count the idle lane's: near the limit it waited for the one pipeline made ahead, up to 23 s)
                 const int level = memory_level();
-                if (pressure_making(level, !queue.empty(), making, idle_running, slow_jobs()) < pressure_workers(level, workers))
+                const int slow = slow_jobs();
+                if (pressure_making(level, !queue.empty(), making, idle_running, slow) <
+                    pressure_workers(process_memory_mb(), memory_limit_mb(), slow, workers))
                     break;
                 queued_cv.wait_for(lk, std::chrono::milliseconds(100));   // (until the one ends, or there is room again)
             }

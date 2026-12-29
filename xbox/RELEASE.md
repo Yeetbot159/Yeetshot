@@ -38,11 +38,15 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
   read them. What it changes in the picture is not known yet; for a kind it does not promise, the log now says what the driver answered.
 - **Near the memory limit the renderer does less for nothing.** A copy of the game's memory that there was no room for was tried again at
   every draw, 210,000 times in one log. Now it waits a tenth of a second between two tries.
-- **More room left for the shaders near the memory limit.** A Series S player on 4.0.46.107 had YeetShot close by itself while Kokiri Forest
-  loaded. We do not know yet that memory is why, but the console closes an app that takes more than it allows, and an older log of that
-  console was 1 MB under YeetShot's own limit there. With less than 150 MB left, a large shader is now made alone, and the game's memory and
-  textures leave 96 MB more free while it is. The forest may take longer to fill in the first time. The log now says how much memory was in
-  use as it rose.
+- **YeetShot closing by itself as Kokiri Forest loads.** Two logs of a Series S player on 4.0.46.107 point to memory: both end with memory
+  running out while three to five large shaders were being made at once, and then the console stopped the app. Three things change:
+  - An empty shadow map took 288 MB for nothing but zeros. It now takes less than 1 MB until something is written into it. The shadows you
+    see are drawn into another one, which is as before.
+  - Fewer shaders are made at once as memory runs short, down to one, and the game's memory and textures leave 96 MB more free meanwhile. The
+    forest may take longer to fill in the first time.
+  - The log says how much memory was in use as it rose.
+
+  No console has confirmed it yet.
 - **The Xbox's button icons after Optimise ROMFS.** It made the pictures of the controller smaller, and the build then kept the game's own
   icons for every button. They keep their size now, about 7 MB. To get the icons, run **Optimise ROMFS** again and then **Update**; the game
   plays the same without it.
