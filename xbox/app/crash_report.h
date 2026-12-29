@@ -102,9 +102,10 @@ inline std::filesystem::path save_crash_report(const std::filesystem::path& fold
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(folder, ec);
-    char name[64], when[64];
-    std::strftime(name, sizeof name, "crash_%Y-%m-%d_%H-%M-%S.txt", &now);
-    std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &now);
+    // (not strftime: Microsoft's ends the program at a date that is none)
+    char name[96], when[96];
+    snprintf(name, sizeof name, "crash_%04d-%02d-%02d_%02d-%02d-%02d.txt", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
+    snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d:%02d", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
     const fs::path file = folder / name;
     {
         std::ofstream f(file, std::ios::binary | std::ios::trunc);
@@ -119,10 +120,10 @@ inline std::filesystem::path save_crash_report(const std::filesystem::path& fold
     std::vector<fs::path> kept;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string n = it->path().filename().string();
-        if (n.rfind("crash_", 0) == 0 && it->path().extension() == ".txt") kept.push_back(it->path());
+        if (n.rfind("crash_", 0) == 0 && it->path().extension() == ".txt" && it->path().filename() != file.filename()) kept.push_back(it->path());
     }
-    std::sort(kept.begin(), kept.end());   // (their names are their times)
-    for (size_t i = 0; i + 10 < kept.size(); ++i) fs::remove(kept[i], ec);
+    std::sort(kept.begin(), kept.end());   // (their names are their times; the one just written stays, whatever the console's clock says)
+    for (size_t i = 0; i + 9 < kept.size(); ++i) fs::remove(kept[i], ec);
     return file;
 }
 

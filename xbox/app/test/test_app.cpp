@@ -550,6 +550,7 @@ static void test_crash_report() {
     const std::string text = lx::last_lines(last, 100000);
     CHECK(text.find("graphics driver stopped") != std::string::npos && text.find("4100 MB in use") != std::string::npos && text.find("the game's lines") != std::string::npos &&
               text.find("(there is none)") != std::string::npos, "it holds what happened and the logs' lines");
+    CHECK(fs::exists(lx::save_crash_report(dir, std::tm{}, lost, "", "", "", "", "")), "a console with no date has its report too");
     { std::ofstream f(dir / "file"); f << 1; }
     CHECK(lx::save_crash_report(dir / "file" / "in", std::tm{}, lost, "", "", "", "", "").empty(), "a folder that cannot be made: said, not thrown");
     fs::remove_all(dir);
@@ -596,6 +597,7 @@ static void test_page_marks() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // (a check that ends the program is the last one named)
     test_gamepad_keys();
     test_held_keys();
     test_last_work();
