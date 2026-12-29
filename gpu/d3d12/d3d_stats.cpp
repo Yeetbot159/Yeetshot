@@ -119,7 +119,7 @@ void lines(int64_t now, int level, bool render, LsFrameStats& out) {
     static_assert(LS_STATS_PARTS == fs::kParts && LS_STATS_RT_PARTS == fs::kRtParts && LS_STATS_DEV_LINES == fs::kDevLines);
     out.target_ms = target_ms();
     if (!out.version[0]) {
-        put(out.version, sizeof out.version, "Longshot (Direct3D 12)");
+        put(out.version, sizeof out.version, "YeetShot (Direct3D 12)");
         put(out.cpu, sizeof out.cpu, cpu_name());
         put(out.gpu, sizeof out.gpu, dev.name);
         put(out.driver, sizeof out.driver, "Driver " + (dev.driver.empty() ? std::string("?") : dev.driver));

@@ -307,7 +307,7 @@ fn build(f: &FrameIn) -> Built {
     t.text(
         left,
         &format!("\"fontSize\":{:.1},\"fontWeight\":\"bold\",\"color\":\"$ink\"", size(24.0 * m.unit)),
-        "Longshot",
+        "YeetShot",
     );
     let right = t.node(
         banner,

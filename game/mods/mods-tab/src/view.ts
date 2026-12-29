@@ -117,7 +117,7 @@ export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | nul
   if (onPage)
     hint += r.live ? t("On and Off take effect at once, while you play.") : t("Its switch takes effect at the next start.");
   else if (r.system)
-    hint += t("A mod of Longshot's own: it stays first.");
+    hint += t("A mod of YeetShot's own: it stays first.");
   else if (r.cheatsFolder)
     hint += t("Opens its page: its switch and its cheats.");
   else
@@ -150,14 +150,14 @@ export function restartLine(tab: ModsHostTab): { value: string; help: string } {
 export function safeLine(safe: number): { label: string; value: string; help: string } {
   if (safe === 1)
     return { label: t("Started without mods (safe start)"), value: t("Set for this game"), help: join(
-      t("This game was started with Safe start (HOS_NO_MODS, the launcher's Safe start): no mods but Longshot's own."),
+      t("This game was started with Safe start (HOS_NO_MODS, the launcher's Safe start): no mods but YeetShot's own."),
       t("Start the game without it to have your mods again.")) };
   if (safe === 2)
     return { label: t("Started without mods (safe start)"), value: t("From the builder"), help: join(
-      t("Started without mods (safe start): Longshot Builder started this game with no mods but Longshot's own, and the "
+      t("Started without mods (safe start): Longshot Builder started this game with no mods but YeetShot's own, and the "
         + "list is kept as it was."),
       t("Start the game again from Longshot Builder or the launcher to have your mods again.")) };
-  return { label: t("Safe start"), value: t("From the builder"), help: t("A start with no mods but Longshot's own, for a mod "
+  return { label: t("Safe start"), value: t("From the builder"), help: t("A start with no mods but YeetShot's own, for a mod "
     + "that keeps the game from starting or playing: the launcher's Safe start, or Longshot.exe play --safe-start. The list "
     + "and your mods are kept.") };
 }
@@ -213,7 +213,7 @@ export function about(r: ModsHostMod): [string, string][] {
     if (p.changes)
       out.push([t("Changes"), p.changes]);
   }
-  out.push([t("Has"), hasOf(r.detail) || t("Nothing Longshot uses.")]);
+  out.push([t("Has"), hasOf(r.detail) || t("Nothing YeetShot uses.")]);
   if (r.modules)
     out.push([t("Code modules"), r.modules]);
   const note = noteOf(r);

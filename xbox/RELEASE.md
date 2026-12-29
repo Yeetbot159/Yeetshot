@@ -1,4 +1,4 @@
-# Longshot Xbox Series S and X D3D12 (v4.0.47.0) - small fixes after 4.0.46
+# YeetShot Xbox Series S and X D3D12 (v4.0.47.0) - small fixes after 4.0.46
 
 An experimental test build. **Not run on a console yet.** Everything in [4.0.46](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.0.46) is in it, so read those notes first.
 
@@ -8,6 +8,13 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 ## Fixes
 - **No more advice for a PC on the console** (issue 24): every start told you to close other programs and to add swap, which nobody can do on
   an Xbox. This one is in the game, not in the launcher: press **Update** on the Play tab to get it. The game plays the same without it.
+- **A shader that stops the graphics driver is left out at the next start.** Two logs of a Series S on 4.0.45.93 show it: the picture stood
+  still for six minutes, and then the driver stopped as it made the same shader, at each start. 4.0.46 makes that shader much smaller, so it
+  should not happen any more. If another one does it, the log names it and the next start goes past it; something may be missing from the picture.
+- **Near the memory limit the renderer does less for nothing.** A copy of the game's memory that there was no room for was tried again at
+  every draw, 210,000 times in one log. Now it waits a tenth of a second between two tries.
+- **The name is YeetShot** in the launcher, the game's menu and its overlay, in all languages. The `Longshot` folder on your drive and
+  `Longshot.msix` keep their names, so that your game, your saves and the updater still work.
 - **The renderer:** the small culling shaders of 4.0.46 are no longer told about a search they do not have. It made no difference on the
   consoles seen so far.
 - **Memory:** near the console's limit, a shader the console cannot finish no longer gets a new worker beside it, unless every worker is stuck.

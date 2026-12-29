@@ -46,7 +46,7 @@ def main():
     view = menu[menu.index("int fill_startup_view(LsStartupView* out) {"):]
     check("version_text(LONGSHOT_VERSION)" in view and 'getenv("LONGSHOT_BUILD_NAME")' in view,
           "the banner's version (as players see it, version_text) and a run's LONGSHOT_BUILD_NAME are not handed over")
-    check('"Longshot"' in frame and "LOGO_SRC" in frame and "&f.version" in frame and "&f.run_name" in frame,
+    check('"YeetShot"' in frame and "LOGO_SRC" in frame and "&f.version" in frame and "&f.run_name" in frame,
           "the banner is not the Longshot logo and name at its left, the version and the run's name at its right")
     print("ok")
 

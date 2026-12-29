@@ -19,7 +19,7 @@ builds = ["*"]
 id = "crt_filter"
 type = "choice"
 label = "CRT filter"
-help = "Filters the finished picture, including the game's HUD, after window effects. Longshot's menu and overlays stay clean. Changes at once; quality presets leave it alone."
+help = "Filters the finished picture, including the game's HUD, after window effects. YeetShot's menu and overlays stay clean. Changes at once; quality presets leave it alone."
 options = ["Off", "Lottes aperture grille", "Lottes consumer TV", "Hyllian Fast", "zfast CRT"]
 default = 0
 place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 30 }

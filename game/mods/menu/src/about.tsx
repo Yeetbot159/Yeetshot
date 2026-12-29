@@ -19,7 +19,7 @@ export function AboutPage({ upscaler }: { upscaler: SettingsHostUpscaler | null 
         </Section>
       ))}
       <Section title={t("Credits")}>
-        <Note tone="muted">{t("Longshot is built with these, each under its own licence:")}</Note>
+        <Note tone="muted">{t("YeetShot is built with these, each under its own licence:")}</Note>
         {CREDITS.map((c) => (
           <Note key={c.folder}>{`${c.name}: ${c.licence}. ${c.url}`}</Note>
         ))}

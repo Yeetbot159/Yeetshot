@@ -190,7 +190,7 @@ class MenuI18nTests(unittest.TestCase):
             "At 100% gain they match. Increasing gain also raises noise and can clip the signal."
         )
         gain_help = (
-            "Adjust capture for Longshot only; system volume is unchanged. Use the microphone test to see live levels "
+            "Adjust capture for YeetShot only; system volume is unchanged. Use the microphone test to see live levels "
             "while adjusting gain. Changes apply to new samples."
         )
         test_help = (

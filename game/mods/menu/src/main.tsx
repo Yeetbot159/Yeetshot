@@ -136,7 +136,7 @@ function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search
         target={target} />;
   const about = page === "debug" ? (
     <Link label={t("About")} focusKey={ABOUT}
-      help={t("The third-party parts Longshot is built with, and their licences.")}
+      help={t("The third-party parts YeetShot is built with, and their licences.")}
       onPress={() => go({ kind: "open", id: ABOUT, label: t("About") })} />
   ) : null;
   return (

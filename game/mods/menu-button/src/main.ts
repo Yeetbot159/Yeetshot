@@ -4,7 +4,7 @@ import { t } from "longshot/i18n";
 import settings, { changed } from "longshot/settings";
 import { changed as menuChanged, open } from "longshot/settings-host";
 
-let label = t("Longshot Options");
+let label = t("YeetShot Options");
 const button = pauseMenu.addButton({ label });
 button.pressed.on(() => open());
 // (Debug's Developer page: the button hidden or shown, at once)
@@ -13,6 +13,6 @@ show();
 changed.on("pause_menu_button", show);
 // (the player's change of Menu language: a setting's, which `changed` says)
 menuChanged.on(() => {
-  const now = t("Longshot Options");
+  const now = t("YeetShot Options");
   if (now !== label) button.setLabel((label = now));
 });

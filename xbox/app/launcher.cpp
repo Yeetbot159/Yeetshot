@@ -175,7 +175,7 @@ private:
             std::lock_guard lk(m);
             if (show) notes.push_back(s);
             if (notes.size() > 14) notes.erase(notes.begin());
-            about = "Longshot " + version + ", " + lx::model_name(model) + ", system " + system + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
+            about = "YeetShot " + version + ", " + lx::model_name(model) + ", system " + system + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
                     lx::modules::renderer_display_name(renderer) + ", " + lx::mode_key(mode);
             if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
                 log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
@@ -637,7 +637,7 @@ void run_romfs_optimise() {
             return;
         }
         // (first in and last out: a copy that still has it is not offered as a game's ROMFS)
-        write_file(lx::unfinished_mark(out), "Longshot is making this copy. If the app was closed meanwhile, it is not whole: delete it.\n");
+        write_file(lx::unfinished_mark(out), "YeetShot is making this copy. If the app was closed meanwhile, it is not whole: delete it.\n");
         begin(lx::OptimiseProgress::copy);
         std::uintmax_t copied = 0;
         for (fs::recursive_directory_iterator it(romfs_folder, fs::directory_options::skip_permission_denied, ec), end;
@@ -1734,7 +1734,7 @@ private:
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.stopping ? std::string("Stopping...") : S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Update", update, false, false, false, true},
-                {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch Longshot", false, false, true, true},
+                {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
             };
         }
         const auto& t = S.tuning;
@@ -1819,7 +1819,7 @@ private:
                                   "a finished game is built again from the files compiled before, only what changed is compiled. The game "
                                   "you have stays until the new one is done."};
             case kPlay:
-                return {"Start the game", "Loads Longshot's game module from Longshot\\game and launches with D3D12 <5 GB "
+                return {"Start the game", "Loads YeetShot's game module from Longshot\\game and launches with D3D12 <5 GB "
                                           "budgets plus your Graphics & Advanced tab settings."};
             }
         } else if (tab_ == kTabGraphics) {

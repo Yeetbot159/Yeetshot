@@ -2,7 +2,7 @@
 id = "system/menu-button"
 name = "Pause menu button"
 version = "1.0.0"
-description = "A button on the game's pause menu, below Title Screen, that opens the Longshot menu: for a controller, with no key or chord to know."
+description = "A button on the game's pause menu, below Title Screen, that opens the YeetShot menu: for a controller, with no key or chord to know."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
@@ -20,5 +20,5 @@ id = "pause_menu_button"
 type = "toggle"
 label = "Pause menu button"
 default = true
-help = "The Longshot Options button on the game's pause menu, below Title Screen."
+help = "The YeetShot Options button on the game's pause menu, below Title Screen."
 place = { tab = "debug", section = "developer", order = 910 }
