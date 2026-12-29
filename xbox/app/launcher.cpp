@@ -43,6 +43,7 @@
 #include <thread>
 #include <vector>
 
+#include "../../gpu/d3d12/d3d_ends.h"
 #include "../loader/pe_loader.h"
 #include "../probe/bench.h"
 #include "build_progress.h"
@@ -163,6 +164,7 @@ struct State {
     lx::Game game = lx::Game::none;   // (the one in the chosen storage, and the version that built it: draw() looks)
     std::string built;
     lx::LauncherLog file;
+    wchar_t file_now[520] = L"";   // (m) launcher.log as it was last written to, for the line of an app that ends itself
 
     void note(const std::string& s) { write(s, true); }
     void log(const std::string& s) { write(s, false); }   // (launcher.log alone: what a report needs and the page does not)
@@ -185,6 +187,10 @@ private:
                 log = local_folder / "launcher.log";
         }
         if (log.empty()) return;
+        if (log.native().size() < 520) {
+            std::lock_guard lk(m);
+            wcscpy_s(file_now, log.c_str());
+        }
         const std::time_t t = std::time(nullptr);
         std::tm now{};
         localtime_s(&now, &t);
@@ -1141,6 +1147,26 @@ DWORD WINAPI game_thread(void* p) {
 // (what the console counts of the app's memory: for the renderer, which keeps under the limit by it)
 uint64_t console_memory() {
     try { return winrt::Windows::System::MemoryManager::AppMemoryUsage(); } catch (...) { return 0; }
+}
+
+// The last line of an app that ends itself (d3d_ends.h), straight to launcher.log: the thread that ends may hold any lock, and there may
+// be no memory left
+void last_words(const char* text) {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char line[640];
+    const int n = snprintf(line, sizeof line, "%02u:%02u:%02u  YeetShot ended itself. %s\r\n", t.wHour, t.wMinute, t.wSecond, text);
+    const HANDLE f = CreateFile2(S.file_now, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    if (n > 0) WriteFile(f, line, DWORD((std::min)(n, int(sizeof line) - 1)), &wrote, nullptr);
+    FlushFileBuffers(f);
+    CloseHandle(f);
+}
+void last_memory() {
+    char text[80];
+    snprintf(text, sizeof text, "%llu MB were in use.", static_cast<unsigned long long>(console_memory() >> 20));
+    last_words(text);
 }
 
 // (while the game runs: its code that did not run lately goes back to the console near the limit, and launcher.log says every
@@ -2708,6 +2734,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // (the console's AppContainer cannot create the named pipes Python's multiprocessing uses; the ROMFS model
     // optimiser runs in this process when LONGSHOT_CONSOLE is set)
     SetEnvironmentVariableW(L"LONGSHOT_CONSOLE", L"1");
+    d3d::ends::hooks = {last_words, nullptr, last_memory};
+    std::set_terminate(d3d::ends::nothing_caught);
+    std::signal(SIGABRT, d3d::ends::aborted);
     winrt::init_apartment();   // (CoreApplication refuses a main thread that is not in the multi-threaded apartment)
     CoreApplication::Run(make<App>());
     return 0;

@@ -170,6 +170,7 @@ void draws_list_closing(ID3D12GraphicsCommandList* l);
 /// wait, its kind). slot: a wait for ring space, which its caller times into kWorkRingWait and the counter takes from there
 /// (d3d_menu_stubs.cpp slot_wait_ns): not timed here, or it would count twice
 void gpu_wait(uint64_t value, bool slot = false);
+void ends_said();   // (d3d_api.cpp; d3d_ends.h) What ends the app past every handler says so in the log
 bool translator_found();   // (d3d_api.cpp) Mesa's spirv_to_dxil.dll loads: without it nothing is translated
 bool device_there();   // (any thread) whether the device is there still, by its own word: dev.lost comes with the first failure device_ok sees
 bool device_ok(HRESULT hr, const char* what);   // false and logged on a failure; a removed device says why (DRED)

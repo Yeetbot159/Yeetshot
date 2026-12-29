@@ -9,6 +9,7 @@
 // the ones the host checks for null (host/rx_backend.c). Intel XeSS's (d3d_temporal.cpp) answers the host's camera jitter, and
 // with its Native AA the 3D's scale.
 #include "d3d_draw.h"
+#include "d3d_ends.h"
 #include "d3d_options.h"
 #include "d3d_prepare.h"
 #include "d3d_settings.h"
@@ -335,7 +336,40 @@ void settings_load() {
     logf("d3d12: settings: %s", options_summary().c_str());
 }
 
+/// The calls that led to the app's end, each as its module's address and the place in it (the link map names it)
+void calls_say() {
+    using Capture = WORD(WINAPI*)(DWORD, DWORD, void**, DWORD*);
+    const HMODULE k = GetModuleHandleW(L"kernel32.dll");
+    const auto capture = k ? reinterpret_cast<Capture>(reinterpret_cast<void*>(GetProcAddress(k, "RtlCaptureStackBackTrace"))) : nullptr;
+    void* at[24];
+    const int n = capture ? capture(0, 24, at, nullptr) : 0;
+    char line[1000];
+    int len = snprintf(line, sizeof line, "d3d12: %llu MB in use as it ended; the calls:", (unsigned long long)process_memory_mb());
+    for (int i = 0; i < n && len < (int)sizeof line - 48; i++) {
+        MEMORY_BASIC_INFORMATION m{};
+        if (!VirtualQuery(at[i], &m, sizeof m)) break;
+        len += snprintf(line + len, sizeof line - (size_t)len, " %llx+%llx", (unsigned long long)(uintptr_t)m.AllocationBase,
+                        (unsigned long long)((uintptr_t)at[i] - (uintptr_t)m.AllocationBase));
+    }
+    logf("%s", line);
+    if (host && host->log_flush) host->log_flush();
+}
 }  // namespace
+
+void ends_said() {
+    ends::hooks = {[](const char* line) {
+                       logf("d3d12: %s", line);
+                       if (host && host->log_flush) host->log_flush();
+                   },
+                   [](const char* what) { if (host && host->out_of_memory) host->out_of_memory(what); }, calls_say};
+    std::set_terminate(ends::nothing_caught);
+    // (looked up: one import more that the console's loader did not find would keep the renderer from loading. The runtime's own,
+    // which the game's module shares; Mesa's DLL has one inside)
+    if (const HMODULE crt = GetModuleHandleW(L"ucrtbase.dll")) {
+        using Signal = void (*(__cdecl*)(int, void(__cdecl*)(int)))(int);
+        if (const auto set = reinterpret_cast<Signal>(reinterpret_cast<void*>(GetProcAddress(crt, "signal")))) set(SIGABRT, ends::aborted);
+    }
+}
 }  // namespace d3d
 
 namespace mkwvk {
@@ -350,6 +384,7 @@ const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
     }
     d3d::host = host;
     mkwvk::host = host;   // (vk_fps.cpp reads it: the FPS counter's host timing)
+    d3d::ends_said();
     if (!d3d::translator_found()) {   // (nothing would be drawn: nothing made here, the host starts Vulkan instead)
         d3d::logf("d3d12: no spirv_to_dxil.dll (beside longshot_d3d12.dll, or RX_D3D12_MESA): this back end does not "
                   "start");

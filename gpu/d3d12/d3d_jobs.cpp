@@ -148,7 +148,7 @@ void run_apart(const JobRef& j) {
     queue.push_front(j);
 }
 
-void worker() {
+void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h, where the crash report has but its code)
     thread_named(L"worker");
     // (below the game's threads: a wait for a job a worker runs is the rare case, the game's frames are not)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);

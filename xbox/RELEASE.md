@@ -19,11 +19,13 @@ the game took about 2.6 GB for itself in Kokiri Forest, and the renderer with th
   at 0.1 MB. With the 63 shaders that waited in that player's log, this is worth about 250 MB, by our count. Fewer are queued near the limit.
 - **An update from 4.1.0 keeps your shaders.** Most updates make the console throw away the shaders it has made, so the first load after one
   takes the most memory. This one does not, from 4.1.0. From an older version, or from nightly 4.1.0.129, they are made once more.
-- **If the memory is gone for good, the log says so.** The last line then names it and how much was in use.
+- **The log says more when YeetShot closes by itself.** Some crashes ended it before a word was written. More of them now leave a last line in
+  `longshot_log.txt` or `launcher.log`: what went wrong, and how much memory was in use. If the console itself ends YeetShot, there is
+  still no such line.
 
 **Precompile** helps here too: a shader that is made before you play takes no memory while your save loads.
 
 ## If the picture freezes, or YeetShot closes
 Send `longshot_log.txt`, `longshot_log_previous.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with
-"MB in use", "refused the renderer memory", "has no" and "device lost", those with "standing still" and "is not made after", and the last 40
+"MB in use", "refused the renderer memory", "has no", "FATAL" and "device lost", those with "standing still" and "is not made after", and the last 40
 lines.
