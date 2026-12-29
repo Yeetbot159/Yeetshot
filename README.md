@@ -59,7 +59,7 @@ and no console report has come back yet.
 | Picture and sound | Works since 4.0.41 on a Series X and 4.0.43 on a Series S ([19](https://github.com/Yeetbot159/Yeetshot/issues/19), [21](https://github.com/Yeetbot159/Yeetshot/issues/21)) |
 | Controller | Works in a game built with 4.0.40 or newer |
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
-| Kokiri Forest and everything after it | **Open.** Two causes were found in players' logs. The graphics chip hung in the shader for the outdoor light: 4.0.46 replaces it, and a Series X got past that place with the new one. After it, the console never finished making some of the culling shaders, and the picture stayed black with the sound going on: 4.0.46 makes them much smaller, **not confirmed on a console yet** ([29](https://github.com/Yeetbot159/Yeetshot/issues/29), [27](https://github.com/Yeetbot159/Yeetshot/issues/27), [28](https://github.com/Yeetbot159/Yeetshot/issues/28)) |
+| Kokiri Forest and everything after it | **Open.** Two causes were found in players' logs. The graphics chip hung in the shader for the outdoor light: 4.0.46 replaces it, and a Series X got past that place with the new one. After it, the console never finished making some of the culling shaders, and the picture stayed black with the sound going on: 4.0.46 and 4.1.0 make them much smaller, 4.1.0 also uses less memory there and corrects the colours, **not confirmed on a console yet** ([29](https://github.com/Yeetbot159/Yeetshot/issues/29), [27](https://github.com/Yeetbot159/Yeetshot/issues/27), [28](https://github.com/Yeetbot159/Yeetshot/issues/28)) |
 | The whole game, start to finish | Nobody has reported it |
 
 **Known limits**
@@ -67,11 +67,12 @@ and no console report has come back yet.
 - **Memory is the hard part.** The console gives an app in Developer Mode about 5 GB for the CPU and the GPU together. The game
   was made for a machine with more.
 - **The first start is slow.** The console makes the game's shaders as they are needed, so new areas can stutter or show pieces
-  late the first time. They are kept for the next start.
+  late the first time. They are kept for the next start. From 4.1.0 on, **Precompile** makes them before you play.
 - **Direct3D 12 does not answer the game's occlusion queries.** The game asks the GPU what is hidden and gets no real answer, so it
   draws more than it has to. A few kinds of texture copies are left out and counted in the log.
-- **No DLSS, FSR or XeSS with Direct3D 12.** The code for Intel's XeSS is there, but its settings are switched off in today's builds.
-  Those upscalers and ray tracing belong to the Vulkan renderer, on a PC.
+- **AMD FSR 1 and FSR 3.1 with Direct3D 12, no DLSS, XeSS or FSR 4.** From 4.1.0 on, FSR 1 draws the picture up to its full size, and
+  FSR 3.1 and its frame generation can be turned on. AMD gives FSR 4 for the Xbox only as part of Microsoft's kit for registered
+  developers. DLSS, XeSS and ray tracing belong to the Vulkan renderer, on a PC.
 - **The Xbox app is for Developer Mode only.** It is self-signed, and it is not in the Microsoft Store.
 
 What each version changed is in the [release notes](xbox/RELEASE.md).
@@ -180,6 +181,7 @@ one you are on.
 | **Optimise ROMFS** | Makes the smaller copy of your game files, [step 3](#3-optimise-romfs) |
 | **Build** | Compiles the game, [step 4](#4-build) |
 | **Update** | New in 4.0.46: looks for a newer launcher, and brings your game up to date. [See below](#updating) |
+| **Precompile** | New in 4.1.0: makes the game's shaders before you play, with a progress bar and the time left. It can take an hour or more, and up to about 3 GB of the console's own storage. Press A twice to stop; the next time it goes on from there |
 | **Play** | Starts the game |
 
 ### Graphics tab
@@ -189,7 +191,9 @@ The defaults are chosen for 5 GB. Change one thing at a time. **Y** puts them al
 | Row | Default | What it does |
 |---|---|---|
 | **Output res** | 1280x720 | The size of the picture, up to 2048x1152. The biggest cost of all the rows here |
-| **Shadow res** | 512 px | Up to 2048. Higher is crisper |
+| **Upscaler** | As set in the game | New in 4.1.0. **AMD FSR 1** is the lightest. **AMD FSR 3.1** also uses the frames before, for finer detail and calmer edges: about 40 MB more, and moving characters can leave a faint trail |
+| **Frame generation** | As set in the game (off) | New in 4.1.0. AMD FSR 3.1 shows a made frame between each two of the game's, so motion looks smoother. The game runs no faster and buttons answer a little later. About 65 MB more |
+| **Shadow res** | 1024 px | Up to 2048. Higher is crisper |
 | **RT pool** | Auto | The game's memory for render targets. 305 MB is known to crash in Castle Town |
 | **Max RT size** | 1024 px | The largest square shadow map |
 | **3D vol size** | 128 px | The size of the 3D volume textures used for light and fog |
@@ -214,7 +218,7 @@ The defaults are chosen for 5 GB. Change one thing at a time. **Y** puts them al
 | | Series S | Series X |
 |---|---|---|
 | The game's quality preset | Minimum | Low |
-| Size the 3D is drawn at | 50 % of Output res | 75 % of Output res |
+| Size the 3D is drawn at | 67 % of Output res | 75 % of Output res |
 | Frame rate cap | 60 | 60 |
 | Files compiled at once | 1 | 2 |
 
