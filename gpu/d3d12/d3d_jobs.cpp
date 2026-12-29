@@ -63,6 +63,11 @@ constexpr int kEndless = 60;              // (seconds: a program's pipeline not 
 constexpr int kLaterWait = 8;             // (seconds a wait lasts once one ended without its job: the console's large ones take 4 to 6)
 constexpr int kIdleMost = 2;              // (the idle lane's work running at once: the other workers stay free for jobs)
 
+/// (jobs_mu) The stuck jobs that may end yet: those past kEndless hold nothing back
+int slow_jobs() {
+    return !stuck ? 0 : (int)std::count_if(running.begin(), running.end(), [](const JobRef& j) { return j->stuck && j->seconds < kEndless; });
+}
+
 void run_here(Job& j) {
     j.run();
     j.run = nullptr;   // (what it holds let go here, not when the last reference goes)
@@ -87,7 +92,9 @@ void worker() {
             for (;;) {
                 queued_cv.wait(lk, [] { return !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
                 // (a job does not count the idle lane's: near the limit it waited for the one pipeline made ahead, up to 23 s)
-                if ((queue.empty() ? making + idle_running : making) < pressure_workers(memory_level(), workers)) break;
+                const int level = memory_level();
+                if (pressure_making(level, !queue.empty(), making, idle_running, slow_jobs()) < pressure_workers(level, workers))
+                    break;
                 queued_cv.wait_for(lk, std::chrono::milliseconds(100));   // (until the one ends, or there is room again)
             }
             if (!queue.empty()) {
@@ -246,7 +253,7 @@ void jobs_tick() {
         bool another;
     };
     std::vector<Told> told;
-    const int level = memory_level();
+    const uint64_t used_mb = process_memory_mb(), limit_mb = memory_limit_mb();
     {
         std::lock_guard<std::mutex> g(jobs_mu);
         for (const JobRef& j : running) {
@@ -261,7 +268,9 @@ void jobs_tick() {
         }
         // (each second, not only as one gets stuck: one kept back near the limit is replaced once there is room again)
         for (const JobRef& j : running) {
-            if (!j->stuck || j->replaced || !pressure_replaces(level, workers + replaced - stuck, replaced)) continue;
+            if (!j->stuck || j->replaced ||
+                !pressure_replaces(used_mb, limit_mb, stuck, workers + replaced - stuck, replaced))
+                continue;
             j->replaced = true, replaced++;
             std::thread(worker).detach();
             told.push_back({j->program, j->seconds, true});
@@ -269,12 +278,19 @@ void jobs_tick() {
     }
     for (const Told& t : told) {
         if (t.another)
-            logf("d3d12: another worker takes the place of program %016llx's (RX_D3D12_STUCK_S)", (unsigned long long)t.program);
+            logf("d3d12: another worker takes the place of program %016llx's (RX_D3D12_STUCK_S); %llu MB in use", (unsigned long long)t.program,
+                 (unsigned long long)used_mb);
         else if (t.seconds == most)
-            logf("d3d12: a worker has made one thing for %d s (program %016llx)", t.seconds, (unsigned long long)t.program);
+            logf("d3d12: a worker has made one thing for %d s (program %016llx); %llu MB in use", t.seconds, (unsigned long long)t.program,
+                 (unsigned long long)used_mb);
         if (!t.another && t.seconds == kEndless && t.program) endless_add(t.program);
     }
     queued_cv.notify_all();   // (one that was held back for the job that is stuck)
+}
+
+int jobs_running() {
+    std::lock_guard<std::mutex> g(jobs_mu);
+    return making + idle_running + slow_jobs();
 }
 
 int job_workers() {

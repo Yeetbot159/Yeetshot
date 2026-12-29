@@ -23,9 +23,29 @@ inline int pressure_level(uint64_t used_mb, uint64_t limit_mb) {
 /// hundred, while it does. One near the limit: never none, as the replay waits for some of them
 inline int pressure_workers(int level, int workers) { return level >= 1 && workers > 1 ? 1 : workers; }
 
-/// Whether another worker takes the place of one that is stuck in the driver's compiler, which keeps its memory, some hundred MB:
-/// 8 at most. Near the limit only when every worker is stuck (`free` the ones that are not): one goes on, as pressure_workers says
-inline bool pressure_replaces(int level, int free, int replaced) { return replaced < 8 && (level < 1 || free <= 0); }
+/// How many pipelines count against one more: those the game asked for (`making`), and those made ahead (`ahead`) when nothing else
+/// is asked for. With less than 150 MB left all of them count, the ones that take long too (`slow`, not those known to never end):
+/// two large ones at once went past what the console allows, and it closes the app then
+inline int pressure_making(int level, bool asked, int making, int ahead, int slow) {
+    return level >= 2 ? making + ahead + slow : asked ? making : making + ahead;
+}
+
+/// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
+/// ahead: they filled it to the last MB, and a large shader's 100 MB and more went past the 96 MB the limit keeps to the console's
+constexpr uint64_t kCompilerMb = 96;
+inline uint64_t pressure_limit_mb(uint64_t limit_mb, int making) {
+    return making > 0 && limit_mb > 2 * kCompilerMb ? limit_mb - kCompilerMb : limit_mb;
+}
+
+/// Whether another worker takes the place of one that is stuck in the driver's compiler: 8 at most. The `stuck` ones and the ones
+/// that are not (`free`) may each take a large shader's memory yet, kLargeMb: one more only with room for them all, or the console,
+/// past its limit, closes the app. When every worker is stuck one takes over all the same (pressure_making says when it may begin)
+constexpr uint64_t kLargeMb = 150;
+inline bool pressure_replaces(uint64_t used_mb, uint64_t limit_mb, int stuck, int free, int replaced) {
+    if (replaced >= 8) return false;
+    if (free <= 0) return true;
+    return pressure_level(used_mb + kLargeMb * (uint64_t)((std::max)(stuck, 0) + free), limit_mb) < 1;
+}
 
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {

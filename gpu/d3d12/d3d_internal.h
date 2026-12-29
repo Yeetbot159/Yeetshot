@@ -552,6 +552,8 @@ bool system_memory_use(uint64_t* used, uint64_t* budget);
 bool video_memory_use(uint64_t* used, uint64_t* budget);
 /// (d3d_texture.cpp) the process's memory as RX_D3D12_HARD_LIMIT_MB's thread last counted it, MB; 0 with no limit set: not counted
 uint64_t process_memory_mb();
+/// (d3d_texture.cpp) RX_D3D12_HARD_LIMIT_MB, 0 with none
+uint64_t memory_limit_mb();
 /// (d3d_texture.cpp; any thread) how near the process is to RX_D3D12_HARD_LIMIT_MB, 0 to 3 (d3d_pressure.h pressure_level)
 int memory_level();
 /// (d3d_texture.cpp; replay_mu) Before something that large is made: whether it stays within RX_D3D12_HARD_LIMIT_MB, what the
@@ -760,6 +762,7 @@ void* thread_handle();                    // (d3d_device.cpp) this thread's own 
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
+int jobs_running();                       // shaders and pipelines being made now, those past 60 s not counted
 int job_workers();                        // the workers started (-1: none yet, the first push starts them)
 
 // ---- d3d_present.cpp: the swapchain, the window, shots ----

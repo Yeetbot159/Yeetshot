@@ -2728,10 +2728,18 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
         std::thread([] {
             int64_t gave_at = 0;
             bool said = false;
+            uint64_t told_mb = 0;
             for (;;) {
                 own_count();
                 console_count();
                 const uint64_t mb = memory.now() >> 20;
+                // (each 100 MB more near the limit, a line of its own: past what the console allows it closes the app at once, and
+                // the log's last lines are all that says why)
+                if (mb + 700 >= hard_limit_mb() && mb >= told_mb + 100) {
+                    logf("d3d12: %llu MB in use of %llu, %d shaders and pipelines being made", (unsigned long long)mb,
+                         (unsigned long long)hard_limit_mb(), jobs_running());
+                    told_mb = mb;
+                }
                 const int64_t now = work_clock();
                 if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
                     heaps_give_back();
@@ -2760,10 +2768,12 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
 
 int memory_level() { return hard_limit_level(); }
 uint64_t process_memory_mb() { return hard_limit_mb() ? memory.now() >> 20 : 0; }
+uint64_t memory_limit_mb() { return hard_limit_mb(); }
 
 bool memory_room(uint64_t bytes, const char* what) {
-    const uint64_t limit = hard_limit_mb() << 20;
+    uint64_t limit = hard_limit_mb() << 20;
     if (!limit) return true;
+    if (!memory.fits(bytes + (kCompilerMb << 20), limit)) limit = pressure_limit_mb(hard_limit_mb(), jobs_running()) << 20;
     hard_limit_level();   // (its thread counts from the first call on)
     if (!memory.fits(bytes, limit)) {
         pool_trim(0);   // (the resources kept for the next targets first)
@@ -2775,7 +2785,7 @@ bool memory_room(uint64_t bytes, const char* what) {
     if (!memory.fits(bytes, limit)) {
         static int64_t refused = 0;
         if (++refused <= 16 || refused % 1000 == 0)
-            logf("d3d12: no room for %s of %.1f MB: %llu MB in use, the limit is %llu (RX_D3D12_HARD_LIMIT_MB); left out until there is "
+            logf("d3d12: no room for %s of %.1f MB: %llu MB in use, the limit is %llu now (RX_D3D12_HARD_LIMIT_MB); left out until there is "
                  "(%lld so far)", what, (double)bytes / 1048576.0, (unsigned long long)(memory.now() >> 20),
                  (unsigned long long)(limit >> 20), (long long)refused);
         return false;

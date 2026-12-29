@@ -10,7 +10,8 @@ making a large shader, and its graphics driver stopped. The workers' own code, w
   still made; a wait raises the worker that runs its job, which goes back below the game's threads after it;
 - a wait with an end never makes its job on the thread that waits, not even the first one (the replay stood in the compiler);
 - jobs that never end take no worker: with all three held, three others make the rest, near the limit too, and once the held ones
-  end there are three again. Near the limit one takes the place of all three, the others once there is room. A program not done after a minute is told, and told again when it ends after all.
+  end there are three again. Near the limit one takes the place of all three, the others once there is room; with
+  less than 150 MB left none begins beside one that takes long, until that one is known to never end (60 s). A program not done after a minute is told, and told again when it ends after all.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pressure.py [--cxx g++]
@@ -48,6 +49,9 @@ inline void thread_named(const wchar_t*) {}
 inline void logf(const char*, ...) {}
 inline int env_int(const char*, int) { return 3; }
 int memory_level();
+uint64_t process_memory_mb();
+uint64_t memory_limit_mb();
+int jobs_running();
 JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0);
 void jobs_tick();
 void job_push_idle(std::function<void()> run);
@@ -69,6 +73,8 @@ PROGRAM = r"""
 using namespace d3d;
 std::atomic<int> level{0}, now_running{0}, most{0}, done{0};
 int d3d::memory_level() { return level; }
+uint64_t d3d::process_memory_mb() { return level == 0 ? 2000 : level == 1 ? 4700 : level == 2 ? 4900 : 5024; }
+uint64_t d3d::memory_limit_mb() { return 5024; }
 std::atomic<uint64_t> endless{0}, ended{0};
 void d3d::endless_add(uint64_t key) { endless += key; }
 void d3d::endless_drop(uint64_t key) { ended += key; }
@@ -86,7 +92,11 @@ int main() {
     CHECK(pressure_level(9000, 0) == 0 && pressure_level(4600, 5024) == 0 && pressure_level(4624, 5024) == 1);
     CHECK(pressure_level(4874, 5024) == 2 && pressure_level(5058, 5024) == 3);
     CHECK(pressure_workers(0, 3) == 3 && pressure_workers(1, 3) == 1 && pressure_workers(3, 1) == 1 && pressure_workers(3, 0) == 0);
-    CHECK(pressure_replaces(0, 2, 7) && !pressure_replaces(0, 0, 8) && !pressure_replaces(1, 1, 1) && pressure_replaces(3, 0, 1));
+    CHECK(pressure_replaces(2000, 5024, 1, 2, 7) && !pressure_replaces(2000, 5024, 3, 0, 8) && pressure_replaces(9000, 0, 1, 2, 0));
+    CHECK(!pressure_replaces(4700, 5024, 1, 2, 0) && pressure_replaces(5024, 5024, 3, 0, 0));
+    CHECK(pressure_replaces(4100, 5024, 1, 2, 0) && !pressure_replaces(4300, 5024, 1, 2, 0));   // (room for all three's memory yet?)
+    CHECK(pressure_making(1, true, 0, 1, 1) == 0 && pressure_making(0, false, 1, 1, 1) == 2 && pressure_making(2, true, 0, 1, 1) == 2);
+    CHECK(pressure_limit_mb(5024, 0) == 5024 && pressure_limit_mb(5024, 1) == 4928 && pressure_limit_mb(0, 1) == 0);
     CHECK(pressure_count_ms(4324, 5024) < pressure_count_ms(2000, 5024) && pressure_count_ms(4324, 0) == 2000);
     for (int i = 0; i < 12; i++) job_push(work);
     all(12);
@@ -215,9 +225,16 @@ int main() {
     for (int i = 0; i < 6; i++) job_push(work);
     all(6);
     CHECK(most == 1);
-    level = 0;
+    level = 2, done = 0, most = 0;   // (150 MB left: none beside the three that take long, until they are known to never end)
+    CHECK(jobs_running() == 3);
+    for (int i = 0; i < 6; i++) job_push(work);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(done == 0);
     for (int i = 0; i < 100; i++) jobs_tick();
     CHECK(endless == 300 && ended == 0);
+    all(6);
+    CHECK(most == 1 && jobs_running() == 0);
+    level = 0;
     release = true;
     for (const JobRef& j : held) job_wait(j);
     for (int t = 0; ended < 300 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
