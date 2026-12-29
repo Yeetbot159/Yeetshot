@@ -33,6 +33,7 @@
 #include "d3d_temporal.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
+#include "d3d_mesh_lists.h"
 #include "d3d_whys.h"
 #include "../vk/upscale_route.h"
 
@@ -4257,32 +4258,34 @@ MeshRole mesh_role(const Program& p, const Fixed& fx, const DrawTargets& g, uint
                                                                                                  : MeshRole::None;
 }
 
-// (replay_mu) a culled list (its indirect arguments' address) -> the present at which its colour draw was last left out while its
-// pipelines were made
-std::unordered_map<uint64_t, int64_t> mesh_lists_held;
+MeshLists mesh_lists;   // (replay_mu)
 
-/// The list's colour draw left out (held) or drawn (!held) now. Its depth-only draw is then held too (mesh_list_held): depth with
-/// no colour let the sky show through the grass (the Vulkan back end's fallback_list_hold)
-void mesh_list_hold(uint64_t list, bool held) {
-    if (!held) {
-        if (!mesh_lists_held.empty()) mesh_lists_held.erase(list);
-        return;
+/// (mesh_one) Whatever way a mesh draw is left out from here on, its list knows (d3d_mesh_lists.h), and the log names it: once a
+/// program and reason, and once when it is drawn after all. A stage left out for good drew its depth alone, white in the forest
+struct MeshLeft {
+    uint64_t key, list;
+    MeshRole role;
+    int64_t pending = st_pending.load(std::memory_order_relaxed);
+    bool drawn = false;
+    ~MeshLeft() {
+        static std::unordered_map<uint64_t, const char*> told;   // (replay_mu)
+        int64_t now = 0;
+        frame_info(&now, nullptr, nullptr, nullptr);
+        const bool for_good = st_pending.load(std::memory_order_relaxed) == pending;
+        if (role == MeshRole::Colour) drawn ? mesh_lists.drew(list, now) : mesh_lists.left(list, for_good, now);
+        const char* const what = role == MeshRole::Colour ? "colour" : role == MeshRole::DepthOnly ? "depth alone" : "other";
+        const auto it = told.find(key);
+        if (drawn) {
+            if (it == told.end() || !it->second) return;
+            it->second = nullptr;
+            logf("d3d12: mesh draws: program %016llx (%s) is drawn from present %lld on", (unsigned long long)key, what, (long long)now);
+        } else if (it == told.end() ? told.size() < 100 : it->second && it->second != left_why) {
+            told[key] = left_why;
+            logf("d3d12: mesh draws: program %016llx (%s) is left out at present %lld: %s", (unsigned long long)key, what, (long long)now,
+                 left_why ? left_why : "?");
+        }
     }
-    int64_t now = 0;
-    frame_info(&now, nullptr, nullptr, nullptr);
-    mesh_lists_held[list] = now;
-}
-
-/// Whether the list's colour draw was left out in the last 120 presents (a list no colour draw takes any more is let go)
-bool mesh_list_held(uint64_t list) {
-    const auto it = mesh_lists_held.find(list);
-    if (it == mesh_lists_held.end()) return false;
-    int64_t now = 0;
-    frame_info(&now, nullptr, nullptr, nullptr);
-    if (now - it->second <= 120) return true;
-    mesh_lists_held.erase(it);
-    return false;
-}
+};
 
 /// What bind_targets reads of a draw's state (State's fields of those names): a mesh batch's member keeps its own, its draw
 /// recorded later (mesh_batch_emit)
@@ -8178,30 +8181,21 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     // (the three started at once on the workers; the draw left out while they are made, mesh_pipes_ready, and a depth-only draw
     // while its list's colour draw is)
     const MeshRole role = mesh_role(*p, fx, tg, indirect ? m.indirect : 0);
-    if (role == MeshRole::DepthOnly && mesh_list_held(m.indirect))
+    MeshLeft ends{p->key, m.indirect, role};
+    if (role == MeshRole::DepthOnly && mesh_lists.held(m.indirect, presents_now()))
         return left_pending("its list's colour draw is left out", kWorkLeftMesh);
     // (its translation's back half is made on a worker, as a draw's program's: the draw left out meanwhile when may_leave_out
     // says so, its list held as while its pipelines are made; else waited for. Its DXIL is read once it is made)
     if (!program_made(*p)) {
-        if (may_leave_out(tg, *p)) {
-            if (role == MeshRole::Colour) mesh_list_hold(m.indirect, true);
-            return left_pending("its program is being translated", kWorkLeftMesh);
-        }
+        if (may_leave_out(tg, *p)) return left_pending("its program is being translated", kWorkLeftMesh);
         program_wait_ahead(*p);
     }
-    if (p->failed) {   // (a list held for it let go: its colour draw never draws, and before it was held none was)
-        if (role == MeshRole::Colour) mesh_list_hold(m.indirect, false);
-        return left(st_no_program, "its program does not translate");
-    }
+    if (p->failed) return left(st_no_program, "its program does not translate");
     Pipe* pipe = graphics_pipeline(*p, fx, no_inputs, tg.rtv, tg.nrt, tg.dsv, tg.samples);
     Pipe* cpipe[2]{};
     bool fresh[2]{};
     for (size_t k = 0; k < p->mesh_cs.size(); k++) cpipe[k] = stage_pipeline(p->mesh_cs[k], p->key, false, &fresh[k]);
-    if (!mesh_pipes_ready(tg, *p, *pipe, cpipe, fresh)) {
-        if (role == MeshRole::Colour) mesh_list_hold(m.indirect, true);
-        return left_pending("its pipelines are being made", kWorkLeftMesh);
-    }
-    if (role == MeshRole::Colour) mesh_list_hold(m.indirect, false);
+    if (!mesh_pipes_ready(tg, *p, *pipe, cpipe, fresh)) return left_pending("its pipelines are being made", kWorkLeftMesh);
     ID3D12PipelineState* pso = pipe->pso.get();
     if (!pso) return left(st_no_pipeline, "no pipeline");
     ID3D12PipelineState* cs[2]{};
@@ -8253,10 +8247,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     if (!taken) return left(st_other, "the rings (views)");
     if (depth_read) {   // (bound read-only: draw_one's; its pipeline as mesh_pipes_ready says, the others made)
         Pipe* ro = read_only_depth_pipe(*p, fx, no_inputs, tg, pipe);
-        if (!mesh_pipes_ready(tg, *p, *ro, cpipe, fresh)) {   // (its list held again: let go above, its pipelines made)
-            if (role == MeshRole::Colour) mesh_list_hold(m.indirect, true);
-            return left_pending("its pipeline is being made", kWorkLeftMesh);
-        }
+        if (!mesh_pipes_ready(tg, *p, *ro, cpipe, fresh)) return left_pending("its pipeline is being made", kWorkLeftMesh);
         if (!(pso = ro->pso.get())) return left(st_no_pipeline, "no pipeline");
         pipe = ro;
     }
@@ -8284,10 +8275,8 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
             if (depth_read) spipe = read_only_depth_pipe(*p, fx, no_inputs, tg, spipe, true);
         }
         if (search && (spipe || scpipe[0] || scpipe[1])) {
-            if (!mesh_pipes_ready(tg, *p, spipe ? *spipe : *pipe, sc, sfresh)) {
-                if (role == MeshRole::Colour) mesh_list_hold(m.indirect, true);
+            if (!mesh_pipes_ready(tg, *p, spipe ? *spipe : *pipe, sc, sfresh))
                 return left_pending("its search's pipelines are being made", kWorkLeftMesh);
-            }
             if ((spipe && !spipe->pso) || (scpipe[0] && !scpipe[0]->pso) || (scpipe[1] && !scpipe[1]->pso))
                 return left(st_no_pipeline, "no pipeline for its search");
         }
@@ -8322,7 +8311,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
                 if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
                 st_drawn++;
                 st_mesh_fallback++;
-                return true;
+                return ends.drawn = true;
             }
         } else {
             st_alone_states++;
@@ -8433,7 +8422,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     diag_aside_end();
     st_drawn++;
     st_mesh_fallback++;
-    return true;
+    return ends.drawn = true;
 }
 
 bool draw_mesh(const State& s, const Attachment color[8], const Attachment& depth, const MeshArgs& m) {

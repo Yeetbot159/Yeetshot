@@ -24,6 +24,10 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **Less waiting at the forest from the second visit on.** A few shaders took the console 16 to 23 seconds each, at every start, and the
   picture stood still for them. The next start makes those again in the background, one at a time, while you are in the menus. The first
   visit after this update still waits.
+- **Fewer white shapes in the forest.** The first photo of Kokiri Forest from a console showed plants and ground as flat white shapes. The game
+  draws such a thing twice, first its shape and then its colour, and the sky fills a shape that gets no colour. When the console could never
+  make the shader for the colour, YeetShot drew the shape all the same. It no longer does. Whether these are the shapes in the photo is not
+  known: others are white until their shaders are made. The log now names each one and why.
 - **A small shader no longer waits behind the large ones.** Three large ones took up all the room to make shaders, and in a Series X log the
   picture stood still 8 seconds for a tiny one behind them, whose part was then missing for a while. It is now made beside them when there
   is memory for it. No console has confirmed it yet.

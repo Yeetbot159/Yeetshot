@@ -743,7 +743,13 @@ void present(const nvn_tex* t, const int crop[4]) {
                  "not made; copies: %lld made, %lld left out", (long long)number, (long long)draws_recorded(),
                  (long long)draws_skipped(), (long long)made, (long long)uploads, (long long)mb, (long long)not_sampled,
                  (long long)copies, (long long)copies_left);
-            if (const std::string why = left_out_why(); !why.empty()) logf("d3d12: left out in the last 600 presents: %s", why.c_str());
+        }
+        // (every 600 presents, and after 10 s: a console's first pictures of a scene came a few a second, and its log ended before 600)
+        static int64_t why_present = 0, why_at = work_clock();
+        if (const int64_t at = work_clock(); number % 600 == 0 || at - why_at >= 10'000'000'000) {
+            if (const std::string why = left_out_why(); !why.empty())
+                logf("d3d12: left out in the last %lld presents: %s", (long long)(number - why_present), why.c_str());
+            why_present = number, why_at = at;
         }
         if (number % 150 == 0) {   // (the video memory the process holds, against what the OS budgets it: over it, the OS pages)
             Ref<IDXGIAdapter3> a3;
