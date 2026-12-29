@@ -74,6 +74,7 @@ bool env_on(const char* n) { const char* e = getenv(n); return e && *e && strcmp
 bool device_ok(HRESULT hr, const char* what) { if (FAILED(hr)) logf("%s: %#lx", what, (unsigned long)hr); return SUCCEEDED(hr); }
 void name_object(ID3D12Object*, const char*, ...) {}
 uint64_t hash_bytes(const void*, size_t) { return 0; }
+bool memory_room(uint64_t, const char*) { return true; }   // (tests/test_d3d12_pressure.py looks at the real one)
 @CONSTANTS@
 @CUT@
 static std::vector<uint32_t> file(const char* path) {
