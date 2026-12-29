@@ -18,7 +18,6 @@
 #include "d3d_fsr3fi.h"
 #include "d3d_temporal.h"
 #include "d3d_ui.h"
-#include "d3d_retry.h"
 
 #include "../vk/switches.h"
 #include "../vk/vk_fps.h"
@@ -350,7 +349,6 @@ const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
         return nullptr;
     }
     d3d::host = host;
-    d3d::memory_waits_start();
     mkwvk::host = host;   // (vk_fps.cpp reads it: the FPS counter's host timing)
     if (!d3d::translator_found()) {   // (nothing would be drawn: nothing made here, the host starts Vulkan instead)
         d3d::logf("d3d12: no spirv_to_dxil.dll (beside longshot_d3d12.dll, or RX_D3D12_MESA): this back end does not "

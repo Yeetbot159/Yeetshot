@@ -792,6 +792,7 @@ void* thread_handle();                    // (d3d_device.cpp) this thread's own 
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
+size_t jobs_waiting();                    // those no worker has started
 int jobs_running();                       // shaders and pipelines being made now, those past 60 s not counted
 int job_workers();                        // the workers started (-1: none yet, the first push starts them)
 void job_workers_set(int n);              // so many from now on, a job being made finished first; 0: as in the game

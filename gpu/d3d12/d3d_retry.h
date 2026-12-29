@@ -35,10 +35,6 @@ constexpr int kRefusedMs = 50;   // (between two tries of a refused allocation)
 /// (host/mkw_glue.c hos_alloc_failed), and for 1 s where running out is only put off
 inline bool refused_again(int tries, bool may_run_out) { return tries < (may_run_out ? 1000 : 5000) / kRefusedMs; }
 
-/// (d3d_texture.cpp) The renderer's C++ allocations wait for memory when refused, and say so. Without it the first one threw
-/// std::bad_alloc, which little but a translation catches: the app closed with no last line
-/// (https://github.com/yeetbot159/yeetshot/issues/33). Called once, before anything is made
-void memory_waits_start();
 /// (d3d_texture.cpp; any thread) Whether so many bytes can be had of the system now, or within `ms`. For what cannot go on without:
 /// Mesa and the driver's compiler read the null a refused malloc gives them
 bool memory_there(size_t bytes, int ms);

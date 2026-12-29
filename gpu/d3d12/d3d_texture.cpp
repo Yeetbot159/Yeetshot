@@ -17,6 +17,7 @@
 #include "d3d_internal.h"
 #include "d3d_draw.h"
 #include "d3d_int_image.h"
+#include "d3d_code.h"
 #include "d3d_pressure.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
@@ -35,6 +36,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -2857,30 +2859,23 @@ void heaps_give_back() {
     if (set) set(nullptr, kOptimizeResources, &how, sizeof how);
 }
 
-/// (std::set_new_handler) operator new asks malloc again each time this returns
-void allocation_refused() {
+/// One allocation's wait: it was refused `tries` times. Returns for another try, or throws, or ends the app with a line in the log
+void allocation_waits(int tries, size_t bytes) {
     static std::atomic<int> told{0};
-    thread_local int tries = 0;
-    thread_local int64_t last = 0;
     if (mkwvk::t_new_nothrow) throw std::bad_alloc();   // (a nothrow new with a fallback for its null)
-    const int64_t now = work_clock();
-    if (now - last > 250'000'000) tries = 0;   // (another allocation's)
-    last = now;
     const bool may = t_may_run_out > 0;
     if (!refused_again(tries, may)) {
-        tries = 0;
         if (may) throw std::bad_alloc();
-        logf("d3d12: no memory for the renderer in %d s, %llu MB in use: the app cannot go on", 5000 / 1000,
+        logf("d3d12: no memory for the renderer in 5 s (%zu KB asked for), %llu MB in use: the app cannot go on", bytes >> 10,
              (unsigned long long)(private_commit_bytes() >> 20));
         if (host && host->out_of_memory) host->out_of_memory("the renderer's C++ allocations");   // (does not return)
         throw std::bad_alloc();
     }
-    if (tries++ % 10 == 0) heaps_give_back();   // (twice a second)
-    if (tries == 1 && told++ < 8)
-        logf("d3d12: the system refused the renderer memory, %llu MB in use: asked again for up to %d s",
+    if (tries % 10 == 0) heaps_give_back();   // (twice a second)
+    if (!tries && told++ < 8)
+        logf("d3d12: the system refused the renderer memory (%zu KB), %llu MB in use: asked again for up to %d s", bytes >> 10,
              (unsigned long long)(private_commit_bytes() >> 20), may ? 1 : 5);
     std::this_thread::sleep_for(std::chrono::milliseconds(kRefusedMs));
-    last = work_clock();
 }
 
 uint64_t hard_limit_mb() {
@@ -2906,8 +2901,11 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                 // (each 100 MB more near the limit, a line of its own: past what the console allows it closes the app at once, and
                 // the log's last lines are all that says why)
                 if (mb + 700 >= hard_limit_mb() && mb >= told_mb + 100) {
-                    logf("d3d12: %llu MB in use of %llu, %d shaders and pipelines being made", (unsigned long long)mb,
-                         (unsigned long long)hard_limit_mb(), jobs_running());
+                    uint64_t gpu = 0, budget = 0;
+                    video_memory_use(&gpu, &budget);
+                    logf("d3d12: %llu MB in use of %llu, %d shaders and pipelines being made, %zu waiting; %llu MB of it the GPU's, %llu MB "
+                         "the shaders' code", (unsigned long long)mb, (unsigned long long)hard_limit_mb(), jobs_running(), jobs_waiting(),
+                         (unsigned long long)(gpu >> 20), (unsigned long long)(code_store().bytes().first >> 20));
                     told_mb = mb;
                 }
                 told_mb = std::min(told_mb, mb + 100);   // (come down since: the next rise is said again)
@@ -2937,11 +2935,6 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
 }
 
 }  // namespace
-
-void memory_waits_start() {
-    static const bool set = (std::set_new_handler(allocation_refused), true);
-    (void)set;
-}
 
 bool memory_there(size_t bytes, int ms) {
     // (committed and let go at once, never touched: some microseconds. What else asks meanwhile may still take it)
@@ -3503,3 +3496,15 @@ std::function<void()> targets_dump(int64_t present) {
 }
 
 }  // namespace d3d
+
+// The renderer's C++ allocations wait for memory when refused, and say so. The first one refused threw std::bad_alloc, which little
+// but a translation catches: the app closed with no last line (https://github.com/yeetbot159/yeetshot/issues/33). The tries are
+// counted here, each allocation's its own: a std::new_handler is not told whether the one before was had, and many that were each
+// had after a wait used up the 5 s between them
+void* operator new(size_t n) {
+    for (int tries = 0;; tries++) {
+        if (void* p = std::malloc(n ? n : 1)) return p;
+        d3d::allocation_waits(tries, n);
+    }
+}
+void operator delete(void* p) noexcept { std::free(p); }

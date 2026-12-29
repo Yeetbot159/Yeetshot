@@ -42,12 +42,7 @@ if len(re.findall(r"try \{\n        const MayRunOut put_off;", src)) != len(catc
 convert = src[:src.index("const bool converted = m.convert(")][-300:]
 if "memory_there(kTranslateBytes" not in convert:
     raise SystemExit("d3d_shader.cpp: Mesa is started with no room for what it takes: it reads the null of a refused malloc")
-for name in ("d3d_api.cpp", "d3d_prepare_api.cpp"):
-    if "memory_waits_start();" not in (ROOT / "gpu/d3d12" / name).read_text(encoding="utf-8"):
-        raise SystemExit(f"{name}: the first refused allocation closes the app")
 texture = (ROOT / "gpu/d3d12/d3d_texture.cpp").read_text(encoding="utf-8")
-if "std::set_new_handler(allocation_refused)" not in texture:
-    raise SystemExit("d3d_texture.cpp: a refused allocation is not waited for")
 
 PROGRAM = r"""
 #include "d3d_retry.h"
@@ -97,12 +92,19 @@ LIMIT = r"""
 using namespace d3d;
 namespace mkwvk { thread_local int t_new_nothrow = 0; }
 struct Host { void (*out_of_memory)(const char*); };
-static void ended(const char*) { puts("ended"); fflush(stdout); _Exit(0); }
+static volatile bool for_good = false;   // (a compiler takes it that operator new reads none of it)
+static void ended(const char*) { puts(for_good ? "ended" : "ended with memory still coming"); fflush(stdout); _Exit(0); }
 static const Host the_host{ended};
 static const Host* host = &the_host;
 static int gave = 0;
 static int64_t work_clock() { return std::chrono::steady_clock::now().time_since_epoch().count(); }
 static void heaps_give_back() { gave++; }
+// (a malloc that is refused at every first try)
+static thread_local bool refuse_first = false, refused = false;
+static void* scarce(size_t n) {
+    if (refuse_first && (refused = !refused)) return nullptr;
+    return std::malloc(n);
+}
 static uint64_t private_commit_bytes() { return 0; }
 static void logf(const char*, ...) {}
 HANDLER
@@ -113,7 +115,6 @@ static char* take_or_null(size_t n) { void* const p = ::operator new(n, std::not
 static void drop(void* p) { ::operator delete(p); }
 static double seconds(int64_t from) { return (double)(work_clock() - from) / 1e9; }
 int main() {
-    std::set_new_handler(allocation_refused);
     constexpr size_t kBig = 300u << 20;
     char* held = take(kBig);
     std::thread later([&] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); drop(held); });
@@ -124,14 +125,18 @@ int main() {
     { mkwvk::t_new_nothrow++; while (n < 64 && (rest[n] = take_or_null(32u << 20))) n++; mkwvk::t_new_nothrow--; }
     CHECK(n > 0 && n < 64);
     int64_t t = work_clock();
-    char* got = take(kBig - (32u << 20));   // (there is room only once the other thread has let go)
+    char* got = take(kBig - (128u << 20));   // (room once the other thread has let go; its own malloc arena takes 64 MB of it)
     CHECK(got && seconds(t) > 0.1 && seconds(t) < 2 && gave > 0);
     later.join();
     t = work_clock();
     bool threw = false;
     { const MayRunOut put_off; try { drop(take(kBig)); } catch (const std::bad_alloc&) { threw = true; } }
-    CHECK(threw && seconds(t) > 0.8 && seconds(t) < 3);
-    t = work_clock();
+    CHECK(threw && seconds(t) > 0.8 && seconds(t) < 3 && !for_good);
+    // (many, each had at the second try: each has its own 5 s)
+    refuse_first = true;
+    for (int i = 0; i < 150; i++) drop(take(64));
+    refuse_first = false;
+    for_good = true;
     drop(take(kBig));   // (not put off: the host's line, then the end)
     CHECK(!"went on");
 }
@@ -139,10 +144,11 @@ int main() {
 if sys.platform.startswith("linux"):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        (t / "l.cpp").write_text(LIMIT.replace("HANDLER", block(texture, "void allocation_refused()")))
+        (t / "l.cpp").write_text(LIMIT.replace("HANDLER", block(texture, "void allocation_waits(int tries, size_t bytes)") + "\n" +
+                               block(texture, "void* operator new(size_t n)").replace("d3d::allocation_waits", "allocation_waits").replace("std::malloc", "scarce")))
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-pthread", "-I", str(ROOT / "gpu/d3d12"), str(t / "l.cpp"), "-o", str(t / "l")],
                        check=True)
         r = subprocess.run([str(t / "l")], capture_output=True, text=True, timeout=60)
         if r.returncode or r.stdout.strip() != "ended":
-            raise SystemExit("d3d_texture.cpp allocation_refused: " + (r.stdout + r.stderr).strip())
+            raise SystemExit("d3d_texture.cpp allocation_waits: " + (r.stdout + r.stderr).strip())
 print("a translation that ran out of memory is tried again, and not kept as failed")

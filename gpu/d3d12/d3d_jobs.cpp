@@ -366,6 +366,11 @@ void jobs_tick() {
     queued_cv.notify_all();   // (one that was held back for the job that is stuck)
 }
 
+size_t jobs_waiting() {
+    std::lock_guard<std::mutex> g(jobs_mu);
+    return queue.size();
+}
+
 int jobs_running() {
     std::lock_guard<std::mutex> g(jobs_mu);
     return making + idle_running + slow_jobs();
