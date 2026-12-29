@@ -889,7 +889,8 @@ pub fn stats(a: &J) -> Result<J, String> {
         }
     };
     let mut s = LsFrameStats {
-        detail: u32::try_from(detail).unwrap_or(0) | if a.get("render").is_some() { 16 } else { 0 }
+        detail: u32::try_from(detail).unwrap_or(0)
+            | if a.get("render").is_some() { 16 } else { 0 }
             | if a.get("load").is_some_and(J::is_object) { 32 } else { 0 },
         fps: f("fps"),
         game_fps: a.get("gameFps").and_then(J::as_f64).unwrap_or_else(|| f("fps")),

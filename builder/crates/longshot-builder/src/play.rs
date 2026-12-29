@@ -648,7 +648,8 @@ pub fn confirm(c: &modhook::Confirmation) -> bool {
         {
             let facts: Vec<(&str, &str)> = c.facts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let lines = [c.body.as_str()];
-            let asked = ui::Confirm { title: &c.title, lines: &lines, facts: &facts, accept: "Accept", decline: "Decline" };
+            let asked =
+                ui::Confirm { title: &c.title, lines: &lines, facts: &facts, accept: "Accept", decline: "Decline" };
             match crate::after::ui().confirm(&asked) {
                 Ok(accepted) => return accepted,
                 Err(e) => e.to_string(),

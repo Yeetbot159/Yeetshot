@@ -1170,145 +1170,150 @@ fn links(
                 Err(f) => return Ok(Err(f)),
             }
         } else {
-        let exe = l.out.join(game_exe_name(linux));
-        let rsp = l.out.join("objs.rsp");
-        link::response_file(&rsp, &objs(Module::Game))?;
-        let rust_link = rust.get(o, r, tc, l)?;
-        let mut cmd: Vec<String>;
-        if linux {
-            // (Tracy's client is C++: the C++ driver links, its runtime inside, its C API exported for the renderer)
-            cmd = vec![if s.tracy { &tc.cxx } else { &tc.cc }.display().to_string()];
-            if s.tracy {
-                cmd.extend(tc.cxx_mode.iter().cloned());
-            }
-            cmd.extend(tc.target.iter().cloned());
-            cmd.extend(["-fuse-ld=lld".into(), "-o".into(), exe.display().to_string()]);
-            cmd.extend(tc.linker(&[format!("-Map={}.map", exe.display())]));
-            // (--export-dynamic-symbol: the window's state, which the renderer's own Win32 calls read by name)
-            // (the guest profile's call graph orders the functions: hfsort, not lld's default cdsort, which took 10.6 s
-            // of an 11.4 s link of the game with its profile, every relink; hfsort 0.9 s in all, and the same fps,
-            // 1 % low and game time in play: docs/dev/reference/builder.md, the compile)
-            cmd.extend([
-                "-Wl,--gc-sections".into(),
-                "-Wl,--call-graph-profile-sort=hfsort".into(),
-                "-Wl,--export-dynamic-symbol=hos_posix_*".into(),
-                // (the file layer's client, which the renderer's own copy of host/hos_file_linux.c finds by name)
-                "-Wl,--export-dynamic-symbol=game_builder_file_fd".into(),
-                format!("@{}", rsp.display()),
-            ]);
-            cmd.extend(linux_file_wraps());
-            cmd.extend(linux_file_exports());
-            cmd.extend(rust_link.iter().cloned());
-            cmd.extend(import_files.iter().cloned());
-            if s.tracy {
-                cmd.extend(
-                    ["-Wl,--export-dynamic-symbol=___tracy_*", "-static-libstdc++", "-static-libgcc"].map(String::from),
-                );
+            let exe = l.out.join(game_exe_name(linux));
+            let rsp = l.out.join("objs.rsp");
+            link::response_file(&rsp, &objs(Module::Game))?;
+            let rust_link = rust.get(o, r, tc, l)?;
+            let mut cmd: Vec<String>;
+            if linux {
+                // (Tracy's client is C++: the C++ driver links, its runtime inside, its C API exported for the renderer)
+                cmd = vec![if s.tracy { &tc.cxx } else { &tc.cc }.display().to_string()];
+                if s.tracy {
+                    cmd.extend(tc.cxx_mode.iter().cloned());
+                }
+                cmd.extend(tc.target.iter().cloned());
+                cmd.extend(["-fuse-ld=lld".into(), "-o".into(), exe.display().to_string()]);
+                cmd.extend(tc.linker(&[format!("-Map={}.map", exe.display())]));
+                // (--export-dynamic-symbol: the window's state, which the renderer's own Win32 calls read by name)
+                // (the guest profile's call graph orders the functions: hfsort, not lld's default cdsort, which took 10.6 s
+                // of an 11.4 s link of the game with its profile, every relink; hfsort 0.9 s in all, and the same fps,
+                // 1 % low and game time in play: docs/dev/reference/builder.md, the compile)
+                cmd.extend([
+                    "-Wl,--gc-sections".into(),
+                    "-Wl,--call-graph-profile-sort=hfsort".into(),
+                    "-Wl,--export-dynamic-symbol=hos_posix_*".into(),
+                    // (the file layer's client, which the renderer's own copy of host/hos_file_linux.c finds by name)
+                    "-Wl,--export-dynamic-symbol=game_builder_file_fd".into(),
+                    format!("@{}", rsp.display()),
+                ]);
+                cmd.extend(linux_file_wraps());
+                cmd.extend(linux_file_exports());
+                cmd.extend(rust_link.iter().cloned());
+                cmd.extend(import_files.iter().cloned());
+                if s.tracy {
+                    cmd.extend(
+                        ["-Wl,--export-dynamic-symbol=___tracy_*", "-static-libstdc++", "-static-libgcc"]
+                            .map(String::from),
+                    );
+                } else {
+                    cmd.extend(linux_cxx_runtime());
+                }
+                cmd.extend(p.ffmpeg_linux_libs.iter().cloned());
+                cmd.extend(host_libs.iter().cloned());
             } else {
-                cmd.extend(linux_cxx_runtime());
-            }
-            cmd.extend(p.ffmpeg_linux_libs.iter().cloned());
-            cmd.extend(host_libs.iter().cloned());
-        } else {
-            cmd = vec![tc.cc.display().to_string()];
-            cmd.extend(tc.native_target.iter().cloned());
-            cmd.extend(tc.native_link.iter().cloned());
-            cmd.extend(["-o".into(), exe.display().to_string()]);
-            cmd.extend(tc.linker(&[format!("/map:{}", exe.with_extension("map").display())]));
-            cmd.extend([tc.link_opt("/stack:8388608"), format!("@{}", rsp.display())]);
-            cmd.extend(rust_link.iter().cloned());
-            cmd.extend(host_libs.iter().cloned());
-            cmd.extend(exe_resources(o, l)?.iter().map(|p| p.display().to_string()));
-            if s.release {
-                // (no console window)
-                cmd.extend([tc.link_opt("/subsystem:windows"), tc.link_opt("/entry:mainCRTStartup")]);
-            }
-            if let Some(ff) = &p.ffmpeg_windows {
-                cmd.extend(packages::ffmpeg_windows_libs(ff).iter().map(|p| p.display().to_string()));
-                cmd.extend(["-lbcrypt", "-lmfplat", "-lmfuuid", "-lstrmiids", "-lole32"].map(String::from));
-            }
-            if let Some(d) = &p.dav1d {
-                cmd.push(d.join("lib/libdav1d.a").display().to_string());
-            }
-            if tc.mingw.is_some() {
-                cmd.extend(mingw_cxx_runtime(tc)); // (llvm-mingw: the C++ parts' runtime, linked in)
-            }
-            if s.tracy {
-                // (the client's sockets, the user name it shows the viewer, and its C API's import library for the renderer)
-                cmd.extend(["-lws2_32".into(), "-lsecur32".into()]);
-                cmd.extend(tc.linker(&[format!("/implib:{}", l.out.join("longshot_tracy.lib").display())]));
-            }
-        }
-        cmd.extend(threads.iter().cloned());
-        let t = Instant::now();
-        let res = link::run(&cmd, &exe, cc_id, &log)?;
-        if !res.ok {
-            let undefined = res.undefined();
-            r.trace(|| tracing::error!(code = "link_failed", output = %exe.display(), undefined = undefined.len(), seconds = compile::since(t), "link FAILED: {} undefined symbols", undefined.len()));
-            let text = if undefined.is_empty() {
-                compile::short(&res.said, 3000)
-            } else {
-                undefined.iter().take(60).cloned().collect::<Vec<_>>().join("\n")
-            };
-            r.log(text.as_str());
-            return Ok(link_failure(Stopped::GameLink, text));
-        }
-        if let Some(too_big) = link::image_too_big(&exe) {
-            r.log(too_big.as_str());
-            return Ok(link_failure(Stopped::GameLink, too_big));
-        }
-        if !res.skipped {
-            let mb = std::fs::metadata(&exe).map_or(0, |m| m.len() >> 20);
-            r.log(format!("linked {}: {mb} MB ({:.0}s)", exe.display(), compile::since(t)));
-        }
-        if game_module.is_some() {
-            // (the design's export-list check: every import of the module defined by the executable, else the module
-            // would not load, RTLD_NOW naming one symbol at a time)
-            let missing = link::missing_exports(&exe, &imports)?;
-            if !missing.is_empty() {
-                let text = format!(
-                    "link FAILED: the game module needs {} symbol(s) the game's executable does not export: {}",
-                    missing.len(),
-                    missing.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
-                );
-                r.log(text.as_str());
-                let _ = std::fs::remove_file(&exe);
-                return Ok(link_failure(Stopped::GameLink, text));
-            }
-            r.log(format!(
-                "the game module's {} imports ({} weak) are the executable's exports",
-                imports.strong.len() + imports.weak.len(),
-                imports.weak.len()
-            ));
-        }
-        if linux {
-            if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
-                std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
-            }
-        } else {
-            // (a shared FFmpeg's DLLs beside it; the static one needs none)
-            if let Some(bin) = p.ffmpeg_windows.as_ref().map(|f| f.join("bin")).filter(|b| b.is_dir()) {
-                for e in std::fs::read_dir(&bin).at(&bin)?.flatten() {
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    if n.ends_with(".dll") && packages::FFMPEG_LIBS.iter().any(|lib| n.starts_with(&format!("{lib}-")))
-                    {
-                        std::fs::copy(e.path(), l.out.join(&n)).at(l.out.join(&n))?;
-                    }
+                cmd = vec![tc.cc.display().to_string()];
+                cmd.extend(tc.native_target.iter().cloned());
+                cmd.extend(tc.native_link.iter().cloned());
+                cmd.extend(["-o".into(), exe.display().to_string()]);
+                cmd.extend(tc.linker(&[format!("/map:{}", exe.with_extension("map").display())]));
+                cmd.extend([tc.link_opt("/stack:8388608"), format!("@{}", rsp.display())]);
+                cmd.extend(rust_link.iter().cloned());
+                cmd.extend(host_libs.iter().cloned());
+                cmd.extend(exe_resources(o, l)?.iter().map(|p| p.display().to_string()));
+                if s.release {
+                    // (no console window)
+                    cmd.extend([tc.link_opt("/subsystem:windows"), tc.link_opt("/entry:mainCRTStartup")]);
+                }
+                if let Some(ff) = &p.ffmpeg_windows {
+                    cmd.extend(packages::ffmpeg_windows_libs(ff).iter().map(|p| p.display().to_string()));
+                    cmd.extend(["-lbcrypt", "-lmfplat", "-lmfuuid", "-lstrmiids", "-lole32"].map(String::from));
+                }
+                if let Some(d) = &p.dav1d {
+                    cmd.push(d.join("lib/libdav1d.a").display().to_string());
+                }
+                if tc.mingw.is_some() {
+                    cmd.extend(mingw_cxx_runtime(tc)); // (llvm-mingw: the C++ parts' runtime, linked in)
+                }
+                if s.tracy {
+                    // (the client's sockets, the user name it shows the viewer, and its C API's import library for the renderer)
+                    cmd.extend(["-lws2_32".into(), "-lsecur32".into()]);
+                    cmd.extend(tc.linker(&[format!("/implib:{}", l.out.join("longshot_tracy.lib").display())]));
                 }
             }
-            // (SDL2.dll is sdl2-compat over SDL3, the controllers' library: host/pad_sdl.c. The builder's sdl tool, else
-            // the tree's third_party/sdl2)
-            let sdl = s.sdl_dir.clone().unwrap_or_else(|| o.root.join("third_party/sdl2"));
-            for f in ["SDL2.dll", "SDL3.dll"] {
-                beside(&sdl.join(f), &l.out.join(f))?;
+            cmd.extend(threads.iter().cloned());
+            let t = Instant::now();
+            let res = link::run(&cmd, &exe, cc_id, &log)?;
+            if !res.ok {
+                let undefined = res.undefined();
+                r.trace(|| tracing::error!(code = "link_failed", output = %exe.display(), undefined = undefined.len(), seconds = compile::since(t), "link FAILED: {} undefined symbols", undefined.len()));
+                let text = if undefined.is_empty() {
+                    compile::short(&res.said, 3000)
+                } else {
+                    undefined.iter().take(60).cloned().collect::<Vec<_>>().join("\n")
+                };
+                r.log(text.as_str());
+                return Ok(link_failure(Stopped::GameLink, text));
             }
-            // (the pre-built Direct3D 12 back end, carried in the pack; Vulkan is compiled separately)
-            renderer_runtime(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
-            // Mesa's translator and the Windows SDK's DXIL signer.
-            renderer_runtime(&o.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll"), &l.out.join("spirv_to_dxil.dll"))?;
-            renderer_runtime(&o.root.join("dxil.dll"), &l.out.join("dxil.dll"))?;
-        }
-        game = Some(exe);
+            if let Some(too_big) = link::image_too_big(&exe) {
+                r.log(too_big.as_str());
+                return Ok(link_failure(Stopped::GameLink, too_big));
+            }
+            if !res.skipped {
+                let mb = std::fs::metadata(&exe).map_or(0, |m| m.len() >> 20);
+                r.log(format!("linked {}: {mb} MB ({:.0}s)", exe.display(), compile::since(t)));
+            }
+            if game_module.is_some() {
+                // (the design's export-list check: every import of the module defined by the executable, else the module
+                // would not load, RTLD_NOW naming one symbol at a time)
+                let missing = link::missing_exports(&exe, &imports)?;
+                if !missing.is_empty() {
+                    let text = format!(
+                        "link FAILED: the game module needs {} symbol(s) the game's executable does not export: {}",
+                        missing.len(),
+                        missing.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
+                    );
+                    r.log(text.as_str());
+                    let _ = std::fs::remove_file(&exe);
+                    return Ok(link_failure(Stopped::GameLink, text));
+                }
+                r.log(format!(
+                    "the game module's {} imports ({} weak) are the executable's exports",
+                    imports.strong.len() + imports.weak.len(),
+                    imports.weak.len()
+                ));
+            }
+            if linux {
+                if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
+                    std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
+                }
+            } else {
+                // (a shared FFmpeg's DLLs beside it; the static one needs none)
+                if let Some(bin) = p.ffmpeg_windows.as_ref().map(|f| f.join("bin")).filter(|b| b.is_dir()) {
+                    for e in std::fs::read_dir(&bin).at(&bin)?.flatten() {
+                        let n = e.file_name().to_string_lossy().into_owned();
+                        if n.ends_with(".dll")
+                            && packages::FFMPEG_LIBS.iter().any(|lib| n.starts_with(&format!("{lib}-")))
+                        {
+                            std::fs::copy(e.path(), l.out.join(&n)).at(l.out.join(&n))?;
+                        }
+                    }
+                }
+                // (SDL2.dll is sdl2-compat over SDL3, the controllers' library: host/pad_sdl.c. The builder's sdl tool, else
+                // the tree's third_party/sdl2)
+                let sdl = s.sdl_dir.clone().unwrap_or_else(|| o.root.join("third_party/sdl2"));
+                for f in ["SDL2.dll", "SDL3.dll"] {
+                    beside(&sdl.join(f), &l.out.join(f))?;
+                }
+                // (the pre-built Direct3D 12 back end, carried in the pack; Vulkan is compiled separately)
+                renderer_runtime(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
+                // Mesa's translator and the Windows SDK's DXIL signer.
+                renderer_runtime(
+                    &o.root.join("third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll"),
+                    &l.out.join("spirv_to_dxil.dll"),
+                )?;
+                renderer_runtime(&o.root.join("dxil.dll"), &l.out.join("dxil.dll"))?;
+            }
+            game = Some(exe);
         }
     }
     let module = match link_renderer(o, r, tc, l, p, cc_id, jobs)? {
@@ -1392,8 +1397,7 @@ fn link_uwp_module(
     dll: &Path,
 ) -> Result<std::result::Result<(), Failure>> {
     let log = |t: &str| r.log(t);
-    let objs: Vec<PathBuf> =
-        p.units.iter().filter(|u| u.module == Module::Game).map(|u| u.object.clone()).collect();
+    let objs: Vec<PathBuf> = p.units.iter().filter(|u| u.module == Module::Game).map(|u| u.object.clone()).collect();
     let rsp = l.out.join("objs.rsp");
     link::response_file(&rsp, &objs)?;
     let def = l.root.join("host").join("uwp").join("longshot_game.def");
@@ -1402,7 +1406,9 @@ fn link_uwp_module(
     cmd.extend(tc.native_target.iter().cloned());
     cmd.extend(["-shared".into(), "-o".into(), dll.display().to_string()]);
     // (the .def names the three exports; the map gives crash offsets back to guest addresses, as the exe's does)
-    cmd.extend(tc.linker(&[format!("/DEF:{}", def.display()), format!("/map:{}", dll.with_extension("map").display())]));
+    cmd.extend(
+        tc.linker(&[format!("/DEF:{}", def.display()), format!("/map:{}", dll.with_extension("map").display())]),
+    );
     cmd.push(format!("@{}", rsp.display()));
     cmd.extend(rust_link.iter().cloned());
     // (dav1d: the AV1 movies' software decoder, pure C, from the FFmpeg tool's prefix)

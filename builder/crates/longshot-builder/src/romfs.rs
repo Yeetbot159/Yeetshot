@@ -63,14 +63,8 @@ pub(crate) fn run_models(game: &GameSource, out: &Path, report: &Reporter) -> Re
                 .filter(|(rel, _)| keep_model(Part::Romfs, rel))
                 .fold(0u64, |sum, (_, i)| sum.saturating_add(nup.files[*i].size));
             fs::create_dir(&dest).at(&dest)?;
-            let extracted = nup::extract_matching(
-                &nup,
-                title,
-                &out,
-                Some(Part::Romfs),
-                &keep_model,
-                &mut progress(report, total),
-            )?;
+            let extracted =
+                nup::extract_matching(&nup, title, &out, Some(Part::Romfs), &keep_model, &mut progress(report, total))?;
             if !extracted.damaged.is_empty() {
                 report.warn(
                     "romfs_files_damaged",
@@ -78,9 +72,7 @@ pub(crate) fn run_models(game: &GameSource, out: &Path, report: &Reporter) -> Re
                 );
             }
         }
-        GameSource::Folder { romfs, .. } => copy_dump(romfs, &out, &dest, report, &|rel| {
-            keep_model(Part::Romfs, rel)
-        })?,
+        GameSource::Folder { romfs, .. } => copy_dump(romfs, &out, &dest, report, &|rel| keep_model(Part::Romfs, rel))?,
     }
     report.progress(1.0);
     report.send(Event::Done {
@@ -106,13 +98,7 @@ fn progress(report: &Reporter, total: u64) -> impl FnMut(u64) + '_ {
     }
 }
 
-fn copy_dump(
-    source: &Path,
-    out: &Path,
-    dest: &Path,
-    report: &Reporter,
-    keep: &dyn Fn(&str) -> bool,
-) -> Result<()> {
+fn copy_dump(source: &Path, out: &Path, dest: &Path, report: &Reporter, keep: &dyn Fn(&str) -> bool) -> Result<()> {
     let source = source.canonicalize().at(source)?;
     if out.starts_with(&source) {
         return Err(Error::player("game_files_overlap", "Choose an output folder outside the original RomFS."));

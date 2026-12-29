@@ -1648,9 +1648,10 @@ impl SettingsHostApi for Services {
         );
         let out = Json::tree(json!({ "generation": generation, "decls": decls }))?;
         let mut sv = self.settings_host.borrow_mut();
-        for r in rows.iter().filter(|r| {
-            placed(r) && (keys.contains(&r.key) || pages.iter().any(|page| page == r.section.tab.as_ref()))
-        }) {
+        for r in rows
+            .iter()
+            .filter(|r| placed(r) && (keys.contains(&r.key) || pages.iter().any(|page| page == r.section.tab.as_ref())))
+        {
             if matches!(r.native.choices_from.as_deref(), Some("audioOutputs" | "monitors" | "microphones" | "gpus")) {
                 let key = (cx.mod_id.clone(), r.key.clone());
                 if let Some(c) = &sampled {
@@ -1770,7 +1771,8 @@ impl SettingsHostApi for Services {
             promise.resolve(Value::Bool(true));
         } else if self.service_row(key).is_some_and(|r| {
             if matches!(r.native.choices_from.as_deref(), Some("audioOutputs" | "monitors" | "microphones" | "gpus")) {
-                let sampled = self.settings_host.borrow().device_choices.get(&(cx.mod_id.clone(), key.to_owned())).cloned();
+                let sampled =
+                    self.settings_host.borrow().device_choices.get(&(cx.mod_id.clone(), key.to_owned())).cloned();
                 self.set_device_service(&r, i64::from(v), sampled)
             } else {
                 self.set_service(key, i64::from(v))
@@ -1975,7 +1977,8 @@ mod tests {
         let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
         let options = Arc::new(MemOptions::default());
         let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
-        *services.settings.borrow_mut() = crate::settings::service::Settings::new(options.clone(), Box::new(|_, _| None));
+        *services.settings.borrow_mut() =
+            crate::settings::service::Settings::new(options.clone(), Box::new(|_, _| None));
         services.settings.borrow_mut().declare_native("system/audio", Version::new(1, 0, 0), &decls);
         services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
 
@@ -1987,11 +1990,17 @@ mod tests {
         fake_set(Some(before), None);
         struct NoHost;
         impl crate::call::CallHost for NoHost {
-            fn promise(&mut self) -> Promise { unreachable!() }
-            fn call_now(&mut self, _: crate::CallbackId) -> ApiResult<Value> { unreachable!() }
+            fn promise(&mut self) -> Promise {
+                unreachable!()
+            }
+            fn call_now(&mut self, _: crate::CallbackId) -> ApiResult<Value> {
+                unreachable!()
+            }
             fn keep(&mut self, _: crate::CallbackId) {}
             fn release(&mut self, _: crate::CallbackId) {}
-            fn charge(&mut self, _: usize) -> Option<crate::call::HeapCharge> { None }
+            fn charge(&mut self, _: usize) -> Option<crate::call::HeapCharge> {
+                None
+            }
             fn fault(&mut self, _: &str, _: &str) {}
         }
         let menu = ModId::new("system/menu");
@@ -1999,7 +2008,8 @@ mod tests {
         let mut cx = CallCx::on_main(&main, &menu, &mut host);
         let keys = Json::from_value(&json!(["output_device"])).expect("keys");
         let pages = Json::from_value(&json!([])).expect("pages");
-        let shown = SettingsHostApi::decls(&services, &mut cx, &keys, &pages).expect("decls").to_value().expect("value");
+        let shown =
+            SettingsHostApi::decls(&services, &mut cx, &keys, &pages).expect("decls").to_value().expect("value");
         assert_eq!(shown["decls"][0]["choices"][1], json!("A"));
 
         let mut after = LsCapabilities { n_outputs: 1, ..LsCapabilities::default() };

@@ -196,11 +196,7 @@ pub fn on(value: Option<&str>) -> bool {
 }
 
 fn path(value: Option<String>) -> Option<PathBuf> {
-    value
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .map(plain_path)
+    value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).map(PathBuf::from).map(plain_path)
 }
 
 impl Settings {

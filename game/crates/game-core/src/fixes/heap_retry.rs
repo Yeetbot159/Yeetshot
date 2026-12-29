@@ -698,11 +698,7 @@ fn heap_alloc_site(g: &mut GuestCtx<'_>, holder: u64) {
         let n = N.fetch_add(1, Ordering::Relaxed) + 1;
         let t = TOTAL.fetch_add(size, Ordering::Relaxed).wrapping_add(size);
         if size >= (1 << 20) || n.is_multiple_of(1024) {
-            host_sys::log::info(&format!(
-                "game: CPU alloc {n} = {} MB; {size} bytes (lr {})",
-                t >> 20,
-                hex(lr)
-            ));
+            host_sys::log::info(&format!("game: CPU alloc {n} = {} MB; {size} bytes (lr {})", t >> 20, hex(lr)));
         }
     }
     // (refused, or a tryAlloc that did not run: no allocation, not the heap pointer x0 still holds)

@@ -1666,7 +1666,15 @@ mod tests {
         let dump = d.join("dump");
         let folder = GameSource::Folder { romfs: dump.join("romfs"), exefs: dump.join("exefs") };
         assert!(check_places(&game, &work, &[], &folder).is_ok());
-        assert!(check_places(&dump, &work, &[], &GameSource::Folder { romfs: dump.join("romfs"), exefs: dump.join("exefs") }).is_ok());
+        assert!(
+            check_places(
+                &dump,
+                &work,
+                &[],
+                &GameSource::Folder { romfs: dump.join("romfs"), exefs: dump.join("exefs") }
+            )
+            .is_ok()
+        );
         for (out, w) in [(&dump.join("romfs/x"), &work), (&game, &dump.join("exefs"))] {
             assert!(
                 matches!(check_places(out, w, &[], &folder), Err(Error::Player { code: "game_files_overlap", .. })),

@@ -36,10 +36,7 @@ impl Host {
                 .at(&dir)?
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| p.extension().is_some_and(|x| x == "c"))
-                .filter(|p| {
-                    !xbox
-                        || p.file_name().and_then(|f| f.to_str()).is_none_or(|f| !matches!(f, "mf_av1.c"))
-                })
+                .filter(|p| !xbox || p.file_name().and_then(|f| f.to_str()).is_none_or(|f| !matches!(f, "mf_av1.c")))
                 .collect();
             files.sort();
             for path in files {

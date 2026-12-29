@@ -1386,11 +1386,7 @@ fn folder_name(id: &str) -> String {
     id.replace('/', "~")
 }
 
-fn write_files(
-    files: &[(String, Vec<u8>)],
-    copies: &[(String, PathBuf)],
-    to: &Path,
-) -> Result<(), OpError> {
+fn write_files(files: &[(String, Vec<u8>)], copies: &[(String, PathBuf)], to: &Path) -> Result<(), OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
     if to.exists() {
         build_core::fsx::remove_tree(to).map_err(|e| fail(to, &e))?;

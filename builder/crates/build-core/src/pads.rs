@@ -1366,7 +1366,9 @@ mod sdl {
 
     /// A device container's id from a HID device's path (Windows' SetupAPI): `None` without one.
     #[cfg(all(windows, feature = "xbox-console"))]
-    fn container_of(_path: &CStr) -> Option<[u8; 16]> { None }
+    fn container_of(_path: &CStr) -> Option<[u8; 16]> {
+        None
+    }
 
     #[cfg(all(windows, not(feature = "xbox-console")))]
     fn container_of(path: &CStr) -> Option<[u8; 16]> {

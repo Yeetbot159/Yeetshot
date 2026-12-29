@@ -969,9 +969,9 @@ impl Settings {
                 .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
             // A live index can still be the same after a device list changes while its saved id is different.
             let changed = if sampled.is_some() {
-                lines.iter().any(|(key, text)| {
-                    self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str())
-                })
+                lines
+                    .iter()
+                    .any(|(key, text)| self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str()))
             } else {
                 setting::json_of(s, &v) != before
             };
@@ -1707,7 +1707,10 @@ mod tests {
         }
         let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
         s.attach(&main, &mut st, "system/x", &m);
-        assert!(s.set(&main, &mut st, "system/x", &m, "budget", &J::from(768)).is_err(), "a mod's own set keeps to the steps");
+        assert!(
+            s.set(&main, &mut st, "system/x", &m, "budget", &J::from(768)).is_err(),
+            "a mod's own set keeps to the steps"
+        );
     }
 
     #[test]

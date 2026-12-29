@@ -1255,11 +1255,21 @@ pub struct Sys;
 #[cfg(all(windows, feature = "xbox-console"))]
 impl Hid for Sys {
     type Dev = Dev;
-    fn nodes(&self) -> Vec<Node> { Vec::new() }
-    fn open(&self, _: &str, _: bool) -> Option<Dev> { None }
-    fn read(&self, _: &mut Dev, _: &mut [u8]) -> Read { Read::Gone }
-    fn set_feature(&self, _: &mut Dev, _: &[u8]) -> bool { false }
-    fn get_feature(&self, _: &mut Dev, _: &mut [u8]) -> Option<usize> { None }
+    fn nodes(&self) -> Vec<Node> {
+        Vec::new()
+    }
+    fn open(&self, _: &str, _: bool) -> Option<Dev> {
+        None
+    }
+    fn read(&self, _: &mut Dev, _: &mut [u8]) -> Read {
+        Read::Gone
+    }
+    fn set_feature(&self, _: &mut Dev, _: &[u8]) -> bool {
+        false
+    }
+    fn get_feature(&self, _: &mut Dev, _: &mut [u8]) -> Option<usize> {
+        None
+    }
     fn close(&self, _: Dev) {}
 }
 

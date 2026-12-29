@@ -1252,7 +1252,8 @@ pub(crate) mod tests {
             &|part, rel| {
                 part == Part::Romfs
                     && (rel == "Pack/ZsDic.pack.zs"
-                        || (rel.starts_with("Model/") && rel.ends_with(".bfres.zs")
+                        || (rel.starts_with("Model/")
+                            && rel.ends_with(".bfres.zs")
                             && !rel.ends_with(".anim.bfres.zs")))
             },
             &mut |_| {},

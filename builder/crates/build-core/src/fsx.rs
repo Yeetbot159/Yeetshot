@@ -73,7 +73,12 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 /// (issue 24). The link takes 2 to 8 minutes there, so this waits for longer than one; all of a run's waits together have an end.
 pub fn patient<T>(read: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     static WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    patient_with(read, |e| cfg!(any(windows, test)) && e.raw_os_error().is_some_and(out_of_resources), &WAITED, 15 * 60 * 1000)
+    patient_with(
+        read,
+        |e| cfg!(any(windows, test)) && e.raw_os_error().is_some_and(out_of_resources),
+        &WAITED,
+        15 * 60 * 1000,
+    )
 }
 
 /// The temporary file `tmp` made by `make`, as [`patient`] tries it: what a refused try left of it goes before the next, and
@@ -393,7 +398,11 @@ mod tests {
         };
         assert_eq!(busy(2, 1450).unwrap(), 3, "issue 24: it passes once the linker is done");
         assert_eq!(busy(1, 5).unwrap_err().raw_os_error(), Some(5), "another error is said at once");
-        assert_eq!(busy(i32::MAX, 1450).unwrap_err().raw_os_error(), Some(1450), "one that never passes is said in the end");
+        assert_eq!(
+            busy(i32::MAX, 1450).unwrap_err().raw_os_error(),
+            Some(1450),
+            "one that never passes is said in the end"
+        );
         assert_eq!(busy(1, 1450).unwrap_err().raw_os_error(), Some(1450), "the waits of all the reads have one end");
     }
 

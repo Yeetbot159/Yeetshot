@@ -545,9 +545,7 @@ fn plan_host(
     if uwp {
         // (host/uwp's window in place of host/display.c; no Media Foundation: AV1 movies decode on dav1d, and
         // host/nn_video.c's VP8/VP9 decoders stand unused since every movie is AV1)
-        srcs.retain(|p| {
-            p.file_name().and_then(|f| f.to_str()).is_none_or(|f| !matches!(f, "display.c" | "mf_av1.c"))
-        });
+        srcs.retain(|p| p.file_name().and_then(|f| f.to_str()).is_none_or(|f| !matches!(f, "display.c" | "mf_av1.c")));
         let uwp_dir = l.r("host/uwp");
         srcs.extend(sorted_files(&uwp_dir, |f| f.ends_with(".c")));
     }
@@ -1161,10 +1159,19 @@ mod tests {
             nm: None,
         };
         let l = Layout::of(&o);
-        let p = plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
-            .unwrap();
+        let p = plan(&Inputs {
+            options: &o,
+            tc: &tc,
+            layout: &l,
+            version: "-DV".into(),
+            shader_stamp: None,
+            vk_pgo: Pgo::Off,
+        })
+        .unwrap();
         // (host/uwp's window in place of host/display.c; the app's exports are compiled in)
-        assert!(named(&p, "display_uwp.c").source.to_string_lossy().replace('\\', "/").ends_with("host/uwp/display_uwp.c"));
+        assert!(
+            named(&p, "display_uwp.c").source.to_string_lossy().replace('\\', "/").ends_with("host/uwp/display_uwp.c")
+        );
         assert!(p.units.iter().any(|u| u.name == "uwp_entry.c") && p.units.iter().any(|u| u.name == "win32_uwp.c"));
         assert!(p.units.iter().all(|u| u.name != "display.c"), "host/display.c is compiled");
         // (Media Foundation is desktop-only: its AV1 decoder is out; dav1d decodes the AV1 movies instead, through
@@ -1208,8 +1215,15 @@ mod tests {
             nm: None,
         };
         let l = Layout::of(&o);
-        let e = plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
-            .unwrap_err();
+        let e = plan(&Inputs {
+            options: &o,
+            tc: &tc,
+            layout: &l,
+            version: "-DV".into(),
+            shader_stamp: None,
+            vk_pgo: Pgo::Off,
+        })
+        .unwrap_err();
         assert_eq!(e.code(), "xbox_needs_mingw", "{e:?}");
     }
 

@@ -456,7 +456,10 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
         (Stage::Lift, time("lift", 57.0 * cpu)),
         // Use a full compile baseline until the compiler knows how many objects it needs.
         (Stage::Compile, compile),
-        (Stage::Finish, time("finish", finish_seconds(program.is_file(), build_compile::pace::Pace::from_env().console()))),
+        (
+            Stage::Finish,
+            time("finish", finish_seconds(program.is_file(), build_compile::pace::Pace::from_env().console())),
+        ),
     ]);
     if shaders {
         // The saved shader time can be only the tail of work done during compile, or a cached read.

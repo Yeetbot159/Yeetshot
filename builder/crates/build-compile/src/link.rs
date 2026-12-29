@@ -405,8 +405,13 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
         let section = if big { u32_at(s, 12) as i32 } else { i32::from(u16_at(s, 12) as i16) };
         let (class, aux) = (s[entry - 2], s[entry - 1]);
         let more = (0..aux).filter_map(|_| rows.next()).next();
-        let Some(place) = usize::try_from(section).ok().and_then(|i| alone.get_mut(i.checked_sub(1)?)) else { continue };
-        if class == 3 && let Some(definition) = more && s[8..12] == [0; 4] {
+        let Some(place) = usize::try_from(section).ok().and_then(|i| alone.get_mut(i.checked_sub(1)?)) else {
+            continue;
+        };
+        if class == 3
+            && let Some(definition) = more
+            && s[8..12] == [0; 4]
+        {
             // (a section's own symbol: IMAGE_COMDAT_SELECT_NODUPLICATES is -ffunction-sections', one definition or an error)
             *place |= definition[14] == 1;
         } else if class == 2 && *place {
@@ -415,15 +420,19 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
             } else {
                 s[..8].split(|&b| b == 0).next().unwrap_or_default()
             };
-            if let Ok(name) = std::str::from_utf8(name) && !name.is_empty() {
+            if let Ok(name) = std::str::from_utf8(name)
+                && !name.is_empty()
+            {
                 return Ok(Some(name.to_string()));
             }
         }
     }
-    let nothing = |h: &[u8]| u32_at(h, 16) == 0 || h.starts_with(b".debug") || {
-        // (a name past eight characters: `/` and its place in the string table)
-        let at = std::str::from_utf8(&h[1..8]).ok().and_then(|n| n.trim_end_matches('\0').parse::<usize>().ok());
-        h[0] == b'/' && at.and_then(|at| names.get(at..)).is_some_and(|n| n.starts_with(b".llvm_addrsig"))
+    let nothing = |h: &[u8]| {
+        u32_at(h, 16) == 0 || h.starts_with(b".debug") || {
+            // (a name past eight characters: `/` and its place in the string table)
+            let at = std::str::from_utf8(&h[1..8]).ok().and_then(|n| n.trim_end_matches('\0').parse::<usize>().ok());
+            h[0] == b'/' && at.and_then(|at| names.get(at..)).is_some_and(|n| n.starts_with(b".llvm_addrsig"))
+        }
     };
     let whole = headers.len() as u64 == u64::from(sections) * 40;
     Ok((whole && headers.chunks_exact(40).all(nothing)).then(String::new))
@@ -604,7 +613,9 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         let status = status.map(|s| s.expect("not stopped"));
         let failed = !status.as_ref().is_ok_and(|s| s.success());
         let this = Linked { ok: !failed, skipped: false, said: said.clone() };
-        if one_file && failed && this.input_left_out()
+        if one_file
+            && failed
+            && this.input_left_out()
             && let Some(wait) = left_out_wait(tries, console)
         {
             log(&format!(
@@ -923,7 +934,9 @@ mod tests {
                        ld.lld: error: <root>: undefined symbol: longshot_uwp_main\r\n";
         assert!(linked(exports).input_left_out() && linked(exports).objects_left_out());
         assert!(!linked(&format!("{exports}ld.lld: error: undefined symbol: f_80000020\r\n")).input_left_out());
-        assert!(linked("ld.lld: error: undefined symbol: _initterm\n>>> x.link1.a(dllcrt2.o):(_CRT_INIT)").input_left_out());
+        assert!(
+            linked("ld.lld: error: undefined symbol: _initterm\n>>> x.link1.a(dllcrt2.o):(_CRT_INIT)").input_left_out()
+        );
         assert!(linked("ld.lld: error: undefined symbol: __declspec(dllimport) CreateFile2\n>>> a.o").input_left_out());
         assert!(!linked("ld.lld: error: failed to write output: No space left on device").input_left_out());
         assert!(!linked("").input_left_out());
@@ -980,14 +993,35 @@ mod tests {
         let crt = d.join("dllcrt2.o");
         std::fs::write(&crt, b"crt").unwrap();
         let out = d.join("b/a.o"); // (an output named as an object is none)
-        let args = ["ld.lld", "-o", &word(&out), &word(&crt), "-Ldir", &word(&objects[0]), &word(&objects[2]), "gone.o", "-lucrt"]
-            .map(String::from);
+        let args = [
+            "ld.lld",
+            "-o",
+            &word(&out),
+            &word(&crt),
+            "-Ldir",
+            &word(&objects[0]),
+            &word(&objects[2]),
+            "gone.o",
+            "-lucrt",
+        ]
+        .map(String::from);
         let all = direct_objects(&args, &[objects[0].clone(), objects[2].clone()]);
         assert_eq!(all, [crt, objects[0].clone(), objects[2].clone()]);
         let archive = word(&archive);
         assert_eq!(
             bundled(&args[..], &all, Path::new(&archive), &["own".into()]),
-            ["ld.lld", "--whole-archive", &archive, "--no-whole-archive", "--undefined=own", "-o", &word(&out), "-Ldir", "gone.o", "-lucrt"]
+            [
+                "ld.lld",
+                "--whole-archive",
+                &archive,
+                "--no-whole-archive",
+                "--undefined=own",
+                "-o",
+                &word(&out),
+                "-Ldir",
+                "gone.o",
+                "-lucrt"
+            ]
         );
     }
 
@@ -1061,7 +1095,10 @@ mod tests {
         let d = crate::testdir("symtab");
         let objects = [d.join("one.o"), d.join("two.o"), d.join("crtend.o")];
         // (a name two objects may each define, a template's, finds only one of them: it is not the object's own)
-        let one = coff(&[(".text", 0, 0), (".text$a", 9, 2), (".text$b", 9, 1)], &[("shared", 2, 2), ("own_name_of_one", 3, 2)]);
+        let one = coff(
+            &[(".text", 0, 0), (".text$a", 9, 2), (".text$b", 9, 1)],
+            &[("shared", 2, 2), ("own_name_of_one", 3, 2)],
+        );
         let two = coff(&[(".text", 5, 0)], &[("gone", 0, 2), ("local", 1, 3), ("two", 1, 2)]);
         // (the runtime's empty one: nothing in it to miss)
         let empty = coff(&[(".text", 0, 0), (".debug$S", 156, 0)], &[]);
@@ -1104,7 +1141,8 @@ mod tests {
         let own = write_archive(&archive, &objects).unwrap();
         let word = |p: &Path| p.display().to_string();
         let (dll, map) = (d.join("x.dll"), d.join("x.map"));
-        let args = ["ld.lld", "-m", "i386pep", "--shared", "-e", "DllMainCRTStartup", "--gc-sections"].map(String::from);
+        let args =
+            ["ld.lld", "-m", "i386pep", "--shared", "-e", "DllMainCRTStartup", "--gc-sections"].map(String::from);
         let args = [&args[..], &["-Map".into(), word(&map), "-o".into(), word(&dll)]].concat();
         let link = |args: &[String]| {
             let out = std::process::Command::new(bin.join("ld.lld")).args(&args[1..]).output().unwrap();
