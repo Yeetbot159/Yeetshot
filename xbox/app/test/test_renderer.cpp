@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "../../../gpu/d3d12/d3d_prepare_api.h"
 #include "../../../gpu/vk/vk_api.h"
 #include "../dcomp_shim.h"
 #include "../modules.h"
@@ -377,6 +378,79 @@ DWORD WINAPI display_main(void* p) {   // (host/uwp/display_uwp.c's thread: host
     return 0;
 }
 
+// ---- the launcher's Precompile, before the game: made-up compute shaders, each of a workgroup size of its own ----
+constexpr uint32_t kShaders = 40;
+struct MadeUp {
+    uint8_t control[0xd8]{};
+    uint32_t code[12]{0x00077802, 7, 0x00000f00, 0x000fe200,             // MOV R7, 7
+                      0xff000986, 0x00003007, 0x0c10e906, 0x000fee00,   // STG [UR6+0x30], R7
+                      0x0000794d, 0, 0x03800000, 0x000fea00};           // EXIT
+    explicit MadeUp(uint32_t number) {
+        const uint32_t magic = 0x98761234, bytes = sizeof code, one = 1;
+        const uint16_t compute = 5;
+        memcpy(control, &magic, 4), memcpy(control + 0x56, &compute, 2);
+        for (const int at : {0x38, 0x40, 0x44}) memcpy(control + at, &bytes, 4);
+        const uint32_t threads = 1 + number;
+        memcpy(control + 0x58, &threads, 4);
+        for (const int at : {0x5c, 0x60}) memcpy(control + at, &one, 4);
+    }
+};
+void list_write(const std::string& path) {   // (nx2/shader_census.py's file; the last program's stage is cut short)
+    std::vector<uint8_t> b;
+    const auto put = [&b](const void* p, size_t n) { b.insert(b.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
+    const auto word = [&put](uint32_t v) { put(&v, 4); };
+    put("HKSEED01", 8), word(kShaders + 1), word(kShaders + 1);
+    for (uint32_t i = 0; i <= kShaders; i++) {
+        const MadeUp m(i);
+        const uint64_t key = 0x1000 + i;
+        const uint32_t code = i < kShaders ? sizeof m.code : 16;
+        put(&key, 8), word(5), word(sizeof m.control), word(code);
+        put(m.control, sizeof m.control), put(m.code, code);
+    }
+    for (uint32_t i = 0; i <= kShaders; i++) word(1), word(i);
+    FILE* f = fopen(path.c_str(), "wb");
+    NEED(f && fwrite(b.data(), 1, b.size(), f) == b.size() && !fclose(f));
+}
+void prepare(const std::string& list) {
+    void* m = lx::modules::load_library("longshot_d3d12.dll");
+    auto fn = m ? reinterpret_cast<longshot_d3d12_prepare_fn>(lx::modules::proc_address(m, "longshot_d3d12_prepare")) : nullptr;
+    NEED(fn);
+    struct Seen {
+        LongshotPrepareAt last{};
+        int calls = 0, stop_at = -1;
+        bool back = false, both = false;
+    } seen;
+    LongshotPrepareAsk ask{LONGSHOT_PREPARE_VERSION, 6, list.c_str(), &seen, [](const char* s) {
+                               std::lock_guard g(said_mu);
+                               said.push_back(s), printf("| %s\n", s), fflush(stdout);
+                           },
+                           [](void* ctx, const LongshotPrepareAt* at) {
+                               auto* s = static_cast<Seen*>(ctx);
+                               s->back |= at->step < s->last.step || at->done > at->total || at->work_done > at->work_total ||
+                                          (at->step == s->last.step && (at->done < s->last.done || at->work_done < s->last.work_done));
+                               s->both |= at->step == LONGSHOT_PREPARE_PIPELINES;
+                               s->last = *at;
+                               return int(s->calls++ == s->stop_at);
+                           }};
+    LongshotPrepareGot got{};
+    const auto said_so = [&got](const char* what) {
+        printf("%s: result %d, %u shaders, %u kept, %u left to play, %u pipelines, %u MB\n", what, got.result, got.shaders, got.shaders_kept,
+               got.shaders_left, got.pipelines, got.memory_mb);
+    };
+    ask.version = 99, fn(&ask, &got), ask.version = LONGSHOT_PREPARE_VERSION;
+    CHECK(got.result == LONGSHOT_PREPARE_NO_RENDERER);
+    ask.list = "no list here", fn(&ask, &got), ask.list = list.c_str();
+    CHECK(got.result == LONGSHOT_PREPARE_NO_LIST);
+    seen = {}, seen.stop_at = 0, fn(&ask, &got), said_so("stopped at once");
+    CHECK(got.result == LONGSHOT_PREPARE_STOPPED && !got.pipelines);
+    const uint32_t before = got.shaders;
+    seen = {}, fn(&ask, &got), said_so("the first whole one");
+    CHECK(got.result == LONGSHOT_PREPARE_DONE && before + got.shaders + got.shaders_kept == kShaders && got.shaders_left == 1);
+    CHECK(got.pipelines == kShaders && !seen.back && seen.both && seen.last.done == seen.last.total);
+    seen = {}, fn(&ask, &got), said_so("another");
+    CHECK(got.result == LONGSHOT_PREPARE_DONE && !got.shaders && got.shaders_kept == kShaders && !got.pipelines);   // (all there: nothing made twice)
+}
+
 // The controller, as host/nn_hid.c xinput_poll asks for it: the console's own XInput may not be there, the app's reader is
 void controller() {
     lx::modules::set_win32(no_desktop);
@@ -437,6 +511,12 @@ int main(int argc, char** argv) {
     lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
     lx::modules::set_win32(no_desktop);
     lx::dcomp::set_show(show);
+
+    const std::string kept = std::string(argv[1]) + "\\cache", list = std::string(argv[1]) + "\\longshot_shaders.bin";
+    CreateDirectoryA(kept.c_str(), nullptr);
+    set_env("RX_D3D12_CACHE_DIR", kept.c_str());
+    list_write(list);
+    prepare(list);
 
     Start s;
     CloseHandle(CreateThread(nullptr, 0, display_main, &s, 0, nullptr));
@@ -538,6 +618,24 @@ int main(int argc, char** argv) {
             if (near_by(last_pixel[0]) && near_by(last_pixel[1])) printf("a scaled copy, %s: %08x\n", k.what, last_pixel[0]);
             else printf("FAILED: a scaled copy, %s, shows %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
         }
+    }
+    {   // the game dispatches one of the shaders prepared: its pipeline is the one made then
+        const MadeUp m(7);
+        memcpy(guest + kPool + 0x3000000, m.control, sizeof m.control), memcpy(guest + kPool + 0x3001000, m.code, sizeof m.code);
+        nvn_prog prog{};
+        prog.magic = 1, prog.nstage = 1, prog.serial = 1;
+        prog.sd[0] = {kPool + 0x3001000, kPool + 0x3000000};
+        Commands c;
+        c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+        c.add(NOP_DISPATCH, nvn_p_dispatch{1, 1, 1, 0});
+        c.end();
+        const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+        s.r->nvn_submit_q(&handle, 1, 1);
+        NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+        std::lock_guard g(said_mu);
+        bool taken = false;
+        for (const std::string& l : said) taken |= l.find("a slow pipeline was made ahead: the game waited 0.0 s") != std::string::npos;
+        if (!taken) out("FAILED: the game does not take the pipeline the preparation made"), failures++;
     }
     int64_t shown = 0, draws = 0;
     int w = 0, h = 0;

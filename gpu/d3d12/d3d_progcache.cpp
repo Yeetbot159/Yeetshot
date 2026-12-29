@@ -314,9 +314,9 @@ struct ProgramFile {
         end = at;
         return true;
     }
-    /// The payloads of key's records not read yet, read now (each once); one whose bytes or key are not its check's is left out
-    /// (damaged)
-    std::vector<std::vector<uint8_t>> take(uint64_t key) {
+    /// The payloads of key's records not read yet, read now (each once, unless peek); one whose bytes or key are not its check's is
+    /// left out (damaged)
+    std::vector<std::vector<uint8_t>> take(uint64_t key, bool peek = false) {
         std::vector<std::vector<uint8_t>> out;
         const auto it = unread.find(key);
         if (it == unread.end()) return out;
@@ -329,7 +329,7 @@ struct ProgramFile {
             }
             out.push_back(std::move(b));
         }
-        unread.erase(it);
+        if (!peek) unread.erase(it);
         return out;
     }
     /// A record added after the last. false: the file failed (closed: nothing more is read or added; a record written in part is
@@ -378,6 +378,11 @@ void file_open() {
 
 }  // namespace
 
+void progcache_open() {
+    std::lock_guard<std::mutex> lk(cache_mu);
+    file_open();
+}
+
 void progcache_load(uint64_t key, std::vector<std::unique_ptr<Program>>& variants) {
     std::lock_guard<std::mutex> lk(cache_mu);
     file_open();
@@ -403,6 +408,19 @@ void progcache_load(uint64_t key, std::vector<std::unique_ptr<Program>>& variant
         }
     }
     work_add(kWorkCacheRead, work_clock() - t0, bytes);
+}
+
+std::vector<std::unique_ptr<Program>> progcache_peek(uint64_t key) {
+    std::vector<std::vector<uint8_t>> payloads;
+    {
+        std::lock_guard<std::mutex> lk(cache_mu);
+        file_open();
+        payloads = file.take(key, true);
+    }
+    std::vector<std::unique_ptr<Program>> out;
+    for (const std::vector<uint8_t>& b : payloads)
+        if (auto p = program_of(key, b.data(), b.size())) out.push_back(std::move(p));
+    return out;
 }
 
 void progcache_save(const Program& p) {

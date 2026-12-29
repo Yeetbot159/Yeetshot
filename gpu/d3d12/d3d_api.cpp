@@ -40,6 +40,8 @@ std::wstring own_folder() {
     return slash == std::wstring::npos ? L"." : p.substr(0, slash);
 }
 
+}  // namespace
+
 /// Whether Mesa's spirv_to_dxil.dll is where the translator looks for it (d3d_shader.cpp mesa(): RX_D3D12_MESA, a folder or
 /// the DLL, else beside this DLL, else the game's folder), with the two calls it takes. Without it this back end draws
 /// nothing, so mkwvk_init does not start it and the host starts Vulkan (host/rx_backend.c rx_start). The one found stays
@@ -61,6 +63,8 @@ bool translator_found() {
     }
     return false;
 }
+
+namespace {
 
 /// Whether the host loaded this DLL as longshot_vk.dll, Vulkan's: a game whose host knows no Direct3D 12 back end, this one
 /// put in Vulkan's place (the swap zip's use-d3d12.bat). Such a host has logged "report: renderer Vulkan" before start()
@@ -320,6 +324,10 @@ extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp: the host vk_fps.cpp read
 
 const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
     if (!host || host->version != MKWVK_API_VERSION) return nullptr;
+    if (d3d::dev.dev && !d3d::device_there()) {   // (longshot_d3d12_prepare had it, and the driver stopped)
+        host->log("d3d12: the device was lost before the game started: the app has to be started again");
+        return nullptr;
+    }
     d3d::host = host;
     mkwvk::host = host;   // (vk_fps.cpp reads it: the FPS counter's host timing)
     if (!d3d::translator_found()) {   // (nothing would be drawn: nothing made here, the host starts Vulkan instead)
@@ -327,7 +335,7 @@ const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
                   "start");
         return nullptr;
     }
-    if (!d3d::device_create()) return nullptr;
+    if (!d3d::dev.dev && !d3d::device_create()) return nullptr;   // (there already: longshot_d3d12_prepare made it)
     d3d::host = d3d::copy_pools_decide(host);
     d3d::description = d3d::dev.name + " (Direct3D 12)";
     d3d::settings_load();   // (Intel XeSS and the preparation start with the back end: api_start, the swapchain made)

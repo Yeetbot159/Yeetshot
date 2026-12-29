@@ -57,6 +57,7 @@ std::condition_variable queued_cv;   // (jobs_mu) a job queued
 std::condition_variable done_cv;     // (jobs_mu) a job done
 std::deque<JobRef> queue;            // (jobs_mu) the jobs no thread has started, oldest first
 int workers = -1;                    // (jobs_mu) started at the first push
+int leaving = 0;                     // (jobs_mu) those that end as they are free (job_workers_set)
 std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not started, oldest first
 int idle_running = 0;                     // (jobs_mu)
 int making = 0;                           // (jobs_mu) the workers making a job's
@@ -136,7 +137,12 @@ void worker() {
         {
             std::unique_lock<std::mutex> lk(jobs_mu);
             for (;;) {
-                queued_cv.wait(lk, [] { return !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
+                queued_cv.wait(lk, [] { return leaving > 0 || !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
+                if (leaving > 0) {
+                    leaving--;
+                    queued_cv.notify_one();   // (what woke this one may have been a job)
+                    return;
+                }
                 // (a job does not count the idle lane's: near the limit it waited for the one pipeline made ahead, up to 23 s)
                 const int level = memory_level();
                 const int slow = slow_jobs();
@@ -344,6 +350,22 @@ int jobs_running() {
 int job_workers() {
     std::lock_guard<std::mutex> g(jobs_mu);
     return workers;
+}
+
+void job_workers_set(int n) {
+    {
+        std::lock_guard<std::mutex> g(jobs_mu);
+        workers_start();
+        if (workers <= 0) return;   // (RX_D3D12_WORKERS=0: each job is made where it is pushed)
+        n = n > 0 ? std::min(n, 64) : workers_wanted();
+        for (; workers < n; workers++) {
+            if (leaving > 0) leaving--;
+            else std::thread(worker).detach();
+        }
+        leaving += workers - n;
+        workers = n;
+    }
+    queued_cv.notify_all();
 }
 
 }  // namespace d3d

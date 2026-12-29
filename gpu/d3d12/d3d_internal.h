@@ -170,6 +170,7 @@ void draws_list_closing(ID3D12GraphicsCommandList* l);
 /// wait, its kind). slot: a wait for ring space, which its caller times into kWorkRingWait and the counter takes from there
 /// (d3d_menu_stubs.cpp slot_wait_ns): not timed here, or it would count twice
 void gpu_wait(uint64_t value, bool slot = false);
+bool translator_found();   // (d3d_api.cpp) Mesa's spirv_to_dxil.dll loads: without it nothing is translated
 bool device_there();   // (any thread) whether the device is there still, by its own word: dev.lost comes with the first failure device_ok sees
 bool device_ok(HRESULT hr, const char* what);   // false and logged on a failure; a removed device says why (DRED)
 void rings_flushed(uint64_t value);     // (d3d_draw.cpp; cmd_flush) the open list went to the GPU as value: what it took is freed then
@@ -730,13 +731,26 @@ bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob);
 /// (any thread) pso's blob kept for the next runs, under key: once, unless again (the driver refused the blob kept, which this
 /// one replaces)
 void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again = false);
-/// (any thread; RX_D3D12_WARM_COMPUTE) The compute pipelines earlier runs took long to make are made ahead on the idle lane, from
-/// the first call with the compute root signature on
-void warm_begin(ID3D12RootSignature* root);
+/// (d3d_draw.cpp) What makes a pipeline, the same in every run
+PipeKey pipe_key(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
+PipeKey pipe_key(const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);
+/// (any thread; RX_D3D12_WARM_COMPUTE) The pipelines earlier runs took long to make are made ahead on the idle lane, from the first
+/// call with the root signatures on
+void warm_begin(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
+/// (any thread) Their list opened, with nothing made: how many there are. 0 as well where the switch is off (warm_on)
+size_t warm_open(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
+bool warm_on();
+enum class MadeAhead { kMade, kHad, kRefused, kLost };   // (kHad: nothing to do; kLost: the device is gone)
+/// (any thread, after warm_open) The i-th of them made here, for the game to take; or a compute pipeline of any program
+MadeAhead warm_make(size_t i);
+MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);
 /// (a worker) The pipeline made ahead for key, waited for while it is being made. false: none, the caller makes it
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);
-/// (a worker) d's pipeline took ns to make: its shader kept for the next run when that was long
+/// (any thread) Memory is short: those the game has not asked for go, the slow ones stay
+void warm_drop();
+/// (a worker) d's pipeline took ns to make: what makes it kept for the next run when that was long
 void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns);
+void warm_add(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, int64_t ns);
 /// (d3d_draw.cpp) The root signatures every pipeline is made with, as serialized, hashed: in the store's stamp
 uint64_t roots_hash();
 
@@ -765,6 +779,7 @@ void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urg
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
 int jobs_running();                       // shaders and pipelines being made now, those past 60 s not counted
 int job_workers();                        // the workers started (-1: none yet, the first push starts them)
+void job_workers_set(int n);              // so many from now on, a job being made finished first; 0: as in the game
 
 // ---- d3d_present.cpp: the swapchain, the window, shots ----
 bool present_start(void* hwnd);

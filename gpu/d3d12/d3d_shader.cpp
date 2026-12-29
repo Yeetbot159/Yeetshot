@@ -2651,7 +2651,7 @@ bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]) {
     return true;
 }
 
-Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out) {
+Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out) {
     // (each stage by its NVN stage, its code area as far as its control section says: what read_code reads of a draw's)
     const PrepareStage* by[8]{};
     uint32_t ends[8]{};
@@ -2701,6 +2701,7 @@ Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::
     const uint64_t key = compute ? head[5].key
                          : mesh  ? mesh_key(by[6] ? &head[6] : nullptr, head[7], fs_head, nullptr, float_outputs)
                                  : graphics_key(head[0], fs_head, vattr, float_outputs);
+    if (key_out) *key_out = key;
     {
         std::lock_guard<std::mutex> lk(shader_mu);
         if (programs.count(key)) return Prepared::kKept;   // (this run's draws translated it, or read it in)

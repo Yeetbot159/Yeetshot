@@ -1,6 +1,7 @@
 // The launcher's portable parts on a PC: the console models, the two modes' settings and how they are written into
 // longshot_options.ini, the build estimate, finding game folders on a drive (a temporary folder standing in for it),
 // launcher.ini's settings round trip, and the renderer choice RX_D3D12.
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -44,6 +45,7 @@
 #include "../modules.h"
 #include "../notes_layout.h"
 #include "../optimise_progress.h"
+#include "../prepare_progress.h"
 #include "../profiles.h"
 #include "../save_backup.h"
 #include "../settings.h"
@@ -388,6 +390,8 @@ static void test_last_work() {
     CHECK(closed.find("build was cut short: the console closed") != std::string::npos && closed.find("press Build") != std::string::npos, "a build the console closed");
     CHECK(crashed.find("build was cut short: YeetShot was closed or stopped") != std::string::npos, "one that ended on the screen");
     CHECK(copy.find("Optimise ROMFS was cut short") != std::string::npos && copy.find("not whole") != std::string::npos, "the optimiser's copy");
+    const std::string shaders = cut(What::prepare, true, false);
+    CHECK(shaders.find("Precompile was cut short: the console closed") != std::string::npos && shaders.find("press Precompile") != std::string::npos, "Precompile's shaders");
     CHECK(lx::LastWork(file).before().empty(), "said once, and nothing when nothing ran");
     std::ofstream(file) << "running\n";
     CHECK(lx::LastWork(file).before().empty(), "a file that is not whole says nothing");
@@ -644,6 +648,42 @@ int main() {
         const double at = o.fraction;
         o.begin(lx::OptimiseProgress::copy);
         CHECK(o.fraction == at, "nor back");
+    }
+
+    // (Precompile: each step's bar, and the time left at the pace of its last two minutes)
+    {
+        lx::PrepareProgress o;
+        const uint64_t t = 5000;
+        CHECK(o.fraction < 0 && o.words(t).empty() && o.left().empty(), "no bar before Precompile starts");
+        // (a second start: the first 10,000 are there already and go by in a second, then 10 programs a second)
+        o.at({LONGSHOT_PREPARE_SHADERS, 0, 38809, 0, 388090000}, t);
+        o.at({LONGSHOT_PREPARE_SHADERS, 10000, 38809, 100000000, 388090000}, t + 1000);
+        CHECK(o.words(t + 1000) == "Step 1 of 2: shaders  |  25.7%  |  10000 of 38809  |  working out the time left", "no guess from what was there");
+        const auto on = [&](uint32_t from, uint32_t to) {
+            for (uint32_t s = from; s <= to; s++) o.at({LONGSHOT_PREPARE_SHADERS, 10000 + s * 10, 38809, 100000000 + s * 100000ull, 388090000}, t + 1000 + s * 1000);
+        };
+        on(1, 300);
+        CHECK(o.words(t + 301000) == "Step 1 of 2: shaders  |  33.4%  |  13000 of 38809  |  5 min so far  |  about 43 min left", "the pace now, not the start's");
+        lx::PrepareProgress away = o;
+        away.paused(3600000);
+        CHECK(away.words(t + 301000 + 3600000) == o.words(t + 301000), "the time out of the app is not Precompile's");
+        for (uint32_t s = 301; s <= 480; s++) o.at({LONGSHOT_PREPARE_SHADERS, 13000, 38809, 130000000, 388090000}, t + 1000 + s * 1000);
+        CHECK(o.left() == "taking longer than expected", "one that sticks is said");
+        o.at({LONGSHOT_PREPARE_PIPELINES, 0, 300, 0, 9000000}, t + 500000);
+        CHECK(o.fraction == 0 && o.words(t + 500000) == "Step 2 of 2: pipelines  |  0.0%  |  0 of 300  |  8 min so far  |  working out the time left", "the second step has a bar of its own");
+        o.at({LONGSHOT_PREPARE_PIPELINES, 300, 300, 9000000, 9000000}, t + 560000);
+        CHECK(o.fraction == 1 && o.left().empty(), "whole when it is done");
+        lx::PrepareProgress none;
+        none.at({LONGSHOT_PREPARE_PIPELINES, 0, 0, 0, 0}, t);
+        CHECK(none.fraction == 0 && none.left() == "working out the time left", "a step with nothing to do");
+        CHECK(lx::prepare_room(0) == 4ull << 30 && lx::prepare_room(2ull << 30) == 2ull << 30 && lx::prepare_room(9ull << 30) == 1ull << 30,
+              "the storage it asks for, less what is there");
+        LongshotPrepareGot g{};
+        g.shaders = 1, g.pipelines = 40, g.shaders_kept = 12;
+        CHECK(lx::prepare_said(g, false).find("1 shader and 40 pipelines made, 12 shaders were there from before. Press Play now") != std::string::npos, "what came of it");
+        g.result = LONGSHOT_PREPARE_STOPPED;
+        CHECK(lx::prepare_said(g, true).find("storage is nearly full") != std::string::npos && lx::prepare_said(g, false).find("goes on from there") != std::string::npos,
+              "stopped for the room, or by the player");
     }
     CHECK(lx::python_noise("Failed to find real location of S:\\Program Files\\WindowsApps\\Longshot\\python\\python.exe") &&
               !lx::python_noise("Traceback (most recent call last):"),

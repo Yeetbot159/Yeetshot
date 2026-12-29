@@ -47,6 +47,7 @@
 #include "../probe/bench.h"
 #include "build_progress.h"
 #include "optimise_progress.h"
+#include "prepare_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
 #include "graphics_retry.h"
@@ -133,7 +134,7 @@ std::string mb(uint64_t bytes) {
 
 fs::path local_folder;
 
-enum class Work { none, optimise, build, play };   // (what the console is busy with: one at a time)
+enum class Work { none, optimise, build, play, prepare };   // (what the console is busy with: one at a time)
 
 struct State {
     std::mutex m;
@@ -150,6 +151,7 @@ struct State {
     Work work = Work::none;
     lx::BuildProgress build;   // (of the build that runs; empty while none does)
     lx::OptimiseProgress optimise;   // (of Optimise ROMFS, the same)
+    lx::PrepareProgress prepare;     // (of Precompile, the same)
     std::vector<std::string> notes;   // (the panel under the rows)
     std::string version = "?";        // (the package's, "v4.0.42.0")
     std::string system = "?";         // (the console's own version, "10.0.26100.1")
@@ -218,7 +220,7 @@ struct Working {
     Working(const Working&) = delete;
     ~Working() {
         std::lock_guard lk(S.m);
-        S.work = Work::none, S.build = {}, S.optimise = {}, S.stopping = false;
+        S.work = Work::none, S.build = {}, S.optimise = {}, S.prepare = {}, S.stopping = false;
     }
 };
 fs::path package_folder;
@@ -742,6 +744,10 @@ void run_romfs_optimise() {
     }
 }
 
+struct Settings;
+std::string needs_restart(const fs::path* module, const Settings* settings);   // (Precompile's, below)
+void restart_for(const std::string& why, const char* then);
+
 void run_or_measure_build() {
     lx::Mode mode;
     lx::Model model;
@@ -758,6 +764,7 @@ void run_or_measure_build() {
         S.work = Work::build;
     }
     Working working;
+    if (const std::string why = needs_restart(nullptr, nullptr); !why.empty()) return restart_for(why, "Build");
     const lx::Profile& p = active_profile(mode, model, memory_limit);
 
     // Look for the packaged builder, then the optional copy on the ROMFS drive.
@@ -1163,40 +1170,54 @@ void watch_code(pel_module* m, uint64_t limit_mb) {
     }
 }
 
-void play() {
-    fs::path module, romfs_folder, drive;
+// Where the game is that the rows name, and what the console is
+struct GamePlace {
+    fs::path romfs_folder, drive, base, module;
     lx::Model model;
     uint64_t memory_limit, expected_memory_limit;
-    std::string build_storage;
-    {
-        std::lock_guard lk(S.m);
-        if (S.work != Work::none || g_playing) return;
-        if (S.romfs < 0 || S.romfs >= int(S.romfs_folders.size())) {
-            S.notes.push_back("Select a ROMFS folder first.");
-            return;
-        }
-        romfs_folder = S.romfs_folders[S.romfs].folder;
-        drive = S.romfs_folders[S.romfs].drive_root;
-        model = S.model, memory_limit = S.memory_limit, expected_memory_limit = S.expected_memory_limit;
-        build_storage = S.tuning.build_storage;
-        S.work = Work::play;
+};
+// The work begins (S.work: a Working ends it). false: something else runs, or no ROMFS is selected, which is said
+bool game_place(Work work, GamePlace& at) {
+    std::lock_guard lk(S.m);
+    if (S.work != Work::none || g_playing) return false;
+    if (S.romfs < 0 || S.romfs >= int(S.romfs_folders.size())) {
+        S.notes.push_back("Select a ROMFS folder first.");
+        return false;
     }
-    Working working;
-    if (drive.empty()) drive = romfs_folder.root_path();
+    at.romfs_folder = S.romfs_folders[S.romfs].folder;
+    at.drive = S.romfs_folders[S.romfs].drive_root;
+    if (at.drive.empty()) at.drive = at.romfs_folder.root_path();
+    at.model = S.model, at.memory_limit = S.memory_limit, at.expected_memory_limit = S.expected_memory_limit;
     // (the module lives where Build put it: the chosen storage)
-    const fs::path base = build_storage == "internal" ? local_folder : drive;
-    module = lx::module_path(base);
+    at.base = S.tuning.build_storage == "internal" ? local_folder : at.drive;
+    at.module = lx::module_path(at.base);
+    S.work = work;
+    return true;
+}
+bool module_there(const GamePlace& at) {
     std::error_code ec;
-    if (!fs::exists(module, ec)) {
-        S.note("No game module yet at " + narrow(module.wstring()) +
-               ": press Build on the Play tab to compile it on this console from the selected ROMFS and ExeFS folders.");
-        return;
-    }
-    keep_saves(drive);
-    S.note("Loading " + narrow(module.wstring()) + "...");
-    S.log("Play: this game was built by " + lx::built_with_text(base) + " (its file: " + file_facts(module) + "); ROMFS " +
-          narrow(romfs_folder.wstring()) + "; " + free_space(drive) + " free on its drive, " + free_space(local_folder) +
-          " in the app's own storage.");
+    if (fs::exists(at.module, ec)) return true;
+    S.note("No game module yet at " + narrow(at.module.wstring()) +
+           ": press Build on the Play tab to compile it on this console from the selected ROMFS and ExeFS folders.");
+    return false;
+}
+
+struct Settings {
+    const lx::Profile* profile;
+    lx::modules::Renderer renderer;
+    lx::AppSettings tuning;
+    int limit_mb;
+    std::wstring text;   // (each as it was put: the renderer reads them once, so another text needs YeetShot started again)
+};
+Settings renderer_settings(const GamePlace& at) {
+    Settings out;
+    const lx::Model model = at.model;
+    const uint64_t memory_limit = at.memory_limit, expected_memory_limit = at.expected_memory_limit;
+    std::error_code ec;
+    const auto put = [&out](const wchar_t* name, const wchar_t* value) {
+        lx::modules::set_env(name, value);
+        if (!wcsncmp(name, L"RX_", 3)) out.text += std::wstring(name) + L"=" + (value ? value : L"") + L"\n";   // (the others are the game's)
+    };
     // (the mode's renderer settings: in the environment the modules read (set_env), before they load and read it)
     lx::Mode mode;
     lx::modules::Renderer renderer;
@@ -1214,52 +1235,50 @@ void play() {
     }
     const lx::Profile& profile = active_profile(mode, model, memory_limit);
     for (const auto& [name, value] : profile.env)
-        lx::modules::set_env(widen(name).c_str(), widen(value).c_str());
+        put(widen(name).c_str(), widen(value).c_str());
     try {
-        S.log("Play: " + std::string(profile.name) + " mode; the app has " +
+        S.log("Settings: " + std::string(profile.name) + " mode; the app has " +
               std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsage() >> 20) + " MB in use of " +
               std::to_string(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit() >> 20) + " before the game loads.");
     } catch (...) {}
     const int limit_mb = lx::limit_to_keep(tuning.hard_limit_mb, (std::max)(memory_limit, expected_memory_limit) >> 20);
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
-    lx::modules::set_env(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
+    put(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
-    lx::modules::set_env(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
+    put(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
     // (the console's memory: the D3D12 back end's budgets sized for a desktop card would take more than this app is given.
     // Apply the verified <5 GB Series S defaults first, then layer the player's Graphics & Advanced tab overrides on top.)
     if (lx::modules::renderer_lean_memory(renderer)) {
         for (const auto& [name, value] : lx::modules::renderer_memory_env(renderer))
-            lx::modules::set_env(widen(name).c_str(), widen(value).c_str());
-        lx::modules::set_env(L"RX_D3D12_MAX_RT_DIM", widen(std::to_string(tuning.max_rt_dim)).c_str());
-        lx::modules::set_env(L"RX_D3D12_MAX_VOL_DIM", widen(std::to_string(tuning.max_vol_dim)).c_str());
-        lx::modules::set_env(L"RX_D3D12_MAX_VOL_DEPTH", widen(std::to_string(tuning.max_vol_depth)).c_str());
-        lx::modules::set_env(L"RX_D3D12_VRAM_BUDGET_MB", widen(std::to_string(tuning.vram_budget_mb)).c_str());
-        lx::modules::set_env(L"RX_D3D12_TEXTURE_BUDGET_MB", widen(std::to_string(tuning.tex_budget_mb)).c_str());
-        lx::modules::set_env(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
-        lx::modules::set_env(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
-        lx::modules::set_env(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
+            put(widen(name).c_str(), widen(value).c_str());
+        put(L"RX_D3D12_MAX_RT_DIM", widen(std::to_string(tuning.max_rt_dim)).c_str());
+        put(L"RX_D3D12_MAX_VOL_DIM", widen(std::to_string(tuning.max_vol_dim)).c_str());
+        put(L"RX_D3D12_MAX_VOL_DEPTH", widen(std::to_string(tuning.max_vol_depth)).c_str());
+        put(L"RX_D3D12_VRAM_BUDGET_MB", widen(std::to_string(tuning.vram_budget_mb)).c_str());
+        put(L"RX_D3D12_TEXTURE_BUDGET_MB", widen(std::to_string(tuning.tex_budget_mb)).c_str());
+        put(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
+        put(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
+        put(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
         // (HOS_RT_POOL_MB: Auto leaves it unset so the host scales the render-target pool with the output;
         //  a chosen value is passed as it is. RX_D3D12_HARD_LIMIT_MB: the governor's 5 GB ceiling)
-        lx::modules::set_env(L"HOS_RT_POOL_MB",
-                              tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
-        lx::modules::set_env(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(limit_mb)).c_str());
-        lx::modules::set_env(L"HOS_RESOURCE_ROOM_MB", widen(std::to_string(lx::room_for_game(limit_mb))).c_str());
+        put(L"HOS_RT_POOL_MB", tuning.rt_pool_mb > 0 ? widen(std::to_string(tuning.rt_pool_mb)).c_str() : nullptr);
+        put(L"RX_D3D12_HARD_LIMIT_MB", widen(std::to_string(limit_mb)).c_str());
+        put(L"HOS_RESOURCE_ROOM_MB", widen(std::to_string(lx::room_for_game(limit_mb))).c_str());
         // (the shaders made are kept in the app's own folder: beside the renderer, in the package, most consoles let nothing
         // be written, and each start made every shader again)
         const fs::path cache = lx::shader_cache_folder(local_folder);
         fs::create_directories(cache, ec);
-        lx::modules::set_env(L"RX_D3D12_CACHE_DIR", fs::is_directory(cache, ec) ? cache.c_str() : nullptr);
+        put(L"RX_D3D12_CACHE_DIR", fs::is_directory(cache, ec) ? cache.c_str() : nullptr);
         S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
                (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +
                ", vol " + std::to_string(tuning.max_vol_dim) + "x" + std::to_string(tuning.max_vol_depth) + ".");
     }
-    fs::create_directories(game_settings_folder(), ec);
-    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res, tuning.game_language, tuning.overlay));
-    lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
-    lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
-    lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
-    if (!tuning.skip_movies) lx::modules::set_env(L"HOS_SKIP_THREAD_NAMES", nullptr);
+    out.profile = &profile, out.renderer = renderer, out.tuning = tuning, out.limit_mb = limit_mb;
+    return out;
+}
+
+void configure_modules() {
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;
@@ -1281,19 +1300,186 @@ void play() {
         return true;
     }();
     (void)modules_ready;
+}
+
+// The game's module, loaded once: Precompile needs it too (the desktop functions the renderer imports are its stand-ins), and Play
+// goes on with the one that is there. null: it did not load, which is said
+struct LoadedGame {
+    pel_module* module = nullptr;
+    fs::path path;
+    std::string facts;
+} g_loaded;   // (S.work's: one at a time)
+pel_module* load_game(const fs::path& path) {
+    if (g_loaded.module) return g_loaded.module;
     char err[512];
-    pel_module* m = lx::modules::load(module.wstring(), err, sizeof err);
+    pel_module* m = lx::modules::load(path.wstring(), err, sizeof err);
     if (!m) {
         S.note(std::string("The game module did not load: ") + err);
-        return;
+        return nullptr;
     }
     // (the desktop functions the renderer and Dozen import, answered by the game's stand-ins: host/uwp/win32_uwp.c)
     if (auto win32 = reinterpret_cast<lx::modules::Lookup>(pel_symbol(m, "longshot_uwp_win32"))) lx::modules::set_win32(win32);
+    g_loaded = {m, path, file_facts(path)};
+    return m;
+}
+
+std::wstring g_prepared_with;   // (S.work's: the settings the renderer read at Precompile; empty: it did not run)
+void unload_game() {
+    if (!g_prepared_with.empty()) return;   // (the renderer is loaded too, and calls into it)
+    pel_unload(g_loaded.module);
+    g_loaded = {};
+}
+
+// Precompile had the renderer read its settings and the game's file be loaded, once for this run of the app
+bool g_prepare_lost = false;    // (as above: the driver stopped in it)
+
+// Why what comes next needs YeetShot started again, "" when it does not. settings: as Play has just put them, null for a build
+std::string needs_restart(const fs::path* module, const Settings* settings) {
+    if (g_prepared_with.empty()) return {};
+    if (g_prepare_lost) return "The console's graphics driver gave up during Precompile";
+    if (!settings) return "Precompile has the game's file open";
+    if (module && (*module != g_loaded.path || file_facts(*module) != g_loaded.facts)) return "The game's file is another one than at Precompile";
+    if (settings->text != g_prepared_with) return "The settings changed after Precompile";
+    return {};
+}
+void restart_for(const std::string& why, const char* then) {
+    S.note(why + ": YeetShot starts again now. Then press " + then + ".");
+    Sleep(4000);   // (to be read)
+    lx::platform_restart();
+    Sleep(2000);   // (the console ends the app: past here it did not)
+    S.note(std::string("The console did not start YeetShot again. Close it (the Menu button on its tile, then Quit), open it, and press ") + then + ".");
+}
+
+std::atomic<bool> g_prepare_stop{false};
+void stop_prepare() {
+    bool again = false;
+    {
+        std::lock_guard lk(S.m);
+        if (S.work != Work::prepare || S.stopping) return;
+        again = S.stop_asked.press(GetTickCount64(), 8000);
+        if (again) S.stopping = true, g_prepare_stop = true;
+    }
+    S.note(again ? "Stopping Precompile: what is being made is finished first..." : "Press A on Precompile once more to stop it. What is made is kept.");
+}
+
+// The Precompile row: the renderer makes the game's shaders and slowest pipelines with no game running (gpu/d3d12/d3d_prepare_api.cpp), in
+// this process, where Play then finds them
+void prepare() {
+    GamePlace at;
+    if (!game_place(Work::prepare, at)) return;
+    Working working;
+    g_prepare_stop = false;
+    if (!module_there(at)) return;
+    lx::modules::Renderer renderer_row;
+    {
+        std::lock_guard lk(S.m);
+        renderer_row = S.renderer;
+    }
+    if (lx::modules::renderer_for_package(renderer_row, g_has_vulkan, g_has_d3d12) != lx::modules::Renderer::d3d12)
+        return S.note("Precompile is for the D3D12 renderer: choose it in the Renderer row.");
+    const fs::path game = lx::game_out(at.base), cache = lx::shader_cache_folder(local_folder);
+    std::error_code ec;
+    fs::path list = game / "longshot_shaders.bin";
+    if (!fs::exists(list, ec) && fs::exists(game / "data" / "longshot_shaders.bin", ec)) list = game / "data" / "longshot_shaders.bin";
+    LongshotPrepareGot got{};
+    if (!fs::exists(list, ec)) {
+        got.result = LONGSHOT_PREPARE_NO_LIST;
+        return S.note(lx::prepare_said(got, false));
+    }
+    {
+        const uint64_t there = fs::file_size(cache / "longshot_d3d12_programs.bin", ec);
+        const uint64_t need = lx::prepare_room(ec ? 0 : there);
+        const auto room = fs::space(local_folder, ec);
+        if (!ec && room.available < need) {
+            bool go;
+            {
+                std::lock_guard lk(S.m);
+                go = S.room_asked.press(GetTickCount64(), 60000);
+            }
+            if (!go)
+                return S.note("Precompile may need " + mb(need) + " of the console's own storage, and " + mb(room.available) +
+                              " is free. Make room, or press it again to make as many shaders as fit.");
+        }
+    }
+    const Settings settings = renderer_settings(at);
+    if (const std::string why = needs_restart(&at.module, &settings); !why.empty()) return restart_for(why, "Precompile");
+    S.log("Precompile: " + narrow(list.wstring()) + " (" + file_facts(list) + "), " + free_space(local_folder) + " free in the app's own storage, " +
+          std::to_string(console_memory() >> 20) + " MB in use.");
+    S.note("Precompile starts. Keep YeetShot on the screen: the console pauses it when you leave the app.");
+    configure_modules();
+    if (!load_game(at.module)) return;
+    g_prepared_with = settings.text;
+    void* renderer = lx::modules::load_library("longshot_d3d12.dll");
+    const auto symbol = [renderer](const char* name) { return renderer ? lx::modules::proc_address(renderer, name) : nullptr; };
+    const auto make = reinterpret_cast<longshot_d3d12_prepare_fn>(symbol("longshot_d3d12_prepare"));
+    if (!make) return S.note("The renderer in this package cannot precompile: install the newest YeetShot.");
+    if (auto asks = reinterpret_cast<void (*)(uint64_t (*)())>(symbol("longshot_d3d12_memory_asks"))) asks(console_memory);
+    struct Going {
+        uint64_t looked = 0;
+        bool no_room = false;
+    } going;
+    const std::string path = narrow(list.wstring());
+    LongshotPrepareAsk ask{};
+    ask.version = LONGSHOT_PREPARE_VERSION;
+    ask.workers = 6;   // (of 8 logical processors: the page and the system have the rest)
+    ask.list = path.c_str(), ask.ctx = &going;
+    ask.log = [](const char* line) { S.log(line); };
+    ask.at = [](void* ctx, const LongshotPrepareAt* now) {
+        auto* g = static_cast<Going*>(ctx);
+        const uint64_t t = GetTickCount64();
+        {
+            std::lock_guard lk(S.m);
+            S.prepare.at(*now, t);
+        }
+        if (t - g->looked >= 5000) {
+            g->looked = t;
+            std::error_code se;
+            const auto room = fs::space(local_folder, se);
+            g->no_room = !se && room.available < lx::kPrepareLeastRoom;
+        }
+        return int(g_prepare_stop || g->no_room);
+    };
+    {
+        const lx::LastWork::Going cut_short(g_last_work, lx::LastWork::What::prepare);
+        make(&ask, &got);
+    }
+    g_prepare_lost = got.result == LONGSHOT_PREPARE_LOST;
+    S.log("Precompile: result " + std::to_string(got.result) + ", " + std::to_string(got.shaders_left) + " shaders left to play, " +
+          std::to_string(got.memory_mb) + " MB in use" + (got.memory_short ? ", stopped for the game's memory." : "."));
+    S.note(lx::prepare_said(got, going.no_room));
+}
+
+void play() {
+    GamePlace at;
+    std::error_code ec;
+    if (!game_place(Work::play, at)) return;
+    Working working;
+    if (!module_there(at)) return;
+    const auto& [romfs_folder, drive, base, module, model, memory_limit, expected_memory_limit] = at;
+    keep_saves(drive);
+    S.note("Loading " + narrow(module.wstring()) + "...");
+    S.log("Play: this game was built by " + lx::built_with_text(base) + " (its file: " + file_facts(module) + "); ROMFS " +
+          narrow(romfs_folder.wstring()) + "; " + free_space(drive) + " free on its drive, " + free_space(local_folder) +
+          " in the app's own storage.");
+    const Settings settings = renderer_settings(at);
+    const lx::Profile& profile = *settings.profile;
+    const lx::AppSettings& tuning = settings.tuning;
+    const int limit_mb = settings.limit_mb;
+    if (const std::string why = needs_restart(&module, &settings); !why.empty()) return restart_for(why, "Play");
+    fs::create_directories(game_settings_folder(), ec);
+    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res, tuning.game_language, tuning.overlay));
+    lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
+    lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
+    lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
+    if (!tuning.skip_movies) lx::modules::set_env(L"HOS_SKIP_THREAD_NAMES", nullptr);
+    configure_modules();
+    pel_module* m = load_game(module);
+    if (!m) return;
     auto set_platform = reinterpret_cast<int (*)(const LongshotUwpPlatform*)>(pel_symbol(m, "longshot_uwp_set_platform"));
     auto game_main = reinterpret_cast<int (*)(int, char**)>(pel_symbol(m, "longshot_uwp_main"));
     if (!set_platform || !game_main) {
         S.note("That module is not a game built for the Xbox (no longshot_uwp_main): build it again.");
-        pel_unload(m);
+        unload_game();
         return;
     }
     const fs::path work = lx::work_folder(base);
@@ -1312,7 +1498,7 @@ void play() {
         });
     if (!set_platform(table)) {
         S.note("The game module was built for another version of this app: build it again.");
-        pel_unload(m);
+        unload_game();
         return;
     }
     if (const lx::PageMarks marks = lx::find_page_marks(static_cast<uint8_t*>(pel_base(m)), pel_size(m)); marks.dirty) {
@@ -1369,7 +1555,7 @@ void play() {
 // ---- the window ----
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
-enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPlay, kPlayRows };
+enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
 enum GfxRow { kOutRes, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
@@ -1408,6 +1594,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
                 winrt::Windows::UI::ViewManagement::ApplicationViewBoundsMode::UseCoreWindow);
         } catch (...) {}
         g_window = w;
+        lx::platform_window(w);
         w.KeyDown([this](auto&&, KeyEventArgs const& e) {
             lx::platform_on_key(unsigned(e.VirtualKey()), true);
             if (!g_playing && keys_.takes(unsigned(e.VirtualKey()), e.KeyStatus().WasKeyDown, GetTickCount64())) key(e.VirtualKey());
@@ -1447,6 +1634,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
                 {
                     std::lock_guard lk(S.m);
                     S.build.paused(away);
+                    S.prepare.paused(away);
                 }
                 S.note("The console paused the work for " + std::to_string(away / 60000) + " min while you were out of the app. It goes on now: "
                        "keep YeetShot on the screen until it is done.");
@@ -1457,7 +1645,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
 
     static bool working() {
         std::lock_guard lk(S.m);
-        return S.work == Work::build || S.work == Work::optimise;
+        return S.work == Work::build || S.work == Work::optimise || S.work == Work::prepare;
     }
 
     // (a USB drive plugged in, or awake, only after the app looked: it looks again every 10 s while it has found nothing)
@@ -1708,6 +1896,15 @@ private:
                 else start_background(run_or_measure_build);
             }
             if (row_ == kUpdate) start_background(run_update);
+            if (row_ == kPrecompile) {
+                bool preparing;
+                {
+                    std::lock_guard lk(S.m);
+                    preparing = S.work == Work::prepare;
+                }
+                if (preparing) stop_prepare();
+                else start_background(prepare);
+            }
             if (row_ == kPlay) start_background(play);
             return;
         }
@@ -1741,6 +1938,10 @@ private:
             else if (S.work == Work::build) update = "Wait for the build to finish";
             else if (no_storage && lx::update_step(S.version, S.newest, S.game) != lx::UpdateStep::install)
                 update = S.scanning ? "Scanning USB storage..." : "Select the ROMFS folder first";
+            std::string precompile = "Make shaders and pipelines before you play";
+            if (S.work == Work::prepare) precompile = S.stopping ? "Stopping..." : S.prepare.fraction < 0 ? "Starting..." : S.prepare.step == LONGSHOT_PREPARE_SHADERS ? "Making shaders..." : "Making pipelines...";
+            else if (S.renderer != lx::modules::Renderer::d3d12) precompile = "Needs the D3D12 renderer";
+            else if (S.game == lx::Game::none) precompile = "Build the game first";
             return {
                 {"Console", console},
                 {"Mode", "<  " + mode + "  >"},
@@ -1753,6 +1954,7 @@ private:
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.stopping ? std::string("Stopping...") : S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Update", update, false, false, false, true},
+                {"Precompile", precompile, false, false, false, true},
                 {"Play", g_playing && g_start_failed ? "Press the Menu button to restart" : g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
             };
         }
@@ -1837,6 +2039,11 @@ private:
                 return {"Update", "Looks for a newer launcher on GitHub and shows how to install it. When you have the newest, it updates the game: "
                                   "a finished game is built again from the files compiled before, only what changed is compiled. The game "
                                   "you have stays until the new one is done."};
+            case kPrecompile:
+                return {"Precompile", "Makes the game's shaders and its slowest pipelines before you play, so that there are fewer stops and missing "
+                                      "things in the game. The first time can take an hour or more and up to 3 GB of the console's storage. Shaders are kept until an "
+                                      "update changes them; pipelines only until YeetShot closes, so press Play right after. Press A twice to stop: what "
+                                      "is made is kept."};
             case kPlay:
                 return {"Start the game", "Loads YeetShot's game module from Longshot\\game and launches with D3D12 <5 GB "
                                           "budgets plus your Graphics & Advanced tab settings."};
@@ -2268,7 +2475,7 @@ private:
         const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 198.0f * scale, row_h = (tab_ == kTabPlay ? 45.0f : 48.0f) * scale, row_gap = 4.0f * scale;
+        const float content_y = 198.0f * scale, row_h = (tab_ == kTabPlay ? 43.0f : 48.0f) * scale, row_gap = 4.0f * scale;
         const float radius = 12.0f * scale;
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
@@ -2377,6 +2584,10 @@ private:
                 moving |= S.work != Work::none;
                 if (S.work == Work::build) fraction = S.build.reached(now), words = S.build.words(now);
                 if (S.work == Work::optimise) fraction = S.optimise.fraction, words = S.optimise.words();
+                if (S.work == Work::prepare) {
+                    fraction = S.prepare.fraction, words = S.prepare.words(now);
+                    if (S.prepare.step != bar_step_) bar_.at(-1, now), bar_step_ = S.prepare.step;   // (a bar for each step)
+                }
             }
             if (!words.empty()) {
                 const float words_w = measure(words, section_.get()) + 8 * scale;
@@ -2468,6 +2679,7 @@ private:
     lx::GraphicsRetry graphics_retry_;
     uint64_t looked_at_ = 0;   // (look_for_drive)
     lx::MovingBar bar_;   // (the status line's)
+    int bar_step_ = 0;    // (Precompile's step it is of)
     bool has_module_ = false;
 };
 

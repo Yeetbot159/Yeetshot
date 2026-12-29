@@ -120,6 +120,12 @@ void program_wait(const Program& p);
 /// program's pipeline started then, for the dispatch that asks for it later, and a mesh program's task and mesh stages' for its
 /// mesh draws. RX_D3D12_COMPUTE_EARLY=0: those start them
 void pipelines_early(const Program& p);
+/// (d3d_draw.cpp; d3d_prepare.cpp, with no game running) The root signatures every pipeline is made with, made once
+bool roots_ready();
+/// How many pipelines earlier runs took long to make (warm_make's); the pipeline of st, a compute, task or mesh stage of p, made on a
+/// worker for the game to take. null: left out, as the game's own would be
+size_t pipelines_slow();
+JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made);
 
 /// The program variant for the bound state, translated now if it is new (null: none bound, or it does not translate).
 /// color_types: the render targets' Shader::AttributeType (Float, SignedInt, UnsignedInt), for the fragment outputs. failed: null
@@ -150,12 +156,17 @@ uint64_t translator_stamp();
 /// (d3d_progcache.cpp, shader_mu held) The kept variants of key not read in yet, read in to variants (each record once): the
 /// programs earlier runs translated
 void progcache_load(uint64_t key, std::vector<std::unique_ptr<Program>>& variants);
+/// (any thread, the device there) The file opened and its records listed: tens of thousands once the whole list is prepared, seconds the
+/// first draw would wait
+void progcache_open();
 /// A program just translated, whole, kept for the next runs (on a worker, as its translation's back half ends; the file has a
 /// lock of its own)
 void progcache_save(const Program& p);
 /// (d3d_prepare.cpp) Whether the file has a record of key not read in yet (1), none (0), or there is no file to keep one (-1:
 /// the cache off or not opened)
 int progcache_has(uint64_t key);
+/// (d3d_prepare.cpp) The kept variants of key, read for something else than a draw: the draw that wants them still finds them
+std::vector<std::unique_ptr<Program>> progcache_peek(uint64_t key);
 
 /// A stage of the game's shader list (d3d_prepare.cpp): its control section and its code area, as the list has them
 struct PrepareStage {
@@ -186,8 +197,8 @@ bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]);
 /// (prepare_attributes); each texture as its stage reads it, which still_valid
 /// checks at play; for a compute stage, c0's uniform and storage buffer tables as its control section lays them out, which
 /// hold buffers' addresses in play; a mesh program with no per-primitive map, as the game's list has them. kQueued: *out's
-/// back half is on a worker, kept in the cache once whole; let it go once program_made says so
-Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out);
+/// back half is on a worker, kept in the cache once whole; let it go once program_made says so. *key: its key, when it has one
+Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key = nullptr);
 
 template <class D>
 uint32_t handle_of(const State& s, const Stage& st, const D& d, uint32_t k) {

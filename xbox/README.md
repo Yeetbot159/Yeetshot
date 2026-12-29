@@ -47,6 +47,7 @@ with the controller (D-pad, A):
 | Overlay | **As set in the game**, **Off**, **FPS**, or **FPS, CPU, GPU, RAM, VRAM**: `fps_counter=` and `fps_counter_load=` in `launcher.ini` (the mod `system/fps-counter`) |
 | Optimise ROMFS | Makes a smaller copy of the selected ROMFS (`Longshot\game\romfs-optimised`) for the console's 5 GB, then selects it. A copy that was not finished is not offered, and the next run removes it |
 | Build | Compiles from the selected folders on-console into the chosen Build storage; estimates the build when its tools are unavailable |
+| Precompile | Makes the game's shaders and its slowest pipelines before you play, with a bar and the time left ([how](../docs/d3d12.md#39-the-preparation)). The shaders stay in the app's `LocalState\cache` (up to about 3 GB) until an update changes them; the pipelines only until YeetShot closes, so press Play right after. A twice stops it. D3D12 only |
 | Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS |
 
 The bar at the bottom of the screen shows how far the long waits are: the optimiser's steps, with the files or GB done, the

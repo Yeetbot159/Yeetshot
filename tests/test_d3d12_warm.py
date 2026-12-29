@@ -5,7 +5,8 @@ gpu/d3d12/d3d_warm.h, run here with threads:
 - one that is made is handed over, one being made is waited for (its thread hurried first), never made a second time beside it;
 - one the game asks for before its turn is the game's to make, and the idle lane passes it over;
 - one the driver refused is the game's to make; what is not on the list costs nothing;
-- only what took one second to a minute is worth it.
+- only what took one second to a minute and a half is worth it;
+- when memory is short, those the game has not asked for go, but for the slow ones, and it makes them itself then.
 - near the memory limit the game's own are not held up behind the one being made (d3d_jobs.cpp as it is, with its workers).
 And where it is used: the console alone has it on, a shader kept is good for one driver and one translator, only the game's root
 signature counts, and a lost device clears the list. No GPU, driver or game file:
@@ -36,15 +37,20 @@ def need(ok, why):
 
 
 store = re.sub(r"//[^\n]*", "", (D3D / "d3d_pipestore.cpp").read_text(encoding="utf-8"))
-begin = block(store, "void warm_begin(ID3D12RootSignature* root)")
+begin = block(store, "size_t warm_open(ID3D12RootSignature* compute, ID3D12RootSignature* graphics)")
 need('env_int("RX_D3D12_WARM_COMPUTE", 0)' in begin, "on where nothing asked for it")
 need("store_stamp() ^ translator_stamp()" in begin, "a shader of another driver's or translator's run is made ahead")
 nxt = block(store, "void warm_next()")
-need("memory_level() > 0" in nxt and nxt.index("memory_level() > 0") < nxt.index("CreateComputePipelineState"), "made ahead near the memory limit")
-need("remove(slow_path().c_str())" in nxt, "a start that lost the device making them does it again at the next")
+need("memory_level() > 0" in nxt and nxt.index("memory_level() > 0") < nxt.index("warm_make("), "made ahead near the memory limit")
+need("remove(slow_path().c_str())" in block(store, "MadeAhead warm_make(size_t i)"), "a start that lost the device making them does it again at the next")
 for fn in ("bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out)",
-           "void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns)"):
-    need(re.search(r"warm_root\.load\(std::memory_order_acquire\) != (root|d\.pRootSignature)", block(store, fn)), f"{fn}: any root signature")
+           "void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns)",
+           "void warm_add(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, int64_t ns)"):
+    need(re.search(r"warm_root(_graphics)?\.load\(std::memory_order_acquire\) != (root|d\.pRootSignature)", block(store, fn)), f"{fn}: any root signature")
+need("pipe_key(d) == key" in block(store, "HRESULT record_make(const PipeKey& key, const std::vector<uint8_t>& r, Ref<ID3D12PipelineState>& out)"),
+     "a graphics pipeline made from a record is not checked to be the one it is taken for")
+texture = (D3D / "d3d_texture.cpp").read_text(encoding="utf-8")
+need("warm_drop();" in block(texture, "int hard_limit_level(uint64_t* out_priv_mb = nullptr)"), "none are let go when memory is short")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_WARM_COMPUTE", "1"}' in modules, "the console does not make them ahead")
 
@@ -69,11 +75,11 @@ int main() {
         for (int k = 1; k <= 4; k++) t.add(k);
         NEED(!t.take(9, none));
         NEED(t.begin(1, &lane) && !t.begin(1, &lane));
-        t.end(1, &things[1]);
+        t.end(1, &things[1], true);
         NEED(t.take(1, none) == &things[1] && t.take(1, none) == &things[1]);   // (two programs of the same shader)
         NEED(!t.take(2, none) && !t.begin(2, &lane) && !t.take(2, none));       // (the game's before its turn)
         NEED(t.begin(3, &lane));
-        t.end(3, nullptr);                                                      // (refused)
+        t.end(3, nullptr, false);                                                      // (refused)
         NEED(!t.take(3, none));
         NEED(t.begin(4, &lane));
         std::atomic<int> hurried{0};
@@ -82,18 +88,44 @@ int main() {
             while (!hurried) std::this_thread::yield();
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             ended = true;
-            t.end(4, &things[4]);
+            t.end(4, &things[4], true);
         });
         const auto got = t.take(4, [&](void* th) { NEED(th == &lane); hurried++; });
         NEED(got == &things[4] && ended && hurried == 1);
         w.join();
+    }
+    {   // (memory is short: 1 is slow, 2 the game has, 3 was refused, 4 is being made; 5 and 6 go, once)
+        Table t;
+        for (int k = 1; k <= 6; k++) NEED(t.begin_new(k, &lane) && !t.begin_new(k, &lane));
+        t.end(1, &things[1], true), t.end(2, &things[2], false), t.end(3, nullptr, false), t.end(5, &things[5], false), t.end(6, &things[6], false);
+        NEED(t.take(2, none) == &things[2]);
+        std::vector<const int*> gone;
+        const auto let_go = [&](const int* p) { gone.push_back(p); };
+        NEED(t.drop(let_go) == 2 && gone.size() == 2 && gone[0] != gone[1] && gone[0] >= &things[5] && gone[1] >= &things[5]);
+        NEED(t.drop(let_go) == 0 && gone.size() == 2);
+        NEED(t.take(1, none) == &things[1] && t.take(2, none) == &things[2] && !t.take(5, none) && !t.begin_new(6, &lane));
+        t.end(4, &things[4], false);
+        NEED(t.drop(let_go) == 1 && gone[2] == &things[4]);
+    }
+    for (int round = 0; round < 300; round++) {   // (taken or let go, never both: what the game holds is not freed)
+        Table t;
+        for (int k = 0; k < 24; k++) t.begin_new(k, &lane), t.end(k, &things[k], false);
+        std::atomic<int> freed[24]{};
+        std::thread short_of([&] { t.drop([&](const int* p) { freed[p - things]++; }); });
+        std::thread game([&] {
+            for (int k = 23; k >= 0; k--) {
+                const auto got = t.take(k, [](void*) {});
+                if (got) NEED(*got == &things[k] && !freed[k]);
+            }
+        });
+        short_of.join(), game.join();
     }
     for (int round = 0; round < 300; round++) {   // (the lane and two of the game's threads at once: each made once)
         Table t;
         std::atomic<int> made[24]{};
         for (int k = 0; k < 24; k++) t.add(k);
         std::thread idle([&] {
-            for (int k = 0; k < 24; k++) if (t.begin(k, &lane)) made[k]++, t.end(k, &things[k]);
+            for (int k = 0; k < 24; k++) if (t.begin(k, &lane)) made[k]++, t.end(k, &things[k], false);
         });
         std::thread game([&] {
             for (int k = 23; k >= 0; k--) {
@@ -106,7 +138,7 @@ int main() {
         for (int k = 0; k < 24; k++) NEED(made[k] == 1);
     }
     constexpr int64_t S = 1'000'000'000;
-    NEED(!worth_warming(S - 1) && worth_warming(S) && worth_warming(23 * S) && !worth_warming(60 * S));
+    NEED(!worth_warming(S - 1) && worth_warming(S) && worth_warming(72 * S) && !worth_warming(90 * S));
     puts("ok");
 }
 '''

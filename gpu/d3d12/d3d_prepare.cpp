@@ -20,6 +20,7 @@
 // 100 % until the last back halves are made, then "Shaders prepared" for a few seconds.
 #include "d3d_prepare.h"
 
+#include <sys/stat.h>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -27,6 +28,7 @@
 #include <memory>
 #include <thread>
 
+#include "d3d_cachefile.h"
 #include "d3d_internal.h"
 #include "d3d_shader.h"
 #include "d3d_ui.h"   // (menu_prepare_progress: the note over the game)
@@ -99,41 +101,83 @@ Prepared prepare_variants(F one) {
     return first;
 }
 
-void run() {
-    thread_named(L"prepare");
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    const auto t0 = std::chrono::steady_clock::now();
-    const auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
-    const std::string path = mkwvk::game_folder_path() + "longshot_shaders.bin";
+/// One program of the list, known by its stages: the same in every run of the same list
+uint64_t name_of(const SeedList& list, const std::vector<uint32_t>& program) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (const uint32_t i : program) h = (h ^ list.stages[i].key) * 0x100000001b3ull;
+    return h ? h : 1;
+}
+
+using Clock = std::chrono::steady_clock;
+double seconds_since(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
+
+/// The programs of the list, the compute ones first: a dispatch waits for its program's translation, where a draw whose program is
+/// still being made may be left out meanwhile (RX_D3D12_PIPE_SKIP): theirs are the waits play feels most. Then the mesh programs,
+/// each the longest to translate, its draws left out meanwhile. Last, one at a time, those an earlier run ended in
+struct Item {
+    uint32_t program = 0;
+    int kind = 2;            // 0 compute, 1 mesh, 2 graphics, 3 one an earlier run ended in
+    uint64_t name = 0, code = 0;   // (code: its stages' bytes)
+};
+std::vector<Item> in_order(const SeedList& list, PrepareJournal* journal, size_t* skipped) {
+    std::vector<Item> all;
+    all.reserve(list.programs.size());
+    for (uint32_t i = 0; i < (uint32_t)list.programs.size(); i++) {
+        Item it{i, 2, name_of(list, list.programs[i]), 0};
+        for (const uint32_t k : list.programs[i]) {
+            it.code += list.stages[k].code_bytes;
+            if (list.stages[k].stage == 5) it.kind = 0;
+            else if (list.stages[k].stage == 7 && it.kind) it.kind = 1;
+        }
+        const int ends = journal ? journal->ends(it.name) : 0;
+        if (ends >= PrepareJournal::kSkip) {
+            ++*skipped;
+            continue;
+        }
+        if (ends) it.kind = 3;
+        all.push_back(it);
+    }
+    std::stable_sort(all.begin(), all.end(), [](const Item& x, const Item& y) { return x.kind < y.kind; });
+    return all;
+}
+
+/// Every program of the list at path translated into the program cache unless it is kept. follow: told how far it is, and asked whether
+/// to stop; null: the game runs, and its corner says it. made: the compute and mesh programs' keys, for the pipelines
+PrepareEnd prepare_shaders(const std::string& path, PrepareFollow* follow, std::vector<PreparedProgram>* made) {
+    const auto t0 = Clock::now();
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) {
         logf("d3d12: the preparation: no shader list at %s (the build writes it from the game: nx2/shader_census.py)", path.c_str());
-        return;
+        return PrepareEnd::kNoList;
     }
     SeedList list;
     if (!seed_list_read(f, &list)) {
         fclose(f);
         logf("d3d12: the preparation: %s does not read: %s", path.c_str(), list.why.c_str());
-        return;
+        return PrepareEnd::kNoList;
     }
-    // (the compute programs first: a dispatch waits for its program's translation, where a draw whose program is still being
-    // made may be left out meanwhile (RX_D3D12_PIPE_SKIP): theirs are the waits play feels most. Then the mesh programs, each
-    // the longest to translate, its draws left out meanwhile)
-    std::vector<uint32_t> order;
-    order.reserve(list.programs.size());
-    for (int pass = 0; pass < 3; pass++)
-        for (uint32_t i = 0; i < (uint32_t)list.programs.size(); i++) {
-            bool compute = false, mesh = false;
-            for (const uint32_t k : list.programs[i]) compute |= list.stages[k].stage == 5, mesh |= list.stages[k].stage == 7;
-            if ((compute ? 0 : mesh ? 1 : 2) == pass) order.push_back(i);
-        }
+    PrepareJournal journal;
+    if (follow) journal.open(cache_file("longshot_d3d12_prepare_ends.bin"), translator_stamp());
+    size_t skipped = 0;
+    const std::vector<Item> order = in_order(list, follow ? &journal : nullptr, &skipped);
     logf("d3d12: the preparation: %zu programs of %zu stages in %s, each translated into the program cache unless it is kept "
          "already",
          list.programs.size(), list.stages.size(), path.c_str());
-    const int64_t total = (int64_t)list.programs.size();
-    menu_prepare_progress(0, total, false);
+    if (skipped) logf("d3d12: the preparation: %zu programs are left to play: the app ended while they were being made, twice", skipped);
+    const int64_t total = (int64_t)order.size();
+    PrepareStep step{0, 0, (uint32_t)total, 0, 0};
+    for (const Item& it : order) step.work_total += it.code;
+    const auto tell = [&] {   // (true: stop)
+        if (!follow) return menu_prepare_progress(std::min((int64_t)step.done, total - 1), total, false), false;   // (settle's wait still to come)
+        return follow->at(step);
+    };
     Counts c;
-    std::deque<std::unique_ptr<Program>> flight;
+    struct InFlight {
+        std::unique_ptr<Program> p;
+        uint64_t name;
+    };
+    std::deque<InFlight> flight;
+    bool stopped = tell(), no_cache = false;
     // (the back halves done let go, whichever end first; while more than most are in flight, a moment waited and they looked
     // at again. Not the oldest waited for: the first
     // run did, and a program a worker took seconds over held this thread while the other workers ran dry. job_wait_for, not
@@ -141,23 +185,26 @@ void run() {
     const auto settle = [&](size_t most) {
         for (;;) {
             for (auto it = flight.begin(); it != flight.end();)
-                if (program_made(**it)) {
-                    (*it)->failed ? c.unmade++ : c.made++;
+                if (program_made(*it->p)) {
+                    it->p->failed ? c.unmade++ : c.made++;
+                    const uint64_t name = it->name;
                     it = flight.erase(it);
+                    if (std::none_of(flight.begin(), flight.end(), [&](const InFlight& o) { return o.name == name; })) journal.done(name);
                 } else {
                     ++it;
                 }
             if (flight.size() <= most) return;
-            const Program& oldest = *flight.front();
+            if (follow && !stopped) stopped = tell();
+            const Program& oldest = *flight.front().p;
             (void)job_wait_for(oldest.making, 2);
         }
     };
     std::vector<uint8_t> bytes[8];
     PrepareStage stages[8];
     double told_at = 0.0;
-    bool stopped = false;
-    for (const uint32_t i : order) {
-        const std::vector<uint32_t>& prog = list.programs[i];
+    for (const Item& item : order) {
+        if (stopped) break;
+        const std::vector<uint32_t>& prog = list.programs[item.program];
         bool read = true;
         for (size_t k = 0; k < prog.size() && read; k++) {
             const SeedStage& s = list.stages[prog[k]];
@@ -167,19 +214,23 @@ void run() {
             stages[k] = {bytes[k].data(), bytes[k].data() + s.control_bytes, s.code_bytes};
         }
         c.looked++;
-        menu_prepare_progress(std::min((int64_t)c.looked, total - 1), total, false);   // (all looked at: settle's wait still to come)
+        step.done++, step.work_done += item.code;
         if (!read) {
             c.odd++;
             continue;
         }
-        stopped = prepare_variants([&](int inputs) {
+        uint64_t key = 0;
+        const auto one = [&](int inputs) {
             std::unique_ptr<Program> p;
-            const Prepared r = prepare_program(stages, prog.size(), inputs, &p);
+            uint64_t at = 0;
+            journal.begin(item.name);
+            const Prepared r = prepare_program(stages, prog.size(), inputs, &p, &at);
+            if (!inputs) key = at;
             switch (r) {
             case Prepared::kQueued:
                 c.queued++, c.bones += (inputs & 3) != 0, c.snorm += (inputs & kPrepareSnorm) != 0, c.mesh += p->mesh;
-                flight.push_back(std::move(p));
-                settle(kFlight);
+                flight.push_back({std::move(p), item.name});
+                settle(item.kind == 3 ? 0 : kFlight);
                 break;
             case Prepared::kKept: c.kept++; break;
             case Prepared::kFailed: c.failed++; break;
@@ -187,35 +238,216 @@ void run() {
             case Prepared::kNotOne: c.odd++; break;
             case Prepared::kNoCache: case Prepared::kNoVariant: break;
             }
+            if (r != Prepared::kQueued && std::none_of(flight.begin(), flight.end(), [&](const InFlight& o) { return o.name == item.name; }))
+                journal.done(item.name);
             return r;
-        }) == Prepared::kNoCache;
-        if (stopped) break;
-        if (seconds() - told_at >= 5.0) {
-            told_at = seconds();
+        };
+        const Prepared first = prepare_variants(one);
+        if (first == Prepared::kNoCache) {
+            no_cache = true;
+            break;
+        }
+        const bool pipelines = (first == Prepared::kQueued || first == Prepared::kKept) && key &&
+                               std::any_of(prog.begin(), prog.end(), [&](uint32_t k) { return list.stages[k].stage == 5 || list.stages[k].stage == 7; });
+        if (made && pipelines) made->push_back({key, item.code, item.kind == 0});
+        stopped |= tell();
+        if (seconds_since(t0) - told_at >= (follow ? 30.0 : 5.0)) {
+            told_at = seconds_since(t0);
             logf("d3d12: the preparation: %zu of %zu programs looked at, %zu variants translated (%zu of them for bone "
-                 "indices, %zu for packed attributes 1 and 2), %zu kept already, %zu left to play; %.0f s",
-                 c.looked, list.programs.size(), c.queued, c.bones, c.snorm, c.kept, c.failed + c.asks, told_at);
+                 "indices, %zu for packed attributes 1 and 2), %zu kept already, %zu left to play; %.0f s, %llu MB in use",
+                 c.looked, list.programs.size(), c.queued, c.bones, c.snorm, c.kept, c.failed + c.asks, told_at,
+                 (unsigned long long)process_memory_mb());
         }
     }
     settle(0);
     fclose(f);
-    if (stopped) {
-        menu_prepare_progress(0, 0, false);   // (nothing kept: the note goes)
+    if (follow) follow->made = c.made, follow->kept = c.kept, follow->left = c.unmade + c.asks + c.failed + c.odd + skipped;
+    if (no_cache) {
+        if (!follow) menu_prepare_progress(0, 0, false);   // (nothing kept: the note goes)
         logf("d3d12: the preparation: the program cache is off (RX_D3D12_NO_PROGRAM_CACHE, or no Mesa): nothing to keep it in");
-        return;
+        return PrepareEnd::kNoCache;
     }
-    menu_prepare_progress(total, total, true);
-    logf("d3d12: the preparation: done in %.0f s: of %zu programs, %zu variants translated into the program cache (%zu for "
+    if (!follow) menu_prepare_progress(total, total, true);
+    logf("d3d12: the preparation: %s in %.0f s: of %zu programs, %zu variants translated into the program cache (%zu for "
          "bone indices, %zu for packed attributes 1 and 2, %zu mesh programs; %zu failed in their back half, not kept), %zu "
          "kept already; left to play: %zu that ask whether a constant-buffer word is a storage buffer's address, %zu that fail "
          "with nothing bound; %zu not as the game's",
-         seconds(), list.programs.size(), c.made + c.unmade, c.bones, c.snorm, c.mesh, c.unmade, c.kept, c.asks, c.failed,
-         c.odd);
+         stopped ? "stopped" : "done", seconds_since(t0), list.programs.size(), c.made + c.unmade, c.bones, c.snorm, c.mesh, c.unmade, c.kept,
+         c.asks, c.failed, c.odd);
+    return stopped ? PrepareEnd::kStopped : PrepareEnd::kDone;
+}
+
+void run() {
+    thread_named(L"prepare");
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    (void)prepare_shaders(mkwvk::game_folder_path() + "longshot_shaders.bin", nullptr, nullptr);
+}
+
+// ---- the pipelines (docs/d3d12.md section 3.9) ----
+
+/// The programs whose pipeline a console took longest over, in every log a player sent (seconds on a Series S and X), made first
+constexpr uint64_t kSlowest[] = {
+    0x7650519f88e59b19ull, 0xcb2e06ddfb9d7d27ull, 0x3e6fe279463b020eull, 0xa54f19e927d8faefull, 0x383a566958350efeull,
+    0x44511d69b52282adull, 0x53caac5f38279735ull, 0x43ec86f35fd937b9ull, 0xd905f52b7517c681ull, 0x739acd678ae08655ull,
+    0x51183fe750d5d0c8ull, 0xf0fed2bbccae7bdcull, 0x6344c53d07706e30ull, 0x102f5b0abb0f1e63ull, 0x4247f1b4c3ce6cf3ull,
+    0xee7764a6b1ef459cull, 0x4b03b3040d7cf076ull, 0x8a8304edb7bdf4bfull, 0x3de6d86ec7e6720eull, 0x28dd2baa17ba10e1ull,
+    0x7984161db3e053b5ull, 0x5b9ba94d1c822e80ull};
+constexpr size_t kPipesFlight = 6;           // (more than the workers: one the driver sticks in does not hold the rest)
+constexpr double kPipeMostS = 120;           // (one not made by then is waited for no more)
+constexpr uint64_t kPipesMostMb = 500;       // (what they may add to the memory in use: the game needs the rest)
+
+}  // namespace
+
+PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow) {
+    const auto t0 = Clock::now();
+    const size_t slow = pipelines_slow();
+    if (!warm_on()) return logf("d3d12: the preparation: no pipelines are made ahead (RX_D3D12_WARM_COMPUTE is off)"), PrepareEnd::kDone;
+    // (what earlier runs waited for, then the known slowest, then every other compute program: a dispatch waits for its pipeline, a
+    // draw is left out meanwhile. The other mesh programs are left to play: there are thousands, and most are quick)
+    std::vector<const PreparedProgram*> order;
+    for (const uint64_t k : kSlowest)
+        for (const PreparedProgram& p : programs)
+            if (p.key == k) order.push_back(&p);
+    const size_t known = order.size();
+    for (const PreparedProgram& p : programs)
+        if (p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) order.push_back(&p);
+    PrepareStep step{1, 0, (uint32_t)(slow + order.size()), 0, 0};
+    // (the slow ones' share of the work: their time is not their size's. A pipeline of the rest takes a tenth of a second)
+    constexpr uint64_t kSlowWork = 400'000;
+    const auto work = [&](size_t i) { return i < slow + known ? kSlowWork : order[i - slow]->code; };
+    const size_t items = slow + order.size();
+    for (size_t i = 0; i < items; i++) step.work_total += work(i);
+    logf("d3d12: the preparation: %zu slow pipelines of earlier runs, %zu of the known slowest and %zu more compute programs' are made "
+         "for the game to take; %llu MB in use",
+         slow, known, order.size() - known, (unsigned long long)process_memory_mb());
+    const uint64_t from_mb = process_memory_mb();
+    struct Counted {   // (the workers': one left behind counts later than this function lives)
+        std::atomic<uint32_t> made{0}, refused{0};
+        std::atomic<bool> lost{false};
+    };
+    const auto n = std::make_shared<Counted>();
+    const std::function<void(MadeAhead)> count = [n](MadeAhead a) {
+        if (a == MadeAhead::kMade) n->made++;
+        if (a == MadeAhead::kRefused) n->refused++;
+        if (a == MadeAhead::kLost) n->lost = true;
+    };
+    struct InFlight {
+        JobRef job;
+        Clock::time_point since;
+        uint64_t work;
+    };
+    std::vector<InFlight> flight;
+    size_t late = 0;
+    bool stopped = false;
+    const auto settle = [&](size_t most) {
+        while (!stopped && !n->lost) {
+            std::erase_if(flight, [&](const InFlight& f) {
+                const bool done = job_done(f.job);
+                if (!done && seconds_since(f.since) < kPipeMostS) return false;
+                if (!done) late++;
+                step.done++, step.work_done += f.work;
+                return true;
+            });
+            stopped = follow.at(step);
+            if (flight.size() <= most) return;
+            (void)job_wait_for(flight.front().job, 50);
+        }
+    };
+    for (size_t i = 0; i < items && !stopped && !n->lost; i++) {
+        if (memory_level() > 0 || process_memory_mb() > from_mb + kPipesMostMb) {
+            follow.memory_short = true;
+            logf("d3d12: the preparation: %zu pipelines are left to play: %llu MB in use, and the game needs the rest", items - i,
+                 (unsigned long long)process_memory_mb());
+            break;
+        }
+        std::vector<JobRef> jobs;
+        if (i < slow) {
+            jobs.push_back(job_push([i, count] { count(warm_make(i)); }));
+        } else {
+            for (std::unique_ptr<Program>& kept : progcache_peek(order[i - slow]->key)) {
+                const std::shared_ptr<const Program> p = std::move(kept);
+                for (const std::vector<Stage>* stages : {p->compute ? &p->stages : &p->mesh_cs})
+                    for (const Stage& st : *stages)
+                        if (JobRef j = pipeline_ahead(p, st, count)) jobs.push_back(std::move(j));
+            }
+        }
+        if (jobs.empty()) {
+            step.done++, step.work_done += work(i);
+            continue;
+        }
+        step.total += (uint32_t)jobs.size() - 1;
+        for (size_t k = 0; k < jobs.size(); k++) flight.push_back({std::move(jobs[k]), Clock::now(), k ? 0 : work(i)});
+        settle(kPipesFlight);
+    }
+    settle(0);
+    follow.pipelines = n->made;
+    logf("d3d12: the preparation: %u pipelines made for the game to take in %.0f s%s (%u refused by the driver, %zu not made in %.0f s); "
+         "%llu MB in use",
+         n->made.load(), seconds_since(t0), stopped ? ", stopped" : "", n->refused.load(), late, kPipeMostS,
+         (unsigned long long)process_memory_mb());
+    return n->lost ? PrepareEnd::kLost : stopped ? PrepareEnd::kStopped : PrepareEnd::kDone;
+}
+
+namespace {
+
+/// What a whole preparation found, for the next one of the same list and translator: the list is hundreds of MB to read through again,
+/// at every start, only to find each program kept
+struct Whole {
+    uint64_t magic = 0x314C4C4157445333ull, stamp = 0, size = 0, time = 0;   // (what it is good for)
+    uint64_t n = 0, kept = 0;                                                  // (the programs that follow; the variants in the cache)
+    bool same(const Whole& o) const { return magic == o.magic && stamp == o.stamp && size == o.size && time == o.time; }
+};
+std::string whole_path() { return cache_file("longshot_d3d12_prepared.bin"); }
+Whole whole_of(const std::string& list) {
+    Whole w;
+    struct _stat64 st{};
+    if (!_stat64(list.c_str(), &st)) w.size = (uint64_t)st.st_size, w.time = (uint64_t)st.st_mtime;
+    w.stamp = translator_stamp();
+    return w;
+}
+bool whole_read(const Whole& want, std::vector<PreparedProgram>& out, size_t* kept) {
+    FILE* f = fopen(whole_path().c_str(), "rb");
+    if (!f) return false;
+    Whole w;
+    bool ok = fread(&w, sizeof w, 1, f) == 1 && w.same(want) && want.stamp && want.size && w.n <= (1u << 20);
+    for (uint64_t i = 0; ok && i < w.n; i++) {
+        uint64_t r[3];
+        ok = fread(r, sizeof r, 1, f) == 1 && progcache_has(r[0]) > 0;   // (the cache may have been started again)
+        if (ok) out.push_back({r[0], r[1], r[2] != 0});
+    }
+    fclose(f);
+    if (!ok) out.clear();
+    *kept = ok ? (size_t)w.kept : 0;
+    return ok;
+}
+void whole_write(Whole w, const std::vector<PreparedProgram>& all) {
+    FILE* f = fopen(whole_path().c_str(), "wb");
+    if (!f) return;
+    w.n = all.size();
+    bool ok = fwrite(&w, sizeof w, 1, f) == 1;
+    for (const PreparedProgram& p : all) {
+        const uint64_t r[3] = {p.key, p.code, p.compute};
+        ok = ok && fwrite(r, sizeof r, 1, f) == 1;
+    }
+    if (fclose(f) || !ok) remove(whole_path().c_str());
 }
 
 }  // namespace
 
+PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made) {
+    Whole w = whole_of(path);
+    if (whole_read(w, made, &follow.kept)) {
+        logf("d3d12: the preparation: every shader of %s is kept from before", path.c_str());
+        return PrepareEnd::kDone;
+    }
+    const PrepareEnd end = prepare_shaders(path, &follow, &made);
+    w.kept = follow.made + follow.kept;
+    if (end == PrepareEnd::kDone) whole_write(w, made);
+    return end;
+}
+
 void prepare_start() {
+    std::thread(progcache_open).detach();
     if (!env_on("RX_D3D12_PREPARE")) return;
     std::thread(run).detach();   // (Longshot leaves through ExitProcess: a run cut short leaves its last record to be cut off)
 }

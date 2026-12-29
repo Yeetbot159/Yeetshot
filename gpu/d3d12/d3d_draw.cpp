@@ -628,6 +628,19 @@ ID3D12RootSignature* make_root(bool compute) {
     return rs;
 }
 
+}  // namespace
+
+bool roots_ready() {
+    if (early_root.load(std::memory_order_acquire)) return true;
+    root_graphics.p = make_root(false);
+    root_compute.p = make_root(true);
+    if (!root_graphics || !root_compute) return false;
+    early_root.store(root_compute.get(), std::memory_order_release);   // (pipelines_early's, on the workers)
+    return true;
+}
+
+namespace {
+
 /// Memory the CPU writes and the shaders read and write: the GPU upload heap, else (no resizable BAR, or the console) system
 /// memory, written past the CPU's caches. RX_D3D12_NO_GPU_UPLOAD=1: as where there is none
 D3D12_HEAP_PROPERTIES shared_heap() {
@@ -919,10 +932,7 @@ bool setup() {
         }
     }
 
-    root_graphics.p = make_root(false);
-    root_compute.p = make_root(true);
-    if (!root_graphics || !root_compute) return false;
-    early_root.store(root_compute.get(), std::memory_order_release);   // (pipelines_early's, on the workers)
+    if (!roots_ready()) return false;
 
     if (!rtv_heap.alloc(&null_rtv)) return false;
     D3D12_RENDER_TARGET_VIEW_DESC nd{};
@@ -3406,6 +3416,8 @@ struct PipeKeyer {
     void shader(const D3D12_SHADER_BYTECODE& s) { bytes(s.pShaderBytecode, s.pShaderBytecode ? s.BytecodeLength : 0); }
 };
 
+}  // namespace
+
 PipeKey pipe_key(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
     PipeKeyer k('G');
     for (const D3D12_SHADER_BYTECODE* s : {&d.VS, &d.PS, &d.DS, &d.HS, &d.GS}) k.shader(*s);
@@ -3453,6 +3465,8 @@ PipeKey pipe_key(const D3D12_COMPUTE_PIPELINE_STATE_DESC& d) {
     return k.k;
 }
 
+namespace {
+
 /// (a pipeline was refused) what its shaders need of the device, and which of it the device said it has not
 void tell_needs(uint64_t key, uint64_t needs) {
     uint64_t lacks = 0;
@@ -3490,14 +3504,12 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
             logf("d3d12: the pipeline store: the driver refused a blob (%#lx): the pipeline is made again", (unsigned long)hr);
     }
     constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
-    warm_begin(early_root.load(std::memory_order_acquire));
-    if constexpr (compute)
-        if (warm_take(key, d.pRootSignature, out)) return *stored = true, S_OK;
+    warm_begin(early_root.load(std::memory_order_acquire), root_graphics.get());
+    if (warm_take(key, d.pRootSignature, out)) return *stored = compute, S_OK;   // (a graphics one is not a blob's, to be made again)
     const int64_t t0 = work_clock();
     const HRESULT hr = create(d);
     if (SUCCEEDED(hr)) pipestore_add(key, out.get(), refused);
-    if constexpr (compute)
-        if (SUCCEEDED(hr)) warm_add(key, d, work_clock() - t0);
+    if (SUCCEEDED(hr)) warm_add(key, d, work_clock() - t0);
     return hr;
 }
 
@@ -3736,6 +3748,28 @@ void pipelines_early(const Program& p) {
         for (const Stage& st : p.mesh_cs_search) start(st);   // (RX_D3D12_GP_TABLE=4: their search's, for a batch that searches)
     if (!p.compute_fragment.dxil.empty())
         start(p.compute_fragment);   // (longshot, compute rasteriser: the wrapped fragment's compute pipeline)
+}
+
+size_t pipelines_slow() { return roots_ready() ? warm_open(root_compute.get(), root_graphics.get()) : 0; }
+
+JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made) {
+    static const int most_kb = env_int("RX_D3D12_COMPUTE_MOST_KB", 0);
+    if (st.dxil.empty() || p->failed || program_endless(p->key) || program_hung(p->key) || compute_too_large(st.dxil.size(), most_kb)) return nullptr;
+    const uint64_t key = p->key;
+    return job_push([p = std::move(p), &st, key, made] {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = root_compute.get();
+        d.CS = {st.dxil.data(), st.dxil.size()};
+        const bool there = device_there();
+        const int64_t t0 = work_clock();
+        const MadeAhead a = warm_make(pipe_key(d), d);
+        const int64_t ns = work_clock() - t0;
+        if (a == MadeAhead::kLost && there) pipeline_lost(key, ns);
+        if (ns >= 1'000'000'000)
+            logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
+                 (unsigned long long)key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());
+        made(a);
+    }, false, key);
 }
 
 namespace {

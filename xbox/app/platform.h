@@ -32,6 +32,8 @@ void platform_on_resume();
 void platform_on_close(bool again = false);
 /// (any thread but the window's; all is saved) The console is asked to start the app again, which ends this one. Back only when it did not
 void platform_restart();
+/// The app's window, for platform_restart before any game (platform_init gives it too)
+void platform_window(winrt::Windows::UI::Core::CoreWindow const& window);
 /// The game's picture is gone for good (the graphics driver stopped): the game runs on, with no sound and no buttons
 void platform_on_picture_lost();
 

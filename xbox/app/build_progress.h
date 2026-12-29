@@ -67,6 +67,12 @@ private:
     uint64_t last_ = 0;
 };
 
+/// "about 18 min left", of seconds
+inline std::string time_left(unsigned s) {
+    if (s >= 3600) return "about " + std::to_string(s / 3600) + " h " + std::to_string(s % 3600 / 60) + " min left";
+    return s > 60 ? "about " + std::to_string((s + 59) / 60) + " min left" : "about a minute left";
+}
+
 struct BuildProgress {
     double fraction = -1;       // of the whole build as last said, 0 to 1; under 0: nothing said yet
     unsigned seconds_left = 0;  // the builder's estimate as last said; 0: none yet
@@ -108,9 +114,7 @@ struct BuildProgress {
         if (fraction < 0 || fraction >= 1) return {};
         if (!seconds_left) return "working out the time left";
         if (since(said_, now) > seconds_left + 30.0) return "taking longer than expected";
-        const unsigned s = unsigned((std::max)(0.0, double(seconds_left) - since(said_, now)));
-        if (s >= 3600) return "about " + std::to_string(s / 3600) + " h " + std::to_string(s % 3600 / 60) + " min left";
-        return s > 60 ? "about " + std::to_string((s + 59) / 60) + " min left" : "about a minute left";
+        return time_left(unsigned((std::max)(0.0, double(seconds_left) - since(said_, now))));
     }
 
     /// "42.3%  |  312 of 623 files  |  12 min so far  |  about 18 min left"; empty while nothing is known

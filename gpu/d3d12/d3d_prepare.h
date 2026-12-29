@@ -4,8 +4,11 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
+
+#include "d3d_prepare_journal.h"
 
 namespace d3d {
 
@@ -26,6 +29,31 @@ struct SeedList {
 /// The shader list's file (nx2/shader_census.py's <out>), from its start: each stage's place and each program's stages.
 /// false: not one, or cut short (why says which)
 bool seed_list_read(FILE* f, SeedList* out);
+
+/// How far a preparation asked for by the launcher is (d3d_prepare_api.cpp, docs/d3d12.md section 3.9): its step (0 the shaders, 1 the
+/// pipelines), what is done of it, and the same by the size of its code
+struct PrepareStep {
+    int step = 0;
+    uint32_t done = 0, total = 0;
+    uint64_t work_done = 0, work_total = 0;
+};
+/// Who follows it, and what came of it
+struct PrepareFollow {
+    std::function<bool(const PrepareStep&)> at;   // (the preparing thread, often; true: stop)
+    size_t made = 0, kept = 0, left = 0;          // the shaders translated now, kept from before, left to play
+    size_t pipelines = 0;
+    bool memory_short = false;                    // (more pipelines would have taken the game's memory)
+};
+enum class PrepareEnd { kDone, kStopped, kNoList, kNoCache, kLost };
+/// A compute or mesh program of the list, kept in the program cache: its key, and its stages' bytes
+struct PreparedProgram {
+    uint64_t key = 0, code = 0;
+    bool compute = false;
+};
+/// Every program of the shader list at path translated into the program cache unless it is kept; made: those with compute pipelines.
+/// Then their pipelines made, the slowest first, and held for the game that starts in this process
+PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made);
+PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow);
 
 /// (api_start, the swapchain made) RX_D3D12_PREPARE=1: the preparation started on a thread of its own, the game going on
 void prepare_start();

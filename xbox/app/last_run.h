@@ -68,11 +68,11 @@ private:
     bool running_ = false;
 };
 
-// The launcher's own long work (Build, Optimise ROMFS) that the app's end cut short. The console suspends a game the player leaves and
+// The launcher's own long work (Build, Optimise ROMFS, Precompile) that the app's end cut short. The console suspends a game the player leaves and
 // may close it then (Microsoft's "System resources for UWP apps and games on Xbox"): the page came back empty, as if nothing had run
 class LastWork {
 public:
-    enum class What { build, optimise };
+    enum class What { build, optimise, prepare };
     explicit LastWork(std::filesystem::path file = {}) : file_(std::move(file)) {}
     void place(const std::filesystem::path& file) {
         std::lock_guard lk(m_);
@@ -103,18 +103,20 @@ public:
         }
         std::error_code ec;
         std::filesystem::remove(file_, ec);
-        const bool build = what == "build";
-        if ((!build && what != "optimise") || (state != "running" && state != "suspended")) return {};
-        std::string text = build ? "The last build was cut short: " : "The last Optimise ROMFS was cut short: ";
+        const bool build = what == "build", prepare = what == "prepare";
+        if ((!build && !prepare && what != "optimise") || (state != "running" && state != "suspended")) return {};
+        std::string text = build ? "The last build was cut short: " : prepare ? "The last Precompile was cut short: " : "The last Optimise ROMFS was cut short: ";
         text += state == "suspended" ? "the console closed YeetShot while you were out of it. " : "YeetShot was closed or stopped while it worked. ";
-        text += build ? "What it compiled is kept: press Build, and it goes on from there." : "Its copy is not whole: choose Optimise ROMFS again, which removes it first.";
+        text += build ? "What it compiled is kept: press Build, and it goes on from there."
+                : prepare ? "The shaders it made are kept: press Precompile, and it goes on from there."
+                          : "Its copy is not whole: choose Optimise ROMFS again, which removes it first.";
         return text + " Keep YeetShot on the screen until it is done.";
     }
 
 private:
     void begin(What what) {
         std::lock_guard lk(m_);
-        running_ = true, what_ = what == What::build ? "build" : "optimise";
+        running_ = true, what_ = what == What::build ? "build" : what == What::prepare ? "prepare" : "optimise";
         write("running");
     }
     void end() {

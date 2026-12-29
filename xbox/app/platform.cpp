@@ -436,6 +436,7 @@ void platform_on_suspend() {
 }
 void platform_on_resume() { push(LONGSHOT_UWP_EV_RESUME); }
 void platform_on_close(bool again) { push(LONGSHOT_UWP_EV_CLOSE, again ? 1 : 0); }
+void platform_window(winrt::Windows::UI::Core::CoreWindow const& window) { g_window = window; }
 void platform_restart() {
     using winrt::Windows::ApplicationModel::Core::AppRestartFailureReason;
     using winrt::Windows::ApplicationModel::Core::CoreApplication;

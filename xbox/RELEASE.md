@@ -5,6 +5,16 @@ An experimental test build. **Not run on a console yet.** Everything in [4.0.46]
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, and your game if the Build storage is Internal.
 
+## New: Precompile
+- **A Precompile button on the Play tab.** It makes the game's shaders and its slowest pipelines before you play, with a progress bar and
+  the time left. That should mean fewer stops and fewer things missing while you play, at the Great Deku Tree too (issue 31), where four
+  shaders that took the console long were being made as the picture froze. No console has confirmed it yet.
+- **How to use it:** press **Update** first if the row asks for a Build, then **Precompile**, and press **Play** when it is done, without closing YeetShot.
+- **Shaders are kept for good** (until an update changes them), so the long first step is done once. It can take an hour or more, and up to
+  about 3 GB of the console's own storage; how long exactly is not known yet. Press A twice to stop: the next time it goes on from there.
+- **Pipelines are kept only until YeetShot closes:** the console's graphics driver saves none. That step is short next to the first, and you can
+  do it again before each session.
+
 ## The black or frozen picture (issues 27, 29 and 30)
 - **The largest shaders are smaller, not left out.** 4.0.46 made most of them small, but a Series S log of it still went black at Kokiri
   Forest: four shaders that decide what is drawn were still over 200 KB, and the graphics driver stopped as it made one of them, the same one

@@ -3,6 +3,7 @@
 // here: tests/test_d3d12_warm.py runs it.
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -11,9 +12,9 @@
 
 namespace d3d {
 
-/// Whether a pipeline that took `ns` is one to make ahead: a second or more, and it did end within the minute after which a
-/// program's is not asked for again (d3d_jobs.cpp kEndless)
-inline bool worth_warming(int64_t ns) { return ns >= 1'000'000'000 && ns < 60'000'000'000; }
+/// Whether a pipeline that took `ns` is one to make ahead: a second or more, and it did end. Past a minute and a half it is not: the
+/// others would wait behind it (a Series S takes 64 to 72 s for its longest, at every start)
+inline bool worth_warming(int64_t ns) { return ns >= 1'000'000'000 && ns < 90'000'000'000; }
 
 /// Key: what a pipeline is known by; Made: a handle to it, null when the driver refused it
 template <class Key, class Hash, class Made>
@@ -24,6 +25,12 @@ public:
         all.try_emplace(k);
         any = true;
     }
+    /// As add, then begin: k is about to be made on `thread`, whether an earlier run knew of it or not. false: it is made, being made,
+    /// or the game's
+    bool begin_new(const Key& k, void* thread) {
+        add(k);
+        return begin(k, thread);
+    }
     /// The idle lane is about to make k on `thread`. false: the game asked for it first, and makes it itself
     bool begin(const Key& k, void* thread) {
         std::lock_guard<std::mutex> g(mu);
@@ -32,13 +39,28 @@ public:
         it->second.state = kMaking, it->second.thread = thread;
         return true;
     }
-    void end(const Key& k, Made made) {
+    /// slow: it is one worth_warming, which drop leaves
+    void end(const Key& k, Made made, bool slow) {
         {
             std::lock_guard<std::mutex> g(mu);
             Entry& e = all[k];
             e.state = kMade, e.made = made, e.thread = nullptr;
+            e.spare = made && !slow;
+            spares += e.spare;
         }
         cv.notify_all();
+    }
+    /// Memory is short: those made ahead that the game has not asked for go, but for the slow ones, each to free(made). It makes them
+    /// itself when it does. How many went
+    template <class Free>
+    size_t drop(Free&& free) {
+        if (!spares.load(std::memory_order_relaxed)) return 0;
+        std::lock_guard<std::mutex> g(mu);
+        size_t n = 0;
+        for (auto& [k, e] : all)
+            if (e.spare) free(e.made), e.made = Made{}, e.state = kTaken, e.spare = false, n++;
+        spares = 0;
+        return n;
     }
     /// The game asks for k: what was made of it. One being made is waited for, hurry(its thread) first, not made a second time
     /// beside it. Nothing: not one of these, refused, or not begun, which is the caller's to make then
@@ -56,6 +78,7 @@ public:
             cv.wait(lk, [&] { return e.state == kMade; });
         }
         if (!e.made) return std::nullopt;
+        if (e.spare) e.spare = false, spares--;
         return e.made;
     }
 
@@ -65,7 +88,9 @@ private:
         State state = kWaiting;
         void* thread = nullptr;
         Made made{};
+        bool spare = false;   // (made, not slow, and not asked for yet)
     };
+    std::atomic<size_t> spares{0};
     std::mutex mu;
     std::condition_variable cv;
     std::unordered_map<Key, Entry, Hash> all;
