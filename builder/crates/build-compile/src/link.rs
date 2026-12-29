@@ -395,7 +395,7 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
     let names_at = u64::from(table) + table_len;
     let table = read(u64::from(table), table_len)?;
     // (each section's: whether what it defines is this object's alone)
-    let mut alone: Vec<bool> = headers.chunks_exact(40).map(|h| u32_at(h, 36) & 0x1000 == 0).collect();
+    let mut alone: Vec<bool> = headers.as_chunks::<40>().0.iter().map(|h| u32_at(h, 36) & 0x1000 == 0).collect();
     let mut names = read(names_at, 4)?;
     if names.len() == 4 {
         names = read(names_at, u64::from(u32_at(&names, 0)))?;
@@ -435,7 +435,7 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
         }
     };
     let whole = headers.len() as u64 == u64::from(sections) * 40;
-    Ok((whole && headers.chunks_exact(40).all(nothing)).then(String::new))
+    Ok((whole && headers.as_chunks::<40>().0.iter().all(|h| nothing(h))).then(String::new))
 }
 
 /// Writes `objects` as an archive (`ar`'s format, GNU's long names), its symbol table naming one symbol of each object's

@@ -1165,7 +1165,7 @@ fn links(
             // (LONGSHOT_XBOX=1: the whole game as the app's module, host/uwp's window and exports inside, linked against
             // the UWP import library alone and the C++ runtime's DLLs, no renderer)
             let dll = l.out.join(UWP_GAME_DLL);
-            match link_uwp_module(o, r, tc, l, p, cc_id, &threads, &rust, &dll)? {
+            match link_uwp_module(o, r, tc, l, p, cc_id, &threads, rust, &dll)? {
                 Ok(()) => uwp_module = Some(dll),
                 Err(f) => return Ok(Err(f)),
             }
@@ -1385,6 +1385,7 @@ pub const UWP_GAME_DLL: &str = "longshot_game.dll";
 /// against the UWP import library (`libwindowsapp.a`) and the C++ runtime's DLLs rather than any desktop DLL. The game's
 /// Rust keeps real thread-locals, so the app loads the module with a TLS slot. `llvm-dlltool` then turns the `.def` into
 /// `longshot_game.lib`, the import library beside the DLL.
+#[allow(clippy::too_many_arguments, reason = "what the link is made of, each the caller's own")]
 fn link_uwp_module(
     o: &Options,
     r: &Reporter,

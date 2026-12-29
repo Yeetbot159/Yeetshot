@@ -672,10 +672,13 @@ pub struct MenuRow {
     pub native: super::NativeUse,
 }
 
+/// A menu edit: the mod, the key, the value, and the capabilities that supplied its displayed device choices.
+type MenuEdit = (String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>);
+
 #[derive(Default)]
 struct MenuShared {
     rows: Mutex<Arc<Vec<MenuRow>>>,
-    edits: Mutex<Vec<(String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>)>>,
+    edits: Mutex<Vec<MenuEdit>>,
 }
 
 /// The game's settings as the menu's thread reaches them: the rows' snapshot, and a setter.

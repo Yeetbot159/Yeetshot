@@ -576,7 +576,7 @@ mod tests {
         let on = |name: &str, march: Option<&str>| {
             let c = Cpu { name: name.into(), missing: Vec::new() };
             let (game, third, native) =
-                choose(march, true, Build::Release, Some(c).filter(|_| march.is_none()), Vec::new, &|_| {}).unwrap();
+                choose(march, true, Build::Release, march.is_none().then_some(c), Vec::new, &|_| {}).unwrap();
             assert_eq!(third[0], if march.is_some() { "-march=znver2" } else { "-march=x86-64-v3" });
             (game, native)
         };
