@@ -11,8 +11,11 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
   in both runs with a full log. The part that was left, the same search written out at every write, is now a loop. In a test shader like them
   that is 78 KB in place of 204 KB, and both versions wrote the same results in 3,000 random runs on a PC. How the console's driver takes it
   is not known yet.
-- **Only a shader as large as the ones that stopped the driver is left out**, over 216 KB, and the log names it. None should be that large any
-  more. If one is, something may be missing from the picture, in place of no picture.
+- **Four shaders that draw parts of the forest are no longer left out.** They were 223 to 233 KB, over the 216 KB the console's driver gets
+  through, so every Series S and X log since then skipped them, and what they draw was missing. They, and all the other shaders of their
+  kind, carried a search at every read that the players' logs show is almost never needed. Without it a test shader like them is 18 KB in
+  place of 79 KB. Smaller shaders should also be made faster and with less memory. No console has confirmed it yet.
+- **Only a shader over 216 KB is still left out**, and the log names it: something may then be missing from the picture, in place of no picture.
 - **The first start after this update is slower:** the shaders are made again.
 - **Less waiting at the forest from the second visit on.** A few shaders took the console 16 to 23 seconds each, at every start, and the
   picture stood still for them. The next start makes those again in the background, one at a time, while you are in the menus. The first

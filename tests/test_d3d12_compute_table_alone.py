@@ -3,7 +3,7 @@ With RX_D3D12_GP_TABLE=3 every global load carries the search of every storage b
 Xbox's driver never finished the pipelines of four of the game's culling programs, each of them holding a worker for good.
 From the sources, with no GPU, driver or game file:
 - the switch is the console's, with the worker that is replaced when one is stuck, and off elsewhere;
-- a compute program's stage is emitted with the table alone, a graphics or mesh program's as before;
+- a compute program's stage is emitted with the table alone, and the mesh fallback's task and mesh stages, a graphics stage as before;
 - the emitter reads one global for its mode, and workers emit side by side: with the switch on every emission is under the lock;
 - the program cache's stamp has the switch: programs kept without it are made again;
 - a pipeline the driver never finished is not asked for again, on either path that makes one.
@@ -38,9 +38,20 @@ need("gp_table_mode() != 4 && !compute_table_alone()) return emit();" in emit, "
 need(emit.index("lock_guard") < emit.index("graphics_table_loads = table"), "the mode set outside the lock")
 back = " ".join(body(shader, "void translate_back(").split())
 need("two || (p.compute && compute_table_alone()) ? 1 : -1" in back, "a compute stage emitted with the search, or a graphics one without")
+mesh = " ".join(body(shader, "void translate_mesh_back(").split())
+need("table_cs = compute_table_alone() ? 1 : table;" in mesh and "b.task->program, bindings, table_cs)" in mesh
+     and "b.mesh->program, bindings, table_cs)" in mesh, "the mesh fallback's stages, compute as well, emitted with the search")
+need("b.fs->program, bindings, table)" in mesh and "mp, bindings, table)" in mesh, "a mesh program's draw emitted without the search")
 need("compute_table_alone() << 11" in shader[shader.index("LONGSHOT_D3D12_SHADER_STAMP, m.version"):], "not in the program cache's stamp")
 need("gp_table_mode() == 3 && !(p.compute && compute_table_alone())" in draw[draw.index("bool gp_per_draw("):][:200],
      "the search's bit pushed to a program without one, where it is a part of the table's address")
+# (the fallback's stages take the draw's push block without the bit, which its fragment stage still reads)
+cs_push = body(draw, "struct CsPush {")
+need("if (compute_table_alone())" in cs_push and "&= 0xfe" in cs_push, "the search's bit left in what the mesh stages are pushed")
+for start in ("void mesh_batch_emit() {", "static bool mesh_one("):
+    at = draw.index(start)
+    part = draw[at:draw.index("\n}\n", at)]
+    need("CsPush(" in part and not re.search(r"SetComputeRoot32BitConstants\(0, kPushWords, (x\.)?push,", part), start + " pushes the bit")
 for make in ("compute_pipe_make(", "Pipe* graphics_pipeline_keyed("):
     at = draw.index(make)
     part = draw[at:draw.index("job_push([pe, d", at)]

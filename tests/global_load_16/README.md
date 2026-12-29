@@ -23,6 +23,9 @@ Two modules hold one compute program of the culling ones' shape, its single
 storage buffers' search written out and in loops (`storage_search_loop`, the
 Xbox's): every helper carries 5 tests of an address where it carried up to 29.
 
+Two more hold one mesh stage of the compute fallback with 60 global loads, as each
+draw chooses (the search) and through the page table alone, as the Xbox's (`RX_D3D12_COMPUTE_TABLE_ALONE`): no load tests an address there.
+
 The additional `--cas-loops OUTPUT_DIRECTORY` case emits one real compute IR
 program with shared/storage byte writes, a storage/global float atomic add and
 a global compare-and-swap. With `RX_VK_FOLLOW_STORES=1`, it checks seven emitted

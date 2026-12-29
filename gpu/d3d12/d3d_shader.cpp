@@ -2057,7 +2057,8 @@ void translate_mesh_back(Program& p, MeshBack& b) {
         // (RX_D3D12_GP_TABLE=4: T emitted with the table alone, S with the search where the front end made a stage's IR again;
         // S kept where its code differs, made into DXIL as T's is, and given up for the program when it fails or binds other
         // registers, as translate_back's)
-        const int table = gp_table_mode() == 4 ? 1 : -1;
+        // (compute_table_alone: the task and mesh stages are compute here, and read the table alone as a compute program does)
+        const int table = gp_table_mode() == 4 ? 1 : -1, table_cs = compute_table_alone() ? 1 : table;
         std::vector<Stage> found_cs, found;
         std::string search_why;
         const auto emit_s = [&](const Shader::RuntimeInfo& rt, std::unique_ptr<Translation>& s, const std::vector<uint32_t>& t) {
@@ -2086,7 +2087,7 @@ void translate_mesh_back(Program& p, MeshBack& b) {
         size_t k = 0;
         if (b.task) {
             Shader::Backend::Bindings bindings{};
-            std::vector<uint32_t> spirv = emit_spirv(b.task_rt, b.task->program, bindings, table);
+            std::vector<uint32_t> spirv = emit_spirv(b.task_rt, b.task->program, bindings, table_cs);
             b.task.reset();   // (the IR's pools: done with)
             std::vector<uint32_t> spirv_s = emit_s(b.task_rt, b.task_s, spirv);
             Stage& st = p.mesh_cs[k];
@@ -2097,7 +2098,7 @@ void translate_mesh_back(Program& p, MeshBack& b) {
         }
         {
             Shader::Backend::Bindings bindings{};
-            std::vector<uint32_t> spirv = emit_spirv(b.mesh_rt, b.mesh->program, bindings, table);
+            std::vector<uint32_t> spirv = emit_spirv(b.mesh_rt, b.mesh->program, bindings, table_cs);
             std::vector<uint32_t> spirv_s = emit_s(b.mesh_rt, b.mesh_s, spirv);
             Stage& st = p.mesh_cs[k];
             if (!finish_stage(std::move(spirv), DXIL_SPIRV_SHADER_COMPUTE, st.info, st, why))
@@ -2369,7 +2370,9 @@ int gp_table_mode() {
 /// (RX_D3D12_COMPUTE_TABLE_ALONE=1, with RX_D3D12_GP_TABLE=3; the console's) A compute program's global loads read the guest page
 /// table alone. With the search written out in front of it at each of its loads, the console's driver did not finish the
 /// pipelines of the game's culling programs (53caac5f, 3e6fe279, 7650519f, cb2e06dd) in minutes, and the picture stood still
-/// (issue 29); of 711,690 draws and dispatches its logs count, 12 needed the search (a binding that was a snapshot)
+/// (issue 29); of 711,690 draws and dispatches its logs count, 12 needed the search (a binding that was a snapshot). The mesh
+/// fallback's task and mesh stages as well, which are compute: four mesh stages of the forest were 223 to 233 KB with it, more than
+/// the driver's compiler gets through, and were left out in every run (issues 29 and 30)
 bool compute_table_alone() {
     static const bool on = gp_table_mode() == 3 && env_int("RX_D3D12_COMPUTE_TABLE_ALONE", 0) != 0;
     return on;

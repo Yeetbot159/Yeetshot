@@ -2796,6 +2796,15 @@ void gp_push_search(uint32_t* push) {
     uint8_t* b = reinterpret_cast<uint8_t*>(push) + Shader::Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET;
     b[0] |= 1;   // (the word's low byte: little-endian)
 }
+/// (compute_table_alone) push as the mesh fallback's task and mesh stages take it, which have no search: without the bit, to them a
+/// part of the table's address. The draw after them, its fragment stage, chooses by it
+struct CsPush {
+    uint32_t w[kPushWords];
+    explicit CsPush(const uint32_t* push) {
+        std::memcpy(w, push, sizeof w);
+        if (compute_table_alone()) reinterpret_cast<uint8_t*>(w)[Shader::Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET] &= 0xfe;
+    }
+};
 bool gp_push_searches(const uint32_t* push) {
     return reinterpret_cast<const uint8_t*>(push)[Shader::Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET] & 1;
 }
@@ -8016,7 +8025,7 @@ void mesh_batch_emit() {
             const CrumbFor crumb("a mesh draw", x.p->key);
             set_pso(l, x.cs[0]);
             set_stage_tables(l, true, 0, x.ct[0]);
-            l->SetComputeRoot32BitConstants(0, kPushWords, x.push, 0);
+            l->SetComputeRoot32BitConstants(0, kPushWords, CsPush(x.push).w, 0);
             if (x.indirect) {
                 compute_runtime(l, 0, 0, 0);   // (the counts: the signature's)
                 l->ExecuteIndirect(dispatch_signature.get(), 1, indirect_args.get(), x.count_at, nullptr, 0);
@@ -8051,7 +8060,7 @@ void mesh_batch_emit() {
         const CrumbFor crumb("a mesh draw", x.p->key);
         set_pso(l, x.cs[x.p->mesh_task ? 1 : 0]);
         set_stage_tables(l, true, 0, x.ct[x.p->mesh_task ? 1 : 0]);
-        l->SetComputeRoot32BitConstants(0, kPushWords, x.push, 0);
+        l->SetComputeRoot32BitConstants(0, kPushWords, CsPush(x.push).w, 0);
         if (x.p->mesh_task || x.indirect) {
             compute_runtime(l, 0, 0, 0);
             l->ExecuteIndirect(dispatch_signature.get(), 1, indirect_args.get(), x.p->mesh_task ? x.dispatch_at : x.count_at, nullptr,
@@ -8337,7 +8346,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
         compute_root_use(l);
         compute_root_at = flushes;
     }
-    l->SetComputeRoot32BitConstants(0, kPushWords, push, 0);
+    l->SetComputeRoot32BitConstants(0, kPushWords, CsPush(push).w, 0);
     // an indirect draw's {count, first} as a dispatch's {count, 1, 1}
     bool watched = false;
     if (indirect) live_source(m.indirect, 8, &args, &arg_off);

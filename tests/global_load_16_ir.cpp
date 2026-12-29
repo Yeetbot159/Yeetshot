@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -930,6 +931,74 @@ static void check_storage_loop() {
                 most(loop, spv::Op::OpArrayLength), most(out, spv::Op::OpArrayLength));
 }
 
+// (RX_D3D12_COMPUTE_TABLE_ALONE, the Xbox's) a mesh stage of the fallback, which is compute, of the forest's shape: 60 global loads, four
+// single storage buffers and a table of 3. As the draw chooses (3) every load searches them; through the table alone (1) no test of an
+// address is left
+static void check_mesh_fallback_table() {
+    const auto emit = [](int mode, const char* name) {
+        ObjectPool<IR::Inst> inst_pool;
+        IR::Block block{inst_pool};
+        IR::Program program;
+        program.stage = Stage::Mesh;
+        program.workgroup_size = {32, 1, 1};
+        program.output_vertices = 1;
+        program.mesh.max_vertices = program.mesh.max_primitives = 1;
+        program.mesh.payload_words = 1;
+        program.blocks.push_back(&block);
+        program.post_order_blocks.push_back(&block);
+        IR::AbstractSyntaxNode node{};
+        node.type = IR::AbstractSyntaxNode::Type::Block;
+        node.data.block = &block;
+        program.syntax_list.push_back(node);
+        program.syntax_list.push_back({.type = IR::AbstractSyntaxNode::Type::Return});
+        IR::IREmitter{block}.Prologue();
+        for (u32 i = 0; i < 60; ++i) {
+            IR::IREmitter ir{block};
+            const auto word{[&](u32 at) { return ir.GetCbuf(ir.Imm32(0U), ir.Imm32(at)); }};
+            const IR::U64 address{ir.PackUint2x32(ir.CompositeConstruct(word(0x800 + 8 * i), word(0x804 + 8 * i)))};
+            const IR::U32 got{i % 3 ? IR::U32{ir.CompositeExtract(ir.LoadGlobal128(address), i % 4)} : ir.LoadGlobal32(address)};
+            block.AppendNewInst(IR::Opcode::WriteStorage32, {ir.Imm32(3U), ir.Imm32(4 * i), got});
+        }
+        IR::IREmitter{block}.Epilogue();
+        TestEnvironment env{Stage::Mesh};
+        Optimization::CollectShaderInfoPass(env, program);
+        for (const u32 at : {0x310U, 0x320U, 0x330U, 0x340U}) program.info.storage_buffers_descriptors.push_back({0, at, 1, true});
+        program.info.storage_buffers_descriptors.push_back({0, 0x600, 3, false});
+        program.info.used_constant_buffer_types |= IR::Type::U32 | IR::Type::U32x2;
+        program.info.used_storage_buffer_types |= IR::Type::U32 | IR::Type::U32x2 | IR::Type::U32x4;
+        Profile profile{};
+        profile.supported_spirv = 0x00010600;
+        profile.support_int64 = true;
+        profile.unified_descriptor_binding = true;
+        profile.support_descriptor_aliasing = true;
+        profile.min_ssbo_alignment = 16;
+        RuntimeInfo runtime_info{};
+        runtime_info.mesh_fallback = true;
+        runtime_info.mesh_fallback_capacity = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
+        Backend::Bindings bindings{};
+        Shader::Backend::SPIRV::global_table_loop = true;
+        Shader::Backend::SPIRV::graphics_table_loads = mode;
+        const auto module = inspect(save_module(name, EmitSPIRV(profile, runtime_info, program, bindings)));
+        Shader::Backend::SPIRV::graphics_table_loads = 0;
+        Shader::Backend::SPIRV::global_table_loop = false;
+        size_t tests = 0, tables = 0;
+        std::set<u32> called;   // (the store helpers are there too, called by nothing)
+        for (const auto& inst : module.instructions)
+            if (inst.op == spv::Op::OpFunctionCall) called.insert(inst.words[2]);
+        bool in = false;
+        for (const auto& inst : module.instructions) {
+            if (inst.op == spv::Op::OpFunction) in = called.contains(inst.words[1]);
+            tests += in && inst.op == spv::Op::OpArrayLength, tables += in && inst.op == spv::Op::OpConvertUToPtr;
+        }
+        return std::pair{tests, tables};
+    };
+    const auto [searched, searched_tables] = emit(3, "mesh-fallback-search");
+    const auto [alone, alone_tables] = emit(1, "mesh-fallback-table-alone");
+    if (!searched || searched_tables) fail("the draw's choice: a mesh stage of the fallback does not search alone");
+    if (alone || !alone_tables) fail("the table alone: a mesh stage of the fallback still searches, or does not read the table");
+    std::printf("PASS: the mesh fallback's loads through the table alone, %zu tests of an address before\n", searched);
+}
+
 // (mma_layout.h graphics_table_loads, RX_VK_GP_TABLE) a stage's global loads through the guest page table: 0 searches the bound
 // storage buffer, 1 reads the table alone (no search left in the load helpers), 2 keeps the search and records a load the two read
 // otherwise in the miss buffer (c0+0xff0). In every stage that takes it, each OpSelectionMerge right before its branch: the check's
@@ -1142,6 +1211,7 @@ int main(int argc, char** argv) {
     check_vertex_load_controls(true, "vertex-global-load-inline128");
     check_table_loop();
     check_storage_loop();
+    check_mesh_fallback_table();
     for (const auto& [stage, label] : {std::pair{Stage::VertexB, "vertex"}, std::pair{Stage::Fragment, "fragment"},
                                        std::pair{Stage::Compute, "compute"}, std::pair{Stage::Task, "task"},
                                        std::pair{Stage::Mesh, "mesh"}})

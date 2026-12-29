@@ -131,7 +131,7 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_STALL_S", "20"},
         // (compute programs read memory through the page table alone, without the search of every buffer written out before each
         //  read: with it the driver never finished four of the culling's pipelines, and each kept a worker for good. A worker that
-        //  makes one thing for 15 s is replaced)
+        //  makes one thing for 15 s is replaced. The mesh draws' stages, compute here, too: four were left out as too large with it)
         {"RX_D3D12_COMPUTE_TABLE_ALONE", "1"},
         // (and their writes search the buffers in a loop: written out at each write the search left two of the culling programs over
         //  200 KB of DXIL, and the driver stopped in the one of 220, issue 30)
