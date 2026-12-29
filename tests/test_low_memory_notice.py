@@ -5,6 +5,8 @@ exercise the exact 7639 MiB RAM + 32767 MiB swap report, boundaries, query failu
 unit conversion and headless behavior. Windows retains its RAM + page-file rule.
 On Linux, a second build selects the production Windows policy after the host
 headers are included; its memory query and UI remain spies, not Windows runtime.
+An Xbox app (LONGSHOT_UWP) logs the counts alone, with no advice about programs to
+close or a page file, which its player cannot follow (issue 24's launcher.log).
 
     python -I -B tests/test_low_memory_notice.py [--cc gcc] [--source host/hos_main.c]
 """
@@ -136,8 +138,13 @@ int main(void) {
 #endif
             headless(quiet ? "1" : "0");
             memory_notice();
-            CHECK(boxes == (expected && !quiet), "wrong message-box count");
-            CHECK((strstr(last_log, "LOW MEMORY") != NULL) == expected, "wrong boot log decision");
+#ifdef LONGSHOT_UWP
+            const int shown = 0;
+#else
+            const int shown = expected;
+#endif
+            CHECK(boxes == (shown && !quiet), "wrong message-box count");
+            CHECK((strstr(last_log, "LOW MEMORY") != NULL) == shown, "wrong boot log decision");
             CHECK(strstr(last_log, "MB of memory") && strstr(last_log, "MB of swap"), "missing exact boot counts");
             if (boxes) CHECK(!strcmp(box_text, text), "message differs from the warning text");
 #ifndef _WIN32
@@ -178,6 +185,7 @@ def main():
     variants = [("native", [])]
     if sys.platform.startswith("linux"):
         variants.append(("windows-policy-on-linux", ["-DTEST_WINDOWS_POLICY"]))
+        variants.append(("xbox-policy-on-linux", ["-DTEST_WINDOWS_POLICY", "-DLONGSHOT_UWP"]))
     with tempfile.TemporaryDirectory(prefix="low-memory-") as tmp:
         for label, flags in variants:
             c, exe = Path(tmp) / (label + ".c"), Path(tmp) / (label + ".exe")

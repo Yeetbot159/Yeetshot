@@ -364,7 +364,11 @@ static void memory_notice(void) {
     return;
 #endif
     char text[512];
-    if (!memory_notice_text(ram, swap, text, sizeof text)) {
+    int low = memory_notice_text(ram, swap, text, sizeof text);
+#ifdef LONGSHOT_UWP
+    low = 0;   /* (an Xbox app is given 5 GB, and its player has no program to close and no page file to change) */
+#endif
+    if (!low) {
         hos_log("boot: %llu MB of memory, %llu MB of swap", ram, swap);
         return;
     }
