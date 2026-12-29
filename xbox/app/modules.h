@@ -134,8 +134,10 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  makes one thing for 15 s is replaced)
         {"RX_D3D12_COMPUTE_TABLE_ALONE", "1"},
         {"RX_D3D12_STUCK_S", "15"},
-        // (and one that is large all the same never gets to the driver, which stopped in one of 300 KB and took the picture with it)
-        {"RX_D3D12_COMPUTE_MOST_KB", "128"},
+        // (and one that is large all the same never gets to the driver, which stopped in one of 300 KB and took the picture with it.
+        //  The smallest that failed was 177 KB, the largest that did not 99 KB. What the table alone leaves of the culling's shaders is
+        //  21 KB and some 4 KB a write, so that none should be left out)
+        {"RX_D3D12_COMPUTE_MOST_KB", "160"},
     };
 }
 
