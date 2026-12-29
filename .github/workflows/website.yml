@@ -1,0 +1,38 @@
+name: Update the website
+
+# Tells yeetshot.com (Yeetbot159/yeetshot-site) to read the releases and the README again.
+# Needs the secret SITE_UPDATE_KEY: a fine-grained token for yeetshot-site alone, with Actions: read and write.
+on:
+  # (a release made by the Xbox Release workflow starts no "release" event, so its end is what counts)
+  workflow_run:
+    workflows: ["Xbox Release"]
+    types: [completed]
+  release:
+    types: [published, edited, deleted]
+  push:
+    branches: [xbox-series-5gb]
+    paths: [README.md]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tell:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the site's Publish workflow
+        shell: bash
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::The secret SITE_UPDATE_KEY is not set, so the website was not told."
+            exit 0
+          fi
+          curl -sS --fail-with-body --retry 3 -X POST \
+            -H "Authorization: Bearer $KEY" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/Yeetbot159/yeetshot-site/actions/workflows/publish.yml/dispatches \
+            -d '{"ref":"main"}'
+          echo "The website is updating."
+        env:
+          KEY: ${{ secrets.SITE_UPDATE_KEY }}
