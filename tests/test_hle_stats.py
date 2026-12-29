@@ -66,6 +66,7 @@ typedef uint32_t ULONG;
 typedef unsigned long DWORD;
 typedef void *PVOID;
 typedef void *HANDLE;
+#define GetModuleHandleA(name) ((void *)(name))   /* (the program's base, for a caller's address: 0) */
 #define WINAPI
 typedef struct { int x; } SRWLOCK;
 #define SRWLOCK_INIT {0}

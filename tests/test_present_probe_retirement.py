@@ -58,6 +58,7 @@ def main():
                               "    *out = handle<VkFence>(n += 16); made(*out);")
     fixture += r"""
 void queue_flush_locked() { ++flushes; }
+void present_gate_release_locked() {}   // (no gate: test_submit_oom.py runs its wait)
 VkResult vkDeviceWaitIdle(VkDevice) { ++waits; return idle_ok ? VK_SUCCESS : VK_ERROR_DEVICE_LOST; }
 void vkDestroyFence(VkDevice, VkFence h, const VkAllocationCallbacks*) { gone(h); }
 void vkDestroyCommandPool(VkDevice, VkCommandPool h, const VkAllocationCallbacks*) { gone(h); }

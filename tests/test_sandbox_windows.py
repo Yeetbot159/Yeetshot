@@ -160,8 +160,7 @@ def test_source():
           "the .nup's handle passed; a confined game that could not read what it needs is said")
     # (what the builder decided: in the game's hello (build_core::channel::Start), before the start, never its environment)
     said = between(confined, "// (what the builder decided, said in the game's hello", "let env = env_block(cmd, &set);")
-    # (the Windows call explicitly qualifies the note helper)
-    check("s.needs = needs.split('|')" in said and "s.note = super::note_lines(&said);" in said and
+    check("s.needs = needs.split('|')" in said and "s.note = note_lines(&said);" in said and
           confined.index("start_said.lock()") < confined.index("start(Start {"),
           "the builder says the needs and its notes in the game's hello, before the game starts (the user folder: every start's, crate::channel::Start::of)")
     plan_h = (ROOT / "host/sandbox_win_plan.h").read_text(encoding="utf-8")

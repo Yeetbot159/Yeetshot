@@ -186,15 +186,39 @@ SUBMIT = r"""
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <vector>
 #include "submit_retry.h"
 
 enum VkResult { VK_SUCCESS = 0, VK_ERROR_OUT_OF_HOST_MEMORY = -1, VK_ERROR_OUT_OF_DEVICE_MEMORY = -2, VK_ERROR_INITIALIZATION_FAILED = -3,
                 VK_ERROR_DEVICE_LOST = -4 };
-struct VkSubmitInfo2 { int sType; };
 typedef void* VkFence;
 typedef void* VkQueue;
-static struct { VkQueue queue = nullptr; } dev;
+typedef void* VkDevice;
+typedef void* VkSemaphore;
+#define VK_NULL_HANDLE nullptr
+enum { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, VK_STRUCTURE_TYPE_SUBMIT_INFO_2, VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
+       VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+enum { VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT = 1, VK_SEMAPHORE_TYPE_TIMELINE = 1 };
+struct VkSemaphoreSubmitInfo { int sType; VkSemaphore semaphore; uint64_t value, stageMask; };
+struct VkSubmitInfo2 { int sType; uint32_t waitSemaphoreInfoCount; const VkSemaphoreSubmitInfo* pWaitSemaphoreInfos;
+                       uint32_t signalSemaphoreInfoCount; const VkSemaphoreSubmitInfo* pSignalSemaphoreInfos; };
+struct VkSemaphoreSignalInfo { int sType; VkSemaphore semaphore; uint64_t value; };
+struct VkSemaphoreTypeCreateInfo { int sType, semaphoreType; };
+struct VkSemaphoreCreateInfo { int sType; const void* pNext; };
+static struct {
+    VkDevice device = nullptr;
+    VkQueue queue = nullptr, present_queue = nullptr;
+    std::mutex present_queue_mu;
+    bool present_queue_supported = false;
+    uint32_t present_family = 0, queue_family = 0;
+    struct { bool present_gate = false; } policy;
+} dev;
+static VkResult vkSignalSemaphore(VkDevice, const VkSemaphoreSignalInfo*) { return VK_SUCCESS; }
+static VkResult vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo*, const void*, VkSemaphore* s) { *s = &dev; return VK_SUCCESS; }
+static std::vector<uint64_t> gate_values;   // (the values each of the replay's submits waits for, a try after the other)
+static uint64_t gate_signalled = 0;
 static std::string log_text;
 #define logf fixture_logf   // (not <cmath>'s logf)
 static void logf(const char* f, ...) {
@@ -210,9 +234,11 @@ static bool env_on_or(const char* name, int) { return std::strcmp(name, "RX_VK_S
 static int waits = 0, told = 0, driver_calls = 0;
 static VkResult script[8];
 static int script_at = 0;
-static void vkQueueWaitIdle(VkQueue) { waits++; }
+static VkResult vkQueueWaitIdle(VkQueue) { return waits++, VK_SUCCESS; }
 static void texture_memory_refused() { told++; }
-static VkResult vkQueueSubmit2(VkQueue, int, const VkSubmitInfo2*, VkFence) {
+static VkResult vkQueueSubmit2(VkQueue q, int, const VkSubmitInfo2* si, VkFence) {
+    if (q != dev.queue) return gate_signalled = si->pSignalSemaphoreInfos[0].value, VK_SUCCESS;   // (the presents')
+    gate_values.push_back(si->waitSemaphoreInfoCount ? si->pWaitSemaphoreInfos[0].value : 0);
     driver_calls++;
     return script[std::min(script_at++, 7)];
 }
@@ -257,6 +283,15 @@ int main(int argc, char** argv) {
         r = run({VK_ERROR_DEVICE_LOST, VK_SUCCESS});
         expect(r == VK_ERROR_DEVICE_LOST && driver_calls == 1 && waits == 0, "a lost device is not tried again");
         expect(log_text.find("refused for want of memory") != std::string::npos, "the refusal is logged");
+        // (the present gate: the first submit after a hand-over waits for its value, at each try, and the next one does not)
+        expect(!present_gate_arm(), "no gate, no value");
+        dev.policy.present_gate = dev.present_queue_supported = true, dev.present_queue = &dev;
+        const uint64_t v = present_gate_arm();
+        gate_values.clear();
+        run({VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_SUCCESS}), run({VK_SUCCESS});
+        expect(v && gate_values == std::vector<uint64_t>{v, v, 0}, "the gate's wait stays on a submit made again, and on that one alone");
+        present_gate_release_locked();
+        expect(gate_signalled == v && present_gate_upto == v, "the gate's newest value is signalled when it is let go");
     } else if (mode == "off") {   // (RX_VK_SUBMIT_RETRY=0)
         retry_switch = false;
         const VkResult r = run({VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_SUCCESS});

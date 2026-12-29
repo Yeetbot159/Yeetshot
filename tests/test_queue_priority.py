@@ -166,6 +166,7 @@ bool has_extension(const std::vector<VkExtensionProperties>& all, const char* na
 // (the made-up driver: its families, each listing low and medium, or medium alone; vkGetPhysicalDeviceQueueFamilyProperties2
 // given or not; vkCreateDevice's results in turn)
 uint32_t families = 3;
+bool gate_queue = false;   // (the present gate's own queue: none here)
 bool props2_given = true, lists_low = true;
 std::vector<VkResult> results;
 size_t creates = 0;

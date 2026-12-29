@@ -162,13 +162,13 @@ void op(VkCommandBuffer cb, int kind, uint32_t q) {
 namespace vkx {
 void vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice, uint32_t* n, VkQueueFamilyProperties* p) {
     ++vk_calls;
-    if (p) {
-        p[0] = {};
-        p[0].queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
-        p[0].queueCount = 1;
-        p[0].timestampValidBits = 64;
+    for (uint32_t i = 0; p && i < *n; i++) {   // (the replay's, and one of the presents' own)
+        p[i] = {};
+        p[i].queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+        p[i].queueCount = 1;
+        p[i].timestampValidBits = 64;
     }
-    *n = 1;
+    if (!p) *n = 2;
 }
 VkResult vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo* ci, const VkAllocationCallbacks*, VkQueryPool* out) {
     ++vk_calls;
@@ -262,13 +262,13 @@ void copy(uint32_t index, bool ahead, uint64_t id) {
     struct { VkCommandBuffer cmd; } f{COPY_CMD};
 @@STAMP@@
 }
-// (a present of present_commit's, as present_out makes it: on the replay's queue, or the presents' own; family 0)
+// (a present of present_commit's, as present_out makes it: on the replay's queue, or the presents' own)
 VkResult present(uint32_t index, uint64_t set, int game = 0) {
     probe.copy_fence = handle<VkFence>(0x9000);
     probe.game = game, probe.set = set;
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     const VkQueue queue = dev.present_queue_supported ? dev.present_queue : dev.queue;
-    const bool probed = probe_ready(0);
+    const bool probed = probe_ready(dev.present_family);
     probe_note(probed);
     const VkResult res = probed ? probe_present(queue, pi, index, 0) : vkQueuePresentKHR(queue, &pi);
     probe.copy_fence = VK_NULL_HANDLE;
@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
         idle();
     } else if (c == "nohost_own" || c == "nohost_replay") {
         dev.host_query_reset = false;
-        if (c == "nohost_own") dev.present_queue_supported = true, dev.present_queue = handle<VkQueue>(0x31);
+        if (c == "nohost_own") dev.present_queue_supported = true, dev.present_queue = handle<VkQueue>(0x31), dev.present_family = 1;
         warm_up();
         copy(0, true, 100);
         present(0, 100);

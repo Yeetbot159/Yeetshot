@@ -700,7 +700,7 @@ def run_for_compiler(cxx, headers):
     lean_src = (ROOT / "gpu" / "vk" / "draw_overhead_lean.h").read_text(encoding="utf-8")
     pieces = cut_bind_functions()
     with tempfile.TemporaryDirectory(prefix="vk-draw-overhead-lean-") as tmp:
-        good_dir = Path(tmp) / "good"
+        good_dir = Path(tmp) / "good_headers"   # (not "good": on Linux the program itself)
         good_dir.mkdir()
         (good_dir / "draw_overhead_lean.h").write_text(lean_src, encoding="utf-8")
         status, msg = compile_and_run(cxx, headers, good_dir, tmp, "good", harness_with(pieces))
@@ -709,7 +709,7 @@ def run_for_compiler(cxx, headers):
         print(f"[{cxx}] {msg}")
 
         for idx, (label, where, old, new) in enumerate(MUST_FAIL):
-            mdir = Path(tmp) / f"mut_{idx}"
+            mdir = Path(tmp) / f"mut_{idx}_headers"
             mdir.mkdir()
             hdr, mut_pieces = lean_src, dict(pieces)
             if where == "h":
