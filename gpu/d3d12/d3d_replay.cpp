@@ -500,7 +500,22 @@ const char* tex_name(const nvn_tex* t, char* b, size_t n) {   // (the draw log's
     return b;
 }
 
+/// Whether an op only draws or runs a shader: nothing the game waits for or reads on the CPU
+bool only_draws(uint32_t op) {
+    switch (op) {
+    case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_MESH: case NOP_DRAW_INDIRECT: case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
+    // (a lost device draws nothing more, while the game goes on: each draw was still worked out up to its views, most of the replay's time)
+    if (dev.lost && only_draws(h->op)) {
+        skipped++, work.ops[kOpLeftOut]++;
+        return;
+    }
     switch (h->op) {
     case NOP_SIGNAL_EVENT:
         if (const auto* s = payload<nvn_p_signal>(h)) {   // (mode 0 WRITE, 1 ADD: the add is the GPU's, on memory, when it gets there)

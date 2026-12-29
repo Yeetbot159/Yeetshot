@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <mutex>
 
 namespace d3d {
@@ -61,6 +62,32 @@ private:
         std::mutex counting;
     } at_[2];
     static uint64_t sum(const Count& c) { return c.bytes.load(std::memory_order_relaxed) + c.made.load(std::memory_order_relaxed); }
+};
+
+/// The ranges of memory [lo, hi) no copy could be made of for want of room, each tried again after a while, not at the next draw
+/// that needs it: at the limit every one of some thousand draws a frame tried again, and each try asks the system for the range's
+/// pages and gives the renderer's spare resources up. What needs less than was refused is tried at once. One thread at a time
+class NoRoom {
+public:
+    static constexpr int64_t kWaitNs = 100'000'000;
+    void refused(uint64_t lo, uint64_t hi, int64_t now) {
+        if (at_.size() >= 1024) std::erase_if(at_, [now](const auto& r) { return now - r.second.at >= kWaitNs; });
+        at_[lo] = {hi, now};
+    }
+    bool waits(uint64_t lo, uint64_t hi, int64_t now) {
+        const auto it = at_.find(lo);
+        if (it == at_.end()) return false;
+        if (now - it->second.at < kWaitNs) return hi >= it->second.hi;
+        at_.erase(it);
+        return false;
+    }
+
+private:
+    struct Refused {
+        uint64_t hi;
+        int64_t at;
+    };
+    std::map<uint64_t, Refused> at_;
 };
 
 }  // namespace d3d

@@ -5,6 +5,7 @@
 // measured) come with the storage buffers.
 #include "d3d_internal.h"
 #include "d3d_copy_pools.h"
+#include "d3d_pressure.h"
 #include "d3d_zero_sweep.h"
 
 #include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
@@ -286,6 +287,7 @@ std::map<uint64_t, Opened*> opened;                // (opened_mu) by the pool's 
 std::vector<std::unique_ptr<Opened>> opened_all;   // (opened_mu) every one not closed, the retired ones too
 std::atomic<uint64_t> opened_gen{1};               // (bumped with each change of opened: inplace_buffer's last pool)
 std::map<uint64_t, uint64_t> open_refused;         // (replay_mu) pool start -> its end, when it did not open
+NoRoom no_room;                                    // (replay_mu) the pools, and the parts of split ones, there was no memory for
 std::vector<Opened*> retired;                      // (replay_mu) those retired, the oldest first, until they close
 std::vector<uint64_t> unsettled;                   // (replay_mu) the starts of those the game freed since pools_open_all looked
 uint64_t closing_bytes = 0;                        // (replay_mu) those whose entries went, until the GPU passes them
@@ -607,6 +609,8 @@ void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
         }
         hi = end;
     }
+    const uint64_t asked = lo & ~(kOpenAlign - 1), asked_to = hi;
+    if (no_room.waits(asked, asked_to, work_clock())) return;
     uint64_t a = lo & ~(kOpenAlign - 1), b = std::min((hi + kOpenAlign - 1) & ~(kOpenAlign - 1), o.hi);
     const auto hull = [&] {
         for (bool more = true; more;) {
@@ -627,7 +631,8 @@ void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     std::unique_ptr<SubRun> r = run_open(o, a, b, hr, &added);
     static int told, failed;
     if (!r) {
-        o.bare.insert(lo & ~(kOpenAlign - 1));
+        o.bare.insert(asked);
+        if (hr == E_OUTOFMEMORY) no_room.refused(asked, asked_to, work_clock());
         if (failed++ < 16)
             logf("d3d12: pool %#llx: %#llx-%#llx of it did not open (%#lx)", (unsigned long long)o.lo, (unsigned long long)a,
                  (unsigned long long)b, (unsigned long)hr);
@@ -838,7 +843,8 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     work_add(kWorkPoolOpen, std::chrono::duration_cast<std::chrono::nanoseconds>(took).count(), (int64_t)(o->hi - o->lo));
     static int told;
     if (why) {
-        if (hr != E_OUTOFMEMORY) open_refused[lo] = hi;   // (no room: tried again at its next use)
+        if (hr != E_OUTOFMEMORY) open_refused[lo] = hi;
+        else no_room.refused(lo, hi, work_clock());   // (tried again, but not at each use)
         if (told++ < 32)
             logf("d3d12: pool %#llx (%.1f MB) is not opened in place: %s (%#lx); its storage buffers are copies",
                  (unsigned long long)lo, (double)(hi - lo) / 1048576.0, why, (unsigned long)hr);
@@ -905,6 +911,7 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
     }
     if (!o) {
         if (const auto it = open_refused.find(lo); it != open_refused.end() && it->second == hi) return nullptr;
+        if (no_room.waits(lo, hi, work_clock())) return nullptr;
         if (!(o = open_pool(lo, hi))) return nullptr;
     }
     if (o->split) {
@@ -998,6 +1005,7 @@ void pools_open_all() {
             pages_map(*at, p.lo, p.hi);
         } else {
             if (const auto it = open_refused.find(p.lo); it != open_refused.end() && it->second == p.hi) continue;
+            if (no_room.waits(p.lo, p.hi, work_clock())) continue;
             static const int lazy = env_int("RX_D3D12_LAZY_POOLS", 0);
             if (lazy >= 3) {
                 next.push_back(p);

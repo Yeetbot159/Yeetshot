@@ -4,6 +4,7 @@ making a large shader, and its graphics driver stopped. The workers' own code, w
 - with room, three jobs run at once; near the limit never two, and every job is done all the same;
 - a level that falls while jobs wait lets the others go on;
 - the memory is counted more often near the limit than far from it;
+- a copy there was no room for is tried again after 100 ms, not at each draw (210,000 tries in one player's log), a smaller one at once;
 - what is made between two counts is held against the limit too, by the larger of the process's count and the console's;
 - a wait for a job that never ends (a driver's compiler) ends after its seconds, the later ones sooner, and the jobs after it are
   still made; a wait raises the worker that runs its job, which goes back below the game's threads after it;
@@ -225,6 +226,19 @@ int main() {
     for (int i = 0; i < 30; i++) job_push(work);
     all(30);
     CHECK(most == 3 && endless == 300);
+    NoRoom no;
+    const int64_t ms = 1'000'000;
+    CHECK(!no.waits(100, 200, 0));
+    no.refused(100, 200, 5 * ms);
+    CHECK(no.waits(100, 200, 6 * ms) && no.waits(100, 300, 104 * ms));
+    CHECK(!no.waits(100, 150, 6 * ms) && !no.waits(150, 200, 6 * ms));   // (less than was refused; another range)
+    CHECK(!no.waits(100, 200, 105 * ms));
+    int tries = 0;
+    for (int64_t t = 0; t < 1000; t++)   // (a second of draws, each a millisecond, with no room all along)
+        if (!no.waits(100, 200, t * ms)) tries++, no.refused(100, 200, t * ms);
+    CHECK(tries == 10);
+    for (uint64_t i = 0; i < 5000; i++) no.refused(i * 2, i * 2 + 1, 2000 * ms);
+    CHECK(no.waits(9998, 9999, 2001 * ms) && no.waits(0, 1, 2001 * ms));
     puts("ok");
     fflush(stdout);
     _Exit(0);
