@@ -162,7 +162,8 @@ picture presented. The same limits on a PC: `RX_D3D12_FAKE_SHADER_MODEL=4`, `RX_
 no GPU or game: `tests/test_d3d12_xbox.py`, `test_d3d12_pointer_table.py`, `test_d3d12_copy_pools.py`, `test_d3d12_dxil_hash.py`.
 
 The release workflow (`.github/workflows/release.yml`) builds the renderer, the builder, the packager and the game's Rust side
-by side, then packs. Run by hand it releases nothing: the package is the run's artifact, `Longshot-xbox-test`.
+by side, then packs. Run by hand it makes the nightly; with its box `stable` ticked,
+the release of the version that `xbox/RELEASE.md` names, tag included. On another branch the package is only the run's artifact, `Longshot-xbox-test`.
 
 ## Graphics, the older way: Vulkan on Direct3D 12
 
