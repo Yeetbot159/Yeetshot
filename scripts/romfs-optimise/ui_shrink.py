@@ -193,9 +193,10 @@ DECODERS = {
     0x2D: "decode_astc",
 }
 # (the game's 9-sliced message and balloon windows: their layouts name texels, so a smaller one draws its borders from the wrong
-# ones; kept whole, about 8 MB)
+# ones; kept whole, about 8 MB. And the pictures of the controller, about 7 MB, which the builder draws the Xbox's buttons on: at
+# another size it leaves the game's own, every button's icon with them (builder/crates/build-assets/src/prompts/textures.rs KNOWN))
 KEEP_SIZE = ("messagewindow", "messagenametextbg", "menumessage", "messagebtn", "messagelog", "messagedemonamebase",
-             "balloonwindow")
+             "balloonwindow", "controller_pro", "controllerguide_pro", "controllersh_pro")
 SIGNED = 2   # (a format's low byte: SNORM, whose BC4 and BC5 are other codes)
 
 

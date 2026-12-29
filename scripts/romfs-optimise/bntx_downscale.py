@@ -197,7 +197,7 @@ def downscale_bntx(src: bytes, is_ui: bool):
             else:
                 scale = 4 if max_dim >= 512 else (2 if max_dim >= 128 else 0)
             smooth = is_ui and scale >= 2 and ui_shrink.can_shrink(fmt, w, h, scale)
-            if smooth and any(k in name_of(brti) for k in ui_shrink.KEEP_SIZE):
+            if is_ui and scale and any(k in name_of(brti) for k in ui_shrink.KEEP_SIZE):
                 scale = 0
             if scale >= 2:
                 res = shrink_texture_data(raw_data, fmt, w, h, layers, bpb, bh_log2, scale) if smooth else None

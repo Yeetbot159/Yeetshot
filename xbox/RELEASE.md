@@ -11,8 +11,14 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **A shader that stops the graphics driver is left out at the next start.** Two logs of a Series S on 4.0.45.93 show it: the picture stood
   still for six minutes, and then the driver stopped as it made the same shader, at each start. 4.0.46 makes that shader much smaller, so it
   should not happen any more. If another one does it, the log names it and the next start goes past it; something may be missing from the picture.
+- **No shader that large gets to the driver any more.** In the logs every compute shader up to 100 KB was done within 6 seconds, and those of
+  180 KB and more took up to five minutes or stopped the driver, which is the black or frozen picture. One over 128 KB is now left out from
+  the first start, and the log says so: a detail may be missing, but the picture stays.
 - **Near the memory limit the renderer does less for nothing.** A copy of the game's memory that there was no room for was tried again at
   every draw, 210,000 times in one log. Now it waits a tenth of a second between two tries.
+- **The Xbox's button icons after Optimise ROMFS.** It made the pictures of the controller smaller, and the build then kept the game's own
+  icons for every button. They keep their size now, about 7 MB. To get the icons, run **Optimise ROMFS** again and then **Update**; the game
+  plays the same without it.
 - **The name is YeetShot** in the launcher, the game's menu and its overlay, in all languages. The `Longshot` folder on your drive and
   `Longshot.msix` keep their names, so that your game, your saves and the updater still work.
 - **The renderer:** the small culling shaders of 4.0.46 are no longer told about a search they do not have. It made no difference on the

@@ -12,6 +12,7 @@
 import io
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -168,6 +169,16 @@ else:
     check(form(small) == BC4 and np.abs(picture(small, had.decode_bc4, 8)[:, :, 0] - mean).mean() < 3, "BC4 stays BC4, averaged")
     check(bntx_downscale.downscale_bntx(bntx([(1024, 256, 3, [bc3], BC3, "MessageWindow_00")]), is_ui=True) == (None, 0),
           "a message window keeps its size: its layout names its texels")
+had, decoders = ui_shrink.decoder, {ui_shrink.decoder, None}
+prompts = (ROOT / "builder/crates/build-assets/src/prompts/textures.rs").read_text(encoding="utf-8")
+known = re.findall(r'\("(\w+)", 0x\w+, (\d+), (\d+)\)', prompts[prompts.index("pub const KNOWN"):prompts.index("];", prompts.index("pub const KNOWN"))])
+check(len(known) == 18, "the textures the builder draws the buttons on are read")
+for ui_shrink.decoder in decoders:
+    for name, w, h in known:
+        if max(int(w), int(h)) >= 256:
+            check(bntx_downscale.downscale_bntx(bntx([(1024, 256, 3, [bc3], BC3, name)]), is_ui=True) == (None, 0),
+                  name + " keeps its size: the builder draws the Xbox's buttons on it")
+ui_shrink.decoder = had
 
 with tempfile.TemporaryDirectory() as tmp:
     romfs, out = Path(tmp) / "romfs", Path(tmp) / "out"
