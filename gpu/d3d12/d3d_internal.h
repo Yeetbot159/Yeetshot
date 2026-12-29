@@ -211,7 +211,16 @@ BuiltinPass* builtin_pass(const char* name, const uint32_t* spv, size_t words, u
 /// the same order; push, its push constants (at most the root's 24 words); groups gx x gy. Its stores are made visible after it
 /// (a UAV barrier). Taking the views may send the open list to the GPU: cmd() is another list after it. false: not recorded
 bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_DESCRIPTOR_HANDLE* at)>& views,
-                      const D3D12_SAMPLER_DESC* samplers, const void* push, uint32_t push_bytes, uint32_t gx, uint32_t gy);
+                      const D3D12_SAMPLER_DESC* samplers, const void* push, uint32_t push_bytes, uint32_t gx, uint32_t gy,
+                      const void* const* constants = nullptr, const uint32_t* constant_bytes = nullptr);
+/// (d3d_draw.cpp, any thread) A pass with constant buffers and samplers of their own, as AMD's: made here and now, for its caller to
+/// keep; null when it cannot be. builtin_dispatch draws it, given what is in its constant buffers
+BuiltinPass* builtin_make(const char* name, const uint32_t* spv, size_t words, uint32_t cbvs, uint32_t srvs, uint32_t uavs,
+                          uint32_t samplers);
+/// (replay_mu) An image in UNORDERED_ACCESS cleared: view writes its view, kept is the same view in a heap no shader sees; floats, or
+/// null for integers' 0. The caller's barriers go around it
+bool builtin_clear(const std::function<void(D3D12_CPU_DESCRIPTOR_HANDLE at)>& view, D3D12_CPU_DESCRIPTOR_HANDLE kept, ID3D12Resource* res,
+                   const float* floats);
 /// (d3d_draw.cpp, replay_mu) Another library recorded on the open list (Intel's XeSS: its own descriptor heaps, root signature and
 /// pipelines): what the back end keeps of what is set on the list is forgotten, the next draw or dispatch sets all of it again
 void list_state_lost();

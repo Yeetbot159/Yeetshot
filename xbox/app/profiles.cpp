@@ -102,7 +102,8 @@ std::string app_type_note(uint64_t limit_bytes, uint64_t expected_limit_bytes) {
            "select YeetShot, press View, choose View details and set App type to Game, then start it again.";
 }
 
-std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language, const std::string& overlay) {
+std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language, const std::string& overlay,
+                          const std::string& upscaler) {
     std::string out;
     for (const auto& [key, value] : p.options) out += key + "=" + value + "\n";
     out += "output_res=" + output_res + "\n";
@@ -110,6 +111,7 @@ std::string game_settings(const Profile& p, const std::string& output_res, const
     if (!game_language.empty()) out += "game_language=" + game_language + "\n";
     if (!overlay.empty())
         out += std::string("fps_counter=") + (overlay == "off" ? "0" : "1") + "\nfps_counter_load=" + (overlay == "full" ? "1" : "0") + "\n";
+    if (!upscaler.empty()) out += std::string("dlss=") + (upscaler == "fsr31" ? "3" : "0") + "\n";   // (the Upscaler row: upscaler_rows.h)
     return out;
 }
 

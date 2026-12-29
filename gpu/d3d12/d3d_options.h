@@ -29,6 +29,8 @@ bool options_xess();
 /// Its Native AA asked for: the row's Intel XeSS Native AA, or RX_VK_XESS=2 (and up) over the row (the render size then the
 /// output's: the anti-aliasing alone)
 bool options_xess_native();
+/// AMD FSR 3.1 asked for: the Upscaler row, or RX_VK_FSR over it (0 never, 1 always), as on Vulkan (d3d_settings.cpp)
+bool options_fsr3();
 /// The Upscaler row's Off: no upscaler at all (d3d_temporal.cpp temporal_stretch, when XeSS does not draw over it)
 bool options_upscaler_off();
 /// The frames XeSS-FG makes between two of the game's (d3d_xefg.cpp): RX_D3D12_XEFG over the Frame generation row (0 to 3:

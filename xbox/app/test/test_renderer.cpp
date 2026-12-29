@@ -692,9 +692,9 @@ int main(int argc, char** argv) {
         }
     }
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
-    // over it. One colour all over stays what it is, squared back
+    // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {
-        static LsSettings rows[2]{};   // (read for the rest of the run)
+        static LsSettings rows[3]{};   // (read for the rest of the run)
         const uint8_t none[16]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
         MadeUp m(1);
         const uint32_t bytes = sizeof none;
@@ -742,6 +742,25 @@ int main(int argc, char** argv) {
             }
             if (drawn && right(last_pixel[0]) && right(last_pixel[1])) printf("the game's upscale%s: %08x\n", k ? ", sharpened" : "", last_pixel[0]);
             else printf("FAILED: the game's upscale%s: %s, %08x and %08x\n", k ? ", sharpened" : "", drawn ? "drawn" : "not drawn", last_pixel[0], last_pixel[1]), failures++;
+            if (!k) continue;
+            rows[2] = rows[1], rows[2].dlss = 3;
+            CHECK(s.r->settings_apply(&rows[2], &rows[2]) == 1);
+            bool ready = false, refused = false;
+            for (int go = 0; go < 1500 && !ready && !refused; go++) {
+                s.r->nvn_submit_q(&handle, 1, 1);
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                Sleep(20);
+                std::lock_guard g(said_mu);
+                for (const std::string& l : said) {
+                    ready |= l.find("AMD FSR 3.1: ready") != std::string::npos;
+                    refused |= l.find("AMD FSR 3.1 does not run here") != std::string::npos;
+                }
+            }
+            LsCapabilities caps{};
+            const bool offered = s.r->capabilities(&caps) == 1 && caps.size == sizeof caps && (caps.has & LS_CAP_FSR3);
+            if (ready && offered) printf("AMD FSR 3.1: ready\n");
+            else printf("FAILED: AMD FSR 3.1: %s, %s\n", ready ? "ready" : refused ? "refused" : "no answer", offered ? "offered" : "not offered"), failures++;
         }
     }
     int64_t shown = 0, draws = 0;

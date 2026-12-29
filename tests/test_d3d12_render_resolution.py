@@ -57,6 +57,8 @@ int main() {
     NEED(scale(0, 1) == 10000 && scale(0, 3) == 6667);
     NEED(scale(0, 6) == 5000);    // (33 %: the least of Game's own, as on Vulkan)
     NEED(scale(6, 6) == 3333 && scale(10, 6) == 3333);   // (Off and MAKO Scaler have 33 %)
+    NEED(!options_fsr3());
+    NEED(scale(3, 6) == 3333 && options_fsr3() && scale(3, 3) == 6667);   // (AMD FSR 3.1's own steps, which it draws here)
     NEED(scale(2, 4) == 5000);    // (a saved DLAA, which is not here: the game's own draws, at the row's share)
     NEED(scale(0, 0) == 10000 && scale(0, 99) == 10000);   // (Auto: whole, as it was)
     full = true;

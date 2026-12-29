@@ -230,7 +230,7 @@ def own_headers(spirv_headers):
     out += tree(os.path.join(HERE, "shaders"))   # (back_diff_comp_spv.h)
     out += [os.path.join(VK, f) for f in ("vk_api.h", "vk_present_rect.h", "switches.h", "switches.def", "vk_paths.h",
                                           "hold_gpu.h", "page_table_census.h", "auto_settings.h", "xess_rules.h",
-                                          "scene_camera.h", "dlss_math.h", "dlss_checks.h", "temporal_jitter.h",
+                                          "scene_camera.h", "dlss_math.h", "fsr3_math.h", "dlss_checks.h", "temporal_jitter.h",
                                           "vk_fps.h", "fps_stats.h", "perf_report.h", "perf_report_schema.h",
                                           "ui_draw.h", "vk_ui_keys.h", "vk_ui_fonts.h", "vk_game_font.h",
                                           "upscaler_rows.h", "upscale_route.h")]
@@ -241,6 +241,7 @@ def own_headers(spirv_headers):
     out.append(os.path.join(VK, "shaders", "movie_upscale_comp_spv.h"))   # (d3d_draw.cpp's upscale stand-in)
     out += [os.path.join(VK, "shaders", f) for f in ("fixed_share_upscale_comp_spv.h", "sharpen_comp_spv.h")]   # (d3d_upscale.cpp's)
     out += [os.path.join(VK, "shaders", f) for f in ("dlss_prep_comp_spv.h", "dlss_out_comp_spv.h")]   # (d3d_temporal.cpp's)
+    out += [os.path.join(VK, "shaders", f) for f in os.listdir(os.path.join(VK, "shaders")) if f.startswith("fsr3_")]   # (d3d_fsr3.cpp's)
     out += [os.path.join(GPU, "render", f) for f in ("rx_nvn.h", "nvn_api.h")]
     xefg = [d for d in [xefg_headers()] if d]
     return out + tree(DX_HEADERS, MESA_HEADERS, XESS_HEADERS, *xefg) + translator_headers(spirv_headers)

@@ -19,9 +19,10 @@ struct AppSettings {
     std::string build_storage = "external";  // "external": the ROMFS drive (USB); "internal": the app's local storage (console internal drive)
 
     // The game's own settings the launcher offers too; empty: as set in the game, and nothing is written for them (profiles.h
-    // game_settings). Reset defaults leaves both.
+    // game_settings). Reset defaults leaves them.
     std::string game_language;   // (a code of game_languages(): "fr", "pt-BR")
     std::string overlay;         // ("off", "fps" the FPS counter, "full" with the CPU, GPU, RAM and VRAM lines)
+    std::string upscaler;        // ("fsr1" the game's own row, which AMD FSR 1 draws on D3D12, "fsr31" AMD FSR 3.1)
 
     // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S/X Dev Mode profile).
     std::string output_res = "1280x720";
@@ -49,6 +50,8 @@ const std::vector<Language>& game_languages();
 const char* language_name(const std::string& code);
 // "off" ... as the Performance overlay row shows it
 const char* overlay_name(const std::string& overlay);
+// "fsr1" ... as the Upscaler row shows it
+const char* upscaler_name(const std::string& upscaler);
 
 // Reset only the tuning fields back to the verified <5 GB Series S profile (preserving mode, renderer, and folders).
 void reset_tuning_defaults(AppSettings& s);

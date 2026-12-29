@@ -3,6 +3,7 @@
 // reads the same snapshot (d3d_fog.cpp). The values' meaning is the Vulkan back end's (gpu/vk/upscaler_rows.h).
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 
 #include "d3d_internal.h"
 #include "d3d_options.h"
@@ -42,6 +43,15 @@ bool game_aa_off() {
 uint32_t settings_anisotropy() {
     const LsSettings* s = settings_now();
     return s ? anisotropy_times(s->anisotropic_filtering) : 0;
+}
+
+bool options_fsr3() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_FSR");
+        return e && *e ? atoi(e) : -1;
+    }();
+    const LsSettings* s = settings_now();
+    return env >= 0 ? env > 0 : s && s->dlss == ur::FSR3;
 }
 
 bool options_upscaler_off() {

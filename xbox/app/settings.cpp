@@ -53,6 +53,10 @@ const char* overlay_name(const std::string& overlay) {
     return overlay == "off" ? "Off" : overlay == "fps" ? "FPS" : overlay == "full" ? "FPS, CPU, GPU, RAM, VRAM" : "As set in the game";
 }
 
+const char* upscaler_name(const std::string& upscaler) {
+    return upscaler == "fsr1" ? "AMD FSR 1" : upscaler == "fsr31" ? "AMD FSR 3.1" : "As set in the game";
+}
+
 void reset_tuning_defaults(AppSettings& s) {
     const AppSettings d;
     s.output_res = d.output_res;
@@ -93,6 +97,10 @@ AppSettings parse_settings(const std::string& ini) {
         else if (line.rfind("overlay=", 0) == 0) {
             const std::string v = line.substr(8);
             if (v == "off" || v == "fps" || v == "full") s.overlay = v;
+        }
+        else if (line.rfind("upscaler=", 0) == 0) {
+            const std::string v = line.substr(9);
+            if (v == "fsr1" || v == "fsr31") s.upscaler = v;
         }
         else if (line.rfind("output_res=", 0) == 0) {
             const std::string v = line.substr(11);
@@ -137,6 +145,7 @@ std::string format_settings(const AppSettings& s) {
     if (s.vram_log != d.vram_log) out += std::string("vram_log=") + (s.vram_log ? "1\n" : "0\n");
     if (!s.game_language.empty()) out += "game_language=" + s.game_language + "\n";
     if (!s.overlay.empty()) out += "overlay=" + s.overlay + "\n";
+    if (!s.upscaler.empty()) out += "upscaler=" + s.upscaler + "\n";
     if (s.build_storage != d.build_storage) out += "build_storage=" + s.build_storage + "\n";
     return out;
 }

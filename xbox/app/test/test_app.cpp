@@ -800,14 +800,17 @@ int main() {
                   ends(lx::game_settings(lx::series_s(), "1280x720", "", "fps"), "1280x720\nfps_counter=1\nfps_counter_load=0\n") &&
                   ends(lx::game_settings(lx::series_s(), "1280x720", "ja", "off"), "ja\nfps_counter=0\nfps_counter_load=0\n"),
               "the game gets the language and the overlay chosen in the launcher, and no line for one left to the game");
+        CHECK(ends(lx::game_settings(lx::series_s(), "1280x720", "", "", "fsr31"), "1280x720\ndlss=3\n") &&
+                  ends(lx::game_settings(lx::series_s(), "1280x720", "", "", "fsr1"), "1280x720\ndlss=0\n"),
+              "the game gets the upscaler chosen in the launcher, by its Upscaler row's value");
         lx::AppSettings s;
-        s.game_language = "es-419", s.overlay = "full";
+        s.game_language = "es-419", s.overlay = "full", s.upscaler = "fsr31";
         const lx::AppSettings back = lx::parse_settings(lx::format_settings(s));
-        CHECK(back.game_language == "es-419" && back.overlay == "full", "both are kept");
-        const lx::AppSettings junk = lx::parse_settings("game_language=xx\noverlay=loud\n");
-        CHECK(junk.game_language.empty() && junk.overlay.empty(), "a language the game has not, or no overlay, is as set in the game");
+        CHECK(back.game_language == "es-419" && back.overlay == "full" && back.upscaler == "fsr31", "all three are kept");
+        const lx::AppSettings junk = lx::parse_settings("game_language=xx\noverlay=loud\nupscaler=fsr9\n");
+        CHECK(junk.game_language.empty() && junk.overlay.empty() && junk.upscaler.empty(), "a language the game has not, or no overlay, is as set in the game");
         lx::reset_tuning_defaults(s);
-        CHECK(s.game_language == "es-419" && s.overlay == "full", "Reset defaults leaves both");
+        CHECK(s.game_language == "es-419" && s.overlay == "full" && s.upscaler == "fsr31", "Reset defaults leaves them");
         CHECK(lx::game_languages().size() == 17 && std::string(lx::language_name("zh-Hans")) == "Chinese (Simplified)" &&
                   std::string(lx::language_name("")) == "As set in the game",
               "the game's 16 languages");

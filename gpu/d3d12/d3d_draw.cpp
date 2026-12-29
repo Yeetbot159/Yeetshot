@@ -5958,54 +5958,76 @@ struct BuiltinPass {
     std::string name;
     Program p;
     Ref<ID3D12PipelineState> pso;
-    uint32_t srvs = 0, uavs = 0;
+    uint32_t srvs = 0, uavs = 0, cbvs = 0, samplers = 0;
 };
+
+/// b's shader translated and its pipeline made, on any thread once roots_ready. false: it does not, or its registers are others
+static bool builtin_build(BuiltinPass& b, const uint32_t* spv, size_t words) {
+    std::string why;
+    if (!builtin_program(spv, words, b.p, why)) {
+        logf("d3d12: %s does not translate: %s", b.name.c_str(), why.c_str());
+        return false;
+    }
+    const Stage& st = b.p.stages[0];
+    if (st.count[kCbv] != b.cbvs || st.count[kSrv] != b.srvs || st.count[kUav] != b.uavs || st.count[kSampler] != b.samplers) {
+        logf("d3d12: %s's registers are not %u constant buffers, %u textures, %u images and %u samplers (%u, %u, %u, %u)", b.name.c_str(),
+             b.cbvs, b.srvs, b.uavs, b.samplers, st.count[kCbv], st.count[kSrv], st.count[kUav], st.count[kSampler]);
+        return false;
+    }
+    D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+    d.pRootSignature = root_compute.get();
+    d.CS = {st.dxil.data(), st.dxil.size()};
+    if (!device_ok(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(b.pso.put())), "CreateComputePipelineState (a pass of "
+                                                                                       "the back end's own)")) {
+        debug_messages();
+        return false;
+    }
+    return true;
+}
+
+BuiltinPass* builtin_make(const char* name, const uint32_t* spv, size_t words, uint32_t cbvs, uint32_t srvs, uint32_t uavs,
+                          uint32_t samplers) {
+    if (!roots_ready()) return nullptr;
+    auto b = std::make_unique<BuiltinPass>();
+    b->name = name, b->cbvs = cbvs, b->srvs = srvs, b->uavs = uavs, b->samplers = samplers;
+    return builtin_build(*b, spv, words) ? b.release() : nullptr;   // (kept for the run)
+}
 
 BuiltinPass* builtin_pass(const char* name, const uint32_t* spv, size_t words, uint32_t srvs, uint32_t uavs) {
     static std::unordered_map<const uint32_t*, std::unique_ptr<BuiltinPass>> made;   // (by its SPIR-V: once a shader)
     if (const auto it = made.find(spv); it != made.end()) return it->second->pso ? it->second.get() : nullptr;
     std::unique_ptr<BuiltinPass>& b = made[spv];
     b = std::make_unique<BuiltinPass>();
-    b->name = name, b->srvs = srvs, b->uavs = uavs;
-    std::string why;
-    if (!builtin_program(spv, words, b->p, why)) {
-        logf("d3d12: %s does not translate: %s", name, why.c_str());
-        return nullptr;
-    }
-    const Stage& st = b->p.stages[0];
     // (a sampled texture's sampler takes the texture's register: as many samplers as textures)
-    if (st.count[kCbv] || st.count[kSrv] != srvs || st.count[kUav] != uavs || st.count[kSampler] != srvs) {
-        logf("d3d12: %s's registers are not %u textures and %u images (%u, %u, %u, %u)", name, srvs, uavs, st.count[kCbv],
-             st.count[kSrv], st.count[kUav], st.count[kSampler]);
-        return nullptr;
-    }
-    D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
-    d.pRootSignature = root_compute.get();
-    d.CS = {st.dxil.data(), st.dxil.size()};
-    if (!device_ok(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(b->pso.put())), "CreateComputePipelineState (a pass of "
-                                                                                         "the back end's own)")) {
-        debug_messages();
-        return nullptr;
-    }
-    return b.get();
+    b->name = name, b->srvs = srvs, b->uavs = uavs, b->samplers = srvs;
+    return builtin_build(*b, spv, words) ? b.get() : nullptr;
 }
 
 bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_DESCRIPTOR_HANDLE* at)>& fill,
-                      const D3D12_SAMPLER_DESC* samplers, const void* push, uint32_t push_bytes, uint32_t gx, uint32_t gy) {
-    if (!b || !b->pso || push_bytes > kPushWords * 4 || b->srvs + b->uavs > 16 || !gx || !gy) return false;
+                      const D3D12_SAMPLER_DESC* samplers, const void* push, uint32_t push_bytes, uint32_t gx, uint32_t gy,
+                      const void* const* constants, const uint32_t* constant_bytes) {
+    if (!b || !b->pso || push_bytes > kPushWords * 4 || b->srvs + b->uavs > 16 || !gx || !gy || (b->cbvs && (!constants || !constant_bytes)))
+        return false;
     if (!setup()) return false;
     Tables t;
     const uint32_t n = b->srvs + b->uavs;
     const bool taken = take_all([&] {
         t = Tables{};
-        t.n[kSrv] = t.n[kSampler] = b->srvs;
-        t.n[kUav] = b->uavs;
-        t.first = views.alloc(n, 1);
+        t.n[kCbv] = b->cbvs, t.n[kSrv] = b->srvs, t.n[kUav] = b->uavs, t.n[kSampler] = b->samplers;
+        t.first = views.alloc(b->cbvs + n, 1);
         if (t.first == kNone) return false;
+        for (uint32_t k = 0; k < b->cbvs; k++) {   // (each take its own: taking views may have sent the list on)
+            const uint32_t bytes = (constant_bytes[k] + 255) & ~255u;
+            D3D12_GPU_VIRTUAL_ADDRESS va = 0;
+            uint8_t* const p = upload_take(bytes, 256, &va);
+            if (!p) return false;
+            std::memcpy(p, constants[k], constant_bytes[k]);
+            cbv_at(va, bytes, view_at(t.first + k));
+        }
         D3D12_CPU_DESCRIPTOR_HANDLE at[16];
-        for (uint32_t k = 0; k < n; k++) at[k] = view_at(t.first + k);
+        for (uint32_t k = 0; k < n; k++) at[k] = view_at(t.first + b->cbvs + k);
         if (!fill(at)) return false;
-        if (b->srvs) t.samplers = sampler_table(samplers, b->srvs);
+        if (b->samplers) t.samplers = sampler_table(samplers, b->samplers);
         return true;
     });
     if (!taken) return false;
@@ -6033,6 +6055,23 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
     D3D12_RESOURCE_BARRIER u{};   // (its stores before what reads them next)
     u.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     l->ResourceBarrier(1, &u);
+    return true;
+}
+
+bool builtin_clear(const std::function<void(D3D12_CPU_DESCRIPTOR_HANDLE at)>& view, D3D12_CPU_DESCRIPTOR_HANDLE kept, ID3D12Resource* res,
+                   const float* floats) {
+    if (!setup()) return false;
+    const uint64_t slot = views.alloc(1, 1);   // (may send the open list to the GPU: cmd after it)
+    ID3D12GraphicsCommandList* l = slot == kNone ? nullptr : cmd();
+    if (!l) return false;
+    set_heaps(l);
+    view(view_at(slot));
+    const D3D12_GPU_DESCRIPTOR_HANDLE gpu{view_gpu.ptr + slot * view_step};
+    if (floats) l->ClearUnorderedAccessViewFloat(gpu, kept, res, floats, 0, nullptr);
+    else {
+        const UINT zero[4]{};
+        l->ClearUnorderedAccessViewUint(gpu, kept, res, zero, 0, nullptr);
+    }
     return true;
 }
 
