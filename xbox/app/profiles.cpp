@@ -53,7 +53,7 @@ const Profile& series_s() {
         5120,
         2048,
         1,
-        {{"quality_preset", "1"}, {"resolution", "4"}, {"upscaling", "0"}, {"sharpness", "0"}, {"frame_pacing", "1"},
+        {{"quality_preset", "1"}, {"resolution", "3"}, {"upscaling", "0"}, {"sharpness", "30"}, {"frame_pacing", "1"},
          {"game_speed", "1"}, {"memory_budget", "1"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"},
          {"anisotropic_filtering", "0"}},
         {{"RX_VK_VRAM_MB", "768"}, {"RX_VK_MIRROR_MB", "256"}, {"RX_VK_IMAGE_PREALLOC", "0"},

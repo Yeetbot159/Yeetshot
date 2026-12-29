@@ -33,6 +33,7 @@
 #include "d3d_temporal.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
+#include "d3d_upscale.h"
 #include "d3d_mesh_lists.h"
 #include "d3d_whys.h"
 #include "../vk/upscale_route.h"
@@ -5854,10 +5855,26 @@ bool upscale_stub(const State& s) {
     }
     // (the gameplay upscale drawn by Intel XeSS when it is asked for and has this frame's scene: d3d_temporal.cpp. Else, or when
     // it cannot this frame, the stand-in)
-    if (gameplay && temporal_on &&
-        temporal_upscale(s.prog.serial, in.t, in.has_view ? &in.v : nullptr, out.t, out.has_view ? &out.v : nullptr))
+    const nvn_view* const in_view = in.has_view ? &in.v : nullptr;
+    const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
+    if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
+        sharpen_upscale(out.t, out_view);
         return true;
+    }
     if (off) return false;
+    // (a fixed Render resolution of 50 to 67 %: AMD's edge-following upscale, as on Vulkan; the stand-in's FXAA and stretch at the others)
+    static const bool easu = !getenv("RX_VK_FIXED_SHARE_EASU") || env_on("RX_VK_FIXED_SHARE_EASU");
+    if (easu && gameplay && !temporal_stretch()) {
+        diag_dispatch("the edge-following upscale for program", s.prog.serial);
+        if (easu_upscale(in.t, in_view, out.t, out_view)) {
+            sharpen_upscale(out.t, out_view);
+            if (mkwvk::upscale_route::wanted_fast() && mkwvk::upscale_route::wanted()) {
+                namespace ur = mkwvk::upscale_route;
+                ur::publish({ur::Route::StandIn, mkwvk::upscaler_rows::GAME, false, in.t.d.width, in.t.d.height, out.t.d.width, out.t.d.height});
+            }
+            return true;
+        }
+    }
     Stub& stub = gameplay ? stub_gameplay : stub_movie;
     const Program* p = stub_program(stub);
     if (!p) return false;
@@ -5930,6 +5947,7 @@ bool upscale_stub(const State& s) {
         logf("d3d12: a compute pass that does not run here (program %llu, an upscale network) is %s: %ux%u to %ux%u",
              (unsigned long long)s.prog.serial, stub.name, in.t.d.width, in.t.d.height, w, h);
     }
+    if (gameplay) sharpen_upscale(out.t, out_view);
     return true;
 }
 }  // namespace

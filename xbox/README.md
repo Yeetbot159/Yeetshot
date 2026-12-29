@@ -81,7 +81,8 @@ Microsoft documents as unsupported on Xbox. ([Xbox UWP limitations](https://lear
 | | Series S | Series X |
 | --- | --- | --- |
 | Quality preset | Minimum (`quality_preset=1`) | Low (`quality_preset=2`) |
-| Render resolution | 50 % (`resolution=4`) | 75 % (`resolution=2`) |
+| Render resolution | 67 % (`resolution=3`), drawn up by AMD FSR 1 | 75 % (`resolution=2`) |
+| Sharpness | 30 (`sharpness=30`, AMD RCAS) | the row's own |
 | Frame rate | 60 (`frame_rate_cap=0`) | 60 |
 | Anisotropic filtering | the game's own (`anisotropic_filtering=0`) | the game's own |
 | Vulkan: texture budget | 768 MB (`RX_VK_VRAM_MB`) | 1.5 GB |
@@ -321,7 +322,7 @@ found out about the game is, and a change of ours goes in at the translation, as
 | Theirs | Here |
 | --- | --- |
 | The game drops the areas it left only while it is told of less than 128 MB free (`memory_game_budget_mib`) | **Taken.** Ours was 128, which told the game that nothing is free from its 256th MB on: it let go of everything at once and loaded it again. Now 1856, theirs, and nothing free once the app has committed 4,096 MB (`host/resource_budget.h`) |
-| Shadow maps 12288 and 4096 made 3072 and 2048 | Done, smaller: `RX_D3D12_MAX_RT_DIM`, `HOS_SHADOW_RES` |
+| Shadow maps 12288 and 4096 made 3072 and 2048 | Done: 2048 (`RX_D3D12_MAX_MAP_DIM`), others 1024 (`RX_D3D12_MAX_RT_DIM`), `HOS_SHADOW_RES` |
 | The 512x512x64 volume made 256x256 | Done, smaller: `RX_D3D12_MAX_VOL_DIM`, 128x128 |
 | Texture levels never drawn taken out, models' detail levels dropped, HeapDef sizes | Done: Optimise ROMFS |
 | The game's size table lowered to the smaller files: it sets memory aside by that table, not by the file (their least free memory while loading: 0, then 476 MB) | **Taken:** `scripts/romfs-optimise/size_table.py`, the last step of Optimise ROMFS |

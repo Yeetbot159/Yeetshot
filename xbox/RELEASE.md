@@ -15,6 +15,13 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **Pipelines are kept only until YeetShot closes:** the console's graphics driver saves none. That step is short next to the first, and you can
   do it again before each session.
 
+## A sharper picture
+- **Series S: the 3D is drawn at 67 % of the output's size in place of 50 %,** which is 78 % more pixels, and AMD FSR 1 enlarges it, following
+  the edges. Until now a plain stretch did, which blurred them. The logs show the graphics chip waiting much of the time.
+- **The Sharpness row works on the console now** (AMD's RCAS). A Series S starts at 30.
+- **The sun's shadows are drawn with twice the detail,** for about 9 MB.
+- These apply if you have not changed the settings yourself. No console has confirmed it yet; if play gets slower, set Render resolution back to 50 %.
+
 ## Wrong colours and light in play
 - **The picture's colours in play were worked out wrongly on every console, and are not any more.** Before the game enlarges its picture it
   stores the colours in a packed form. The console's driver refused that store, so YeetShot enlarged the unpacked picture as if it were

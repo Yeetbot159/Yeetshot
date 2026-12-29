@@ -691,6 +691,59 @@ int main(int argc, char** argv) {
             else printf("FAILED: integers stored %s show %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
         }
     }
+    // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
+    // over it. One colour all over stays what it is, squared back
+    {
+        static LsSettings rows[2]{};   // (read for the rest of the run)
+        const uint8_t none[16]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+        MadeUp m(1);
+        const uint32_t bytes = sizeof none;
+        for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+        m.control[0xb3] = 1, m.control[0xb6] = 1;   // (a texture and an image)
+        const uint64_t at = kPool + 0x3400000;
+        memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, none, sizeof none);
+        nvn_prog prog{};
+        prog.magic = 1, prog.nstage = 1, prog.serial = 900;
+        prog.sd[0] = {at + 0x1000, at};
+        const nvn_tex in = texture(kPool + (24u << 20), 640, 360, NVN_FORMAT_RGB9E5F, ++serial);
+        const nvn_tex out_ = texture(kPool + (32u << 20), 1280, 720, NVN_FORMAT_R11G11B10F, ++serial);
+        const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        const uint32_t half_one_none = 0x80020080;   // (0.5, 1, 0)
+        for (uint64_t k = 0; k < in.L.size / 4; k++) memcpy(guest + in.gpu + k * 4, &half_one_none, 4);
+        const nvn_view whole{};
+        s.r->nvn_register_texture(400, &in, &whole), s.r->nvn_register_texture(401, &out_, &whole);
+        for (int k = 0; k < 2; k++) {
+            rows[k].size = sizeof rows[k], rows[k].layout = LS_SETTINGS_LAYOUT, rows[k].resolution = 4, rows[k].dlss = 1;
+            rows[k].sharpness = k ? 50 : 0;
+            CHECK(s.r->settings_apply(&rows[k], &rows[k]) == 1);
+            Commands c;
+            nvn_p_bind_handles t{};
+            t.stage = 5, t.n = 1, t.h[0] = 400;
+            nvn_p_bind_handles i = t;
+            i.h[0] = 401;
+            c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+            c.add(NOP_BIND_TEX, t), c.add(NOP_BIND_IMG, i);
+            c.add(NOP_DISPATCH, nvn_p_dispatch{160, 90, 1, 0});
+            nvn_p_copy_tt x{};
+            x.src = &out_, x.dst = &shown, x.sr = {0, 0, 0, 640, 360, 1}, x.dr = {0, 0, 0, 1280, 720, 1};
+            c.add(NOP_COPY_T2T, x);
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_present(&shown, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            const auto right = [](uint32_t p) { return abs(int(p & 255) - 0x40) <= 1 && (p >> 8 & 255) >= 254 && !(p >> 16 & 255); };
+            bool drawn = false;
+            {
+                std::lock_guard g(said_mu);
+                for (const std::string& l : said)
+                    drawn |= l.find(k ? "sharpness: 50% on the 3D scene" : "AMD FSR 1's edge-following pass, 640x360 to 1280x720") != std::string::npos;
+            }
+            if (drawn && right(last_pixel[0]) && right(last_pixel[1])) printf("the game's upscale%s: %08x\n", k ? ", sharpened" : "", last_pixel[0]);
+            else printf("FAILED: the game's upscale%s: %s, %08x and %08x\n", k ? ", sharpened" : "", drawn ? "drawn" : "not drawn", last_pixel[0], last_pixel[1]), failures++;
+        }
+    }
     int64_t shown = 0, draws = 0;
     int w = 0, h = 0;
     s.r->frame_info(&shown, &draws, &w, &h);

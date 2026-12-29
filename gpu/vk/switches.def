@@ -388,6 +388,7 @@ SW(RX_D3D12_LOG_PROGRAM_KEY, diag, string, "off", "Logs what the program (key, h
 SW(RX_D3D12_LOG_SO_ATTRS, diag, bool, "off", "Logs the attributes stream output captures.")
 SW(RX_D3D12_LOG_WAVE_USE, diag, bool, "off: the first 8", "Logs every program that uses waves, and how.")
 SW(RX_D3D12_MARKERS, diag, string, "0 (1 when a capture tool is in the process)", "=1 marks the passes as PIX events, =2 each draw and dispatch too; :<key> after it one program's.")
+SW(RX_D3D12_MAX_MAP_DIM, attempt, int, "RX_D3D12_MAX_RT_DIM", "With RX_D3D12_MAX_RT_DIM, the most pixels a square target of 4096 or more (the sun's shadow maps) is wide.")
 SW(RX_D3D12_MAX_RT_DIM, attempt, int, "0: the game's size", "The most pixels a render target is wide or high.")
 SW(RX_D3D12_MAX_RT_DIM_ALL, attempt, bool, "off: scene targets alone", "With RX_D3D12_MAX_RT_DIM, every render target.")
 SW(RX_D3D12_MAX_VOL_DEPTH, attempt, int, "0: the game's size", "The most slices of a volume render target.")

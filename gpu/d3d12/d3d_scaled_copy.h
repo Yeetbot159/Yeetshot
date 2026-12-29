@@ -28,6 +28,13 @@ inline bool held_smaller(uint32_t most, uint64_t w, uint64_t h, bool depth, bool
     return most && (all || (depth && w == h)) && (w > most || h > most);
 }
 
+/// The most a side of a render target w x h may have: `maps` (RX_D3D12_MAX_MAP_DIM) for the game's shadow maps of 4096 and more,
+/// of which it has two that keep their size; `most` for the others, one of which changes its size nearly every frame, each a
+/// resource of its own unless they are all held at one size
+inline uint32_t held_most(uint32_t most, uint32_t maps, uint64_t w, uint64_t h) {
+    return most && w == h && w >= 4096 ? std::max(most, maps) : most;
+}
+
 /// The size a sampled 2D texture whose storage is all zero is held at while it is: every texel of it reads the same, and the game's
 /// 12288 x 12288 shadow map, sampled before anything drew it, took 288 MB of the console's memory for zeros. Halved, its shape
 /// kept, down to 64 texels, whole blocks (bw x bh) and room for its `levels`

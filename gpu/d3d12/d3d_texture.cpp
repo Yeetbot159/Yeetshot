@@ -719,7 +719,9 @@ Target* target_for(const nvn_tex* t) {
     rd.Width = t->d.width;
     rd.Height = t->d.height;
     rd.DepthOrArraySize = (UINT16)target_slices(t->d);
-    static const uint32_t max_rt_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_RT_DIM", 0));
+    static const uint32_t max_any_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_RT_DIM", 0));
+    static const uint32_t max_map_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_MAP_DIM", 0));
+    const uint32_t max_rt_dim = held_most(max_any_dim, max_map_dim, rd.Width, rd.Height);
     static const bool clamp_all = env_on("RX_D3D12_MAX_RT_DIM_ALL");
     static const uint32_t max_vol_dim = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_VOL_DIM", 0));
     static const uint32_t max_vol_depth = (uint32_t)std::max(0, env_int("RX_D3D12_MAX_VOL_DEPTH", 0));

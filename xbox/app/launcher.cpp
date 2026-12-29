@@ -2054,8 +2054,8 @@ private:
                 return {"Output resolution", "Sets HOS_OUTPUT_RES. 1280x720 is recommended for Xbox Series S (best FPS and "
                                              "lowest shared RAM + VRAM). Higher sizes use substantially more memory."};
             case kShadowRes:
-                return {"Shadow resolution", "Sets HOS_SHADOW_RES. 512 px, the default, takes the least memory and GPU time. "
-                                             "1024 px gives crisper shadows."};
+                return {"Shadow resolution", "Sets HOS_SHADOW_RES. 1024 px, the default, gives crisper shadows. 512 px takes "
+                                             "less memory (about 9 MB) and GPU time."};
             case kRtPool:
                 return {"RT pool", "Sets HOS_RT_POOL_MB (the game's render-target GPU pool). Auto leaves it to the host, "
                                    "which scales it with the output: 512 MB at 2560x1440 and more at 4K. 305 MB (the game's "
@@ -2063,7 +2063,8 @@ private:
                                    "explicit 512 MB would be too small on a 4K display."};
             case kMaxRtDim:
                 return {"Max render target size", "Clamps square shadow maps (e.g. 4096x4096, 1920x1920) without touching "
-                                                  "non-square color/depth targets. 1024 px gives the best <5 GB margin."};
+                                                  "non-square color/depth targets. 1024 px, the default, gives the best <5 GB "
+                                                  "margin. The sun's own maps keep up to 2048 px."};
             case kMaxVolDim:
                 return {"3D volume RT size", "Clamps 512x512x64 3D volume targets (RX_D3D12_MAX_VOL_DIM). 128 px saves 60 MB "
                                              "with identical lighting; 256 px saves 48 MB; 512 px disables clamping."};

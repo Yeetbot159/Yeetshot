@@ -744,7 +744,7 @@ int main() {
                   memory("RX_D3D12_TEXTURE_BUDGET_MB") == "512" && memory("RX_D3D12_MIRROR_MB") == "0" &&
                   memory("RX_D3D12_MIRRORS") == "0" && memory("RX_D3D12_MIRROR_PAGES") == "0" &&
                   memory("RX_D3D12_MESH_BATCH") == "0" && memory("RX_D3D12_LAZY_POOLS") == "3" &&
-                  memory("RX_D3D12_MAX_RT_DIM") == "1024" && memory("RX_D3D12_MAX_RT_DIM_ALL") == "0" &&
+                  memory("RX_D3D12_MAX_RT_DIM") == "1024" && memory("RX_D3D12_MAX_MAP_DIM") == "2048" && memory("RX_D3D12_MAX_RT_DIM_ALL") == "0" &&
                   memory("RX_D3D12_MAX_VOL_DIM") == "128" && memory("RX_D3D12_MAX_VOL_DEPTH") == "0" &&
                   memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
                   memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
@@ -787,7 +787,7 @@ int main() {
 
     // (settings/launcher.ini, which the game reads over its own settings: longshot-game settings_now.rs tests that side of it)
     CHECK(lx::game_settings(lx::series_s(), "1920x1080") ==
-              "quality_preset=1\nresolution=4\nupscaling=0\nsharpness=0\nframe_pacing=1\ngame_speed=1\nmemory_budget=1\n"
+              "quality_preset=1\nresolution=3\nupscaling=0\nsharpness=30\nframe_pacing=1\ngame_speed=1\nmemory_budget=1\n"
               "frame_rate_cap=0\nhandheld_profile=0\nanisotropic_filtering=0\noutput_res=1920x1080\n",
           "the game gets the mode's settings and the Output resolution row's");
     CHECK(lx::game_settings(lx::series_x(), "1280x720").find("quality_preset=2\n") == 0, "another mode, another preset");
@@ -956,7 +956,7 @@ int main() {
         lx::reset_tuning_defaults(reset);
         CHECK(reset.mode == lx::Mode::series_s && reset.renderer == d3d && reset.output_res == "1280x720" &&
                   reset.rt_pool_mb == 0 && reset.vram_budget_mb == 0 && reset.tex_budget_mb == 512 &&
-                  reset.max_rt_dim == 1024 && reset.hard_limit_mb == 5024 &&
+                  reset.max_rt_dim == 1024 && reset.shadow_res == 1024 && reset.hard_limit_mb == 5024 &&
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
                   reset.split_sparse && !reset.skip_movies && !reset.vram_log && reset.build_storage == "internal",
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");

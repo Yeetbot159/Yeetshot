@@ -239,6 +239,7 @@ def own_headers(spirv_headers):
             os.path.join(ROOT, "game", "settings_caps.h")]   # (d3d_fog.cpp, d3d_settings.h: game.h and what it includes)
     out += tree(ZSTD) + tree(os.path.join(ROOT, "third_party", "stb"))
     out.append(os.path.join(VK, "shaders", "movie_upscale_comp_spv.h"))   # (d3d_draw.cpp's upscale stand-in)
+    out += [os.path.join(VK, "shaders", f) for f in ("fixed_share_upscale_comp_spv.h", "sharpen_comp_spv.h")]   # (d3d_upscale.cpp's)
     out += [os.path.join(VK, "shaders", f) for f in ("dlss_prep_comp_spv.h", "dlss_out_comp_spv.h")]   # (d3d_temporal.cpp's)
     out += [os.path.join(GPU, "render", f) for f in ("rx_nvn.h", "nvn_api.h")]
     xefg = [d for d in [xefg_headers()] if d]

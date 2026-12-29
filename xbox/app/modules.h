@@ -81,7 +81,8 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         // (HOS_RT_POOL_MB is left unset on purpose: the host scales the game's render-target pool with the
         //  output - 512 MB at 2560x1440, more at 4K; an explicit 305 MB crashes Castle Town's guard-house
         //  conversation/camera at 2560x1440, and an explicit 512 MB would be too small at 4K)
-        {"HOS_SHADOW_RES", "512"},
+        // (three layers of 4-byte depth: 12 MB, and 9 more than at 512, whose shadows were blocks)
+        {"HOS_SHADOW_RES", "1024"},
         {"HOS_SKIP_THREAD_NAMES", "VibrationThread"},
         {"HOS_DAV1D_THREADS", "2"},
         {"RX_D3D12_LEAN_MEMORY", "1"},
@@ -91,6 +92,8 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  optimised game's are mostly smaller. The larger ones stay as they were)
         {"RX_D3D12_TEX_HEAPS", "2"},
         {"RX_D3D12_MAX_RT_DIM", "1024"},
+        // (the still world's two shadow maps, 12288 and 4096 a side: at 1024 a texel of theirs was four to twelve of the game's)
+        {"RX_D3D12_MAX_MAP_DIM", "2048"},
         {"RX_D3D12_MAX_RT_DIM_ALL", "0"},
         {"RX_D3D12_MAX_VOL_DIM", "128"},
         {"RX_D3D12_MAX_VOL_DEPTH", "0"},
