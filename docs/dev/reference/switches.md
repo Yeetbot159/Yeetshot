@@ -427,7 +427,6 @@ value.
 | `HOS_OOT_CHEATS` | `LONGSHOT_SET=system/cheats:debug_tools=1` |
 | `HOS_OOT_PROTECT_HEARTS` | `LONGSHOT_SET=system/cheats:heart_protection=1` (with Enable cheats on) |
 | `HOS_OOT_TELEPORT_EVENT`, `HOS_OOT_TELEPORT_STARTER` | nothing: the Debug tab's teleport runs `Dm_SY_BancChangeGo`, with its starter |
-| `HOS_OUTPUT_RES` | `LONGSHOT_SET=system/graphics:output_res=<width>x<height>` |
 | `HOS_PAD_SPEAKER_AGONY`, `_BOTTLE`, `_FAIRY`, `_FISHING`, `_ITEM`, `_LOW_HEALTH`, `_NAVI_SOUND`, `_NAVI_VOICE`, `_OCARINA`, `_PICKUP`, `_TARGET`, `_UI` | the controller-speaker system mod's settings, `LONGSHOT_SET=system/controller-speaker:pad_speaker_<kind>=<0 to 2>` |
 | `HOS_PAD_SPEAKER_OCARINA_RUMBLE` | the ocarina route's `rumble` (the controller-speaker mod's, 50) |
 | `HOS_PRESENT_POLL` | nothing: the experiment is gone (the present poll sleeps its step, `present.pollSleep`) |

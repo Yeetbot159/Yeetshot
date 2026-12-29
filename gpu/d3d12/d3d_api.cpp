@@ -4,8 +4,8 @@
 // operations, clears and presents.
 //
 // The host's option() and option_set() are the player's settings: the Insert menu's rows (gpu/vk/vk_menu.cpp, built into this
-// DLL: d3d_menu.cpp), longshot_options.ini read at mkwvk_init, before the host can ask, and answered as the Vulkan back end
-// answers them (d3d_options.cpp); the control bridge's setting and setting_set are the menu's too. The members left null are
+// DLL: d3d_menu_stubs.cpp), longshot_options.ini read at mkwvk_init, before the host can ask, and answered as the Vulkan back end
+// answers them (d3d_menu_stubs.cpp); the control bridge's setting and setting_set are the menu's too. The members left null are
 // the ones the host checks for null (host/rx_backend.c). Intel XeSS's (d3d_temporal.cpp) answers the host's camera jitter, and
 // with its Native AA the 3D's scale.
 #include "d3d_draw.h"
@@ -83,7 +83,7 @@ int api_start(void* hwnd) {
     // start says it, before the swapchain, Intel XeSS and the shader preparation)
     if (loaded_as_vulkan()) logf("report: renderer Direct3D 12");
     mkwvk::switches::report(_environ, [](const char* line) {
-        logf("d3d12: %s", strncmp(line, "vk: ", 4) ? line : line + 4);
+        log_long(std::string("d3d12: ") + (strncmp(line, "vk: ", 4) ? line : line + 4));   // (a console sets some forty)
     });
     if (!present_start(hwnd)) {
         // (host/rx_backend.c starts Vulkan on the same window next: nothing of this back end's holds the window or runs
@@ -302,7 +302,7 @@ const MkwVkRenderer table = {
 };
 
 /// The player's settings, once, before the host can ask for one: the Insert menu's rows, read from longshot_options.ini
-/// (d3d_menu.cpp menu_start)
+/// (d3d_menu_stubs.cpp menu_start)
 void settings_load() {
     menu_start();
     D3D12_FEATURE_DATA_ARCHITECTURE arch{};

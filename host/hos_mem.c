@@ -529,8 +529,8 @@ HLE(_ZN2nn2os19AllocateMemoryBlockEPmm) {
     LOCK();
     static int block_clamp = -1;
     if (block_clamp < 0) {
-        const char *e = getenv("HOS_HEAP_BLOCK_MB");
-        block_clamp = e ? atoi(e) : 0;
+        const int mb = env_int("HOS_HEAP_BLOCK_MB", 0);
+        block_clamp = mb > 0 ? mb : 0;
     }
     if (block_clamp > 0 && size > (uint64_t)block_clamp << 20) size = (uint64_t)block_clamp << 20;
     uint64_t a = HOS_HEAP_BASE + hos_heap_used;

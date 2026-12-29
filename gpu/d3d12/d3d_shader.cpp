@@ -465,7 +465,7 @@ void translator_init_impl() {
         Shader::Backend::SPIRV::fetch_bounds_buffers = false;
         Shader::Backend::SPIRV::nan_bits = false;
         // (mma_layout.h global_table_loop: each storage buffer table searched in a loop, not written out entry by entry. Mesa
-        // inlines every function, so the written-out search came at each global access: OoT's culling stages up to 934 KB of
+        // inlines every function, so the written-out search came at each global access: the game's culling stages up to 934 KB of
         // DXIL, one of 841 KB 16.6 s in Intel's driver, the save's first load one frame of 22.9 s. RX_D3D12_GM_LOOP=0: written
         // out, as before)
         Shader::Backend::SPIRV::global_table_loop = env_int("RX_D3D12_GM_LOOP", 1) != 0;
@@ -2358,7 +2358,7 @@ bool dxil_input_signature(const std::vector<uint8_t>& c, std::vector<InputSignat
 
 int gp_table_mode() {
     static const int mode = [] {
-        // (3, not 4, since 2026-11-28: OoT's market windows drew white with 4's table-alone program and right with 3's
+        // (3, not 4, since 2026-11-28: the game's market windows drew white with 4's table-alone program and right with 3's
         // table branch, both reading the same memory; tests/test_d3d12_gp_table_default.py)
         const int m = env_int("RX_D3D12_GP_TABLE", 3);
         return m == 1 || m == 3 || m == 4 ? m : 0;
@@ -2514,7 +2514,7 @@ uint64_t translator_stamp() {
         "EDEN_F32_ADD_TRACK", "EDEN_NX2_GM_COMPETING", "EDEN_NX2_GM_INLINE", "EDEN_NX2_GM_LEGACY", "EDEN_NX2_GM_NATIVE",
         "EDEN_NX2_GM_SPLIT", "EDEN_NX2_LOCAL_ZERO", "EDEN_NX2_TENSOR", "EDEN_NX2_UNDEF_ZERO", "RX_VK_BLOCK_PROBE",
         "RX_VK_FOLLOW_STORES", "RX_VK_GP_TABLE", "RX_VK_GP_TEST", "RX_VK_LOG_BRX", "RX_VK_MARKERS_V205", "RX_VK_MESH_FIRST",
-        "RX_VK_MISS_LOG", "RX_VK_NAN_GUARD", "RX_VK_PTR_DIAG", "RX_VK_TASK_CAP"};
+        "RX_VK_MISS_LOG", "RX_VK_NAN_GUARD", "RX_VK_PTR_DIAG"};
     for (const char* name : kTranslation)
         if (const char* v = getenv(name)) {
             const std::string told = std::string(name) + "=" + v;

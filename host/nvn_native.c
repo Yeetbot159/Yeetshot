@@ -326,8 +326,7 @@ NV(nvnMemoryPoolInitialize) {
         // (diagnostic: the game's memory-budget field holds 2,432 (0x980) MB; lower every 2,432 in the heap before
         // the memory configuration reads it, to see whether the game's own pool-storage allocations shrink)
         extern uint64_t hos_heap_size;
-        const char *patch = getenv("HOS_PATCH_980_MB");
-        const uint32_t to = patch ? (uint32_t)atoi(patch) : 0;
+        const uint32_t to = (uint32_t)env_int("HOS_PATCH_980_MB", 0);
         const char *one = getenv("HOS_PATCH_980_ADDR");
         if (one && to && b->size >= (32ull << 20) && b->size != 0x98000000ull) {
             static int done;
@@ -346,7 +345,7 @@ NV(nvnMemoryPoolInitialize) {
                 }
             }
         }
-        if (!one && patch && to && b->size >= (32ull << 20) && b->size != 0x98000000ull) {
+        if (!one && to && b->size >= (32ull << 20) && b->size != 0x98000000ull) {
             uint32_t count = 0;
             uint64_t a = 0x1000000000ull, end = a + hos_heap_size;
             while (a + 4 <= end) {
@@ -383,15 +382,15 @@ NV(nvnMemoryPoolInitialize) {
        much of it is actually used. The guest storage stays where the game put it; only the NVN pool's range
        shrinks, so GPU accesses past the clamp are no longer covered by the renderer's pool table.) */
     if (o->size == 0x98000000ull) {
-        const char *e = getenv("HOS_NVN_CLAMP_2G_MB");
-        if (e && atoi(e) > 0) {
-            o->size = (uint64_t)atoi(e) << 20;
+        const int mb = env_int("HOS_NVN_CLAMP_2G_MB", 0);
+        if (mb > 0) {
+            o->size = (uint64_t)mb << 20;
             hos_log("nvn: 2.4 GB pool clamped to %llu MB (was 2432 MB)", (unsigned long long)(o->size >> 20));
         }
     }
     {
-        const char *big = getenv("HOS_NVN_BIGCLAMP_MB");
-        const uint64_t cap = big ? (uint64_t)atoi(big) << 20 : 0;
+        const int big = env_int("HOS_NVN_BIGCLAMP_MB", 0);
+        const uint64_t cap = big > 0 ? (uint64_t)big << 20 : 0;
         if (cap && !(o->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL)) && o->size > cap) {
             static int told;
             if (told++ < 30)

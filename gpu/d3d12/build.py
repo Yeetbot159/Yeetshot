@@ -13,7 +13,7 @@ and suyu's unswizzle and ASTC decoder (gpu/third_party/suyu/video_core/textures)
 Vulkan back end builds it (nx2/build.py): gpu/vk/vk_menu.cpp, its model and modules with their hooks, its translations, the
 bug report, the gameplay upscale's route and the FPS counter's measurements (vk_fps.cpp) with the performance summary they
 feed (perf_report.cpp, its curl sender perf_curl.cpp and perf_os_win.cpp: the launcher's Send performance statistics), with
-this folder's files that answer what it asks (d3d_menu.cpp, d3d_options.cpp) and draw it (d3d_ui.cpp), in DIR/obj/menu (the
+this folder's files that answer what it asks (d3d_menu_stubs.cpp) and draw it (d3d_ui_game.cpp), in DIR/obj/menu (the
 Vulkan and VMA headers from the CPM packages, for the types its headers name:
 nothing of Vulkan's is called); Dear ImGui's core (third_party/imgui) in DIR/obj/imgui; zstd's decoder (third_party/zstd: the
 game's own menu font, read from the player's files) in DIR/obj/zstd; the bundled fonts (nx2/ui_fonts.py), the logo's header
@@ -123,8 +123,6 @@ LINK = TRIPLE + ["-fuse-ld=lld", "-static", "-shared"]
 LIBS = ["-ld3d12", "-ldxgi", "-ldxguid", "-luser32", "-lole32"]
 
 
-# (built with the menu, not with the back end's own flags: they include its headers, and the Vulkan types they name)
-MENU_OWN = ("d3d_menu.cpp", "d3d_options.cpp", "d3d_ui.cpp")
 # (the Insert menu's files of gpu/vk beside its modules: as the Vulkan back end builds them, less Vulkan; and the performance
 # summary the FPS counter feeds, with its sender)
 MENU_VK = ("vk_menu.cpp", "vk_menu_i18n.cpp", "menu_model.cpp", "vk_bug_report.cpp", "upscale_route.cpp", "vk_fps.cpp",
@@ -133,7 +131,7 @@ MENU_VK = ("vk_menu.cpp", "vk_menu_i18n.cpp", "menu_model.cpp", "vk_bug_report.c
 # still reuses the Vulkan back end's measurement files that do not draw the menu. perf_report.cpp reads Vulkan device
 # properties and main's perf senders moved to the Rust launcher, so the back end stubs those too (d3d_perf_stubs.cpp))
 SHARED_VK = ("upscale_route.cpp", "vk_fps.cpp")
-# (Dear ImGui's core: no backend of its own, d3d_ui.cpp draws its lists. As nx2/build.py builds it: no shell, no Win32
+# (Dear ImGui's core: no backend of its own, d3d_ui_game.cpp draws its lists. As nx2/build.py builds it: no shell, no Win32
 # clipboard or IME, no demo windows or debug tools)
 IMGUI_SOURCES = ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp")
 IMGUI_DEFINES = ["-DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS", "-DIMGUI_DISABLE_WIN32_FUNCTIONS", "-DIMGUI_DISABLE_DEMO_WINDOWS",
@@ -145,7 +143,7 @@ ZSTD_SOURCES = ("common/debug.c", "common/entropy_common.c", "common/error_priva
 
 
 def own_sources():
-    return sorted(os.path.join(HERE, f) for f in os.listdir(HERE) if f.endswith(".cpp") and f not in MENU_OWN)
+    return sorted(os.path.join(HERE, f) for f in os.listdir(HERE) if f.endswith(".cpp"))
 
 
 def menu_sources():
@@ -236,8 +234,9 @@ def own_headers(spirv_headers):
                                           "vk_fps.h", "fps_stats.h", "perf_report.h", "perf_report_schema.h",
                                           "ui_draw.h", "vk_ui_keys.h", "vk_ui_fonts.h", "vk_game_font.h",
                                           "upscaler_rows.h", "upscale_route.h")]
-    out += [os.path.join(VK, "settings", "fog_settings.h"), os.path.join(ROOT, "game", "settings_abi.h"),
-            os.path.join(ROOT, "game", "settings_caps.h")]   # (d3d_fog.cpp, d3d_settings.h)
+    out += [os.path.join(VK, "settings", "fog_settings.h"), os.path.join(ROOT, "game", "game.h"),
+            os.path.join(ROOT, "game", "phases.h"), os.path.join(ROOT, "game", "settings_abi.h"),
+            os.path.join(ROOT, "game", "settings_caps.h")]   # (d3d_fog.cpp, d3d_settings.h: game.h and what it includes)
     out += tree(ZSTD) + tree(os.path.join(ROOT, "third_party", "stb"))
     out.append(os.path.join(VK, "shaders", "movie_upscale_comp_spv.h"))   # (d3d_draw.cpp's upscale stand-in)
     out += [os.path.join(VK, "shaders", f) for f in ("dlss_prep_comp_spv.h", "dlss_out_comp_spv.h")]   # (d3d_temporal.cpp's)

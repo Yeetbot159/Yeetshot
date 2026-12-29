@@ -1,6 +1,6 @@
 // (longshot) The Direct3D 12 back end's old renderer settings, stubbed: main moved the Insert menu into the Rust game
-// side (game/mods) and removed gpu/vk/menu + Dear ImGui, which the D3D12 fork's d3d_menu.cpp / d3d_options.cpp depended
-// on. The game side's UI is drawn by d3d_ui_game.cpp and the UI painter (d3d_ui_paint.cpp); the old renderer rows still
+// side (game/mods) and removed gpu/vk/menu + Dear ImGui, which this back end's own menu files needed; they are gone
+// too. The game side's UI is drawn by d3d_ui_game.cpp and the UI painter (d3d_ui_paint.cpp); the old renderer rows still
 // answer as unset/default. menu_frame, ui_target and ui_sent live in d3d_ui_game.cpp.
 #include "d3d_options.h"
 #include "d3d_ui.h"
