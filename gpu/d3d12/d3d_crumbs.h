@@ -90,6 +90,11 @@ inline bool stopped_in_pipeline(bool there_before, bool gone_now, int64_t ns, co
     return there_before && gone_now && ns >= 5 * kSecond && s.known && s.in.empty() && (!s.loose || ns >= 20 * kSecond);
 }
 
+/// Whether a compute stage of so many bytes of DXIL is not given to the driver (RX_D3D12_COMPUTE_MOST_KB, 0: any is). On a Series
+/// S, of the 21 stages the players' logs time, those up to 101,664 bytes took 6 s at most; 181,504 and 182,952 took five minutes
+/// each, 282,884 took 30 s, and the driver stopped in the one of 308,020
+inline bool compute_too_large(uint64_t bytes, int most_kb) { return most_kb > 0 && bytes > (uint64_t)most_kb * 1024; }
+
 /// The programs that hung the GPU, by the build they did it in: a line each, "<build> <key>", the build with no spaces
 class HungPrograms {
 public:

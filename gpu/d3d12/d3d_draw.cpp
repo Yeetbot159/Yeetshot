@@ -3634,6 +3634,13 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
     pe->program = key;
     pe->bytes = st.dxil.size();
     if (program_endless(key)) return made;   // (the driver never finished it: no pipeline, which its dispatches are left out for)
+    static const int most_kb = env_int("RX_D3D12_COMPUTE_MOST_KB", 0);
+    if (compute_too_large(d.CS.BytecodeLength, most_kb)) {   // (left out as well: one of them may take the picture with it for good)
+        logf("d3d12: dispatches: program %016llx (NVN stage %d) is left out: its %zu bytes of DXIL are more than this driver's compiler "
+             "gets through (RX_D3D12_COMPUTE_MOST_KB=%d); something may be missing from the picture", (unsigned long long)key, nvn_stage,
+             (size_t)d.CS.BytecodeLength, most_kb);
+        return made;
+    }
     pe->job = job_push([pe, d, key, nvn_stage] {
         const Waiting why("the driver makes the compute pipeline of program", key);
         const int64_t t0 = work_clock();

@@ -61,6 +61,10 @@ modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 for switch in ("RX_D3D12_CRUMBS", "RX_D3D12_SKIP_HUNG"):
     need(f'{{"{switch}", "1"}}' in modules, f"{switch} is not on on the console")
 
+need('{"RX_D3D12_COMPUTE_MOST_KB", "128"}' in modules, "the console gives its driver compute shaders of any size")
+make = draw[draw.index("std::unique_ptr<Pipe> compute_pipe_make("):]
+need(make.index("compute_too_large(") < make.index("job_push("), "a compute shader the driver stops in is given to it")
+
 TEST = r'''
 #include "d3d_crumbs.h"
 #include <cstdlib>
@@ -123,6 +127,9 @@ int main() {
     NEED(!stopped_in_pipeline(true, true, 38 * S, g.stopped(9, 4)));     // (the numbers make no sense)
     g.pass();
     NEED(!stopped_in_pipeline(true, true, 8 * S, g.stopped(6, 6)) && stopped_in_pipeline(true, true, 38 * S, g.stopped(6, 6)));
+    // (the console's limit against the sizes and times of the players' logs)
+    for (uint64_t fine : {15816, 19476, 33064, 64276, 89348, 95576, 101664}) NEED(!compute_too_large(fine, 128));
+    for (uint64_t bad : {181504, 182952, 282884, 308020}) NEED(compute_too_large(bad, 128) && !compute_too_large(bad, 0));
     puts("ok");
 }
 '''
