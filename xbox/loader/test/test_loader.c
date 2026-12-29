@@ -146,6 +146,41 @@ static void trimmed(pel_module *m) {
     CHECK(!bad_far && far_calls > 0, "trim: 4 threads ran the code %ld times while %zu KB of it went, %ld wrong", far_calls, given >> 10, bad_far);
 }
 
+static volatile LONG zeros_right;
+static DWORD WINAPI zeros_thread(LPVOID m) {
+    int2_t add = (int2_t)pel_symbol((pel_module *)m, "mod_zeros_add");
+    WaitForSingleObject(go, INFINITE);
+    for (int at = 0; at < 4 << 20; at += 4096 * 8) add(at, 0);
+    InterlockedIncrement(&zeros_right);
+    return 0;
+}
+
+/* A large zeroed variable's memory given back, and there again as it is used (pel_zero_on_demand). */
+static void zeros_given_back(pel_module *m) {
+    unsigned char *z = ((unsigned char *(*)(void))pel_symbol(m, "mod_zeros"))();
+    int2_t add = (int2_t)pel_symbol(m, "mod_zeros_add");
+    const size_t size = 4 << 20, was = committed(m);
+    add((2 << 20) + 5, 9);   /* (one piece in use: it stays) */
+    CHECK(pel_zero_on_demand(m, (char *)pel_base(m) - 4096, 4096) == 0 && pel_zero_on_demand(m, z, pel_size(m)) == 0,
+          "zeros: outside the module nothing is given back");
+    const size_t freed = pel_zero_on_demand(m, z, size);
+    CHECK(freed >= size - 3 * 0x10000 && freed < size && committed(m) == was - freed, "zeros: %zu KB of %zu KB given back", freed >> 10, size >> 10);
+    CHECK(add((2 << 20) + 5, 0) == 9 && committed(m) == was - freed, "zeros: a piece in use kept what it holds");
+    SetLastError(1234);
+    const int got = add(3 << 20, 7);
+    CHECK(got == 7 && GetLastError() == 1234 && committed(m) == was - freed + 0x10000, "zeros: used again, 64 KB is there, %d in it", got);
+    CHECK(z[1 << 20] == 0 && add(3 << 20, 1) == 8, "zeros: a read finds a zero, a second write the first");
+    HANDLE t[8];
+    go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    for (int i = 0; i < 8; ++i) t[i] = CreateThread(NULL, 0, zeros_thread, m, 0, NULL);
+    SetEvent(go);
+    for (int i = 0; i < 8; ++i) WaitForSingleObject(t[i], INFINITE), CloseHandle(t[i]);
+    CloseHandle(go);
+    CHECK(zeros_right == 8 && committed(m) == was && add(3 << 20, 0) == 8 && add((2 << 20) + 5, 0) == 9,
+          "zeros: 8 threads used all of it at once, and nothing in it is lost");
+    zeros_right = 0;
+}
+
 /* The code read as it is used: the same module, its 4 MB that never runs never held. */
 static void on_demand(const wchar_t *path, int avoid) {
     char err[512];
@@ -153,7 +188,7 @@ static void on_demand(const wchar_t *path, int avoid) {
     pel_module *m = pel_load_file(path, &opt, err, sizeof err);
     CHECK(m != NULL, "on demand: loads%s%s", m ? "" : ": ", m ? "" : err);
     if (!m) return;
-    CHECK(pel_demand_size(m) > 4 << 20 && committed(m) < 2 << 20, "on demand: %zu KB of %zu KB held", committed(m) >> 10,
+    CHECK(pel_demand_size(m) > 4 << 20 && committed(m) < 6 << 20, "on demand: %zu KB of %zu KB held", committed(m) >> 10,
           pel_size(m) >> 10);
     const int handled = ((int0_t)pel_symbol(m, "mod_handler"))();
     CHECK(handled == 1, "on demand: the module's own exception handler, with code not read yet, called %d time(s)", handled);
@@ -175,6 +210,7 @@ static void on_demand(const wchar_t *path, int avoid) {
     const size_t more = pel_demand_read(m) - before;
     CHECK(right == 16 && more && more <= 0x20000, "on demand: 16 threads at two new places, %d right, %zu KB read", right, more >> 10);
     trimmed(m);
+    zeros_given_back(m);
     refused_read(m);
     pel_module *second = pel_load_file(path, &opt, err, sizeof err);
     CHECK(second && !pel_demand_size(second) && ((int0_t)pel_symbol(second, "mod_far"))() == 77, "on demand: a second module is loaded whole");

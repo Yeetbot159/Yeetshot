@@ -87,6 +87,7 @@ static int mem_protect(void *at, size_t size, DWORD prot) {
 
 #define PEL_MAX_DLLS 64
 #define PEL_CHUNK 0x10000u
+#define PEL_MAX_ZERO 4
 
 /* Code read from the module's file as it is used (pel_options.demand_code): one section's address range, in chunks of
  * 64 KB by address. */
@@ -101,6 +102,8 @@ typedef struct {
     size_t hand;          /* pel_demand_trim's place, a chunk's index */
     DWORD protect;        /* what a chunk is once read: writable during the load, for the relocations */
     PVOID handler;
+    struct { uint8_t *lo, *hi; } zero[PEL_MAX_ZERO];   /* (pel_zero_on_demand's, whole chunks) */
+    volatile LONG nzero;
 } demand;
 
 /* A chunk: not in memory; in it; in it with no access, so that its next use is seen (pel_demand_trim); in it for good */
@@ -221,6 +224,37 @@ size_t pel_demand_trim(pel_module *m, size_t chunks) {
     return freed;
 }
 
+static int all_zero(const uint8_t *p, size_t n) { return !*p && !memcmp(p, p + 1, n - 1); }
+
+size_t pel_zero_on_demand(pel_module *m, void *at, size_t size) {
+    uint8_t *p = (uint8_t *)at;
+    if (!m || m != g_demand || !m->attached || p < m->base || size > m->size || (size_t)(p - m->base) > m->size - size) return 0;
+    demand *d = &m->code;
+    uint8_t *lo = chunk_start(p + PEL_CHUNK - 1), *hi = chunk_start(p + size);
+    if (lo >= hi || (lo < d->hi && d->lo < hi) || d->nzero == PEL_MAX_ZERO) return 0;
+    d->zero[d->nzero].lo = lo;
+    d->zero[d->nzero].hi = hi;
+    InterlockedIncrement(&d->nzero);   /* (before the memory goes: a use from here on finds it) */
+    size_t freed = 0;
+    for (; lo < hi; lo += PEL_CHUNK)
+        if (all_zero(lo, PEL_CHUNK) && sys.free_(lo, PEL_CHUNK, MEM_DECOMMIT)) freed += PEL_CHUNK;
+    return freed;
+}
+
+/* Whether p is in memory pel_zero_on_demand gave back, and has it again */
+static int zero_chunk(const demand *d, uint8_t *p) {
+    for (LONG i = d->nzero; i-- > 0;) {
+        if (p < d->zero[i].lo || p >= d->zero[i].hi) continue;
+        /* (two threads at once: memory that is there already keeps what is in it. At the app's limit: as demand_chunk) */
+        for (int tries = 0; !mem_alloc(chunk_start(p), PEL_CHUNK, MEM_COMMIT); ++tries) {
+            if (tries == 500) return 0;
+            Sleep(10);
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* The chunk holding p, read now and never given back (under the lock) */
 static void demand_keep(demand *d, uint8_t *p) {
     if (demand_chunk(d, p)) d->have[chunk_index(d, p)] = kKept;
@@ -273,8 +307,13 @@ static LONG CALLBACK demand_fault(EXCEPTION_POINTERS *info) {
     if (e->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->NumberParameters < 2) return module_handlers(info);
     pel_module *m = g_demand;
     uint8_t *p = (uint8_t *)e->ExceptionInformation[1];
-    if (!m || p < m->code.lo || p >= m->code.hi) return module_handlers(info);
+    if (!m) return module_handlers(info);
     const DWORD error = GetLastError();   /* (the code that faulted may be about to ask for it) */
+    if (p < m->code.lo || p >= m->code.hi) {
+        const int zeros = e->ExceptionInformation[0] != 8 && zero_chunk(&m->code, p);   /* (8: it would be run) */
+        SetLastError(error);
+        return zeros ? EXCEPTION_CONTINUE_EXECUTION : module_handlers(info);
+    }
     int ok;
     AcquireSRWLockExclusive(&g_demand_lock);
     uint8_t *const have = &m->code.have[chunk_index(&m->code, p)];

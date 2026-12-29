@@ -49,7 +49,12 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
   kept free are for that.
 - **The limit the game aims for is always under the console's,** whatever "5 GB limit" on the Graphics tab says. A lower one there makes the
   game let go of areas you left sooner.
+- **About 140 MB less memory in use, with the same picture.** The game has a table with a mark for every piece of memory it could ever
+  use. It is 144 MB, and the game uses a small part of it. The app gave all of it memory at the start. Now a part gets memory when the
+  game first uses it. This works with the game you have already built: no Update needed for it. `launcher.log` says at each start how
+  much was given back. The figure comes from the code; it has not been measured on a console yet.
 - `launcher.log` says every minute how much of the game's code is in memory.
+- `longshot_log.txt` says why the renderer left out drawing work, and how often, so a missing effect can be found from a log.
 - How much this saves on a console is not measured yet. If the game still stops, please send `longshot_log.txt` and `launcher.log`.
 
 ## A black screen after the opening movie, with sound (issues 27 to 29)

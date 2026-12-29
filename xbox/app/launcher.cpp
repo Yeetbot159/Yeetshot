@@ -53,6 +53,7 @@
 #include "last_run.h"
 #include "launcher_log.h"
 #include "memory_limit.h"
+#include "page_marks.h"
 #include "modules.h"
 #include "notes_layout.h"
 #include "platform.h"
@@ -1311,6 +1312,12 @@ void play() {
         S.note("The game module was built for another version of this app: build it again.");
         pel_unload(m);
         return;
+    }
+    if (const lx::PageMarks marks = lx::find_page_marks(static_cast<uint8_t*>(pel_base(m)), pel_size(m)); marks.dirty) {
+        const size_t given = pel_zero_on_demand(m, marks.dirty, marks.dirty_bytes) + pel_zero_on_demand(m, marks.gpu_pages, marks.gpu_bytes);
+        S.log("The game's page marks: " + std::to_string(given >> 20) + " MB given back, and taken again as they are used.");
+    } else {
+        S.log("The game's page marks were not found: their 144 MB stay in memory.");
     }
     char line[200];
     snprintf(line, sizeof line, "The game module loads: %s at %p, %s of it code read as it runs. Starting...",

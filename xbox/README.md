@@ -233,7 +233,7 @@ What the Longshot Builder does on a PC, and what each step needs on the console:
 | Lift the ARM64 code to C (`nx2/lift.py`, `a64-kit/lift`): Python with capstone and numpy | ~1.4 GB of C | The same, capstone and numpy built for the app |
 | Compile 473 objects with clang, -O1 | 25-43 min on 16-24 threads, ~10 GB at peak, ~60 GB of disk | clang as a library in the app (no program may be started: the probe says whether that holds), one or two files at a time (0.8-1.7 GB each) to fit the ~5 GB a Game gets; the work folder on the USB drive. Hours, not minutes: the probe's CPU benchmark gives the estimate |
 | Link `longshot_game.dll` with lld | ~1-2 GB | lld as a library, the same flags plus `-femulated-tls` |
-| Windows loads the DLL | | `xbox/loader`: the app maps the DLL into its own memory and makes it executable (`codeGeneration`) |
+| Windows loads the DLL | | `xbox/loader`: the app maps the DLL into its own memory and makes it executable (`codeGeneration`). Its code is read as it runs, and its 144 MB of page marks (`xbox/app/page_marks.h`) get memory as they are used, as Windows does for a DLL of its own |
 
 Constraints already settled:
 

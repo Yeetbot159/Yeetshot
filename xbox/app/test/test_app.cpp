@@ -39,6 +39,7 @@
 #include "../last_run.h"
 #include "../launcher_log.h"
 #include "../memory_limit.h"
+#include "../page_marks.h"
 #include "../modules.h"
 #include "../notes_layout.h"
 #include "../optimise_progress.h"
@@ -436,6 +437,46 @@ static void test_memory_limit() {
     CHECK(lx::code_to_look_at(2000, 5024) == 0 && lx::code_to_look_at(4100, 0) == 0, "with room the game's code stays in memory");
     const size_t some = lx::code_to_look_at(4300, 5024), more = lx::code_to_look_at(4600, 5024), all = lx::code_to_look_at(5058, 5024);
     CHECK(some && some < more && more < all && all * 64 * 2 * 5 >= 600 * 1024, "near the limit more of it goes: all 0.6 GB in some 5 s");
+}
+
+// The page marks of a game module (page_marks.h): its table found by its shape, and no other thing taken for one
+static void test_page_marks() {
+    constexpr size_t kSize = 0x9800000;   // (152 MB: the marks' 144 and the headers. calloc: only what is written is there)
+    std::unique_ptr<uint8_t, decltype(&free)> mem((uint8_t*)calloc(kSize, 1), &free);
+    uint8_t* const image = mem.get();
+    const auto put = [&](size_t at, uint64_t v, size_t n = 8) { std::memcpy(image + at, &v, n); };
+    put(0x3C, 0x80, 4), put(0x80, 0x4550, 4), put(0x86, 3, 2), put(0x94, 240, 2);
+    const auto section = [&](int i, uint32_t at, uint32_t virt, uint32_t raw, uint32_t kind) {
+        const size_t h = 0x80 + 24 + 240 + i * 40;
+        put(h + 8, virt, 4), put(h + 12, at, 4), put(h + 16, raw, 4), put(h + 36, kind, 4);
+    };
+    section(0, 0x1000, 0x1000, 0x1000, 0x60000020);      // .text
+    section(1, 0x2000, 0x1000, 0x1000, 0x40000040);      // .rdata
+    section(2, 0x10000, 0x9700000, 0, 0xC0000080);       // .bss
+    const uint64_t base = (uint64_t)(uintptr_t)image;
+    const auto table = [&](size_t at, uint64_t dirty, uint64_t gpu, uint64_t pages) {
+        put(at, 2, 4), put(at + 4, 88, 4), put(at + 8, base + 0x1010), put(at + 16, base + 0x1020);
+        put(at + 24, dirty), put(at + 32, gpu), put(at + 72, 0x10000000000), put(at + 80, pages);
+    };
+    const uint64_t dirty = base + 0x20000, gpu = dirty + 0x8000000;
+    table(0x1100, dirty, gpu, 0x8000000);
+    CHECK(!lx::find_page_marks(image, kSize).dirty, "what looks like the table in the code is not taken: the code is not looked at");
+    table(0x2108, dirty, gpu, 0x8000000);
+    const lx::PageMarks m = lx::find_page_marks(image, kSize);
+    CHECK(m.dirty == image + 0x20000 && m.gpu_pages == m.dirty + 0x8000000 && m.dirty_bytes == 128u << 20 && m.gpu_bytes == 16u << 20,
+          "the game module's page marks are found: 128 MB and 16 MB");
+    table(0x2108, dirty, gpu, 0x4000000);
+    const bool other_pages = lx::find_page_marks(image, kSize).dirty;
+    table(0x2108, dirty, base + kSize - 0x1000, 0x8000000);
+    const bool outside = lx::find_page_marks(image, kSize).dirty;
+    table(0x2108, dirty, dirty + 0x100000, 0x8000000);
+    const bool over = lx::find_page_marks(image, kSize).dirty;
+    CHECK(!other_pages && !outside && !over, "a table of another size, past the module's end, or whose two marks overlap is not taken");
+    table(0x2108, dirty, gpu, 0x8000000);
+    table(0x2800, dirty, gpu, 0x8000000);
+    CHECK(!lx::find_page_marks(image, kSize).dirty, "two tables: neither is taken");
+    CHECK(!lx::find_page_marks(image, 0x200).dirty && (put(0x3C, 0xFFFFFFF0, 4), !lx::find_page_marks(image, kSize).dirty),
+          "a header cut short or broken: nothing is read past the end");
 }
 
 int main() {
@@ -1016,6 +1057,7 @@ int main() {
 
     test_app_type();
     test_memory_limit();
+    test_page_marks();
     test_save_backup();
     test_update();
 

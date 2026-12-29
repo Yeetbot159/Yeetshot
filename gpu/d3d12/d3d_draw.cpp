@@ -33,6 +33,7 @@
 #include "d3d_temporal.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
+#include "d3d_whys.h"
 #include "../vk/upscale_route.h"
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
@@ -510,8 +511,9 @@ bool logging_now() {
     frame_info(&p, nullptr, nullptr, nullptr);
     return p == log_frame();
 }
+WhyCount left_whys;   // (left_out_why)
 bool left(std::atomic<int64_t>& counter, const char* why) {
-    counter++;
+    counter++, left_whys.note(why);
     left_why = why;
     return false;
 }
@@ -8593,6 +8595,8 @@ void barrier() {
     b.UAV.pResource = nullptr;
     l->ResourceBarrier(1, &b);
 }
+
+std::string left_out_why() { return left_whys.line(); }
 
 void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64_t* other) {
     if (drawn) *drawn = st_drawn.load();

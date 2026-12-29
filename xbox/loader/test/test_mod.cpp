@@ -26,6 +26,11 @@ extern "C" __declspec(dllexport) int mod_far() { return far_code(); }
 extern "C" __declspec(dllexport) int mod_far2() { return far_code2(); }
 extern "C" __declspec(dllexport) int mod_farther() { return farther_code(); }
 
+// (zeros by the MB: pel_zero_on_demand)
+static volatile unsigned char zeros[4 << 20];
+extern "C" __declspec(dllexport) volatile unsigned char *mod_zeros() { return zeros; }
+extern "C" __declspec(dllexport) int mod_zeros_add(int at, int v) { return zeros[at] += (unsigned char)v; }
+
 // (a handler of the module's own, called first, for code of the module not read yet: its own included)
 static volatile long handled;
 static LONG CALLBACK on_fault(EXCEPTION_POINTERS *info) {

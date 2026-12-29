@@ -64,6 +64,11 @@ size_t pel_demand_held(pel_module *m);   /* (and in memory now) */
  * 64 KB in memory at a call, any thread: one is first taken out of reach, and, when nothing used it by the hand's next round,
  * out of memory. Code that runs again is read from the file again. Returns the bytes given back. */
 size_t pel_demand_trim(pel_module *m, size_t chunks);
+/* A large zeroed variable of the module, [at, at + size): its memory given back, and each 64 KB of it there again, zeroed, when it is
+ * first used, as Windows does for a DLL it loads itself. Pieces that are not zeros stay. Only for a variable no system call is
+ * given a pointer into: the system refuses memory that is not there, where the module's own code gets it. Before any other thread
+ * runs the module; a module read as it is used, four variables at most. Returns the bytes given back. */
+size_t pel_zero_on_demand(pel_module *m, void *at, size_t size);
 void pel_unload(pel_module *m);
 
 #ifdef __cplusplus
