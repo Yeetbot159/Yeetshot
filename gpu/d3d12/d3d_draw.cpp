@@ -3309,6 +3309,7 @@ bool push_block(const Program& p, uint32_t width, uint32_t height, uint32_t out[
 struct Pipe {
     JobRef job;                          // its making: pso is read once it is done (pipe_made)
     uint64_t program = 0;                // (its program's key, for the log)
+    size_t bytes = 0;                    // (a compute pipeline's DXIL, for the log)
     bool late = false;                   // (replay_mu) waited for as long as may be, and not made: not waited for again
     Ref<ID3D12PipelineState> pso;        // (null: the device refused it)
     D3D12_INPUT_ELEMENT_DESC e[16]{};    // (a graphics pipeline's input elements, for the worker)
@@ -3553,7 +3554,8 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     for (UINT i = 0; i < 8; i++) d.RTVFormats[i] = i < nrt ? rtv[i] : DXGI_FORMAT_UNKNOWN;
     d.DSVFormat = dsv;
     d.SampleDesc.Count = (UINT)std::max(samples, 1);
-    pe->job = job_push([pe, d, pkey] {
+    // (one the driver never finished: no job and no pipeline, which its draws are left out for)
+    if (!program_endless(pkey)) pe->job = job_push([pe, d, pkey] {
         const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3582,7 +3584,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                 debug_messages();
             }
         }
-    });
+    }, false, pkey);
     pipelines.emplace(key, std::move(made));
     return pe;
 }
@@ -3624,6 +3626,8 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
     d.CS = {st.dxil.data(), st.dxil.size()};
     const int nvn_stage = st.nvn_stage;
     pe->program = key;
+    pe->bytes = st.dxil.size();
+    if (program_endless(key)) return made;   // (the driver never finished it: no pipeline, which its dispatches are left out for)
     pe->job = job_push([pe, d, key, nvn_stage] {
         const Waiting why("the driver makes the compute pipeline of program", key);
         const int64_t t0 = work_clock();
@@ -3654,7 +3658,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                 debug_messages();
             }
         }
-    }, urgent);
+    }, urgent, key);
     return made;
 }
 
@@ -3724,8 +3728,8 @@ bool pipe_wait(Pipe& pe) {
     work_add(kWorkWaitPipeline, work_clock() - t0);
     if (made) return true;
     pe.late = true;
-    logf("d3d12: the pipeline of program %016llx is not made after %d s (RX_D3D12_PIPE_WAIT_S): what draws with it is left out until "
-         "it is", (unsigned long long)pe.program, most);
+    logf("d3d12: the pipeline of program %016llx is not made after %.0f s (RX_D3D12_PIPE_WAIT_S; %zu bytes of DXIL): what draws with "
+         "it is left out until it is", (unsigned long long)pe.program, (double)(work_clock() - t0) / 1e9, pe.bytes);
     return false;
 }
 

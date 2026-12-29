@@ -453,6 +453,15 @@ bool mesh_shared_warp_wanted(uint32_t wave_min, uint32_t wave_max, const char* e
     return wave_min != 32 || wave_max != 32;
 }
 
+/// (RX_D3D12_COMPUTE_TABLE_ALONE=1, with RX_D3D12_GP_TABLE=3; the console's) A compute program's global loads read the guest page
+/// table alone. With the search written out in front of it at each of its loads, the console's driver did not finish the
+/// pipelines of the game's culling programs (53caac5f, 3e6fe279, 7650519f, cb2e06dd) in minutes, and the picture stood still
+/// (issue 29); of 711,690 draws and dispatches its logs count, 12 needed the search (a binding that was a snapshot)
+bool compute_table_alone() {
+    static const bool on = gp_table_mode() == 3 && env_int("RX_D3D12_COMPUTE_TABLE_ALONE", 0) != 0;
+    return on;
+}
+
 void translator_init_impl() {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -495,6 +504,8 @@ void translator_init_impl() {
                  "translated both ways and each draw's pipeline choosing (RX_D3D12_GP_TABLE=4)");
         else
             logf("d3d12: global loads search the storage buffers first in every draw (RX_D3D12_GP_TABLE=%d)", gp_table);
+        if (compute_table_alone())
+            logf("d3d12: compute programs' global loads read the guest page table alone (RX_D3D12_COMPUTE_TABLE_ALONE)");
         Shader::Backend::SPIRV::frag_z_nudge = frag_z_nudge_for(dev.vendor);
         const char* sw_env = getenv("RX_D3D12_MESH_SHARED_WARP");
         Shader::Backend::SPIRV::mesh_fallback_shared_warp =
@@ -531,7 +542,7 @@ std::mutex emit_mu;
 /// (RX_D3D12_GP_TABLE=4) emit's under emit_mu with graphics_table_loads `table` (-1: 3), put back after
 template <class F>
 std::vector<uint32_t> emit_as(int table, F&& emit) {
-    if (gp_table_mode() != 4) return emit();
+    if (gp_table_mode() != 4 && !compute_table_alone()) return emit();
     std::lock_guard<std::mutex> g(emit_mu);
     struct Back {
         ~Back() { Shader::Backend::SPIRV::graphics_table_loads = 3; }
@@ -540,7 +551,8 @@ std::vector<uint32_t> emit_as(int table, F&& emit) {
     return emit();
 }
 
-/// A stage's SPIR-V, timed (kWorkEmit). table: with RX_D3D12_GP_TABLE=4, its global loads' mode (1 T, 0 S; -1 as 3)
+/// A stage's SPIR-V, timed (kWorkEmit). table: with RX_D3D12_GP_TABLE=4 or compute_table_alone, its global loads' mode (1 T, 0 S;
+/// -1 as 3)
 std::vector<uint32_t> emit_spirv(const Shader::RuntimeInfo& rt, Shader::IR::Program& program, Shader::Backend::Bindings& b,
                                  int table = -1) {
     const WorkTimer timed{kWorkEmit};
@@ -1783,7 +1795,8 @@ void translate_back(Program& p, Back& b) {
         for (size_t k = 0; k < b.stages.size(); k++) {
             Back::One& o = b.stages[k];
             Shader::Backend::Bindings bindings{};
-            std::vector<uint32_t> spirv = emit_spirv(o.rt, o.t->program, bindings, two ? 1 : -1);
+            std::vector<uint32_t> spirv = emit_spirv(o.rt, o.t->program, bindings,
+                                                      two || (p.compute && compute_table_alone()) ? 1 : -1);
             if (const char* verdict = Shader::Backend::SPIRV::GroupF32Verdict()) {   // (a compute stage's float adds)
                 static std::atomic<int> told{0};
                 if (told++ < 40) logf("d3d12: program %016llx's float adds: %s", (unsigned long long)p.key, verdict);
@@ -2478,7 +2491,8 @@ uint64_t translator_stamp() {
         (uint64_t)frag_nan_guard | (uint64_t)position_invariant << 1 | (uint64_t)fetch_bounds << 2 |
             (uint64_t)fetch_bounds_buffers << 3 | (uint64_t)nan_bits << 4 | (uint64_t)global_table_loop << 5 |
             (uint64_t)gp_table_mode() << 6 |   // (RX_D3D12_GP_TABLE, which sets graphics_table_loads: =4 for each emission)
-            (uint64_t)storage_search_loop << 9 | (uint64_t)mesh_fallback_shared_warp << 10,
+            (uint64_t)storage_search_loop << 9 | (uint64_t)mesh_fallback_shared_warp << 10 |
+            (uint64_t)compute_table_alone() << 11,
         (uint64_t)frag_z_nudge,
         // (and the profile's own switches: RX_D3D12_NO_WAVE_FADD, RX_D3D12_NO_GROUP_FADD)
         (uint64_t)wave_fadd() | (uint64_t)group_fadd() << 1,

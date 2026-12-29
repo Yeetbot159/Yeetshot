@@ -115,6 +115,13 @@ public:
         keys.push_back(key);
         return true;
     }
+    /// true when it was there
+    bool drop(uint64_t key) {
+        const auto at = std::find(keys.begin(), keys.end(), key);
+        if (at == keys.end()) return false;
+        keys.erase(at);
+        return true;
+    }
     bool holds(uint64_t key) const { return std::find(keys.begin(), keys.end(), key) != keys.end(); }
     size_t size() const { return keys.size(); }
     std::string text(const std::string& build) const {
@@ -147,6 +154,12 @@ void crumbs_report();
 void crumbs_tell();
 /// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
 bool program_hung(uint64_t key);
+/// (any thread) The driver's compiler did not finish this program's pipeline in an earlier run of this build, or in this one: it is
+/// not asked for again, and what uses it is left out. add: it is one, in the file for the next runs (RX_D3D12_SKIP_HUNG); drop: it
+/// did finish
+bool program_endless(uint64_t key);
+void endless_add(uint64_t key);
+void endless_drop(uint64_t key);
 
 /// (replay_mu) The operations recorded while it lives are this program's
 struct CrumbFor {

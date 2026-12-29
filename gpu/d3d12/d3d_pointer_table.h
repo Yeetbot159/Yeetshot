@@ -2,6 +2,8 @@
 // address: the view heap's slot in its high word, the byte in the view in its low one. spirv_to_dxil makes ResourceDescriptorHeap
 // of that, which shader model 6.6 brought: below it the shader is not valid. Here each such access becomes one to a table of
 // storage buffers, indexed by the slot (the root signature's last table: the whole view heap), which 6.0 has.
+// The slot of an address in the guest page table itself (the push block's address and a 32-bit offset) is the same in every lane:
+// it is not marked non-uniform, so that the GPU's compiler makes no loop over the lanes' slots for it, half of a global load's.
 // Pure (SPIR-V words alone): tests/test_d3d12_pointer_table.py
 #pragma once
 
@@ -27,7 +29,7 @@ inline bool pointers_to_table(std::vector<uint32_t>& w, std::string& why) {
         OpUConvert = 113, OpConvertPtrToU = 117, OpConvertUToPtr = 120, OpBitcast = 124, OpIAdd = 128, OpSelect = 169,
         OpShiftRightLogical = 194, OpAtomicLoad = 227, OpAtomicStore = 228, OpAtomicXor = 242, OpPhi = 245,
         ScStorageBuffer = 12, ScPhysical = 5349, DecBlock = 2, DecArrayStride = 6, DecBinding = 33, DecSet = 34, DecOffset = 35,
-        DecNonUniform = 5300, CapShaderNonUniform = 5301, CapStorageBufferNonUniform = 5308,
+        ScPushConstant = 9, DecNonUniform = 5300, CapShaderNonUniform = 5301, CapStorageBufferNonUniform = 5308,
     };
     if (w.size() < 5 || w[0] != 0x07230203) return why = "not SPIR-V", false;
     struct Type {
@@ -94,8 +96,12 @@ inline bool pointers_to_table(std::vector<uint32_t>& w, std::string& why) {
         uint32_t slot, word;   // (ids: the view, and the 32-bit word in it)
         uint32_t type;         // what is there: a struct's first member once an access chain took it
         bool block;
+        bool uniform;          // (the slot is the same in every lane)
     };
     std::unordered_map<uint32_t, Place> places;
+    // (ids: the pointers into the push block; the 64-bit words read there; a 32-bit value made 64-bit; one of those words plus one
+    //  of these, by the word. The push block's addresses are a slot and no byte in it: such a sum does not reach the slot's word)
+    std::unordered_map<uint32_t, uint32_t> in_push, pushed, wide, sums;
     const auto words_of = [&](uint32_t t) -> uint32_t {   // (0: not a value of whole words)
         auto it = types.find(t);
         if (it == types.end()) return 0;
@@ -122,7 +128,7 @@ inline bool pointers_to_table(std::vector<uint32_t>& w, std::string& why) {
         }
         if (!id) id = bound++;
         put(body, OpAccessChain, {t_word_ptr, id, table, p.slot, c_zero, at});
-        put(notes, OpDecorate, {id, DecNonUniform});
+        if (!p.uniform) put(notes, OpDecorate, {id, DecNonUniform});
         return id;
     };
 
@@ -131,6 +137,17 @@ inline bool pointers_to_table(std::vector<uint32_t>& w, std::string& why) {
         const uint32_t* a = &w[i + 1];
         const size_t at = i;
         i += n;
+        const auto type_is = [&](uint32_t t, uint32_t o, uint32_t v) {
+            const auto it = types.find(t);
+            return it != types.end() && it->second.op == o && it->second.a == v;
+        };
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && n >= 4 && type_is(a[0], OpTypePointer, ScPushConstant))
+            in_push[a[1]] = 1;
+        if (op == OpLoad && n >= 4 && a[0] == t_ulong && in_push.count(a[2])) pushed[a[1]] = 1;
+        if (op == OpUConvert && n == 4 && a[0] == t_ulong) wide[a[1]] = 1;
+        if (op == OpIAdd && n == 5 && a[0] == t_ulong)
+            for (uint32_t k = 0; k < 2; k++)
+                if (pushed.count(a[2 + k]) && wide.count(a[3 - k])) sums[a[1]] = a[2 + k];
         if (op == OpConvertUToPtr && n == 4) {
             const auto p = types.find(a[0]);
             if (p == types.end() || p->second.op != OpTypePointer || p->second.a != ScPhysical)
@@ -141,16 +158,18 @@ inline bool pointers_to_table(std::vector<uint32_t>& w, std::string& why) {
             const uint32_t low = bound++, word = bound++, high = bound++, slot = bound++;
             put(body, OpUConvert, {t_uint, low, a[2]});
             put(body, OpShiftRightLogical, {t_uint, word, low, c_two});
-            put(body, OpShiftRightLogical, {t_ulong, high, a[2], c_32});
+            const auto sum = sums.find(a[2]);
+            const bool uniform = sum != sums.end();
+            put(body, OpShiftRightLogical, {t_ulong, high, uniform ? sum->second : a[2], c_32});
             put(body, OpUConvert, {t_uint, slot, high});
-            put(notes, OpDecorate, {slot, DecNonUniform});
-            places[a[1]] = {slot, word, block ? to->second.a : p->second.b, block};
+            if (!uniform) put(notes, OpDecorate, {slot, DecNonUniform});
+            places[a[1]] = {slot, word, block ? to->second.a : p->second.b, block, uniform};
             continue;
         }
         if ((op == OpAccessChain || op == OpInBoundsAccessChain) && n >= 4 && places.count(a[2])) {
             const Place p = places[a[2]];
             if (n != 5 || !p.block) return why = "an access chain into more than a pointer's block", false;
-            places[a[1]] = {p.slot, p.word, p.type, false};
+            places[a[1]] = {p.slot, p.word, p.type, false, p.uniform};
             continue;
         }
         if (op == OpLoad && n >= 4 && places.count(a[2])) {

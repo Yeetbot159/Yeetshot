@@ -6,7 +6,10 @@ making a large shader, and its graphics driver stopped. The workers' own code, w
 - the memory is counted more often near the limit than far from it;
 - what is made between two counts is held against the limit too, by the larger of the process's count and the console's;
 - a wait for a job that never ends (a driver's compiler) ends after its seconds, the later ones sooner, and the jobs after it are
-  still made; a wait raises the worker that runs its job, which goes back below the game's threads after it.
+  still made; a wait raises the worker that runs its job, which goes back below the game's threads after it;
+- a wait with an end never makes its job on the thread that waits, not even the first one (the replay stood in the compiler);
+- jobs that never end take no worker: with all three held, three others make the rest, near the limit too, and once the held ones
+  end there are three again. A program not done after a minute is told, and told again when it ends after all.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pressure.py [--cxx g++]
@@ -44,7 +47,8 @@ inline void thread_named(const wchar_t*) {}
 inline void logf(const char*, ...) {}
 inline int env_int(const char*, int) { return 3; }
 int memory_level();
-JobRef job_push(std::function<void()> run, bool urgent = false);
+JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0);
+void jobs_tick();
 void job_push_idle(std::function<void()> run);
 void job_wait(const JobRef& j);
 bool job_wait_most(const JobRef& j, int seconds);
@@ -53,6 +57,7 @@ bool job_done(const JobRef& j);
 }
 """
 PROGRAM = r"""
+#include "d3d_crumbs.h"
 #include "d3d_internal.h"
 #include "d3d_pressure.h"
 #include <chrono>
@@ -63,6 +68,9 @@ PROGRAM = r"""
 using namespace d3d;
 std::atomic<int> level{0}, now_running{0}, most{0}, done{0};
 int d3d::memory_level() { return level; }
+std::atomic<uint64_t> endless{0}, ended{0};
+void d3d::endless_add(uint64_t key) { endless += key; }
+void d3d::endless_drop(uint64_t key) { ended += key; }
 void work() {
     const int n = ++now_running;
     for (int m = most; n > m && !most.compare_exchange_weak(m, n);) {}
@@ -126,6 +134,12 @@ int main() {
     CHECK(m.now() == 100 * MB);
 
     level = 0;
+    const std::thread::id here = std::this_thread::get_id();
+    for (int i = 0; i < 20; i++) {
+        std::thread::id by;
+        const JobRef one = job_push([&] { by = std::this_thread::get_id(); });
+        CHECK(job_wait_most(one, 20) && by != here);
+    }
     std::atomic<bool> in{false}, release{false};
     std::atomic<int> raised{-9}, after{-9};
     const JobRef slow = job_push([&] {   // (raised by the thread that waits for it)
@@ -149,15 +163,44 @@ int main() {
     const auto t0 = std::chrono::steady_clock::now();
     CHECK(!job_wait_most(stuck, 3));
     const auto t1 = std::chrono::steady_clock::now();
-    CHECK(!job_wait_most(stuck, 20));   // (known to be able to not end: 2 s then)
+    CHECK(!job_wait_most(stuck, 20));   // (known to be able to not end: 8 s then)
     const auto t2 = std::chrono::steady_clock::now();
-    CHECK(t1 - t0 > std::chrono::milliseconds(2900) && t2 - t1 < std::chrono::seconds(4));
-    const std::thread::id here = std::this_thread::get_id();
-    std::thread::id by;
-    const JobRef later = job_push([&] { by = std::this_thread::get_id(); });
-    CHECK(job_wait_most(later, 20) && by != here);   // (not made on the thread that waits any more)
+    CHECK(t1 - t0 > std::chrono::milliseconds(2900) && t2 - t1 < std::chrono::seconds(10));
     release = true;
     CHECK(job_wait_most(stuck, 0));
+
+    release = false, now_running = 0;
+    std::vector<JobRef> held;
+    std::atomic<int> holding{0};
+    for (int i = 0; i < 3; i++)
+        held.push_back(job_push([&] {
+            holding++;
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }, false, 100));
+    while (holding < 3) std::this_thread::yield();
+    done = 0, most = 0;
+    for (int i = 0; i < 12; i++) job_push(work);
+    jobs_tick(), jobs_tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(done == 0);   // (two seconds: they may end yet)
+    jobs_tick();
+    all(12);
+    CHECK(most == 3);
+    level = 1, done = 0, most = 0;
+    for (int i = 0; i < 6; i++) job_push(work);
+    all(6);
+    CHECK(most == 1);
+    level = 0;
+    for (int i = 0; i < 100; i++) jobs_tick();
+    CHECK(endless == 300 && ended == 0);
+    release = true;
+    for (const JobRef& j : held) job_wait(j);
+    for (int t = 0; ended < 300 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(ended == 300);
+    done = 0, most = 0;
+    for (int i = 0; i < 30; i++) job_push(work);
+    all(30);
+    CHECK(most == 3 && endless == 300);
     puts("ok");
     fflush(stdout);
     _Exit(0);
@@ -168,6 +211,7 @@ with tempfile.TemporaryDirectory() as t:
     (t / "d3d_internal.h").write_text(HEADER)
     (t / "t.cpp").write_text(PROGRAM)
     (t / "d3d_jobs.cpp").write_text((ROOT / "gpu/d3d12/d3d_jobs.cpp").read_text(encoding="utf-8"), encoding="utf-8")
+    (t / "d3d_crumbs.h").write_text((ROOT / "gpu/d3d12/d3d_crumbs.h").read_text(encoding="utf-8"), encoding="utf-8")
     (t / "d3d_pressure.h").write_text((ROOT / "gpu/d3d12/d3d_pressure.h").read_text(encoding="utf-8"), encoding="utf-8")
     subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-pthread", "-I", str(t), str(t / "t.cpp"), str(t / "d3d_jobs.cpp"), "-o",
                     str(t / "t")], check=True)

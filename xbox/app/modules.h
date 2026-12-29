@@ -129,6 +129,11 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  given up, so that what it stopped in is known and left out from the next start on)
         {"RX_D3D12_PIPE_WAIT_S", "20"},
         {"RX_D3D12_STALL_S", "20"},
+        // (compute programs read memory through the page table alone, without the search of every buffer written out before each
+        //  read: with it the driver never finished four of the culling's pipelines, and each kept a worker for good. A worker that
+        //  makes one thing for 15 s is replaced)
+        {"RX_D3D12_COMPUTE_TABLE_ALONE", "1"},
+        {"RX_D3D12_STUCK_S", "15"},
     };
 }
 

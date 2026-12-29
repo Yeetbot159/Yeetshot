@@ -736,14 +736,17 @@ uint64_t roots_hash();
 /// started it (the Vulkan back end's jobs_wait). RX_D3D12_WORKERS=0: none, each job made where it is pushed
 struct Job;
 using JobRef = std::shared_ptr<Job>;
-/// Queued, oldest first; urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers
-JobRef job_push(std::function<void()> run, bool urgent = false);
+/// Queued, oldest first; urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers. program: whose pipeline
+/// it makes, for jobs_tick
+JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0);
+/// (d3d_stall.cpp, once a second) A worker whose job does not end (RX_D3D12_STUCK_S seconds; 0: never) is replaced by another
+void jobs_tick();
 /// The idle lane: run on a worker when no job is queued, two at a time at most, at the lowest priority; nothing waits for it.
 /// Run at once with no workers
 void job_push_idle(std::function<void()> run);
 bool job_done(const JobRef& j);           // it has run: what it made can be read (null: a job of none, done)
 void job_wait(const JobRef& j);           // done when it returns: run here if no worker has started it
-/// As job_wait, so many seconds at most (0: without end): whether it is done
+/// As job_wait, so many seconds at most, and then never run here (0: without end, as job_wait): whether it is done
 bool job_wait_most(const JobRef& j, int seconds);
 void* thread_handle();                    // (d3d_device.cpp) this thread's own handle, which other threads may use
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)

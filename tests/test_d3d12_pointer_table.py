@@ -2,6 +2,8 @@
 guest pointers into accesses to a table of storage buffers. Compiles the header and gives it small SPIR-V modules:
 - a load, a vector load, a float store and an atomic through addresses: no physical pointer is left in the function, each access
   goes to the table at the address's high word and the byte in its low one, and is marked non-uniform;
+- the guest page table's own address (the push block's word and a 32-bit offset) keeps its slot the same in every lane: that access
+  alone is not marked, and what is read there, an address of its own, is;
 - a module with no pointer comes back word for word;
 - a pointer passed on as a value is refused, and the module left as it was.
 With spirv-val on the PATH the rewritten module is validated too. No GPU, driver or game file:
@@ -102,6 +104,18 @@ GOOD = module(at_address(8, 40) + inst(LOAD, 4, 42, 41, 2, 4)
               + at_address(9, 43) + inst(LOAD, 7, 45, 44, 2, 4)
               + at_address(10, 46) + inst(STORE, 47, 23, 2, 4)
               + at_address(8, 48) + inst(ATOMIC_IADD, 4, 50, 49, 21, 20, 42))
+# (a global load as the translator writes it: slot = table + offset, page = [slot], value = [page + offset])
+def through_table(base):
+    w = module(inst(CHAIN, 52, 60, 51, 20) + inst(LOAD, 5, 61, 60) + inst(113, 5, 62, 21) + inst(128, 5, 63, *base)
+               + inst(CONVERT, 11, 64, 63) + inst(CHAIN, 14, 65, 64, 20) + inst(LOAD, 4, 66, 65, 2, 4)
+               + inst(113, 5, 67, 66) + inst(128, 5, 68, 22, 67) + inst(CONVERT, 11, 69, 68) + inst(CHAIN, 14, 70, 69, 20)
+               + inst(LOAD, 4, 71, 70, 2, 4))
+    at = next(i for i in range(5, len(w)) if w[i:i + 5] == inst(FUNC, 2, 1, 0, 3))
+    push = inst(STRUCT, 53, 5) + inst(PTR, 54, 9, 53) + inst(PTR, 52, 9, 5) + inst(59, 54, 51, 9)
+    first = next(i for i in range(5, len(w)) if w[i:i + 3] == inst(VOID, 2) + inst(FNTYPE, 3, 2)[:1])
+    return w[:first] + inst(DECORATE, 53, 2) + inst(MEMBERDEC, 53, 0, 35, 0) + w[first:at] + push + w[at:]
+
+
 PLAIN = module([], pointers=False)
 PASSED_ON = module(at_address(8, 40) + inst(SELECT, 14, 42, 27, 41, 41) + inst(LOAD, 4, 43, 42, 2, 4))
 
@@ -146,6 +160,24 @@ with tempfile.TemporaryDirectory() as d:
     need(got == want, "the accesses are at %r, not %r" % (got, want))
     results = {x[1] for op, x in fn if op in (LOAD, ATOMIC_IADD, 80, 124)}
     need({42, 45, 50} <= results, "a value the shader uses after it is gone")
+
+    for base, same in (((61, 62), True), ((62, 61), True), ((61, 22), False), ((22, 62), False)):
+        ok, out, why = rewrite(through_table(base))
+        need(ok, "refused a load through the page table: " + why)
+        ins = parse(out)
+        fn = ins[[op for op, _ in ins].index(FUNC):]
+        table = [x[0] for op, x in ins if op == DECORATE and x[1:] == [34, 29]]
+        marked = {x[0] for op, x in ins if op == DECORATE and x[1:] == [5300]}
+        chains = [x for op, x in fn if op == CHAIN and x[2] == table[0]]
+        need(len(chains) == 2, "%d accesses through the page table, not 2" % len(chains))
+        need([x[1] in marked for x in chains] == [not same, True] and [x[3] in marked for x in chains] == [not same, True],
+             "the page table's slot marked non-uniform, or an address's not (base %r)" % (base,))
+        if same:   # (its slot is the high word of the pushed address)
+            high = next(x[2] for op, x in fn if op == 113 and x[1] == chains[0][3])
+            need(any(op == 194 and x[1] == high and x[2] == 61 for op, x in fn), "the slot is not the pushed address's")
+        if shutil.which("spirv-val"):
+            r = subprocess.run(["spirv-val", "--target-env", "vulkan1.1", str(d / "out.spv")], capture_output=True, text=True)
+            need(r.returncode == 0, "spirv-val: " + r.stdout + r.stderr)
 
     ok, out, why = rewrite(PLAIN)
     need(ok and out == PLAIN, "changed a module with no pointer")

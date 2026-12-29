@@ -15,6 +15,7 @@ bool crumbs_on = false;
 namespace {
 
 const char* const kHungFile = "d3d12_hung_programs.txt";
+const char* const kEndlessFile = "d3d12_endless_programs.txt";
 constexpr uint64_t kBytes = 64 << 10, kArgsAt = 4096, kArgsBytes = 256 * 24;   // (d3d_draw.cpp's ring of indirect arguments)
 
 std::mutex mu;   // (the ring: the replay writes it, whichever thread finds the device lost reads it)
@@ -35,6 +36,31 @@ std::string read_file(const std::string& path) {
         fclose(f);
     }
     return t;
+}
+
+bool write_programs(const char* file, const HungPrograms& p) {
+    FILE* f = fopen(cache_file(file).c_str(), "wb");
+    if (!f) return false;
+    const std::string t = p.text(HungPrograms::build_word(mkwvk_version()));
+    const bool ok = fwrite(t.data(), 1, t.size(), f) == t.size();
+    return fclose(f) == 0 && ok;
+}
+
+std::mutex endless_mu;
+/// (endless_mu) read from the file at its first use; empty and never written without RX_D3D12_SKIP_HUNG
+struct Endless {
+    const bool on = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
+    HungPrograms p;
+    Endless() {
+        if (on) p.read(read_file(cache_file(kEndlessFile)), HungPrograms::build_word(mkwvk_version()));
+        if (p.size())
+            logf("d3d12: the driver did not finish the pipelines of %zu programs in earlier runs: they are left out, and something may be "
+                 "missing from the picture (%s; RX_D3D12_SKIP_HUNG=0 tries them again)", p.size(), kEndlessFile);
+    }
+};
+Endless& endless() {
+    static Endless e;
+    return e;
 }
 
 void look() {   // (mu)
@@ -138,6 +164,21 @@ bool program_hung(uint64_t key) {
     return true;
 }
 
+bool program_endless(uint64_t key) {
+    std::lock_guard<std::mutex> g(endless_mu);
+    return endless().p.size() && endless().p.holds(key);
+}
+void endless_add(uint64_t key) {
+    std::lock_guard<std::mutex> g(endless_mu);
+    if (endless().on && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
+        logf("d3d12: program %016llx's pipeline is not made after a minute: it is left out from the next start on", (unsigned long long)key);
+}
+void endless_drop(uint64_t key) {
+    std::lock_guard<std::mutex> g(endless_mu);
+    if (endless().on && endless().p.drop(key) && write_programs(kEndlessFile, endless().p))
+        logf("d3d12: program %016llx's pipeline is made after all: it is not left out", (unsigned long long)key);
+}
+
 void crumbs_tell() {
     if (!crumbs_on) return;
     std::lock_guard<std::mutex> g(mu);
@@ -172,13 +213,9 @@ void crumbs_report() {
     if (!c || !skip_hung) return;
     HungPrograms now = hung;
     if (!now.add(c->key)) return;
-    if (FILE* f = fopen(cache_file(kHungFile).c_str(), "wb")) {
-        const std::string t = now.text(HungPrograms::build_word(mkwvk_version()));
-        const bool ok = fwrite(t.data(), 1, t.size(), f) == t.size();
-        if (fclose(f) == 0 && ok)
-            logf("d3d12: device lost: program %016llx is left out from the next start on, so that the game may go past it",
-                 (unsigned long long)c->key);
-    }
+    if (write_programs(kHungFile, now))
+        logf("d3d12: device lost: program %016llx is left out from the next start on, so that the game may go past it",
+             (unsigned long long)c->key);
 }
 
 }  // namespace d3d

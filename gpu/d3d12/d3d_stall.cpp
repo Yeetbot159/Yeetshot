@@ -26,6 +26,7 @@ void watch() {
             if (key) logf("d3d12: standing still: %u s now: %s %016llx", s, what, (unsigned long long)key);
             else logf("d3d12: standing still: %u s now: %s", s, what);
         });
+        jobs_tick();
         if (dev.lost || !dev.fence) continue;
         // (signaled read first: work sent after it only makes the GPU look less far behind)
         const uint64_t signaled = dev.signaled;

@@ -1,0 +1,47 @@
+"""The console's compute programs read global memory through the guest page table alone (RX_D3D12_COMPUTE_TABLE_ALONE, issue 29).
+With RX_D3D12_GP_TABLE=3 every global load carries the search of every storage buffer in front of its look in the table, and the
+Xbox's driver never finished the pipelines of four of the game's culling programs, each of them holding a worker for good.
+From the sources, with no GPU, driver or game file:
+- the switch is the console's, with the worker that is replaced when one is stuck, and off elsewhere;
+- a compute program's stage is emitted with the table alone, a graphics or mesh program's as before;
+- the emitter reads one global for its mode, and workers emit side by side: with the switch on every emission is under the lock;
+- the program cache's stamp has the switch: programs kept without it are made again;
+- a pipeline the driver never finished is not asked for again, on either path that makes one.
+
+python -I -B tests/test_d3d12_compute_table_alone.py
+"""
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+shader = (ROOT / "gpu/d3d12/d3d_shader.cpp").read_text(encoding="utf-8")
+draw = (ROOT / "gpu/d3d12/d3d_draw.cpp").read_text(encoding="utf-8")
+modules = (ROOT / "xbox/app/modules.h").read_text(encoding="utf-8")
+
+
+def need(ok, what):
+    if not ok:
+        raise SystemExit("compute programs through the page table alone: " + what)
+
+
+def body(text, start):
+    at = text.index(start)
+    end = text.index("\n}\n", at)
+    return text[at:end]
+
+
+need('{"RX_D3D12_COMPUTE_TABLE_ALONE", "1"}' in modules and '{"RX_D3D12_STUCK_S", "15"}' in modules, "not the console's")
+wanted = body(shader, "bool compute_table_alone() {")
+need("gp_table_mode() == 3" in wanted and 'env_int("RX_D3D12_COMPUTE_TABLE_ALONE", 0)' in wanted, "on without the switch")
+emit = body(shader, "std::vector<uint32_t> emit_as(")
+need("gp_table_mode() != 4 && !compute_table_alone()) return emit();" in emit, "emissions side by side with the switch on")
+need(emit.index("lock_guard") < emit.index("graphics_table_loads = table"), "the mode set outside the lock")
+back = " ".join(body(shader, "void translate_back(").split())
+need("two || (p.compute && compute_table_alone()) ? 1 : -1" in back, "a compute stage emitted with the search, or a graphics one without")
+need("compute_table_alone() << 11" in shader[shader.index("LONGSHOT_D3D12_SHADER_STAMP, m.version"):], "not in the program cache's stamp")
+for make in ("compute_pipe_make(", "Pipe* graphics_pipeline_keyed("):
+    at = draw.index(make)
+    part = draw[at:draw.index("job_push([pe, d", at)]
+    need("program_endless(" in part, make + " asks for a pipeline the driver never finished")
+need(len(re.findall(r"job_push\(\[pe, d", draw)) == 2, "another pipeline made on a worker: is it left out too?")
+print("the console's compute programs read memory through the page table alone")

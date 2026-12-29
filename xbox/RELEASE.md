@@ -74,6 +74,13 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 - **The log now says what the graphics chip was doing.** The console's driver cannot tell, so the renderer keeps its own notes.
 - **The next start leaves out what it stopped in,** so that the game may get past it. It can take a few starts, and something may be
   missing from the picture. This has not run on a console yet.
+- **A second freeze at the same place, found in a Series X player's log:** the driver no longer stopped, but the picture stayed black
+  while the sound went on. The console's shader compiler never finished four of the game's culling shaders, and each one held
+  one of the three threads that make shaders, so nothing else was made either.
+- **Those shaders are much smaller now.** Each time they read memory, they first looked through every buffer, which the console does not
+  need (12 of 711,690 draws in the players' logs did). A made-up shader like them went from 239 KB to 21 KB on a PC.
+- **A shader that still never finishes holds nothing up:** another thread takes over after 15 seconds, and after a minute that shader is
+  left out from the next start on. What it draws, such as some plants, may then be missing. This has not run on a console yet.
 - **If the picture still goes black,** please close the app, start it again and load the same place, up to four times. Then send
   `longshot_log.txt`, `longshot_log_previous.txt` and `launcher.log`.
 - The log now names the stop where it is first met. Before, lines about "no typed UAV of that format" came first and led the search the
