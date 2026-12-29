@@ -495,7 +495,7 @@ int main(int argc, char** argv) {
     // wrote (R11G11B10F, no render target yet), and that into the last quarter of the picture shown, whose first quarter another
     // copy writes. The pixel at the middle is the last quarter's first, the last corner's its last
     {
-        const nvn_tex small = texture(kPool, 160, 90, NVN_FORMAT_RGBA8, ++serial);
+        const nvn_tex first = texture(kPool, 160, 90, NVN_FORMAT_RGBA8, ++serial);
         const nvn_tex between = texture(kPool + (4u << 20), 320, 180, NVN_FORMAT_R11G11B10F, ++serial);
         const nvn_tex other = texture(kPool + (8u << 20), 160, 90, NVN_FORMAT_RGBA8, ++serial);
         const auto copy = [](const nvn_tex& from, const nvn_tex& to, NVNcopyRegion at, bool linear) {
@@ -520,8 +520,8 @@ int main(int argc, char** argv) {
                              Way{NVN_FORMAT_RGBA8_SRGB, true, 0xFF00FFBC, "into sRGB"}}) {
             const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, k.format, ++serial);
             Commands c;
-            fill(c, small, 0.5f, 1, 0), fill(c, other, 1, 0, 1), fill(c, shown, 0, 0, 1);
-            c.add(NOP_COPY_T2T, copy(small, between, {0, 0, 0, 320, 180, 1}, k.linear));
+            fill(c, first, 0.5f, 1, 0), fill(c, other, 1, 0, 1), fill(c, shown, 0, 0, 1);
+            c.add(NOP_COPY_T2T, copy(first, between, {0, 0, 0, 320, 180, 1}, k.linear));
             c.add(NOP_COPY_T2T, copy(between, shown, {640, 360, 0, 640, 360, 1}, k.linear));
             c.add(NOP_COPY_T2T, copy(other, shown, {0, 0, 0, 640, 360, 1}, k.linear));
             c.end();
