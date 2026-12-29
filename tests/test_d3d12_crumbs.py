@@ -63,11 +63,15 @@ modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 for switch in ("RX_D3D12_CRUMBS", "RX_D3D12_SKIP_HUNG"):
     need(f'{{"{switch}", "1"}}' in modules, f"{switch} is not on on the console")
 
+need('{"RX_D3D12_LEAVE_OUT", "78ccf14779ec3efb"}' in modules, "each new build gives the console's driver the shader it stops in once more")
 need('{"RX_D3D12_COMPUTE_MOST_KB", "216"}' in modules, "the console gives its driver compute shaders of any size")
 make = draw[draw.index("std::unique_ptr<Pipe> compute_pipe_make("):]
+need(make.index("program_endless(key)") < make.index("job_push("), "a shader known to stop the driver is given to it")
 need(make.index("compute_too_large(") < make.index("job_push("), "a compute shader the driver stops in is given to it")
 
 crumbs = source("d3d_crumbs.cpp")
+known = block(crumbs, "bool program_endless(uint64_t key)")
+need("known.holds(key)" in known and "read_keys(getenv(\"RX_D3D12_LEAVE_OUT\"))" in crumbs, "RX_D3D12_LEAVE_OUT leaves nothing out")
 need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"),
      "every pipeline being made as the device went is left out, not only the one that took it")
 need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key)"),
@@ -139,6 +143,11 @@ int main() {
     HungPrograms again;
     again.read(h.text(b), b);
     NEED(again.size() == 2 && again.holds(0xabc) && again.holds(0x685adb41edc19de7ull));
+    HungPrograms known;                                                  // (RX_D3D12_LEAVE_OUT)
+    known.read_keys(nullptr), known.read_keys(""), known.read_keys(" ,;- 0 ");
+    NEED(known.size() == 0 && !known.holds(0));
+    known.read_keys("78ccf14779ec3efb, 685ADB41EDC19DE7;78ccf14779ec3efb");
+    NEED(known.size() == 2 && known.holds(0x78ccf14779ec3efbull) && known.holds(0x685adb41edc19de7ull));
     for (uint64_t k = 1; k < 100; k++) again.add(k);
     NEED(again.size() == HungPrograms::kMost);
 

@@ -5,6 +5,8 @@
 // same scene does not hang the GPU again at each start. The file is one build's: a new one tries them all again.
 // The part without Direct3D is here (tests/test_d3d12_crumbs.py); the buffer and the report are d3d_crumbs.cpp's.
 #pragma once
+#include <cctype>
+#include <cstdlib>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -129,6 +131,15 @@ public:
             add(k);
         }
     }
+    /// Program keys in hex with anything between them, of no build (RX_D3D12_LEAVE_OUT)
+    void read_keys(const char* text) {
+        for (const char* p = text ? text : ""; *p;) {
+            char* end = nullptr;
+            const unsigned long long k = isxdigit((unsigned char)*p) ? strtoull(p, &end, 16) : 0;
+            if (k) add(k);
+            p = end && end != p ? end : p + 1;
+        }
+    }
     /// true when it is new
     bool add(uint64_t key) {
         if (!key || holds(key) || keys.size() >= kMost) return false;
@@ -197,7 +208,7 @@ void crumbs_tell();
 /// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
 bool program_hung(uint64_t key);
 /// (any thread) The driver's compiler did not finish this program's pipeline in an earlier run of this build, or in this one: it is
-/// not asked for again, and what uses it is left out. add: it is not made after a minute, which the second run it happens in writes
+/// not asked for again, and what uses it is left out; nor is one of RX_D3D12_LEAVE_OUT's, in any build. add: it is not made after a minute, which the second run it happens in writes
 /// down for the next ones (SlowPrograms; RX_D3D12_SKIP_HUNG); drop: it did finish
 bool program_endless(uint64_t key);
 void endless_add(uint64_t key);

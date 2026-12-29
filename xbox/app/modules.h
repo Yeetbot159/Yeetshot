@@ -125,6 +125,10 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  the GPU stopped in; and the program it stopped in is left out from the next start on)
         {"RX_D3D12_CRUMBS", "1"},
         {"RX_D3D12_SKIP_HUNG", "1"},
+        // (that list is each build's own, so every new build lost the device once more, on the first visit to Kokiri Forest. This culling
+        //  program took the driver with it in all four logged runs that tried it, on a Series S and an X, at 225 KB of DXIL and at 131; a
+        //  larger one, 7650519f, is made)
+        {"RX_D3D12_LEAVE_OUT", "78ccf14779ec3efb"},
         // (a pipeline the driver does not finish in 20 s takes its draws, not the picture; a GPU that does nothing for 20 s is
         //  given up, so that what it stopped in is known and left out from the next start on)
         {"RX_D3D12_PIPE_WAIT_S", "20"},

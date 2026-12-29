@@ -2812,6 +2812,7 @@ uint64_t memory_limit_mb() { return hard_limit_mb(); }
 bool memory_room(uint64_t bytes, const char* what) {
     uint64_t limit = hard_limit_mb() << 20;
     if (!limit) return true;
+    if (dev.lost) return false;   // (nothing is made any more: 46,000 copies were tried and counted in a player's log, issue 29)
     if (!memory.fits(bytes + (kCompilerMb << 20), limit)) limit = pressure_limit_mb(hard_limit_mb(), jobs_running()) << 20;
     hard_limit_level();   // (its thread counts from the first call on)
     if (!memory.fits(bytes, limit)) {

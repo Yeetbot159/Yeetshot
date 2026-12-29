@@ -55,7 +55,12 @@ struct Endless {
     const bool on = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
     HungPrograms p;
     SlowPrograms slow;
+    HungPrograms known;   // (RX_D3D12_LEAVE_OUT: what the files forget with each new build, whose first run then lost the device again)
     Endless() {
+        known.read_keys(getenv("RX_D3D12_LEAVE_OUT"));
+        if (known.size())
+            logf("d3d12: %zu programs stop this driver whatever the build and are never given to it: something may be missing from the picture "
+                 "(RX_D3D12_LEAVE_OUT, empty: tries them)", known.size());
         const std::string build = HungPrograms::build_word(mkwvk_version());
         if (on) p.read(read_file(cache_file(kEndlessFile)), build), slow.read(read_file(cache_file(kSlowFile)), build);
         if (p.size())
@@ -171,7 +176,7 @@ bool program_hung(uint64_t key) {
 
 bool program_endless(uint64_t key) {
     std::lock_guard<std::mutex> g(endless_mu);
-    return endless().p.size() && endless().p.holds(key);
+    return endless().known.holds(key) || endless().p.holds(key);
 }
 void endless_add(uint64_t key) {
     if (!device_there()) return;   // (a driver that is gone finishes nothing: 7650519f was left out for good so, issue 30)

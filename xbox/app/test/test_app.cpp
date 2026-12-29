@@ -717,6 +717,7 @@ int main() {
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
                   memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" &&
                   memory("RX_D3D12_COMPUTE_WAIT") == "1" && memory("RX_D3D12_CRUMBS") == "1" && memory("RX_D3D12_SKIP_HUNG") == "1" &&
+                  memory("RX_D3D12_LEAVE_OUT") == "78ccf14779ec3efb" &&
                   memory("RX_D3D12_PIPE_WAIT_S") == "20" && memory("RX_D3D12_STALL_S") == "20" &&
                   memory("RX_D3D12_COMPUTE_TABLE_ALONE") == "1" && memory("RX_D3D12_SSBO_LOOP") == "1" &&
                   memory("RX_D3D12_STUCK_S") == "15" && memory("RX_D3D12_COMPUTE_MOST_KB") == "216" && memory("RX_D3D12_WARM_COMPUTE") == "1" &&
