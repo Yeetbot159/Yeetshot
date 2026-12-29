@@ -8,7 +8,7 @@
 // xefg fetches it. RX_D3D12_XELL=1: latency reduction on; =2: its markers and reports alone (the frames as without it, for a
 // comparison); XeSS Frame Generation turns it on. Off: nothing of XeLL's is loaded or called.
 //
-// What the markers stand for is approximate, as the Vulkan back end's file head says of Reflex's: OoT simulates on its main
+// What the markers stand for is approximate, as the Vulkan back end's file head says of Reflex's: the game simulates on its main
 // thread and renders on its presentation thread, and the replay records the GPU work as the game submits it. The sleep holds
 // the presentation thread after a present (which the main thread waits for), then the next frame's simulation starts (and its
 // input is read); at the game's present its simulation ends and its submission starts; its last list sent ends the

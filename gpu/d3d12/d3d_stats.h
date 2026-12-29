@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-#include "../../game/settings_caps.h"
+#include "../../game/game.h"   // (the settings' capabilities)
 
 namespace d3d {
 

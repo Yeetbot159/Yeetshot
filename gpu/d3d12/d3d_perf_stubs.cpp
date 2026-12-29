@@ -1,7 +1,7 @@
 // (longshot) The performance summary (gpu/vk/perf_report.cpp) stubbed: it reads Vulkan device properties, which the
 // Direct3D 12 back end has none of, and main's perf senders (perf_curl.cpp / perf_os_win.cpp) moved to the Rust launcher.
 // Also the mkwvk measurement bridge the FPS counter (vk_fps.cpp) reads: this back end's counters, where the fork kept them
-// in d3d_menu.cpp's namespace mkwvk. perf_measure off: the frames are not sampled for a summary.
+// in d3d_menu_stubs.cpp's namespace mkwvk. perf_measure off: the frames are not sampled for a summary.
 #include <atomic>
 
 #include "../vk/vk_fps.h"

@@ -1,4 +1,4 @@
-// (longshot) The Insert menu's overlays on Direct3D 12 (d3d_ui.cpp: gpu/vk/vk_imgui.h's mkwvk::ui, drawn here): what the
+// (longshot) The Insert menu's overlays on Direct3D 12 (d3d_ui_game.cpp: gpu/vk/vk_imgui.h's mkwvk::ui, drawn here): what the
 // present tells them. vk_menu.cpp's menu_record draws the start-up screen, the menu and the FPS counter with Dear ImGui, and
 // its ui::record lands here, over the buffer ui_target named.
 #pragma once
@@ -21,7 +21,7 @@ void ui_target(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FO
 /// before it are released once the GPU passed it
 void ui_sent(uint64_t gpu);
 
-// ---- d3d_menu.cpp: the Insert menu (gpu/vk/vk_menu.cpp, built into this DLL) and what it asks this back end ----
+// ---- d3d_menu_stubs.cpp: the Insert menu (gpu/vk/vk_menu.cpp, built into this DLL) and what it asks this back end ----
 /// (mkwvk_init, the device made) The menu's device filled from this one's, and its rows read from longshot_options.ini
 /// (menu_init): before the host asks any option
 void menu_start();
@@ -30,7 +30,7 @@ void menu_start();
 void menu_window_known();
 /// (replay_mu, each present, the picture copied into the swapchain's buffer, in PRESENT, w x h) The menu's frame: its keys,
 /// gamepad and mouse (menu_tick), then the start-up screen, the menu and the FPS counter drawn over the buffer (menu_record,
-/// d3d_ui.cpp), and the Vibration strength row's buzz. picture_w x picture_h: the game's picture shown (0 x 0: none, the
+/// d3d_ui_game.cpp), and the Vibration strength row's buzz. picture_w x picture_h: the game's picture shown (0 x 0: none, the
 /// buffer cleared), its frame counted for the FPS counter
 void menu_frame(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMAT format, uint32_t w, uint32_t h,
                 uint32_t picture_w, uint32_t picture_h);

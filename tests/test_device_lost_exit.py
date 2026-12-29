@@ -80,6 +80,14 @@ def main():
     sites = [line.strip() for line in replay.splitlines() if "VK_ERROR_DEVICE_LOST" in line and "if (" in line]
     if len(sites) < 4:
         raise SystemExit("FAIL: fewer VK_ERROR_DEVICE_LOST checks than the four known: update this test")
+    # (present_gate_signal_locked signals its value from the CPU on any other refusal; what is still refused after that, a lost
+    # device among it, ends in its device_lost())
+    gate = block(replay, "void present_gate_signal_locked(uint64_t v) {")
+    skips = "if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {"
+    if not re.search(r"if \(r == VK_SUCCESS\) \{[^}]*return;\s*\}\s*device_lost\(\"[^\"]*\"\);\s*\}$", gate):
+        raise SystemExit("FAIL: the present gate's refused signal does not end in device_lost")
+    if gate.count(skips) == 1:
+        sites.remove(skips)
     stray = [s for s in sites if not re.search(r"== VK_ERROR_DEVICE_LOST\) device_lost\(\);", s)]
     if stray:
         raise SystemExit("FAIL: a device lost that does not end the process: " + "; ".join(stray))

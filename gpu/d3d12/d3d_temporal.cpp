@@ -1,4 +1,4 @@
-// (longshot) The temporal upscaler's frame chain on the Direct3D 12 back end (docs/d3d12.md section 9): Intel XeSS draws OoT's
+// (longshot) The temporal upscaler's frame chain on the Direct3D 12 back end (docs/d3d12.md section 9): Intel XeSS draws the game's
 // gameplay upscale, a network of compute passes that does not run here (its matrix multiplies do not translate: d3d_draw.cpp
 // upscale_stub, whose stand-in draws it otherwise). The Vulkan back end's chain (gpu/vk/vk_temporal.cpp) is the reference;
 // what is shared is the game's side of it: the scene camera's block (scene_camera.h), the camera math (dlss_math.h), the sizes
@@ -259,7 +259,7 @@ void temporal_start() {
     }
     native = options_xess_native();
     temporal_on = true;
-    logf("d3d12: Intel XeSS draws OoT's gameplay upscale once it has the scene's camera and depth (%s)",
+    logf("d3d12: Intel XeSS draws the game's gameplay upscale once it has the scene's camera and depth (%s)",
          native ? "its Native AA: the 3D at the output's size" : "Intel XeSS");
 }
 
@@ -278,7 +278,7 @@ void temporal_follow() {
         native = options_xess_native();
         s.last_frame = 0, s.scene.valid = false;   // (a new history, from the next frame's scene on)
         temporal_on = true;
-        logf("d3d12: Intel XeSS draws OoT's gameplay upscale from the next frame (the Upscaler row: %s)",
+        logf("d3d12: Intel XeSS draws the game's gameplay upscale from the next frame (the Upscaler row: %s)",
              native.load() ? "its Native AA" : "Intel XeSS");
     } else if (!want && temporal_on) {
         temporal_on = false;
@@ -483,7 +483,7 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
     s.reason = nullptr;
     if (!s.drew_before) {
         s.drew_before = true;
-        logf("d3d12: Intel XeSS draws OoT's upscale: %ux%u -> %ux%u (%s), at program %llu", rw, rh, ow, oh, xess_preset_name(),
+        logf("d3d12: Intel XeSS draws the game's upscale: %ux%u -> %ux%u (%s), at program %llu", rw, rh, ow, oh, xess_preset_name(),
              (unsigned long long)program);
     }
     return true;

@@ -35,7 +35,7 @@ def main():
     # refuses it for want of memory (submit_retry.h), and the result returned as it came)
     calls = CALLS
     if not re.search(r"\bvkQueueSubmit2\(", present) and re.search(r"\bsubmit_or_retry\(", present):
-        retry = re.search(r"^VkResult submit_or_retry\(const VkSubmitInfo2& si, VkFence fence\) \{$.*?^\}$", text, re.M | re.S)
+        retry = re.search(r"^VkResult submit_or_retry\(const VkSubmitInfo2& \w+, VkFence fence\) \{$.*?^\}$", text, re.M | re.S)
         if not retry or not re.search(r"\bvkQueueSubmit2\(dev\.queue, 1, &si, fence\)", retry.group(0)) \
                 or "    return res;\n}" not in retry.group(0):
             raise SystemExit("FAIL: submit_or_retry does not return its vkQueueSubmit2's result")

@@ -1,5 +1,5 @@
-// (longshot) The player's settings on Direct3D 12 (d3d_options.cpp): the host's option() answered from the Insert menu's rows
-// as the Vulkan back end answers it. The menu itself (vk_menu.cpp, built into this DLL: d3d_menu.cpp) reads and saves
+// (longshot) The player's settings on Direct3D 12 (d3d_menu_stubs.cpp): the host's option() answered from the Insert menu's rows
+// as the Vulkan back end answers it. The menu itself (vk_menu.cpp, built into this DLL: d3d_menu_stubs.cpp) reads and saves
 // longshot_options.ini. No Direct3D and no menu types here: d3d_api.cpp, built with the back end's own flags, includes it.
 #pragma once
 

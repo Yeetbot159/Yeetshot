@@ -1534,7 +1534,7 @@ bool constant_buffer(const State& s, const Stage& st, uint32_t index, D3D12_GPU_
 // The bounce: a dispatch whose stage has atomics on storage buffers (Eden's float adds are compare-and-swap loops: DXIL has no
 // float atomic add) runs each written storage buffer of a pool opened in place, bounce_cap() at most and overlapping no other of
 // the stage, on a copy in VRAM, copied from the pool before it. In place, every try of a loop is a round trip across PCIe to
-// system memory while thousands of waves contend for the same words: OoT's luminance sums took 172 and 37 ms of a 230 ms frame
+// system memory while thousands of waves contend for the same words: the game's luminance sums took 172 and 37 ms of a 230 ms frame
 // so (docs/d3d12.md section 5). RX_D3D12_NO_ATOMIC_BOUNCE=1: in place.
 //
 // The copy stays live after its dispatch: the range's memory is the copy until it goes back to its pool (live_back). The next
@@ -1911,9 +1911,9 @@ bool storage_range(const State& s, const Stage& st, const Shader::StorageBufferD
 }
 
 /// (gpu/vk/vk_draw.cpp, the same rules for the same entries) A storage buffer table's entry that is a bare pointer (its size word
-/// 0, as OoT's culling setup keeps them), or a pointer argument of a program whose accesses pick among pointers at run time
+/// 0, as the game's culling setup keeps them), or a pointer argument of a program whose accesses pick among pointers at run time
 /// (Info::native_global_bounds: the word after it is no NVN size, unless it looks like one): bound to its pool's end, kBareWritten
-/// at most when the shader writes it (the culling passes' group counts), else kBareTableRead for a table's entry (OoT's froxel
+/// at most when the shader writes it (the culling passes' group counts), else kBareTableRead for a table's entry (the game's froxel
 /// fog finds its light probes ~130 MB past one) and kBareArgRead for an argument. The shaders take the binding's length as the
 /// end. *bare: the size is a guess past the real buffer (the mesh pointer table's regions too)
 void storage_bare(const State& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k, uint64_t addr,
@@ -5671,7 +5671,7 @@ bool draw(const State& s, const Attachment color[8], const Attachment& depth, co
 namespace {
 // ---------------------------------------------------------------- the upscale stand-in
 
-// (gpu/vk/vk_draw.cpp upscale_stub and movie_upscale) OoT's movie upscaler is a network of compute passes over storage buffer
+// (gpu/vk/vk_draw.cpp upscale_stub and movie_upscale) The game's movie upscaler is a network of compute passes over storage buffer
 // feature maps whose matrix multiplies do not translate here (DXIL has no cooperative matrices, and the Vulkan back end's
 // expansion of them needs waves of 32); its last pass writes the output image the frame is drawn over, black when it is left
 // out. A compute pass that does not run here and writes a storage image larger than the largest colour texture it samples (and

@@ -652,7 +652,7 @@ void present(const nvn_tex* t, const int crop[4]) {
                     barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
                 }
             }
-            // (the Insert menu: its keys, then the start-up screen, the menu and the FPS counter over the buffer, d3d_menu.cpp)
+            // (the Insert menu: its keys, then the start-up screen, the menu and the FPS counter over the buffer, d3d_menu_stubs.cpp)
             const bool shown = picture && r.w == sw_w && r.h == sw_h && family == sw_format;
             const int64_t menu_at = work_clock();   // (the frame trace's menu_ms)
             menu_frame(c && buffers[i] ? buffers[i].get() : nullptr, buffer_views[i], sw_format, sw_w, sw_h, shown ? r.w : 0,

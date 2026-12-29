@@ -7,7 +7,7 @@
 // library is.
 //
 // At api_start, when XeSS is asked for (the Upscaler row's Intel XeSS or its Native AA, or RX_VK_XESS=1 / 2 over the row;
-// d3d_options.cpp options_xess), the probe (xess_probe): the library's version, a context on this device, what Intel's library
+// d3d_menu_stubs.cpp options_xess), the probe (xess_probe): the library's version, a context on this device, what Intel's library
 // says of the driver, and the smallest render size each preset takes for a 2560x1440 output. Then the first frame's context is
 // made and its pipelines built by Intel's library in the background (xess_prebuild): its Init at the first frame then does not
 // wait for their JIT.

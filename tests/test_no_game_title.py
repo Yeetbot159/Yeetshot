@@ -30,6 +30,10 @@ ALLOWED_FILES = {
                                               "drops the colon the game shows)",
     "game/mods/cheats/mod.toml": "the cheats' item and song names, as the game shows them to the player",
     "game/mods/cheats/debug.json": "the Debug tools' item and song names, as the game shows them to the player",
+    "xbox/app/AppxManifest.xml": "the package's description, as the console shows it: which game it runs",
+    "xbox-release-notes.md": "the release page says which game it runs",
+    "xbox/app/test/test_app.cpp": "made-up folders on a USB drive, named as players name theirs",
+    "host/uwp/test/test_win32_uwp.c": "a made-up path and clipboard text",
     "docs/user/images/guide/manifest.json": "the guide shots' sources: each file's path and hash at a past revision",
 }
 
@@ -43,6 +47,9 @@ ALLOWED_SPANS = re.compile("|".join((
     _Z.lower() + r"o{2}tr",           # a reviewer's handle
     r"EvilO{2}T",                     # a contributor's handle
     r"NV_USen_Custom_" + _Z + r"\w*",  # the game's voice files' names
+    r"O[o]t-GonDog",                   # another port's name, credited in our notes
+    r"epd\." + _Z.lower() + r"mods\.org",  # a wiki's address
+    r"nx2/o{2}t_\w+\.py",             # the builder's scripts this lifter came with
     r"Item_\w*" + _Z + r"\w*",        # the game's item keys
     _Z.lower() + r"sLullaby",           # the song's name in the Mod API (playSong, the songs' enum): the game's
     _Z + r"'s Lullaby",                # that song as the game names it

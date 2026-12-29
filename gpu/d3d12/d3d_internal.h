@@ -143,7 +143,7 @@ struct Device {
         uint32_t wave_min = 0, wave_max = 0;
         bool relaxed_casting = false;      // RelaxedFormatCastingSupported, with ID3D12Device10: castable render targets (target_for)
         bool write_immediate = false;      // WriteBufferImmediate on a direct list (OPTIONS3): a driver may do without it
-        bool mesh_shaders = false;         // MeshShaderTier 1 and shader model 6.5 (Auto (this PC)'s hardware, d3d_menu.cpp)
+        bool mesh_shaders = false;         // MeshShaderTier 1 and shader model 6.5 (Auto (this PC)'s hardware, d3d_menu_stubs.cpp)
         int vrs_tier = 0;                  // VariableShadingRateTier (OPTIONS6), for the start-up log
         bool vrs_4x = false;               // AdditionalShadingRatesSupported: 2x4, 4x2 and 4x4 as well
     } caps;
@@ -168,7 +168,7 @@ void mesh_batch_emit();
 void draws_list_closing(ID3D12GraphicsCommandList* l);
 /// (any thread) Until the GPU passed value: a wait the FPS counter's Breakdown takes as the GPU's (vk_fps.h; in a game's fence
 /// wait, its kind). slot: a wait for ring space, which its caller times into kWorkRingWait and the counter takes from there
-/// (d3d_menu.cpp slot_wait_ns): not timed here, or it would count twice
+/// (d3d_menu_stubs.cpp slot_wait_ns): not timed here, or it would count twice
 void gpu_wait(uint64_t value, bool slot = false);
 bool device_there();   // (any thread) whether the device is there still, by its own word: dev.lost comes with the first failure device_ok sees
 bool device_ok(HRESULT hr, const char* what);   // false and logged on a failure; a removed device says why (DRED)
@@ -695,7 +695,7 @@ struct WorkTotals {
     /// kind slower than the CPU's fastest (a hybrid CPU's efficiency cores); the runs' time on the watcher
     int64_t runs = 0, replay_cpu = 0, replay_slow = 0, replay_watcher = 0;
     /// each kind's time on the replaying thread inside its runs (run's ReplayPin), less a job it ran in a wait for it (the wait
-    /// counts that): the work done in place, the performance summary's (d3d_menu.cpp)
+    /// counts that): the work done in place, the performance summary's (d3d_menu_stubs.cpp)
     int64_t in_replay[kWorkN]{};
 };
 WorkTotals work_totals();

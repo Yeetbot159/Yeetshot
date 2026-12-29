@@ -416,7 +416,7 @@ uint64_t found_gen = 1;      // (replay_mu) a render target made or let go, or a
 
 // doc: docs/d3d12.md#88-a-render-targets-levels
 /// (target_for) The texture a render target was made for, asked again: its description, its levels too (0 counted as 1), as the
-/// Vulkan back end keys its images (gpu/vk/vk_texture.cpp). OoT draws its depth of field's chain of 3 levels where a texture of
+/// Vulkan back end keys its images (gpu/vk/vk_texture.cpp). The game draws its depth of field's chain of 3 levels where a texture of
 /// its shape but 1 or 2 levels was drawn: taken for that one's target, its last levels were left out (target_view)
 bool same(const nvn_texdesc& a, const nvn_texdesc& b) {
     return a.target == b.target && a.format == b.format && a.width == b.width && a.height == b.height && a.depth == b.depth &&
@@ -483,7 +483,7 @@ void dump_note(const Target* t) {
 
 // doc: docs/d3d12.md#84-dead-render-targets
 // The resources of the dead render targets, kept for the next target asked of the same description and format
-// (RX_D3D12_TARGET_POOL_MB, 256: the most kept; 0: none, each let go with its target and each new target's made). OoT makes a
+// (RX_D3D12_TARGET_POOL_MB, 256: the most kept; 0: none, each let go with its target and each new target's made). The game makes a
 // frame's targets one after another in a scratch heap whose offsets shift from frame to frame, so each is a new target here and
 // as many of the frame before go (targets_dead): at the save about 9 a frame, each a committed resource made on the replay's
 // thread, through the kernel, and let go a few presents later. One taken from here is cleared to 0 as a new one is. Kept
@@ -722,7 +722,7 @@ Target* target_for(const nvn_tex* t) {
     cv.Format = format;
     const D3D12_RESOURCE_STATES initial = depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
     // (an R11G11B10F or RGBA8 one that takes storage, with relaxed format casting: also viewed as R32_UINT, and the R11G11B10F one
-    // as R9G9B9E5_SHAREDEXP. The pass before OoT's gameplay upscaler stores its input over the scene's target as RGB9E5 integers,
+    // as R9G9B9E5_SHAREDEXP. The pass before the game's gameplay upscaler stores its input over the scene's target as RGB9E5 integers,
     // which the upscaler samples as RGB9E5, and the pass before it packs integers into an RGBA8 image: without these views both
     // stores were left out, and the upscale stand-in read the scene as if it were that encoded input, squared it, and the frame
     // came out a fifth as bright. The Vulkan back end's images are mutable to the formats of their size class:
@@ -2590,7 +2590,7 @@ void target_free(Target* y) {
 }
 
 // doc: docs/d3d12.md#84-dead-render-targets
-/// (replay_mu, after each present) The dead render targets let go: OoT makes a frame's targets one after another in a scratch heap
+/// (replay_mu, after each present) The dead render targets let go: the game makes a frame's targets one after another in a scratch heap
 /// whose offsets shift from frame to frame, so each is a target of its own here, and one another target was drawn over since its
 /// last use holds nothing any more. One of one level and layer goes once the GPU is past the frame that last took it and no queue
 /// has it bound: drawn over from other starts, an eighth of it or more between them (their parts added up, an overlap once),
@@ -3002,7 +3002,7 @@ uint64_t targets_vram_census() {
 }
 
 // doc: docs/d3d12.md#84-dead-render-targets
-// The game finalizes a texture when it is done with it (nvn_texture_released). Its render target is kept all the same: OoT makes a
+// The game finalizes a texture when it is done with it (nvn_texture_released). Its render target is kept all the same: the game makes a
 // new texture over the same storage and samples what was drawn there. But one no draw, clear, copy or sample took since, for
 // kReleasedIdle presents, holds VRAM for nothing the frame shows, and nothing draws over a shadow map of a scene the game left
 // (targets_dead's rule): a route of six areas left 6 shadow maps of 3072 x 3072 and 400 to 850 MB of such targets, an hour's

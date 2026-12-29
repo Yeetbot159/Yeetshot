@@ -2,8 +2,7 @@
 // Direct3D in it: tests/test_d3d12_render_resolution.py compiles it.
 #pragma once
 
-#include "../../game/settings_abi.h"
-#include "../../game/settings_caps.h"
+#include "../../game/game.h"   // (LsSettings and the settings' capabilities)
 #include "../vk/upscaler_rows.h"
 
 namespace d3d {

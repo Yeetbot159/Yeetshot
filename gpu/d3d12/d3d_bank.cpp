@@ -1,7 +1,7 @@
 // (longshot) The game's texture and sampler registrations, and the NVN driver's constant banks c0 and c2 as a program reads
 // them: the Vulkan back end's gpu/vk/vk_bank.cpp for the Direct3D 12 back end (docs/d3d12.md, M2), with the same layouts. Its
 // comments there say where each layout comes from (measured on TOTK by the MIT-licensed reference layer; NVN2 compute's packed c0
-// found from MKW's programs; the storage buffer tables of the task and mesh stages from OoT's).
+// found from MKW's programs; the storage buffer tables of the task and mesh stages from the game's).
 #include "d3d_internal.h"
 
 #include <algorithm>

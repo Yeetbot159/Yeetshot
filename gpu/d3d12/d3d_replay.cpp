@@ -862,7 +862,7 @@ bool step(Queue& q, bool force) {
 // doc: docs/d3d12.md#6-sync
 // (replay_mu) whether a queue stopped at a wait goes past it now: after 50 ms stopped (the Vulkan back end's hold_ms), but held
 // on while a thread of the game's waits for the GPU on work that needs none of the stopped work, and for 50 ms after it,
-// RX_D3D12_HOLD_GPU_MS (1000) at most since it stopped: the Vulkan back end's rule (gpu/vk/hold_gpu.h). OoT's main thread waits
+// RX_D3D12_HOLD_GPU_MS (1000) at most since it stopped: the Vulkan back end's rule (gpu/vk/hold_gpu.h). The game's main thread waits
 // once a frame for the frame before's last fence and signals the event the new frame's work waits for after that wait; with
 // the GPU slower than 50 ms over that work, the new frame's work went on before the game wrote its data.
 // RX_D3D12_HOLD_GPU_MS=0: on at 50 ms, as before (its most is then 50 ms)
@@ -1221,7 +1221,7 @@ void force_parked() {
 // doc: docs/d3d12.md#6-sync
 // (the presenting thread, replay_mu held by lk) A present that comes while a queue is stopped at a wait is held until the
 // stopped queues go on, RX_D3D12_HOLD_MS (50) at most, replay_mu let go meanwhile; then any still stopped go on past their waits.
-// OoT submits a frame's work behind a wait for an event it signals once the frame's data is all written (the scene buffer: its
+// The game submits a frame's work behind a wait for an event it signals once the frame's data is all written (the scene buffer: its
 // camera, its light grid), and presents before that signal about every other frame. Forced on at the present, that work was
 // replayed without the data: the culling's camera at its default (0, 1.5, 3), nothing in the shadow maps, the frame dark. The
 // Vulkan back end's held present (vk_replay.cpp). RX_D3D12_HOLD_MS=0: forced on at once, as before
@@ -1340,7 +1340,7 @@ uint64_t replayed_now() { return completed.load(); }
 // A thread of the game's waiting for a fence value. A queue stopped at a wait holds back the fence values after its stopped
 // submit (one timeline, retired in order): a wait for one of them, one that needs the stopped work, makes the queues stopped in
 // submits up to its fence go past their waits after 3 ms, as the Vulkan back end's (RX_VK_WAIT_HOLD_US). A wait that needs
-// none of it just waits, counted in gpu_waiters (overdue holds the stopped queues meanwhile): OoT's main thread waits for the
+// none of it just waits, counted in gpu_waiters (overdue holds the stopped queues meanwhile): the game's main thread waits for the
 // frame before's last fence while the new frame's work is stopped for the signal it makes after that wait. Made to go there,
 // that work was replayed before the game wrote its camera: the culling's camera at its default, the shadow maps empty, the
 // frame dark
@@ -1396,7 +1396,7 @@ void finish() { wait_for(pushed.load(), UINT64_MAX); }
 
 // doc: docs/d3d12.md#6-sync
 // The game's CPU signals an event: the queues stopped at a wait for it go on. That replay is left to the watcher (unless
-// RX_D3D12_SIGNAL_THREAD=0), and the signal's thread goes on at once (OoT's main thread replayed a frame's main pass here,
+// RX_D3D12_SIGNAL_THREAD=0), and the signal's thread goes on at once (the game's main thread replayed a frame's main pass here,
 // 7.4 ms a frame in the market); the registrations made meanwhile wait for it (catch_up)
 void event_signal(uint64_t gpu, uint32_t value) {
     std::lock_guard<std::mutex> lk(replay_mu);

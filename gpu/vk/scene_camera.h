@@ -1,4 +1,4 @@
-/* (longshot) The scene's camera as OoT writes it for its scene draws: the block their vertex stage's uniform buffer 0 holds
+/* (longshot) The scene's camera as the game writes it for its scene draws: the block their vertex stage's uniform buffer 0 holds
    (NVN binding 0; the Vulkan back end's uniform buffer 3), read for the temporal upscalers' inputs. The block's first kBytes:
      - 0x30: the view-projection, row major, this frame's jitter in it (the camera the scene is drawn with)
      - 0x70: the projection alone, row major; its w row (0, 0, -1, 0) at 0xa0 (a perspective one), and in its third column the
