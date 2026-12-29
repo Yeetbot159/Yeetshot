@@ -142,6 +142,7 @@ struct Device {
         bool vp_rt_index_any = false;      // SV_ViewportArrayIndex / SV_RenderTargetArrayIndex from any stage
         uint32_t wave_min = 0, wave_max = 0;
         bool relaxed_casting = false;      // RelaxedFormatCastingSupported, with ID3D12Device10: castable render targets (target_for)
+        bool write_immediate = false;      // WriteBufferImmediate on a direct list (OPTIONS3): a driver may do without it
         bool mesh_shaders = false;         // MeshShaderTier 1 and shader model 6.5 (Auto (this PC)'s hardware, d3d_menu.cpp)
         int vrs_tier = 0;                  // VariableShadingRateTier (OPTIONS6), for the start-up log
         bool vrs_4x = false;               // AdditionalShadingRatesSupported: 2x4, 4x2 and 4x4 as well

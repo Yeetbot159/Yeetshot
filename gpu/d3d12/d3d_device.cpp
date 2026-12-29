@@ -428,6 +428,12 @@ bool device_create() {
             SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow)))
             dev.tearing = allow != FALSE;
     }
+    // (before diag_device_made: the breadcrumbs are written with it. RX_D3D12_NO_IMMEDIATE=1, diagnostic: as a driver without)
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};
+    dev.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &o3, sizeof o3);
+    dev.caps.write_immediate = (o3.WriteBufferImmediateSupportFlags & D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT) != 0 &&
+                               !env_on("RX_D3D12_NO_IMMEDIATE");
+    if (!dev.caps.write_immediate) logf("d3d12: no WriteBufferImmediate on this driver: a mesh draw's header is copied");
     diag_device_made();
     // (what the later milestones need: the shader model, binding tier, wave sizes, mesh shaders, enhanced barriers)
     D3D12_FEATURE_DATA_SHADER_MODEL sm{(D3D_SHADER_MODEL)0x69};

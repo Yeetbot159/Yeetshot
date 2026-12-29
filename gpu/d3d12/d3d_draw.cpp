@@ -7850,21 +7850,35 @@ ID3D12GraphicsCommandList6* list6(ID3D12GraphicsCommandList* l) {
 
 /// (mesh_batch_emit, mesh_one) A mesh draw's header from its template and an indirect draw's {count, 1, 1}'s 1s, written by
 /// the command processor with WriteBufferImmediate, all of a batch's in one call: a copy each from the template was a blit
-/// (on the B580 about 4 us each, 0.3 ms a frame). Each buffer is in COPY_DEST, as for a copy
+/// (on the B580 about 4 us each, 0.3 ms a frame). Each buffer is in COPY_DEST, as for a copy. A driver without
+/// WriteBufferImmediate (caps.write_immediate) gets those copies
 struct Immediates {
     D3D12_WRITEBUFFERIMMEDIATE_PARAMETER w[kBatchSlots * (Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS + 4)];
     UINT n = 0;
+    struct Copy {
+        ID3D12Resource* to;
+        uint64_t at, from, bytes;   // (from: in fb.consts)
+    };
+    std::vector<Copy> copies;
     void header(ID3D12Resource* records) {
+        if (!dev.caps.write_immediate) return copies.push_back({records, 0, 0, kOnesAt});   // (the header ends there)
         const D3D12_GPU_VIRTUAL_ADDRESS at = records->GetGPUVirtualAddress();
         for (uint32_t i = 0; i < Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS; i++) w[n++] = {at + 4 * i, kHeaderTemplate[i]};
     }
     void ones(ID3D12Resource* ring, uint64_t slot) {   // (the {count, 1, 1} at slot and slot + 12)
+        if (!dev.caps.write_immediate) {
+            for (const uint64_t o : {4, 16}) copies.push_back({ring, slot + o, kOnesAt, 8});
+            return;
+        }
         const D3D12_GPU_VIRTUAL_ADDRESS at = ring->GetGPUVirtualAddress() + slot;
         for (const uint64_t o : {4, 8, 16, 20}) w[n++] = {at + o, 1};
     }
     void send(ID3D12GraphicsCommandList* l) {
         if (n) list6(l)->WriteBufferImmediate(n, w, nullptr), list_copied();
         n = 0;
+        for (const Copy& c : copies) l->CopyBufferRegion(c.to, c.at, fb.consts.get(), c.from, c.bytes);
+        if (!copies.empty()) list_copied();
+        copies.clear();
     }
 };
 

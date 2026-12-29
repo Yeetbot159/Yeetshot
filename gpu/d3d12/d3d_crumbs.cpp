@@ -67,6 +67,10 @@ CrumbFor::~CrumbFor() { what_now = what_, key_now = key_; }
 void crumbs_make(bool lost_last) {
     const int mode = env_int("RX_D3D12_CRUMBS", 0);   // (0 off; 1 the dispatches, and after a lost device the draws; 2 both)
     if (mode <= 0 || !dev.dev) return;
+    if (!dev.caps.write_immediate) {
+        logf("d3d12: no breadcrumbs: the driver has no WriteBufferImmediate to write them with");
+        return;
+    }
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC rd{};
