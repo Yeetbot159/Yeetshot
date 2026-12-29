@@ -1470,6 +1470,10 @@ void play() {
     write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res, tuning.game_language, tuning.overlay, tuning.upscaler,
                                                                               tuning.frame_generation));
     lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
+    // (docked, whatever the game's menu saved: its Handheld profile, which its Minimum preset sets too, draws at 1536x864 and
+    // leaves the row's size unread, so a console set to 1280x720 drew 44% more pixels from its next start on. The menu shows
+    // the Profile row as set for the run)
+    lx::modules::set_env(L"HOS_HANDHELD", L"0");
     lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
     lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
     if (!tuning.skip_movies) lx::modules::set_env(L"HOS_SKIP_THREAD_NAMES", nullptr);
@@ -2057,7 +2061,8 @@ private:
             switch (row) {
             case kOutRes:
                 return {"Output resolution", "Sets HOS_OUTPUT_RES. 1280x720 is recommended for Xbox Series S (best FPS and "
-                                             "lowest shared RAM + VRAM). Higher sizes use substantially more memory."};
+                                             "lowest shared RAM + VRAM). Higher sizes use substantially more memory. The game always starts "
+                                             "docked, at this size: its menu's Handheld profile would draw at 1536x864."};
             case kUpscaler:
                 return {"Upscaler", "What draws the 3D up to the output size, on the D3D12 renderer. AMD FSR 1 is the lightest and looks at one "
                                     "frame. AMD FSR 3.1 also uses the frames before: finer detail and calmer edges, about 40 MB more memory and "

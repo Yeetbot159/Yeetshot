@@ -152,6 +152,10 @@ int main(int argc, char **argv) {
     text = host[host.index("static int output_mode(void)"):]
     if "hos_output_default(" not in text[:text.index("\n}\n")]:
         raise SystemExit("host/nn_applet.c output_mode: an Output resolution none chose does not follow hos_output_default")
+    # (the console's launcher gives its size with HOS_OUTPUT_RES, which the Handheld profile leaves unread: it starts the game docked)
+    app = (ROOT / "xbox/app/launcher.cpp").read_text(encoding="utf-8")
+    if 'set_env(L"HOS_OUTPUT_RES"' not in app or 'set_env(L"HOS_HANDHELD", L"0")' not in app:
+        raise SystemExit("xbox/app/launcher.cpp: a saved Handheld profile draws at 1536x864, not at the launcher's size")
     rules = (ROOT / "game/crates/longshot-game/src/settings_now.rs").read_text(encoding="utf-8")
     fact = rules[rules.index("fn output_fact("):]
     fact = fact[:fact.index("\n    }\n")]
