@@ -49,6 +49,7 @@
 #include "optimise_progress.h"
 #include "dcomp_shim.h"
 #include "game_files.h"
+#include "graphics_retry.h"
 #include "gamepad_keys.h"
 #include "last_run.h"
 #include "launcher_log.h"
@@ -1889,7 +1890,7 @@ private:
 
     void init_graphics() {
         D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
-        D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &fl, 1, D3D11_SDK_VERSION,
+        D3D11CreateDevice(nullptr, graphics_retry_.software() ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &fl, 1, D3D11_SDK_VERSION,
                           d3d_.put(), nullptr, nullptr);
         if (!d3d_) return;
         auto dxgi_dev = d3d_.as<IDXGIDevice>();
@@ -1982,14 +1983,20 @@ private:
     /// The page as it was drawn, shown. A driver that stops for the game can take the launcher's device with it
     void show_page() {
         const HRESULT drawn = ctx_->EndDraw(), shown = swap_->Present(1, 0);
-        if (drawn == D2DERR_RECREATE_TARGET || shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET) graphics_lost_ = true;
+        if (drawn == D2DERR_RECREATE_TARGET || shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET) {
+            graphics_lost_ = true;
+            graphics_why_ = d3d_ ? d3d_->GetDeviceRemovedReason() : shown;
+        }
     }
-    /// Made anew after that, tried once a second
+    /// Made anew after that, tried less and less often, and at last in software (graphics_retry.h)
     void graphics_again() {
-        const uint64_t now = GetTickCount64();
-        if (now - graphics_tried_ < 1000) return;
-        graphics_tried_ = now;
-        S.log("The launcher's graphics device was lost: making a new one.");
+        if (!graphics_retry_.due(GetTickCount64())) return;
+        if (graphics_retry_.say()) {
+            char line[200];
+            snprintf(line, sizeof line, "The launcher's graphics device was lost (%#lx): making a new one%s (try %d).",
+                     (unsigned long)graphics_why_, graphics_retry_.software() ? " that draws in software" : "", graphics_retry_.tries());
+            S.log(line);
+        }
         for (auto* brush : {&fg_, &value_brush_, &dim_, &quiet_, &accent_, &panel_, &tile_, &selected_, &edge_, &edge_focused_, &play_fill_, &play_focused_})
             *brush = nullptr;
         for (auto* format : {&title_, &subtitle_, &section_, &text_, &value_, &label_, &small_, &hint_}) *format = nullptr;
@@ -2438,7 +2445,8 @@ private:
     uint64_t suspended_at_ = 0;
     lx::PageKeys keys_;
     bool graphics_lost_ = false;   // (show_page)
-    uint64_t graphics_tried_ = 0;
+    HRESULT graphics_why_ = S_OK;
+    lx::GraphicsRetry graphics_retry_;
     uint64_t looked_at_ = 0;   // (look_for_drive)
     lx::MovingBar bar_;   // (the status line's)
     bool has_module_ = false;

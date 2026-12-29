@@ -35,6 +35,7 @@
 #define max(a, b) (((a) > (b)) ? (a) : (b))
 #include "../build_progress.h"
 #include "../game_files.h"
+#include "../graphics_retry.h"
 #include "../gamepad_keys.h"
 #include "../last_run.h"
 #include "../launcher_log.h"
@@ -437,6 +438,24 @@ static void test_memory_limit() {
     CHECK(lx::code_to_look_at(2000, 5024) == 0 && lx::code_to_look_at(4100, 0) == 0, "with room the game's code stays in memory");
     const size_t some = lx::code_to_look_at(4300, 5024), more = lx::code_to_look_at(4600, 5024), all = lx::code_to_look_at(5058, 5024);
     CHECK(some && some < more && more < all && all * 64 * 2 * 5 >= 600 * 1024, "near the limit more of it goes: all 0.6 GB in some 5 s");
+}
+
+// The launcher's page after the driver stopped: a device at once, then less and less often, in software from the third
+static void test_graphics_retry() {
+    lx::GraphicsRetry r;
+    std::vector<uint64_t> at;
+    std::vector<int> software, said;
+    for (uint64_t now = 1000000; now < 1000000 + 300000; now += 16)   // (five minutes of frames, each device refused)
+        if (r.due(now)) {
+            at.push_back(now);
+            if (r.software()) software.push_back(r.tries());
+            if (r.say()) said.push_back(r.tries());
+        }
+    CHECK(at.size() >= 12 && at.size() <= 16 && at[0] == 1000000, "a device the driver refuses is asked for at once, then seldom");
+    CHECK(at[1] - at[0] < 1100 && at[2] - at[1] < 2100 && at.back() - at[at.size() - 2] < 30100, "after 1, 2 ... at most 30 seconds");
+    CHECK(!software.empty() && software[0] == 3 && software.size() == at.size() - 2, "from the third try on, in software");
+    CHECK(said.size() == 3 && said[1] == 3 && said[2] == 10, "the log says three of them, not each");
+    CHECK(r.due(1000000 + 3600000) && r.tries() == 1 && !r.software(), "a loss an hour later starts again with the card");
 }
 
 // The page marks of a game module (page_marks.h): its table found by its shape, and no other thing taken for one
@@ -1058,6 +1077,7 @@ int main() {
     test_app_type();
     test_memory_limit();
     test_page_marks();
+    test_graphics_retry();
     test_save_backup();
     test_update();
 

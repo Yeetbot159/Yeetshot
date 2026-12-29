@@ -69,6 +69,8 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
   20 seconds no longer holds up the picture, and a graphics chip that does nothing for 20 seconds is given up, so that
   what it stopped in is left out at the next start.
 - You do not have to build the game again for this fix. It is in the app.
+- **The launcher's page stood still after such a stop,** because the driver refused it a new device each second. After two refusals it
+  now draws without the graphics chip, so that you can read what to do. Not seen on a console yet.
 - **The log now says what the graphics chip was doing.** The console's driver cannot tell, so the renderer keeps its own notes.
 - **The next start leaves out what it stopped in,** so that the game may get past it. It can take a few starts, and something may be
   missing from the picture. This has not run on a console yet.
