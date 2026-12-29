@@ -4,6 +4,9 @@ Pools, spare_pools, kSparePoolBytes and Translation are cut out of vk_shader.cpp
 for the IR types (an IR::Block of its real ~8 KB). The default chunk of 8192 Blocks was 68 MB committed for every stage,
 and fresh pages for each one cost 20-30% of the translation's time.
 
+The D3D12 renderer keeps no spare pools: each stage queued for a worker holds its own, so theirs must start small (gpu/d3d12/
+d3d_shader.cpp). At 1.25 MB a stage, the 63 programs queued as a save loaded took some 280 MB at the console's limit (issue 33).
+
 python -I -B tests/test_translation_pools.py [--cxx clang++]
 """
 import argparse
@@ -120,6 +123,25 @@ int main() {
 }
 '''
 
+D3D12 = FIXTURE[:FIXTURE.index("#include POOLS")].replace("largest_new = n > largest_new ? n : largest_new;", "all_new += n;").replace(
+    "static size_t largest_new = 0, big_news = 0;", "static size_t all_new = 0, big_news = 0;") + r'''
+#include D3D12_POOLS
+int main() {
+    {
+        all_new = 0;
+        Translation t;
+        std::fprintf(stderr, all_new <= 128 << 10 ? "" : "FAIL: a D3D12 stage's pools start at %zu KB\n", all_new >> 10);
+        if (all_new > 128 << 10) return 1;
+        // (a large stage: 20,000 instructions in 300 blocks, each at its place as the chunks are added)
+        std::vector<Shader::IR::Inst*> at;
+        for (int i = 0; i < 20000; i++) at.push_back(t.pools.insts.Create()), at.back()->bytes[0] = (char)(i * 7);
+        for (int i = 0; i < 300; i++) (void)t.pools.blocks.Create();
+        for (int i = 0; i < 20000; i++) if (at[i]->bytes[0] != (char)(i * 7)) return 1;
+    }
+    return live != 0;
+}
+'''
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -135,6 +157,13 @@ def main():
         exe = tmp / "translation-pools.exe"
         subprocess.run([args.cxx, "-std=c++20", "-O1", "-pthread", "-I", str(VK / "eden"), '-DPOOLS="pools.inc"', "-I", str(tmp),
                         str(tmp / "fixture.cpp"), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True, timeout=60)
+        d3d = (ROOT / "gpu/d3d12/d3d_shader.cpp").read_text(encoding="utf-8")
+        (tmp / "d3d.inc").write_text(cut(d3d, "struct Pools {", "\n};\n") + cut(d3d, "struct Translation {", "\n};\n"), encoding="utf-8")
+        (tmp / "d3d.cpp").write_text(D3D12, encoding="utf-8")
+        exe = tmp / "d3d-pools.exe"
+        subprocess.run([args.cxx, "-std=c++20", "-O1", "-I", str(VK / "eden"), '-DD3D12_POOLS="d3d.inc"', "-I", str(tmp),
+                        str(tmp / "d3d.cpp"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True, timeout=60)
 
 

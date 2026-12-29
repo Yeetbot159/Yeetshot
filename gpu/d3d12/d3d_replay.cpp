@@ -1066,11 +1066,14 @@ bool before(uint64_t value, size_t at, size_t off, uint64_t value2, size_t at2, 
 // in the order the replay wants them; the workers make them side by side while the replay waits for each in turn. The state is
 // the replay's as it will be there (the bindings and fixed-function state, bind; the targets' formats): a program the op stream
 // will not draw that way (a uniform update the look did not apply changed a texture's answer) is translated once more where the
-// replay draws it, as before. A look stops after kAheadNs of this thread's time, and the next wait reads on from there
+// replay draws it, as before. A look stops after kAheadNs of this thread's time, and the next wait reads on from there. Near the
+// memory limit it stops at kAheadNearLimit programs: the workers make one at a time there, and each one queued holds its IR
 void translate_ahead() {
     static const bool on = env_int("RX_D3D12_TRANSLATE_AHEAD", 1) != 0;
     if (!on || !replay_at.q || !replay_at.p) return;
     constexpr int64_t kAheadNs = 1'000'000'000;
+    constexpr size_t kAheadNearLimit = 8;
+    const size_t most = memory_level() > 0 ? kAheadNearLimit : SIZE_MAX;
     Queue& q = *replay_at.q;
     const Pending& now = *replay_at.p;
     if (!ahead) ahead = std::make_unique<Ahead>();
@@ -1103,7 +1106,7 @@ void translate_ahead() {
                     if (!a.s.has_prog || (!compute && a.s.raster_discard)) break;
                     wants++;
                     if (const void* m = program_ahead(a.s, compute, a.types)) making.insert(m);
-                    stop = work_clock() - t0 >= kAheadNs;
+                    stop = work_clock() - t0 >= kAheadNs || making.size() >= most;
                     break;
                 }
                 default:

@@ -26,6 +26,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -98,12 +99,21 @@ def own_flags(spirv_headers):
 STAMPED = ("d3d_shader.cpp", "d3d_shader.h", "d3d_code.h", "d3d_bank.cpp", "d3d_progcache.cpp", "d3d_pointer_table.h", "d3d_dxil_hash.h")
 
 
+def as_stamped(text):
+    """A STAMPED file's text (bytes) as its stamp reads it: a line that ends in `// stamp: <text>` counts as <text>, what stood
+    there before (nothing: a line that was not). For a change that cannot alter a shader or how the cache keeps it, such as what
+    a translation takes of memory: each new stamp has every player's console make all its shaders again, at the first load after
+    the update, where its memory is tightest (issue 33). Taken out with the next change that does alter them"""
+    return re.sub(rb"(?m)^.*//[ ]stamp:(.*)$", rb"\1", text)
+
+
 def shader_stamp():
     """LONGSHOT_D3D12_SHADER_STAMP's 16 hex digits: the translator's sources (gpu/vk's eden, sirit and compat folders, as
     nx2/translator_files.py has them) and what drives it here (STAMPED). The program cache (d3d_progcache.cpp) is dropped whole
     when one changes, and translator_stamp (d3d_shader.cpp) adds what the translator is told of the GPU and the environment.
     A C or C++ file by its tokens, as the Vulkan back end's stamp reads it (translator_files.normal): a comment, a blank line
-    or indentation leaves the stamp, as it leaves the compiled translator (tests/test_d3d12_shader_stamp.py)"""
+    or indentation leaves the stamp, as it leaves the compiled translator, and so does a line as_stamped reads as it was
+    (tests/test_d3d12_shader_stamp.py)"""
     sys.path.insert(0, NX2)
     try:
         import translator_files
@@ -114,7 +124,7 @@ def shader_stamp():
     for f in sorted(found) + [os.path.join(HERE, n) for n in STAMPED]:
         rel = os.path.relpath(f, GPU).replace("\\", "/")
         with open(f, "rb") as src:
-            h.update(rel.encode() + translator_files.normal(rel, src.read().replace(b"\r\n", b"\n")))
+            h.update(rel.encode() + translator_files.normal(rel, as_stamped(src.read().replace(b"\r\n", b"\n"))))
     return h.hexdigest()[:16]
 
 

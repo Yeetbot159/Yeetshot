@@ -15,6 +15,10 @@ the game took about 2.6 GB for itself in Kokiri Forest, and the renderer with th
   what it can and asks again, for up to 5 seconds. Shaders that are being made give theirs back in that time.
 - **A shader is started only when there is room for it.** The parts that make shaders cannot go on when the console refuses them memory. YeetShot
   now asks for that room first. With none it waits, and tries that shader again later: what it draws is missing until then.
+- **Waiting shaders take much less memory.** Each part of a shader that waited for its turn held 1.25 MB, however small it was. It now starts
+  at 0.1 MB. With the 63 shaders that waited in that player's log, this is worth about 250 MB, by our count. Fewer are queued near the limit.
+- **An update from 4.1.0 keeps your shaders.** Most updates make the console throw away the shaders it has made, so the first load after one
+  takes the most memory. This one does not, from 4.1.0. From an older version, or from nightly 4.1.0.129, they are made once more.
 - **If the memory is gone for good, the log says so.** The last line then names it and how much was in use.
 
 **Precompile** helps here too: a shader that is made before you play takes no memory while your save loads.
