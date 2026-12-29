@@ -127,8 +127,10 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_SKIP_HUNG", "1"},
         // (that list is each build's own, so every new build lost the device once more, on the first visit to Kokiri Forest. This culling
         //  program took the driver with it in all four logged runs that tried it, on a Series S and an X, at 225 KB of DXIL and at 131; a
-        //  larger one, 7650519f, is made)
-        {"RX_D3D12_LEAVE_OUT", "78ccf14779ec3efb"},
+        //  larger one, 7650519f, is made. The second was not made in any of the five logged runs that came to it either, on both: it
+        //  was at it for over three minutes in one, with some 600 MB, until the memory ran out and textures and shaders went with
+        //  it (issue 32). A PC's driver was not done with it after 15 minutes (gpu/vk/compute_gate.h). So nothing seen is lost)
+        {"RX_D3D12_LEAVE_OUT", "78ccf14779ec3efb,abccf81b45c5eb50"},
         // (a pipeline the driver does not finish in 20 s takes its draws, not the picture; a GPU that does nothing for 20 s is
         //  given up, so that what it stopped in is known and left out from the next start on)
         {"RX_D3D12_PIPE_WAIT_S", "20"},

@@ -57,6 +57,11 @@ inline bool pressure_replaces(uint64_t used_mb, uint64_t limit_mb, int stuck, in
 /// one's room left before the soft level, though a small one takes far less
 inline bool pressure_apart(uint64_t used_mb, uint64_t limit_mb) { return pressure_level(used_mb + kLargeMb, limit_mb) < 1; }
 
+/// Whether a program stuck in the driver's compiler is written down for the next start (d3d_jobs.cpp, the one longest there): the
+/// memory is about to run out. One that never ends takes more the longer it runs, some 600 MB in a Series X's log, and the console
+/// closes the app with no last word (https://github.com/yeetbot159/yeetshot/issues/32). One that is made after all is taken out again
+inline bool pressure_blames(uint64_t used_mb, uint64_t limit_mb) { return pressure_level(used_mb, limit_mb) >= 2; }
+
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {
     return limit_mb && used_mb + 900 >= limit_mb ? 500 : 2000;

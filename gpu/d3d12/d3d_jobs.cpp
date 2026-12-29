@@ -19,7 +19,8 @@
 // A compiler that never comes back takes no worker either (jobs_tick, once a second; RX_D3D12_STUCK_S): the job's thread is left to
 // it, at the lowest priority, and another takes its place. Three such programs held all three of the console's workers, and nothing
 // was made after them. A job of a program that is not done after a minute is told to endless_add (d3d_crumbs.h): the next runs of
-// this build do not ask for it.
+// this build do not ask for it. So is the one longest in the compiler when the memory runs out (pressure_blames): the console may
+// close the app before the minute is over, and the next run came to the same program with nothing known of it (issue 32).
 //
 // A small pipeline the replay waits for gets a thread of its own when no worker is free within a second (run_apart): three large
 // culling programs held the workers for 11 to 18 s, and the picture stood still 8 s for one of 2,536 bytes queued behind them.
@@ -46,6 +47,7 @@ struct Job {
     int seconds = 0;             // (jobs_mu) how long a worker has run it (jobs_tick)
     bool stuck = false;          // (jobs_mu) for too long: it counts no more as made now
     bool replaced = false;       // (jobs_mu) and another worker took its thread's place, which ends with the job
+    bool blamed = false;         // (jobs_mu) the memory ran out while it was the one longest in the compiler
 };
 
 namespace {
@@ -101,7 +103,7 @@ bool job_ended(const JobRef& j) {
         else making--;
         if (j->replaced) ends = true, replaced--;
     }
-    if (j->program && j->seconds >= kEndless) endless_drop(j->program);   // (it did end)
+    if (j->program && (j->seconds >= kEndless || j->blamed)) endless_drop(j->program);   // (it did end)
     return ends;
 }
 
@@ -287,7 +289,7 @@ void jobs_tick() {
     struct Told {
         uint64_t program;
         int seconds;
-        bool another;
+        enum { late, endless, full, another } what;
     };
     std::vector<Told> told;
     const uint64_t used_mb = process_memory_mb(), limit_mb = memory_limit_mb();
@@ -299,9 +301,15 @@ void jobs_tick() {
                 j->stuck = true;
                 stuck++, making--;
                 if (j->worker) SetThreadPriority(j->worker, THREAD_PRIORITY_LOWEST);
-                told.push_back({j->program, j->seconds, false});
+                told.push_back({j->program, j->seconds, Told::late});
             }
-            if (j->seconds == kEndless && j->program) told.push_back({j->program, j->seconds, false});
+            if (j->seconds == kEndless && j->program) told.push_back({j->program, j->seconds, Told::endless});
+        }
+        if (stuck && pressure_blames(used_mb, limit_mb)) {
+            const auto at = std::max_element(running.begin(), running.end(), [](const JobRef& x, const JobRef& y) {
+                return x->seconds < y->seconds;
+            });
+            if (Job& j = **at; j.stuck && j.program && !j.blamed) j.blamed = true, told.push_back({j.program, j.seconds, Told::full});
         }
         // (each second, not only as one gets stuck: one kept back near the limit is replaced once there is room again)
         for (const JobRef& j : running) {
@@ -310,17 +318,20 @@ void jobs_tick() {
                 continue;
             j->replaced = true, replaced++;
             std::thread(worker).detach();
-            told.push_back({j->program, j->seconds, true});
+            told.push_back({j->program, j->seconds, Told::another});
         }
     }
     for (const Told& t : told) {
-        if (t.another)
+        if (t.what == Told::another)
             logf("d3d12: another worker takes the place of program %016llx's (RX_D3D12_STUCK_S); %llu MB in use", (unsigned long long)t.program,
                  (unsigned long long)used_mb);
-        else if (t.seconds == most)
+        else if (t.what == Told::late)
             logf("d3d12: a worker has made one thing for %d s (program %016llx); %llu MB in use", t.seconds, (unsigned long long)t.program,
                  (unsigned long long)used_mb);
-        if (!t.another && t.seconds == kEndless && t.program) endless_add(t.program);
+        else if (t.what == Told::endless)
+            endless_add(t.program, "is not made after a minute");
+        else
+            endless_add(t.program, "was being made as the memory ran out");
     }
     queued_cv.notify_all();   // (one that was held back for the job that is stuck)
 }

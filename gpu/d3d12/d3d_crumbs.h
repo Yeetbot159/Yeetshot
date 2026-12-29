@@ -165,7 +165,7 @@ private:
     std::vector<uint64_t> keys;
 };
 
-/// The programs whose pipeline was not made after a minute, once: tried again at the next start, and left out from the one after only
+/// The programs whose pipeline was not made after a minute, or as the memory ran out, once: tried again at the next start, and left out from the one after only
 /// when it is not made then either. Slow is not endless: a Series S took five minutes for some, and one closed before that would have
 /// had them missing from the picture for as long as it kept the build. One more try holds a worker, not the picture (d3d_jobs.cpp)
 class SlowPrograms {
@@ -208,10 +208,11 @@ void crumbs_tell();
 /// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
 bool program_hung(uint64_t key);
 /// (any thread) The driver's compiler did not finish this program's pipeline in an earlier run of this build, or in this one: it is
-/// not asked for again, and what uses it is left out; nor is one of RX_D3D12_LEAVE_OUT's, in any build. add: it is not made after a minute, which the second run it happens in writes
-/// down for the next ones (SlowPrograms; RX_D3D12_SKIP_HUNG); drop: it did finish
+/// not asked for again, and what uses it is left out; nor is one of RX_D3D12_LEAVE_OUT's, in any build. add: it is not made after a minute, or the memory
+/// ran out while it was made (how: which, for the log), which the second run it happens in writes down for the next ones (SlowPrograms;
+/// RX_D3D12_SKIP_HUNG); drop: it did finish
 bool program_endless(uint64_t key);
-void endless_add(uint64_t key);
+void endless_add(uint64_t key, const char* how);
 void endless_drop(uint64_t key);
 /// (any thread) This program's pipeline failed after ns, and the device that was there as it began is gone: when the driver stopped
 /// in it, it is said and left out from the next start on, as an endless one is

@@ -149,7 +149,7 @@ void thread_named(const wchar_t*) {}
 void* thread_handle() { static thread_local int me; return &me; }
 int env_int(const char* name, int d) { return std::string(name) == "RX_D3D12_WORKERS" ? 3 : d; }
 void logf(const char*, ...) {}
-void endless_add(uint64_t) {}
+void endless_add(uint64_t, const char*) {}
 void endless_drop(uint64_t) {}
 bool job_done(const JobRef&);
 JobRef job_push(std::function<void()>, bool urgent = false, uint64_t program = 0);

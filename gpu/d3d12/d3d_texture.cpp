@@ -2779,6 +2779,7 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                          (unsigned long long)hard_limit_mb(), jobs_running());
                     told_mb = mb;
                 }
+                told_mb = std::min(told_mb, mb + 100);   // (come down since: the next rise is said again)
                 const int64_t now = work_clock();
                 if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
                     heaps_give_back();

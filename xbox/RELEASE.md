@@ -20,6 +20,10 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
   a Series X, large or small. YeetShot learned to leave it out, but each new version forgot that and went black once more. It is now left out
   from the first start on, in every version. It helps decide what is drawn, so something may be missing from the picture: if you see a gap in
   the forest, please send a photo of it.
+- **The crash and the broken textures after loading a save (issue 32).** A Series X log shows YeetShot running out of memory: one shader was
+  never finished, in any of five logged runs, and took some 600 MB while the console tried. Then there was no room for textures or for the
+  other shaders, so things looked wrong, and then the game closed. That shader is left out now, in every version. It was never made before
+  either, so nothing you saw is lost. If the memory runs out over another one twice, that one is left out too. No console has confirmed it yet.
 - **The first start after this update is slower:** the shaders are made again.
 - **Less waiting at the forest from the second visit on.** A few shaders took the console 16 to 23 seconds each, at every start, and the
   picture stood still for them. The next start makes those again in the background, one at a time, while you are in the menus. The first

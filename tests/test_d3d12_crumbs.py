@@ -63,7 +63,7 @@ modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 for switch in ("RX_D3D12_CRUMBS", "RX_D3D12_SKIP_HUNG"):
     need(f'{{"{switch}", "1"}}' in modules, f"{switch} is not on on the console")
 
-need('{"RX_D3D12_LEAVE_OUT", "78ccf14779ec3efb"}' in modules, "each new build gives the console's driver the shader it stops in once more")
+need('{"RX_D3D12_LEAVE_OUT", "78ccf14779ec3efb,abccf81b45c5eb50"}' in modules, "each new build gives the console's driver the shaders it never makes once more")
 need('{"RX_D3D12_COMPUTE_MOST_KB", "216"}' in modules, "the console gives its driver compute shaders of any size")
 make = draw[draw.index("std::unique_ptr<Pipe> compute_pipe_make("):]
 need(make.index("program_endless(key)") < make.index("job_push("), "a shader known to stop the driver is given to it")
@@ -74,7 +74,7 @@ known = block(crumbs, "bool program_endless(uint64_t key)")
 need("known.holds(key)" in known and "read_keys(getenv(\"RX_D3D12_LEAVE_OUT\"))" in crumbs, "RX_D3D12_LEAVE_OUT leaves nothing out")
 need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"),
      "every pipeline being made as the device went is left out, not only the one that took it")
-need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key)"),
+need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key, const char* how)"),
      "a pipeline a lost device never finishes is left out for good")
 need("slow.drop(key)" in block(crumbs, "void endless_drop(uint64_t key)"), "a slow pipeline that was made is held against it")
 need("slow" not in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"), "one that takes the device with it gets another try")

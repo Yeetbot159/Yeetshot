@@ -178,15 +178,15 @@ bool program_endless(uint64_t key) {
     std::lock_guard<std::mutex> g(endless_mu);
     return endless().known.holds(key) || endless().p.holds(key);
 }
-void endless_add(uint64_t key) {
+void endless_add(uint64_t key, const char* how) {
     if (!device_there()) return;   // (a driver that is gone finishes nothing: 7650519f was left out for good so, issue 30)
     std::lock_guard<std::mutex> g(endless_mu);
     if (!endless().on) return;
     const SlowPrograms::Say say = endless().slow.add(key);
     if (say == SlowPrograms::Say::again && write_programs(kSlowFile, endless().slow))
-        logf("d3d12: program %016llx's pipeline is not made after a minute: it is tried once more at the next start", (unsigned long long)key);
+        logf("d3d12: program %016llx's pipeline %s: it is tried once more at the next start", (unsigned long long)key, how);
     if (say == SlowPrograms::Say::leave_out && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
-        logf("d3d12: program %016llx's pipeline is not made after a minute, in two runs: it is left out from the next start on", (unsigned long long)key);
+        logf("d3d12: program %016llx's pipeline %s, in two runs: it is left out from the next start on", (unsigned long long)key, how);
 }
 void endless_drop(uint64_t key) {
     std::lock_guard<std::mutex> g(endless_mu);

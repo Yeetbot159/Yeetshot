@@ -67,6 +67,7 @@ PROGRAM = r"""
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); fflush(stdout); _Exit(1); } } while (0)
 using namespace d3d;
@@ -74,8 +75,8 @@ std::atomic<int> level{0}, now_running{0}, most{0}, done{0};
 int d3d::memory_level() { return level; }
 uint64_t d3d::process_memory_mb() { return level == 0 ? 2000 : level == 1 ? 4700 : level == 2 ? 4900 : 5024; }
 uint64_t d3d::memory_limit_mb() { return 5024; }
-std::atomic<uint64_t> endless{0}, ended{0};
-void d3d::endless_add(uint64_t key) { endless += key; }
+std::atomic<uint64_t> endless{0}, ended{0}, blamed{0};
+void d3d::endless_add(uint64_t key, const char* how) { (std::string(how).find("memory") != std::string::npos ? blamed : endless) += key; }
 void d3d::endless_drop(uint64_t key) { ended += key; }
 void work() {
     const int n = ++now_running;
@@ -238,6 +239,28 @@ int main() {
     for (const JobRef& j : held) job_wait(j);
     for (int t = 0; ended < 300 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     CHECK(ended == 300);
+    // (the memory runs out before the minute is over, issue 32: the one longest in the compiler is told, once, and no other)
+    CHECK(!pressure_blames(4800, 5024) && pressure_blames(4923, 5024) && !pressure_blames(4923, 0) && blamed == 0);
+    release = false, holding = 0, ended = 0, held.clear();
+    const auto hold = [&](uint64_t key) {
+        const int had = holding;
+        held.push_back(job_push([&] {
+            holding++;
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }, false, key));
+        while (holding == had) std::this_thread::yield();
+    };
+    hold(7), jobs_tick(), hold(9), level = 2, jobs_tick();
+    CHECK(blamed == 0);   // (neither is slow yet: 3 s here)
+    level = 1, jobs_tick(), jobs_tick();
+    CHECK(blamed == 0);   // (slow, and there is memory)
+    level = 2, jobs_tick(), jobs_tick();
+    CHECK(blamed == 7 && endless == 300);
+    level = 0, release = true;
+    for (const JobRef& j : held) job_wait(j);
+    for (int t = 0; ended < 7 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(ended == 7);   // (made after all: taken out again)
     done = 0, most = 0;
     for (int i = 0; i < 30; i++) job_push(work);
     all(30);
