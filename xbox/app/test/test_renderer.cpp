@@ -491,14 +491,63 @@ int main(int argc, char** argv) {
         printf("%s: %d frames presented\n", k.what, presents - before);
         CHECK(presents - before == 20);
     }
+    // a scaled, converting copy, as the game's cutscenes make: a small picture into one twice as wide and high that nothing else
+    // wrote (R11G11B10F, no render target yet), and that into the last quarter of the picture shown, whose first quarter another
+    // copy writes. The pixel at the middle is the last quarter's first, the last corner's its last
+    {
+        const nvn_tex small = texture(kPool, 160, 90, NVN_FORMAT_RGBA8, ++serial);
+        const nvn_tex between = texture(kPool + (4u << 20), 320, 180, NVN_FORMAT_R11G11B10F, ++serial);
+        const nvn_tex other = texture(kPool + (8u << 20), 160, 90, NVN_FORMAT_RGBA8, ++serial);
+        const auto copy = [](const nvn_tex& from, const nvn_tex& to, NVNcopyRegion at, bool linear) {
+            nvn_p_copy_tt x{};
+            x.src = &from, x.dst = &to, x.sr = {0, 0, 0, int(from.d.width), int(from.d.height), 1}, x.dr = at;
+            x.flags = linear ? NVN_COPY_FLAGS_LINEAR_FILTER_BIT : 0;
+            return x;
+        };
+        const auto fill = [](Commands& c, const nvn_tex& t, float r, float g, float b) {
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &t;
+            c.add(NOP_SET_RT, rt);
+            c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {r, g, b, 1.0f}});
+        };
+        struct Way {
+            int format;
+            bool linear;
+            uint32_t want;       // (0.5, 1, 0: stored as it is, and encoded where the picture is sRGB)
+            const char* what;
+        };
+        for (const Way& k : {Way{NVN_FORMAT_RGBA8, false, 0xFF00FF80, "nearest"}, Way{NVN_FORMAT_RGBA8, true, 0xFF00FF80, "linear"},
+                             Way{NVN_FORMAT_RGBA8_SRGB, true, 0xFF00FFBC, "into sRGB"}}) {
+            const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, k.format, ++serial);
+            Commands c;
+            fill(c, small, 0.5f, 1, 0), fill(c, other, 1, 0, 1), fill(c, shown, 0, 0, 1);
+            c.add(NOP_COPY_T2T, copy(small, between, {0, 0, 0, 320, 180, 1}, k.linear));
+            c.add(NOP_COPY_T2T, copy(between, shown, {640, 360, 0, 640, 360, 1}, k.linear));
+            c.add(NOP_COPY_T2T, copy(other, shown, {0, 0, 0, 640, 360, 1}, k.linear));
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_present(&shown, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            const auto near_by = [&](uint32_t got) {   // (each channel within 1: rounding)
+                for (int i = 0; i < 32; i += 8)
+                    if (abs(int(got >> i & 255) - int(k.want >> i & 255)) > 1) return false;
+                return true;
+            };
+            if (near_by(last_pixel[0]) && near_by(last_pixel[1])) printf("a scaled copy, %s: %08x\n", k.what, last_pixel[0]);
+            else printf("FAILED: a scaled copy, %s, shows %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
+        }
+    }
     int64_t shown = 0, draws = 0;
     int w = 0, h = 0;
     s.r->frame_info(&shown, &draws, &w, &h);
-    CHECK(shown == 60 && w == 1280 && h == 720);
+    CHECK(shown == 63 && w == 1280 && h == 720);
     {
         std::lock_guard g(said_mu);
         for (const std::string& l : said)
-            if (l.find(" failed (0x") != std::string::npos || l.find("device lost") != std::string::npos)
+            if (l.find(" failed (0x") != std::string::npos || l.find("device lost") != std::string::npos ||
+                l.find("a texture copy is left out") != std::string::npos)
                 printf("FAILED: the renderer said: %s\n", l.c_str()), failures++;
     }
     out(failures ? "FAILED" : "ok");

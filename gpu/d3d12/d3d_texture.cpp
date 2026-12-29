@@ -19,6 +19,7 @@
 #include "d3d_pressure.h"
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
+#include "shaders/scaled_copy_comp_spv.h"
 
 #include <span>
 
@@ -2331,6 +2332,61 @@ bool held_for(const nvn_tex* t, bool all, Held& h) {
     return true;
 }
 
+/// A copy that scales, or between texel sizes: a pass over the destination's region (scaled_copy.comp), as the Vulkan back end's
+/// vkCmdBlitImage (gpu/vk/vk_xfer.cpp). One image of a 2D colour texture into another's; the destination is a render target from
+/// here on, as any the GPU writes. Else why it is not made (null: made)
+const char* scaled_copy(const nvn_p_copy_tt& p, const Side& s, const Side& d) {
+    const SampleFormat sf = sample_format(p.src->d.format), df = sample_format(p.dst->d.format);
+    const auto flat = [](const nvn_tex* t) {
+        return t->d.target == NVN_TEXTURE_TARGET_2D || t->d.target == NVN_TEXTURE_TARGET_RECTANGLE || t->d.target == NVN_TEXTURE_TARGET_2D_ARRAY;
+    };
+    const auto colour = [](const Side& x, const SampleFormat& f) {
+        return x.bw == 1 && x.bh == 1 && f.view != DXGI_FORMAT_UNKNOWN && !f.depth && !f.astc && !is_integer(f.view);
+    };
+    if (!flat(p.src) || !flat(p.dst) || s.layer || d.layer || std::min(s.layers, d.layers) != 1)
+        return "a scaled texture copy other than of one 2D image (not made yet)";
+    if (!colour(s, sf) || !colour(d, df)) return "a scaled texture copy of a format it does not take (not made yet)";
+    if (std::max(p.src->d.samples, 1) > 1 || std::max(p.dst->d.samples, 1) > 1) return "a scaled copy of a multisampled texture";
+    if (p.src->gpu == p.dst->gpu) return "a scaled copy within one texture";
+    if (s.level >= (uint32_t)std::max(1, (int)p.src->d.levels) || d.level >= (uint32_t)std::max(1, (int)p.dst->d.levels))
+        return "a scaled copy of a level its texture has not";
+    // (a part of a texture that is no render target yet: what is around the part would be lost with the new one)
+    if (!writes_all(p.dst, d) && !target_sampled(p.dst, df.res)) return "a scaled copy into a part of a texture that is no render target";
+    static BuiltinPass* const pass =
+        builtin_pass("a scaled texture copy (scaled_copy.comp)", SCALED_COPY_COMP_SPV, sizeof SCALED_COPY_COMP_SPV / 4, 1, 1);
+    if (!pass) return "its pass does not translate";
+    const auto image = [](uint32_t level) {   // (that level of the first layer, its channels as stored: a blit takes no swizzle)
+        nvn_view v{};
+        v.set_levels = 1, v.base_level = (uint8_t)level, v.nlevels = 1;
+        v.set_layers = 1, v.min_layer = 0, v.nlayers = 1;
+        v.set_swizzle = 1, v.swz[0] = NVN_TEXTURE_SWIZZLE_R, v.swz[1] = NVN_TEXTURE_SWIZZLE_G, v.swz[2] = NVN_TEXTURE_SWIZZLE_B,
+        v.swz[3] = NVN_TEXTURE_SWIZZLE_A;
+        return v;
+    };
+    const nvn_view sv = image(s.level), dv = image(d.level);
+    const bool srgb = uav_format(df.view) != df.view;   // (its UAV is the UNORM one: the shader encodes)
+    const ScaledPush push = scaled_push(s.x, s.y, s.w, s.h, s.lw, s.lh, d.x, d.y, d.w, d.h, srgb);
+    D3D12_SAMPLER_DESC sampler{};
+    // (32-bit floats are not filtered on every card)
+    const bool wide = sf.res == DXGI_FORMAT_R32_TYPELESS || sf.res == DXGI_FORMAT_R32G32_TYPELESS ||
+                      sf.res == DXGI_FORMAT_R32G32B32_TYPELESS || sf.res == DXGI_FORMAT_R32G32B32A32_TYPELESS;
+    sampler.Filter = (p.flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) && !wide ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT
+                                                                          : D3D12_FILTER_MIN_MAG_MIP_POINT;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.MaxAnisotropy = 1, sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER, sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    ImageUse use;
+    use.written = true;
+    const bool made = builtin_dispatch(
+        pass,
+        [&](const D3D12_CPU_DESCRIPTOR_HANDLE* at) {
+            if (!texture_srv(p.src, &sv, D3D12_SRV_DIMENSION_TEXTURE2D, at[0], -1, 0) || !texture_uav(p.dst, &dv, use, at[1])) return false;
+            const Target* t = target_sampled(p.dst, df.res);   // (one held smaller, RX_D3D12_MAX_RT_DIM_ALL: not its texels)
+            return !t || desc_of(t->res.get()).Width == p.dst->d.width;
+        },
+        &sampler, &push, sizeof push, (d.w + 7) / 8, (d.h + 7) / 8);
+    return made ? nullptr : "a scaled texture copy whose source or destination was refused";
+}
+
 }  // namespace
 
 void copy_b2t(const nvn_p_copy_bt& p, int64_t stride) {
@@ -2406,6 +2462,18 @@ void copy_t2t(const nvn_p_copy_tt& p) {
     Side s, d;
     if (!side_of(p.src, p.has_sv ? &p.sv : nullptr, p.sr, s) || !side_of(p.dst, p.has_dv ? &p.dv : nullptr, p.dr, d))
         return skipped(0, "a texture-to-texture region outside its texture", p.dst);
+    static const bool no_scaled = env_on("RX_D3D12_NO_SCALED_COPY");
+    if (!no_scaled && !s.vol && !d.vol && scaled_pass(s.w, s.h, s.bpb, d.w, d.h, d.bpb) && std::max(p.src->d.samples, 1) == 1) {
+        if (const char* why = scaled_copy(p, s, d)) return skipped(7, why, p.dst);
+        static bool told;
+        if (!told) {
+            told = true;
+            logf("d3d12: scaled texture copies are drawn by a pass: %ux%u to %ux%u, NVN formats %#x to %#x (RX_D3D12_NO_SCALED_COPY=1: "
+                 "left out)", s.w, s.h, d.w, d.h, p.src->d.format, p.dst->d.format);
+        }
+        st_copies++;
+        return;
+    }
     Held hs, hd;
     if (!held_for(p.src, false, hs)) return skipped(2, "a texture-to-texture copy from a texture there is none of", p.src);
     if (!held_for(p.dst, writes_all(p.dst, d) && s.w == d.w && s.h == d.h, hd))
@@ -2449,8 +2517,8 @@ void copy_t2t(const nvn_p_copy_tt& p) {
             c->CopyTextureRegion(&to, d.x, d.y, d.vol ? d.z : 0, &from, ss > 1 ? nullptr : &box), list_copied();
         }
         if (one) hd.images_state(d, n, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    } else {   // (scaled, converting, or between formats of other families: a blit, M3)
-        return skipped(7, "a scaled or converting texture-to-texture copy (not made yet)", p.dst);
+    } else {   // (between formats of other families, or a volume's: scaled_copy takes neither)
+        return skipped(7, "a texture-to-texture copy between formats, or a volume's scaled one (not made yet)", p.dst);
     }
     hd.written();
     st_copies++;

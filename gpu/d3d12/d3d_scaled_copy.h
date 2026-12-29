@@ -28,4 +28,28 @@ inline bool held_smaller(uint32_t most, uint64_t w, uint64_t h, bool depth, bool
     return most && (all || (depth && w == h)) && (w > most || h > most);
 }
 
+/// Whether a copy between these regions is a pass of the back end's own (scaled_copy.comp): of other sizes, or, of one size, of
+/// other texel sizes. One size and one texel size is a copy of the bits, also between formats, as the Vulkan back end's
+inline bool scaled_pass(uint32_t sw, uint32_t sh, int s_bytes, uint32_t dw, uint32_t dh, int d_bytes) {
+    return sw != dw || sh != dh || s_bytes != d_bytes;
+}
+
+/// scaled_copy.comp's push constants
+struct ScaledPush {
+    float from[2], step[2];
+    int32_t at[2], size[2];
+    uint32_t srgb;
+};
+static_assert(sizeof(ScaledPush) == 9 * 4);
+
+/// The region x, y, w, h of a source level lw x lh, scaled into the region dx, dy, dw, dh
+inline ScaledPush scaled_push(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t lw, uint32_t lh, uint32_t dx, uint32_t dy,
+                              uint32_t dw, uint32_t dh, bool srgb) {
+    return {{(float)x / (float)lw, (float)y / (float)lh},
+            {(float)w / ((float)dw * (float)lw), (float)h / ((float)dh * (float)lh)},
+            {(int32_t)dx, (int32_t)dy},
+            {(int32_t)dw, (int32_t)dh},
+            srgb ? 1u : 0u};
+}
+
 }  // namespace d3d

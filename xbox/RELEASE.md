@@ -86,6 +86,11 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 
 ## The overlay showed only the FPS (issue 28)
 - **"FPS, CPU, GPU, RAM, VRAM" on the launcher never reached the game,** which did not know the two settings when it read them. It does now.
+  This fix is part of the game: press **Update** on the Play tab once after you install this version.
+
+## Pictures the game copies to another size
+- **The renderer left these copies out:** hundreds in the prologue alone. Direct3D's own copy cannot change a picture's size or format, so
+  a small shader does it now. What was missing from the picture there is not known: it has only been tested on a PC so far.
 
 ## Build (issue 22)
 - **Leaving the app pauses the build**, and nothing said so. It does now when you come back, and in `launcher.log`. Keep YeetShot on the screen.

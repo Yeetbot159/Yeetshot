@@ -48,6 +48,21 @@ int main() {
                     NEED(scaled_span(logical, physical, f, n) && n && f + n <= physical);
                     if (physical >= logical && f2 < logical) NEED(scaled_span(logical, physical, f2, n2) && f2 == f + n);
                 }
+    // which copies are a pass that scales: other sizes, or other texel sizes; one size of both is a copy of the bits
+    NEED(scaled_pass(1536, 864, 4, 1280, 720, 4) && scaled_pass(64, 64, 4, 64, 64, 8) && scaled_pass(64, 64, 4, 64, 32, 4));
+    NEED(!scaled_pass(64, 64, 4, 64, 64, 4));
+    // a pass's texels lie inside the source's region, from its corner to its end, whatever the sizes
+    struct R { uint32_t at, size, level; };
+    for (const R& s : {R{0, 1536, 1536}, R{100, 200, 1536}, R{1535, 1, 1536}, R{0, 1, 1}})
+        for (uint32_t n : {1u, 7u, 720u, 1280u, 4096u}) {
+            const ScaledPush q = scaled_push(s.at, s.at, s.size, s.size, s.level, s.level, 5, 6, n, n, true);
+            NEED(q.at[0] == 5 && q.at[1] == 6 && q.size[0] == (int)n && q.size[1] == (int)n && q.srgb == 1);
+            for (uint32_t i = 0; i < n; i++) {
+                const double x = (q.from[0] + (i + 0.5) * q.step[0]) * s.level, want = s.at + (i + 0.5) * s.size / n;
+                NEED(x > s.at && x < s.at + s.size && x - want < 0.01 && want - x < 0.01);
+                NEED(q.from[0] == q.from[1] && q.step[0] == q.step[1]);
+            }
+        }
     return 0;
 }
 """

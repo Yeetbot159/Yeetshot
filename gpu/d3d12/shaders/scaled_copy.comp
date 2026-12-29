@@ -1,0 +1,23 @@
+#version 450
+// (longshot) The Direct3D 12 back end's scaled or converting texture copy (d3d_texture.cpp scaled_copy): Direct3D's own copies
+// neither scale nor convert, as vkCmdBlitImage does for the Vulkan back end. A texel of the destination's region is the source's
+// at the same place of its region, by the source's sampler (nearest, or linear when the game asks for it), and Direct3D writes it
+// in the image's own format (no format named here). srgb: the image is an sRGB texture's, whose storage views are not: encoded here
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+layout(binding = 1) uniform writeonly image2D dst;
+layout(push_constant) uniform P {
+    vec2 from, step;    // (the source's coordinates of the region's corner, and a destination texel's part of them)
+    ivec2 at, size;     // (the destination's region)
+    uint srgb;
+} pc;
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    vec4 c = textureLod(src, pc.from + (vec2(g) + 0.5) * pc.step, 0.0);
+    if (pc.srgb != 0u) {
+        const vec3 l = clamp(c.rgb, 0.0, 1.0);
+        c.rgb = mix(1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, 12.92 * l, lessThanEqual(l, vec3(0.0031308)));
+    }
+    imageStore(dst, pc.at + g, c);
+}
