@@ -133,7 +133,7 @@ struct FiImages {
     bool whole = false, fresh = true, hudless = false;
     uint32_t parity = 0;
     int32_t frame_index = 0;
-    std::chrono::steady_clock::time_point last{};
+    std::chrono::steady_clock::time_point last{}, refused{};
     std::vector<std::pair<uint64_t, ID3D12Resource*>> gone;
     std::vector<Image*> images() {
         std::vector<Image*> a{&luma[0], &luma[1], &vector, &confidence, &histogram, &previous_histogram, &scd_temp, &scd_output, &dilated_depth,
@@ -356,7 +356,11 @@ Image* frame(FiImages& s, const Fsr3FiFrame& f, const char** why) {
     const uint32_t rw = f.depth->width, rh = f.depth->height, dw = f.color->width, dh = f.color->height;
     if (!s.whole || s.rw != rw || s.rh != rh || s.dw != dw || s.dh != dh) {
         drop(s);
-        if (!make_images(s, rw, rh, dw, dh)) return drop(s), *why = "no room for its images", nullptr;
+        // (not asked again each frame while there is no room)
+        const auto asked = std::chrono::steady_clock::now();
+        if (s.refused.time_since_epoch().count() && asked - s.refused < std::chrono::seconds(5)) return *why = "no room for its images", nullptr;
+        s.refused = {};
+        if (!make_images(s, rw, rh, dw, dh)) return drop(s), s.refused = asked, *why = "no room for its images", nullptr;
     }
     const auto now = std::chrono::steady_clock::now();
     const bool reset = f.reset || s.fresh || s.hudless != f.hudless;
