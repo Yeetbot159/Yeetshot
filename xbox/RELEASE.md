@@ -5,7 +5,7 @@ players' logs, and was tested on a PC with the console's limits. If something go
 Everything in [4.1.0](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.1.0) is in it: Precompile, the sharper picture, and AMD FSR 3.1.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
-Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, and your game if the Build storage is Internal.
+Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab.
 
 ## The picture
