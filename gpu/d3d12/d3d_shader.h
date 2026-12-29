@@ -110,6 +110,8 @@ struct Program {
 /// alone (a timing bound); 3 both ways in one program, the draw's pushed bit choosing; 4 two programs (T the table alone, S
 /// the search: Program::search and mesh_cs_search), the draw's pipeline choosing
 int gp_table_mode();
+/// (RX_D3D12_COMPUTE_TABLE_ALONE) Whether compute programs' global loads read the guest page table alone, with no search
+bool compute_table_alone();
 /// Whether p's translation is whole: its DXIL and the rest can be read (failed among them)
 bool program_made(const Program& p);
 /// Done when it returns (its back half made here if no worker has started it): the replay's wait counted in kWorkWaitProgram

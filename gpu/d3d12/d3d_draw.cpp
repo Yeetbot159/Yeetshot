@@ -2755,7 +2755,8 @@ int64_t st_gp_searching = 0;   // (RX_D3D12_GP_TABLE=4: draws and dispatches dra
 /// (RX_D3D12_GP_TABLE=3 or 4) Whether the rule is made: which draws' bindings the table does not give
 bool gp_decides() { return gp_table_mode() == 3 || gp_table_mode() == 4; }
 /// Whether p's draws choose by the pushed word's bit 0 (3)
-bool gp_per_draw(const Program&) { return gp_table_mode() == 3; }
+/// (not a compute program that has no search, compute_table_alone: to it the bit would be a part of the table's address)
+bool gp_per_draw(const Program& p) { return gp_table_mode() == 3 && !(p.compute && compute_table_alone()); }
 /// (RX_D3D12_GP_TABLE=4) Whether p's draws choose by their pipeline: T's, or S's (Program::search, mesh_cs_search) for one that
 /// must search
 bool gp_two(const Program&) { return gp_table_mode() == 4; }

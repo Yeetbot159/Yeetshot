@@ -39,6 +39,8 @@ need(emit.index("lock_guard") < emit.index("graphics_table_loads = table"), "the
 back = " ".join(body(shader, "void translate_back(").split())
 need("two || (p.compute && compute_table_alone()) ? 1 : -1" in back, "a compute stage emitted with the search, or a graphics one without")
 need("compute_table_alone() << 11" in shader[shader.index("LONGSHOT_D3D12_SHADER_STAMP, m.version"):], "not in the program cache's stamp")
+need("gp_table_mode() == 3 && !(p.compute && compute_table_alone())" in draw[draw.index("bool gp_per_draw("):][:200],
+     "the search's bit pushed to a program without one, where it is a part of the table's address")
 for make in ("compute_pipe_make(", "Pipe* graphics_pipeline_keyed("):
     at = draw.index(make)
     part = draw[at:draw.index("job_push([pe, d", at)]

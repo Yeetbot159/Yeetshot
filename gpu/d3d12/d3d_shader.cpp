@@ -453,15 +453,6 @@ bool mesh_shared_warp_wanted(uint32_t wave_min, uint32_t wave_max, const char* e
     return wave_min != 32 || wave_max != 32;
 }
 
-/// (RX_D3D12_COMPUTE_TABLE_ALONE=1, with RX_D3D12_GP_TABLE=3; the console's) A compute program's global loads read the guest page
-/// table alone. With the search written out in front of it at each of its loads, the console's driver did not finish the
-/// pipelines of the game's culling programs (53caac5f, 3e6fe279, 7650519f, cb2e06dd) in minutes, and the picture stood still
-/// (issue 29); of 711,690 draws and dispatches its logs count, 12 needed the search (a binding that was a snapshot)
-bool compute_table_alone() {
-    static const bool on = gp_table_mode() == 3 && env_int("RX_D3D12_COMPUTE_TABLE_ALONE", 0) != 0;
-    return on;
-}
-
 void translator_init_impl() {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -2373,6 +2364,15 @@ int gp_table_mode() {
         return m == 1 || m == 3 || m == 4 ? m : 0;
     }();
     return mode;
+}
+
+/// (RX_D3D12_COMPUTE_TABLE_ALONE=1, with RX_D3D12_GP_TABLE=3; the console's) A compute program's global loads read the guest page
+/// table alone. With the search written out in front of it at each of its loads, the console's driver did not finish the
+/// pipelines of the game's culling programs (53caac5f, 3e6fe279, 7650519f, cb2e06dd) in minutes, and the picture stood still
+/// (issue 29); of 711,690 draws and dispatches its logs count, 12 needed the search (a binding that was a snapshot)
+bool compute_table_alone() {
+    static const bool on = gp_table_mode() == 3 && env_int("RX_D3D12_COMPUTE_TABLE_ALONE", 0) != 0;
+    return on;
 }
 
 Shader::TextureType texture_type_of(int target) {
