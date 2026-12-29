@@ -129,11 +129,18 @@ void hos_renderer_wait(void) {
     if (renderer_up) WaitForSingleObject(renderer_up, INFINITE);
 }
 
+/* The game crashed and its log is written: the app notes it and has the console start it again, on the page that says so
+   (xbox/app/launcher.cpp). It returns only where the console did not, some seconds later: the app then ends as it did */
+void hos_uwp_crashed(void) {
+    if (hos_uwp && hos_uwp->log) hos_uwp->log("status: crashed");
+}
+
 /* A line of the game's log (host/hos_thread.c): the ones that say what became of the picture go into the launcher's log too */
 void hos_uwp_log_line(const char *line) {
     if (!hos_uwp || !hos_uwp->message) return;
     /* (the run ends as it was asked to: xbox/app/last_run.h then has nothing to say of it) */
     if (hos_uwp->log && (!strncmp(line, "stop: close work done", 21) || !strcmp(line, "svcExitProcess"))) hos_uwp->log("status: closed");
+    if (!strcmp(line, "d3d12: the app ends here")) hos_uwp_crashed();   /* (d3d_ends.h, its last line) */
     if (uwp_log_notice(line)) hos_uwp->message(NULL, line);
     const char *advice = uwp_log_advice(line);
     if (advice) hos_uwp->message(NULL, advice);

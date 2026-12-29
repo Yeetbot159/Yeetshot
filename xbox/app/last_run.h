@@ -29,6 +29,15 @@ public:
         status_ = line;
         write("running");
     }
+    // It crashed, and the app goes on for a moment: the console freezes it as it starts it again, which is no usual end then.
+    // false: it was ending as it should already
+    bool crashed() {
+        std::lock_guard lk(m_);
+        if (!running_) return false;
+        write("crashed");
+        running_ = false;
+        return true;
+    }
     // The console freezes the app before it closes it, for the player too: an end from there on is a usual one
     void suspended(bool on) {
         std::lock_guard lk(m_);
@@ -40,8 +49,12 @@ public:
         std::error_code ec;
         std::filesystem::remove(file_, ec);
     }
-    // What to say of the run before, once: nothing after one that ended as it should
-    std::string before() {
+    // The run before, once: `crashed` is false after one that ended as it should
+    struct Before {
+        bool crashed = false;
+        std::string version, status;
+    };
+    Before before() {
         std::lock_guard lk(m_);
         if (running_ || file_.empty()) return {};
         std::string state, version, status;
@@ -51,9 +64,8 @@ public:
         }
         std::error_code ec;
         std::filesystem::remove(file_, ec);
-        if (state != "running") return {};
-        return "The last game (app " + version + ") stopped without being closed: a crash, or the console ended it. Its last status: " +
-               status + ". Send longshot_log.txt (longshot_log_previous.txt once you have pressed Play again) with this file.";
+        if (state != "running" && state != "crashed") return {};
+        return {true, version, status};
     }
 
 private:

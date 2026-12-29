@@ -480,6 +480,10 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     hos_log_flush();
     void hos_hostcall_stats(void);
     hos_hostcall_stats();   /* (HOS_HOSTCALL_STATS=1: the host calls made, and the last 256 of them) */
+#ifdef LONGSHOT_UWP
+    void hos_uwp_crashed(void);
+    hos_uwp_crashed();
+#endif
     return EXCEPTION_CONTINUE_SEARCH;
 }
 

@@ -53,7 +53,9 @@
 #include "game_files.h"
 #include "graphics_retry.h"
 #include "gamepad_keys.h"
+#include "crash_report.h"
 #include "last_run.h"
+#include "page_cover.h"
 #include "launcher_log.h"
 #include "memory_limit.h"
 #include "page_marks.h"
@@ -158,6 +160,11 @@ struct State {
     std::string system = "?";         // (the console's own version, "10.0.26100.1")
     lx::Release newest;       // (the newest launcher on GitHub, once it has answered: asked)
     bool asked = false, asking = false, install_page = false;
+    struct Crash {   // (the pop-up of a game that crashed)
+        bool shown = false, now = false;   // (now: the game is still there, behind the page, with no picture to come)
+        lx::CrashSaid said;
+        std::string status, file;          // (its last status line; where the report is, "" when it could not be saved)
+    } crash;
     HANDLE builder = nullptr;   // (the build's process while it runs, and whether the player had it stopped)
     bool stopping = false;
     lx::Twice stop_asked, room_asked;
@@ -169,7 +176,16 @@ struct State {
     void note(const std::string& s) { write(s, true); }
     void log(const std::string& s) { write(s, false); }   // (launcher.log alone: what a report needs and the page does not)
 
+    std::string about() {   // (what this app runs on, for the logs' and the reports' head)
+        std::lock_guard lk(m);
+        return about_locked();
+    }
+
 private:
+    std::string about_locked() const {
+        return "YeetShot " + version + ", " + lx::model_name(model) + ", system " + system + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
+               lx::modules::renderer_display_name(renderer) + ", " + lx::mode_key(mode);
+    }
     void write(const std::string& s, bool show) {
         // (the Activity's own log: on the ROMFS drive's Longshot\launcher.log while a ROMFS is selected, else in the
         // LocalState; a tester can copy it off the console. Written past the lock: the window takes it for every frame it draws)
@@ -179,8 +195,7 @@ private:
             std::lock_guard lk(m);
             if (show) notes.push_back(s);
             if (notes.size() > 14) notes.erase(notes.begin());
-            about = "YeetShot " + version + ", " + lx::model_name(model) + ", system " + system + ", " + std::to_string(memory_limit >> 20) + " MB for the app, " +
-                    lx::modules::renderer_display_name(renderer) + ", " + lx::mode_key(mode);
+            about = about_locked();
             if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
                 log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
             else if (!local_folder.empty())
@@ -201,6 +216,38 @@ private:
 State S;
 lx::LastRun g_last_run;   // (its file: Run)
 lx::LastWork g_last_work;
+
+// A game that crashed: its report is saved, and the page shows the pop-up of it. now: it is still there, with no picture to come
+void crash_shown(const std::string& version, const std::string& status, bool now) {
+    fs::path base, log;
+    {
+        std::lock_guard lk(S.m);
+        const bool drive = S.romfs >= 0 && S.romfs < int(S.romfs_folders.size());
+        if (drive) base = S.romfs_folders[S.romfs].drive_root.empty() ? S.romfs_folders[S.romfs].folder.root_path() : S.romfs_folders[S.romfs].drive_root;
+        if (S.tuning.build_storage == "internal" || !drive) base = local_folder;   // (as play(): the game's log is by its work folder)
+        log = S.file_now;
+    }
+    constexpr std::uintmax_t kGameLog = 256u << 10, kLauncherLog = 64u << 10;
+    const std::string game = lx::last_lines(base / "Longshot" / "longshot_log.txt", kGameLog), launcher = lx::last_lines(log, kLauncherLog);
+    const lx::CrashSaid said = lx::what_crashed(game, launcher);
+    const std::time_t t = std::time(nullptr);
+    std::tm at{};
+    localtime_s(&at, &t);
+    const std::string about = S.about();
+    fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher);
+    if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher);
+    const std::string where = narrow(file.wstring());
+    S.note("The game crashed (" + version + "). " + said.what + (where.empty() ? " The report could not be saved." : " The report: " + where));
+    S.log("Its last status: " + status);
+    std::lock_guard lk(S.m);
+    S.crash = {true, now, said, status.rfind("status: ", 0) == 0 ? status.substr(8) : status, where};
+}
+
+// The game's own word that it crashed, its log written: the console starts the app again on the pop-up. Any of its threads, once
+void game_crashed() {
+    static std::atomic<bool> once{false};
+    if (!once.exchange(true) && g_last_run.crashed()) lx::platform_restart();
+}
 
 // "2026-12-28 09:14, 784.0 MB" of a file, in the console's own time, or "not there"
 std::string file_facts(const fs::path& p) {
@@ -393,9 +440,12 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
                  "Longshot\\game\\ExeFS\\main; press A to rescan."
                : "Found " + std::to_string(romfs_count) + " ROMFS and " + std::to_string(exefs_count) + " ExeFS folder(s).");
     // (now, not at the app's start: launcher.log is on the drive the scan found)
-    if (!g_playing)
-        for (const std::string& before : {g_last_run.before(), g_last_work.before()})
-            if (!before.empty()) S.note(before);
+    if (!g_playing) {
+        // (the drive with the game's log not there yet: the scan that finds it says it)
+        if (romfs >= 0)
+            if (const lx::LastRun::Before run = g_last_run.before(); run.crashed) crash_shown(run.version, run.status, false);
+        if (const std::string work = g_last_work.before(); !work.empty()) S.note(work);
+    }
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
 }
 
@@ -1518,6 +1568,7 @@ void play() {
     lx::platform_set_log([](const std::string& s) {
         if (s == "status: closed") return g_last_run.ended();
         if (s == "status: restart") return lx::platform_restart();
+        if (s == "status: crashed") return game_crashed();
         g_last_run.status(s);
         S.log(s);
     });
@@ -1764,6 +1815,16 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
                 lx::present::set_game(nullptr);
                 lx::platform_on_picture_lost();   // (it played on behind the page, heard and steered: issue 31)
                 S.note("The picture stopped: the console's graphics driver gave up. Press the Menu button to restart YeetShot. If it only closes, start it again yourself.");
+                start_background([] {
+                    Sleep(1500);   // (the game's log writes what the driver said)
+                    std::string version;
+                    {
+                        std::lock_guard lk(S.m);
+                        version = S.version;
+                    }
+                    crash_shown(version, "the picture stopped", true);
+                    g_last_run.ended();   // (said and saved: not once more at the next start)
+                });
             }
             draw();
         }
@@ -1794,6 +1855,10 @@ private:
         const bool y = k == VirtualKey::GamepadY || k == VirtualKey::R;
         {   // (how to install a launcher: over the whole page, until it is closed)
             std::lock_guard lk(S.m);
+            if (S.crash.shown) {
+                if (a || k == VirtualKey::GamepadB || k == VirtualKey::Escape) S.crash.shown = false;
+                return;
+            }
             if (S.install_page) {
                 if (a || k == VirtualKey::GamepadB || k == VirtualKey::Escape) S.install_page = false;
                 return;
@@ -2251,6 +2316,44 @@ private:
         height_ = float(sd.Height);
     }
 
+    /// All that draws the page let go of
+    void graphics_gone() {
+        for (auto* brush : {&fg_, &value_brush_, &dim_, &quiet_, &accent_, &panel_, &tile_, &selected_, &edge_, &edge_focused_, &play_fill_, &play_focused_})
+            *brush = nullptr;
+        for (auto* format : {&title_, &subtitle_, &section_, &text_, &value_, &label_, &small_, &hint_}) *format = nullptr;
+        if (ctx_) ctx_->SetTarget(nullptr);
+        bg_grad_ = nullptr, logo_ = nullptr, target_ = nullptr, ctx_ = nullptr, swap_ = nullptr, d2f_ = nullptr, dw_ = nullptr;
+        if (d3d_) {   // (Direct3D 11 takes things away at the next flush, not as they are let go of)
+            com_ptr<ID3D11DeviceContext> now;
+            d3d_->GetImmediateContext(now.put());
+            if (now) now->ClearState(), now->Flush();
+        }
+        d3d_ = nullptr;
+    }
+    /// Under the game's picture nothing of the page shows: its device, picture and fonts are the game's memory then (page_cover.h)
+    void page_covered() {
+        const bool failed = g_playing && g_start_failed;
+        switch (cover_.step(GetTickCount64(), lx::present::game_shown(), !g_playing || failed)) {
+        case lx::PageCover::Do::let_go: {
+            const uint64_t before = console_memory() >> 20;
+            lx::present::set_launcher(nullptr);
+            graphics_gone();
+            S.log("The menu's graphics are closed while the game runs: " + std::to_string(before) + " MB in use before, " +
+                  std::to_string(console_memory() >> 20) + " MB after.");
+            break;
+        }
+        case lx::PageCover::Do::take_back:
+            try {
+                init_graphics();
+            } catch (...) {
+                ctx_ = nullptr;
+            }
+            graphics_lost_ = !ctx_;
+            break;
+        case lx::PageCover::Do::nothing: break;
+        }
+    }
+
     /// The page as it was drawn, shown. A driver that stops for the game can take the launcher's device with it
     void show_page() {
         const HRESULT drawn = ctx_->EndDraw(), shown = swap_->Present(1, 0);
@@ -2268,10 +2371,7 @@ private:
                      (unsigned long)graphics_why_, graphics_retry_.software() ? " that draws in software" : "", graphics_retry_.tries());
             S.log(line);
         }
-        for (auto* brush : {&fg_, &value_brush_, &dim_, &quiet_, &accent_, &panel_, &tile_, &selected_, &edge_, &edge_focused_, &play_fill_, &play_focused_})
-            *brush = nullptr;
-        for (auto* format : {&title_, &subtitle_, &section_, &text_, &value_, &label_, &small_, &hint_}) *format = nullptr;
-        bg_grad_ = nullptr, logo_ = nullptr, target_ = nullptr, ctx_ = nullptr, swap_ = nullptr, d3d_ = nullptr, d2f_ = nullptr, dw_ = nullptr;
+        graphics_gone();
         try {
             init_graphics();
         } catch (...) {
@@ -2510,7 +2610,52 @@ private:
         }
     }
 
+    // (over the whole page: the game crashed, why as far as the logs say, and where the report is)
+    void draw_crash(const State::Crash& crash) {
+        com_ptr<ID2D1SolidColorBrush> veil, red;
+        ctx_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.72f), veil.put());
+        ctx_->CreateSolidColorBrush(D2D1::ColorF(0.93f, 0.33f, 0.28f, 1), red.put());
+        ctx_->FillRectangle(D2D1_RECT_F{0, 0, width_, height_}, veil.get());
+        const float pad = 44 * ui_, w = 1120 * ui_, iw = w - 2 * pad, gap = 18 * ui_;
+        struct Part {
+            std::string words;
+            IDWriteTextFormat* format;
+            ID2D1Brush* brush;
+            float h;
+        };
+        std::vector<Part> parts;
+        const auto part = [&](const std::string& words, IDWriteTextFormat* format, ID2D1Brush* brush) {
+            if (!words.empty()) parts.push_back({words, format, brush, wrapped_height(words, format, iw)});
+        };
+        part(crash.said.what, text_.get(), fg_.get());
+        part(crash.said.line.empty() ? "" : "The log says: " + crash.said.line, small_.get(), dim_.get());
+        part(crash.status.empty() ? "" : "Last status: " + crash.status, small_.get(), dim_.get());
+        part(crash.said.advice, small_.get(), value_brush_.get());
+        part(crash.file.empty() ? "The crash report could not be saved." : "Crash report saved: " + crash.file, small_.get(), accent_.get());
+        float h = pad + 74 * ui_ + 62 * ui_ + pad;
+        for (const Part& p : parts) h += p.h + gap;
+        h = (std::min)(h, height_ - 60 * ui_);
+        const float x = (width_ - w) / 2, y = (height_ - h) / 2;
+        panel(x, y, w, h, 14 * ui_, tile_.get(), red.get(), 2.0f * ui_);
+        ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{x + pad + 22 * ui_, y + pad + 26 * ui_}, 22 * ui_, 22 * ui_}, red.get());
+        ctx_->FillRectangle(D2D1_RECT_F{x + pad + 19 * ui_, y + pad + 12 * ui_, x + pad + 25 * ui_, y + pad + 30 * ui_}, fg_.get());
+        ctx_->FillRectangle(D2D1_RECT_F{x + pad + 19 * ui_, y + pad + 34 * ui_, x + pad + 25 * ui_, y + pad + 40 * ui_}, fg_.get());
+        text("The game crashed", title_.get(), fg_.get(), x + pad + 64 * ui_, y + pad - 4 * ui_, iw - 64 * ui_, 60 * ui_);
+        const float button_y = y + h - pad - 44 * ui_;
+        float py = y + pad + 74 * ui_;
+        for (const Part& p : parts) {
+            if (py >= button_y - gap) break;
+            text(p.words, p.format, p.brush, x + pad, py, iw, (std::min)(p.h, button_y - gap - py));
+            py += p.h + gap;
+        }
+        const std::string button = crash.now ? "Menu button    Restart YeetShot" : "A    OK";
+        const float bw = measure(button, hint_.get()) + 56 * ui_;
+        panel(x + w - pad - bw, button_y, bw, 44 * ui_, 10 * ui_, play_focused_.get(), edge_focused_.get(), 1.6f * ui_);
+        text(button, hint_.get(), fg_.get(), x + w - pad - bw, button_y, bw, 44 * ui_);
+    }
+
     void draw() {
+        page_covered();
         if (graphics_lost_ && !lx::present::game_shown()) graphics_again();
         if (!ctx_ || lx::present::game_shown()) { Sleep(16); return; }   // (under the game's picture: nothing to draw)
         const float width_scale = width_ / 1920.0f, height_scale = height_ / 1080.0f;
@@ -2530,6 +2675,7 @@ private:
         fs::path module_check, base_check;
         std::string version;
         bool install = false;
+        State::Crash crash;
         {
             std::lock_guard lk(S.m);
             notes = S.notes;
@@ -2545,7 +2691,7 @@ private:
             if (S.tuning.build_storage == "internal") base_check = local_folder;
             if (!base_check.empty()) module_check = lx::module_path(base_check);
             working = S.work != Work::none;
-            version = S.version, install = S.install_page;
+            version = S.version, install = S.install_page, crash = S.crash;
         }
         // (asked for when the rows name another, and every 2 s; not while the console works: a busy drive's answer would hold
         // up the page and its bar)
@@ -2571,6 +2717,7 @@ private:
         if (install) {
             draw_install(margin, 136.0f * scale, width_ - 2 * margin, footer_y - 14 * scale - 136.0f * scale);
             footer(margin, footer_y, width_ - 2 * margin, footer_h, true);
+            if (crash.shown) draw_crash(crash);
             show_page();
             return;
         }
@@ -2692,6 +2839,7 @@ private:
             }
         }
         footer(margin, footer_y, width_ - 2 * margin, footer_h);
+        if (crash.shown) draw_crash(crash);
         show_page();
     }
 
@@ -2722,6 +2870,7 @@ private:
     bool graphics_lost_ = false;   // (show_page)
     HRESULT graphics_why_ = S_OK;
     lx::GraphicsRetry graphics_retry_;
+    lx::PageCover cover_;
     uint64_t looked_at_ = 0;   // (look_for_drive)
     lx::MovingBar bar_;   // (the status line's)
     int bar_step_ = 0;    // (Precompile's step it is of)
@@ -2734,7 +2883,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // (the console's AppContainer cannot create the named pipes Python's multiprocessing uses; the ROMFS model
     // optimiser runs in this process when LONGSHOT_CONSOLE is set)
     SetEnvironmentVariableW(L"LONGSHOT_CONSOLE", L"1");
-    d3d::ends::hooks = {last_words, nullptr, last_memory};
+    d3d::ends::hooks = {last_words, nullptr, last_memory, [] { if (g_playing) game_crashed(); }};
     std::set_terminate(d3d::ends::nothing_caught);
     std::signal(SIGABRT, d3d::ends::aborted);
     winrt::init_apartment();   // (CoreApplication refuses a main thread that is not in the multi-threaded apartment)

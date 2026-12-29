@@ -35,12 +35,14 @@
 #define min(a, b) (((a) < (b)) ? (a) : (b))
 #define max(a, b) (((a) > (b)) ? (a) : (b))
 #include "../build_progress.h"
+#include "../crash_report.h"
 #include "../game_files.h"
 #include "../graphics_retry.h"
 #include "../gamepad_keys.h"
 #include "../last_run.h"
 #include "../launcher_log.h"
 #include "../memory_limit.h"
+#include "../page_cover.h"
 #include "../page_marks.h"
 #include "../modules.h"
 #include "../notes_layout.h"
@@ -496,6 +498,63 @@ static void test_graphics_retry() {
     CHECK(r.due(1000000 + 3600000) && r.tries() == 1 && !r.software(), "a loss an hour later starts again with the card");
 }
 
+// The menu's graphics under the game's picture (page_cover.h): let go of, and back when the page is needed
+static void test_page_cover() {
+    using Do = lx::PageCover::Do;
+    lx::PageCover c;
+    CHECK(c.step(1000, false, true) == Do::nothing && c.step(90000, false, true) == Do::nothing, "a page that shows keeps its graphics");
+    CHECK(c.step(100000, true, false) == Do::nothing && c.step(102000, true, false) == Do::nothing, "not at the game's first picture yet");
+    CHECK(c.step(103000, true, false) == Do::let_go && c.step(200000, true, false) == Do::nothing && c.gone(), "then once");
+    CHECK(c.step(200016, false, false) == Do::nothing && c.step(200500, true, false) == Do::nothing, "a new size of the game's picture brings nothing back");
+    CHECK(c.step(201000, false, false) == Do::nothing && c.step(203000, false, false) == Do::take_back && !c.gone(), "a picture that stays away does");
+    CHECK(c.step(300000, true, false) == Do::nothing && c.step(303000, true, false) == Do::let_go && c.step(303016, false, true) == Do::take_back,
+          "and at once when the game ended or the driver stopped");
+}
+
+// What a crash is said to be, and its report (crash_report.h)
+static void test_crash_report() {
+    using Why = lx::CrashSaid::Why;
+    const std::string start = "23:00:00  The game module loads: 2.1 GB at 0, starting\n";
+    auto why = [&](const std::string& game, const std::string& launcher = {}) { return lx::what_crashed(game, launcher); };
+    CHECK(why("").why == Why::unknown && !why("").what.empty() && !why("").advice.empty() && why("").line.empty(), "no last line: said so");
+    CHECK(why("[hos host] status: fine\n[hos Main] CRASH: exception 0xc0000005 (read 0x10, guest 0x0) at game+0x10\n[hos Main] CRASH: host backtrace: a\n").line ==
+              "CRASH: exception 0xc0000005 (read 0x10, guest 0x0) at game+0x10", "a crash's own line, without the thread");
+    CHECK(why("[hos Main] CRASH: exception 0xc0000005\n").why == Why::error, "an error of the program");
+    CHECK(why("[hos host] d3d12: program 1 not translated: std::bad_alloc\n").why == Why::memory, "issue 33: memory");
+    CHECK(why("[hos host] d3d12: program 1 not translated: std::bad_alloc\n[hos Main] CRASH: exception 0xc0000005\n").why == Why::memory, "a crash right after memory was refused");
+    CHECK(why("d3d12: FATAL: a C++ exception nothing could catch: std::bad_alloc: std::bad_alloc\r\n").why == Why::memory, "a last word about memory");
+    std::string far = "x not translated: std::bad_alloc\n";
+    for (int i = 0; i < 100; ++i) far += "status\n";
+    CHECK(why(far).why == Why::unknown, "memory refused long before says nothing of the end");
+    const auto lost = why("[hos P] d3d12: device lost: the device was removed\n[hos P] d3d12: device lost: DRED\n[hos Main] CRASH: exception 0xc0000005\n");
+    CHECK(lost.why == Why::driver && lost.line == "d3d12: device lost: the device was removed", "a driver that stopped comes before what it broke");
+    CHECK(why("", "YeetShot ended itself. FATAL: abort()\n" + start).why == Why::unknown, "the crash of a game before is not this one's");
+    CHECK(why("", start + "YeetShot ended itself. FATAL: abort()\n").why == Why::error, "the launcher's last words count");
+    CHECK(why("[hos x] FATAL: " + std::string(900, 'a')).line.size() == 220, "a long line is cut");
+
+    const fs::path dir = fs::temp_directory_path() / "longshot-crash-reports";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    { std::ofstream f(dir / "log.txt", std::ios::binary); f << "first line\nsecond line\nthird line\n"; }
+    CHECK(lx::last_lines(dir / "log.txt", 1000).size() == 34 && lx::last_lines(dir / "log.txt", 15) == "third line\n", "whole lines from the end");
+    CHECK(lx::last_lines(dir / "none.txt", 1000).empty(), "no log: nothing");
+    { std::ofstream f(dir / "crash_notes.md"); f << "the player's own"; }
+    fs::path last;
+    for (int i = 0; i < 12; ++i) {
+        std::tm t{};
+        t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 29, t.tm_hour = 23, t.tm_min = i, t.tm_sec = 5;
+        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "");
+    }
+    CHECK(last.filename() == "crash_2026-12-29_23-11-05.txt" && fs::exists(last) && !fs::exists(dir / "crash_2026-12-29_23-01-05.txt") &&
+              fs::exists(dir / "crash_2026-12-29_23-02-05.txt") && fs::exists(dir / "crash_notes.md"), "the newest ten stay, and no other file is touched");
+    const std::string text = lx::last_lines(last, 100000);
+    CHECK(text.find("graphics driver stopped") != std::string::npos && text.find("4100 MB in use") != std::string::npos && text.find("the game's lines") != std::string::npos &&
+              text.find("(there is none)") != std::string::npos, "it holds what happened and the logs' lines");
+    { std::ofstream f(dir / "file"); f << 1; }
+    CHECK(lx::save_crash_report(dir / "file" / "in", std::tm{}, lost, "", "", "", "", "").empty(), "a folder that cannot be made: said, not thrown");
+    fs::remove_all(dir);
+}
+
 // The page marks of a game module (page_marks.h): its table found by its shape, and no other thing taken for one
 static void test_page_marks() {
     constexpr size_t kSize = 0x9800000;   // (152 MB: the marks' 144 and the headers. calloc: only what is written is there)
@@ -871,38 +930,46 @@ int main() {
         const fs::path dir = fs::temp_directory_path() / "longshot-last-run", file = dir / "last_run.txt";
         fs::remove_all(dir);
         fs::create_directories(dir);
-        CHECK(lx::LastRun(file).before().empty(), "no run before: nothing to say");
+        CHECK(!lx::LastRun(file).before().crashed, "no run before: nothing to say");
         {
             lx::LastRun run(file);
             run.status("status: too early");
             CHECK(!fs::exists(file), "a status with no game kept nothing");
             run.started("v4.0.43.0");
             run.status("status: 22:05:09, 3:00 in: 4100 MB in use");
-            CHECK(run.before().empty() && fs::exists(file), "the run that goes on is not the one before");
+            CHECK(!run.before().crashed && fs::exists(file), "the run that goes on is not the one before");
         }
-        const std::string said = lx::LastRun(file).before();
-        CHECK(said.find("v4.0.43.0") != std::string::npos && said.find("4100 MB in use") != std::string::npos, "a game that just stopped is told, with its last status");
-        CHECK(lx::LastRun(file).before().empty(), "and once");
+        const lx::LastRun::Before said = lx::LastRun(file).before();
+        CHECK(said.crashed && said.version == "v4.0.43.0" && said.status.find("4100 MB in use") != std::string::npos, "a game that just stopped is told, with its last status");
+        CHECK(!lx::LastRun(file).before().crashed, "and once");
         {
             lx::LastRun run(file);
             run.started("v");
             run.suspended(true);
         }
-        CHECK(lx::LastRun(file).before().empty(), "one the console froze first was closed as usual");
+        CHECK(!lx::LastRun(file).before().crashed, "one the console froze first was closed as usual");
         {
             lx::LastRun run(file);
             run.started("v");
             run.suspended(true), run.suspended(false);
         }
-        CHECK(!lx::LastRun(file).before().empty(), "but not one that went on after it");
+        CHECK(lx::LastRun(file).before().crashed, "but not one that went on after it");
+        {
+            lx::LastRun run(file);
+            run.started("v");
+            CHECK(run.crashed() && !run.crashed(), "a crash is noted once");
+            run.suspended(true);
+        }
+        CHECK(lx::LastRun(file).before().crashed, "and stays one as the console freezes the app to start it again");
         {
             lx::LastRun run(file);
             run.started("v");
             run.ended();
+            CHECK(!run.crashed(), "a crash after the game closed starts nothing again");
             run.status("status: late");
             run.suspended(false);
         }
-        CHECK(!fs::exists(file) && lx::LastRun(file).before().empty(), "a game that ended itself leaves nothing");
+        CHECK(!fs::exists(file) && !lx::LastRun(file).before().crashed, "a game that ended itself leaves nothing");
         fs::remove_all(dir);
     }
 
@@ -1164,6 +1231,8 @@ int main() {
     test_memory_limit();
     test_page_marks();
     test_graphics_retry();
+    test_page_cover();
+    test_crash_report();
     test_save_backup();
     test_update();
 

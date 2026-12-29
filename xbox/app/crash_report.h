@@ -1,0 +1,129 @@
+// What is said of a game that crashed, and the file kept of it: <drive>\Longshot\crash_reports\crash_<date>_<time>.txt, one file to
+// send with the last lines of both logs in it, as longshot_log.txt itself is gone two starts later.
+// Portable (no WinRT): xbox/app/test/test_app.cpp.
+#pragma once
+#include <algorithm>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace longshot_xbox {
+
+struct CrashSaid {
+    enum class Why { memory, driver, error, unknown } why = Why::unknown;
+    std::string what, advice;   // (for the player)
+    std::string line;           // (the log's own that says it, or "")
+};
+
+// The file's last `most` bytes, from a line's start on; "" of a file that is not there
+inline std::string last_lines(const std::filesystem::path& file, std::uintmax_t most) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec) return {};
+    std::ifstream f(file, std::ios::binary);
+    if (size > most) f.seekg(std::streamoff(size - most));
+    std::string text(size_t((std::min)(size, most)), '\0');
+    f.read(text.data(), std::streamsize(text.size()));
+    text.resize(size_t(std::max<std::streamsize>(f.gcount(), 0)));
+    if (size > most)
+        if (const size_t cut = text.find('\n'); cut != std::string::npos) text.erase(0, cut + 1);
+    return text;
+}
+
+// The launcher's log of the last game alone: earlier crashes are in the same file
+inline std::string last_game_of(const std::string& launcher_log) {
+    const size_t at = launcher_log.rfind("The game module loads:");
+    return at == std::string::npos ? std::string() : launcher_log.substr(at);
+}
+
+inline CrashSaid what_crashed(const std::string& game_log, const std::string& launcher_log) {
+    std::vector<std::string> lines;
+    const std::string all = game_log + "\n" + last_game_of(launcher_log);
+    for (size_t at = 0; at < all.size();) {
+        const size_t end = (std::min)(all.find('\n', at), all.size());
+        std::string l = all.substr(at, end - at);
+        if (l.rfind("[hos ", 0) == 0)
+            if (const size_t tag = l.find("] "); tag != std::string::npos) l.erase(0, tag + 2);
+        for (char& c : l)
+            if (static_cast<unsigned char>(c) < 32) c = ' ';
+        while (!l.empty() && l.back() == ' ') l.pop_back();
+        if (l.size() > 220) l = l.substr(0, 217) + "...";
+        if (!l.empty()) lines.push_back(std::move(l));
+        at = end + 1;
+    }
+    const auto has = [](const std::string& l, const char* s) { return l.find(s) != std::string::npos; };
+    const auto memory = [&](const std::string& l) { return has(l, "bad_alloc") || has(l, "out of memory") || has(l, "Out of memory"); };
+    CrashSaid said;
+    using Why = CrashSaid::Why;
+    // (a driver that stopped is why what comes after it fails)
+    for (const std::string& l : lines)
+        if (has(l, "device lost:")) {
+            said.why = Why::driver, said.line = l;
+            break;
+        }
+    for (size_t i = lines.size(); said.why == Why::unknown && i-- > 0;)
+        if (has(lines[i], "CRASH: exception") || has(lines[i], "FATAL:")) said.why = memory(lines[i]) ? Why::memory : Why::error, said.line = lines[i];
+    // (memory refused just before it is the likelier reason, and says more than the address it crashed at)
+    if (said.why == Why::unknown || said.why == Why::error)
+        for (size_t i = lines.size(), n = 0; i-- > 0 && n < 60; n++)
+            if (memory(lines[i])) {
+                said.why = Why::memory, said.line = lines[i];
+                break;
+            }
+    switch (said.why) {
+    case Why::memory:
+        said.what = "YeetShot ran out of memory.";
+        said.advice = "Choose Precompile before you play: shaders that are made already take no memory while the game loads. A lower output "
+                      "resolution on the Graphics tab helps too.";
+        break;
+    case Why::driver:
+        said.what = "The console's graphics driver stopped.";
+        said.advice = "Start the game again. Where the log names what the driver stopped in, the next start leaves that out.";
+        break;
+    case Why::error:
+        said.what = "An error in the program ended the game.";
+        said.advice = "Start the game again. If it happens at the same place, send the report.";
+        break;
+    case Why::unknown:
+        said.what = "The game stopped without a word. Most often the console closed it, for its memory or from the console's own menu.";
+        said.advice = "Start the game again. If it happens at the same place, send the report.";
+        break;
+    }
+    return said;
+}
+
+// The report, and the oldest of more than ten taken away. "" when it could not be written
+inline std::filesystem::path save_crash_report(const std::filesystem::path& folder, const std::tm& now, const CrashSaid& said, const std::string& about,
+                                               const std::string& version, const std::string& status, const std::string& game_log,
+                                               const std::string& launcher_log) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    char name[64], when[64];
+    std::strftime(name, sizeof name, "crash_%Y-%m-%d_%H-%M-%S.txt", &now);
+    std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &now);
+    const fs::path file = folder / name;
+    {
+        std::ofstream f(file, std::ios::binary | std::ios::trunc);
+        f << "YeetShot crash report, written " << when << "\n\nWhat happened: " << said.what << "\n";
+        if (!said.line.empty()) f << "The log says: " << said.line << "\n";
+        f << "The game ran with: " << version << "\nIts last status: " << status << "\nThis app: " << about
+          << "\n\n==== The game's log, its last lines (longshot_log.txt) ====\n" << (game_log.empty() ? "(there is none)\n" : game_log)
+          << "\n==== The launcher's log, its last lines (launcher.log) ====\n" << (launcher_log.empty() ? "(there is none)\n" : launcher_log);
+        f.flush();
+        if (!f) return {};
+    }
+    std::vector<fs::path> kept;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = it->path().filename().string();
+        if (n.rfind("crash_", 0) == 0 && it->path().extension() == ".txt") kept.push_back(it->path());
+    }
+    std::sort(kept.begin(), kept.end());   // (their names are their times)
+    for (size_t i = 0; i + 10 < kept.size(); ++i) fs::remove(kept[i], ec);
+    return file;
+}
+
+}  // namespace longshot_xbox

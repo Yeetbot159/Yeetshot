@@ -488,6 +488,10 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     void hos_backtrace(void), hos_hostcall_stats(void);
     hos_backtrace();
     hos_hostcall_stats();
+#ifdef LONGSHOT_UWP
+    void hos_uwp_crashed(void);
+    hos_uwp_crashed();
+#endif
     ExitProcess(3);
 }
 

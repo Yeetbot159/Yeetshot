@@ -22,6 +22,7 @@ struct Hooks {
     void (*say)(const char* line) = nullptr;            // (a line, on disk when it returns)
     void (*out_of_memory)(const char* what) = nullptr;  // (the player's notice, waited for; null: none)
     void (*more)() = nullptr;                           // (what else is known: the memory, the calls)
+    void (*last)() = nullptr;                           // (all is said: the console's app starts itself again here)
 };
 inline Hooks hooks;
 
@@ -53,6 +54,7 @@ inline void say_all(const char* none) noexcept {
     if (hooks.say) hooks.say(line);
     if (hooks.more) hooks.more();
     if (memory && hooks.out_of_memory) hooks.out_of_memory("the renderer's C++ allocations");
+    if (hooks.last) hooks.last();
 }
 
 /// std::terminate's (Microsoft's runtime keeps one a thread; the threads without it come to aborted all the same)

@@ -62,7 +62,7 @@ void init(winrt::Windows::UI::Core::CoreWindow const& window) {
 void set_note(void (*note)(const char* line)) { g_note = note; }
 
 void set_launcher(IUnknown* swapchain) {
-    if (g_compositor && swapchain) g_launcher.Brush(brush_for(swapchain));
+    if (g_compositor) g_launcher.Brush(swapchain ? brush_for(swapchain) : nullptr);
 }
 
 static void show_game(IUnknown* swapchain) {

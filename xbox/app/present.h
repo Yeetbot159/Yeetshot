@@ -13,7 +13,7 @@ void init(winrt::Windows::UI::Core::CoreWindow const& window);
 // Where a picture that could not be shown is said (the Activity log), before the first set_game. Any thread calls it
 void set_note(void (*note)(const char* line));
 
-// The launcher's swap chain (IDXGISwapChain1, CreateSwapChainForComposition); on the window's thread
+// The launcher's swap chain (IDXGISwapChain1, CreateSwapChainForComposition), or nullptr to let go of it; on the window's thread
 void set_launcher(IUnknown* swapchain);
 
 // The game's, or nullptr to take it away. Any thread: done on the window's, waited for (dcomp::Show)

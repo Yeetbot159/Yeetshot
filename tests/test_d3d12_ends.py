@@ -27,7 +27,7 @@ static void size() noexcept { std::vector<int> v; volatile size_t n = ~(size_t)0
 static void memory() noexcept { throw std::bad_alloc(); }
 static void other() noexcept { throw 7; }
 int main(int, char** v) {
-    ends::hooks = {say, notice, more};
+    ends::hooks = {say, notice, more, nullptr};
     std::set_terminate(ends::nothing_caught);
     std::signal(SIGABRT, ends::aborted);
     switch (atoi(v[1])) {

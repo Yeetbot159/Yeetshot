@@ -23,9 +23,20 @@ the game took about 2.6 GB for itself in Kokiri Forest, and the renderer with th
   `longshot_log.txt` or `launcher.log`: what went wrong, and how much memory was in use. If the console itself ends YeetShot, there is
   still no such line.
 
+- **The menu gives its memory back while you play.** YeetShot's menu and the game are one app, so the menu cannot close altogether. Its
+  picture, fonts and graphics device now go a few seconds after the game's first picture, and come back when the menu is needed.
+  `launcher.log` says how much memory was in use before and after.
+
 **Precompile** helps here too: a shader that is made before you play takes no memory while your save loads.
 
+## When the game crashes
+- **YeetShot tells you.** A pop-up says that the game crashed, why as far as the logs show, and what you can try.
+- **It opens again by itself where the console allows it.** Otherwise the pop-up waits for the next time you open YeetShot.
+- **A crash report is saved** in the drive's `Longshot\crash_reports` folder: one text file with the last lines of both logs. The newest ten are
+  kept. YeetShot sends it nowhere.
+
 ## If the picture freezes, or YeetShot closes
-Send `longshot_log.txt`, `longshot_log_previous.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with
+Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
+`longshot_log_previous.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with
 "MB in use", "refused the renderer memory", "has no", "FATAL" and "device lost", those with "standing still" and "is not made after", and the last 40
 lines.

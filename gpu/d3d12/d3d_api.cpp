@@ -361,7 +361,8 @@ void ends_said() {
                        logf("d3d12: %s", line);
                        if (host && host->log_flush) host->log_flush();
                    },
-                   [](const char* what) { if (host && host->out_of_memory) host->out_of_memory(what); }, calls_say};
+                   [](const char* what) { if (host && host->out_of_memory) host->out_of_memory(what); }, calls_say,
+                   [] { logf("d3d12: the app ends here"); }};   // (host/uwp/display_uwp.c: the console app starts again on it)
     std::set_terminate(ends::nothing_caught);
     // (looked up: one import more that the console's loader did not find would keep the renderer from loading. The runtime's own,
     // which the game's module shares; Mesa's DLL has one inside)
