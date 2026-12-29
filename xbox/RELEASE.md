@@ -24,6 +24,11 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
   it took two black pictures; now one is enough.
 
 ## Other fixes
+- **The page after the graphics driver stopped answers.** The game played on behind it, heard and steered, and no button did anything (issue
+  31). Now the game goes quiet, and the **Menu** button closes YeetShot so that you can start it again.
+- **5.1 on a console with fewer speakers.** With **Speaker layout** set to 5.1 by hand, one player heard the music and nobody speak (issue 31):
+  the game puts what people say in the centre alone. The app now puts every channel the console has no speaker for on the front pair, and the
+  log says which speakers the console has. No console has confirmed it yet; if voices are still missing, set the layout to **Stereo**.
 - **No more advice for a PC on the console** (issue 24): every start told you to close other programs and to add swap, which nobody can do on
   an Xbox. This one is in the game, not in the launcher: press **Update** on the Play tab to get it. The game plays the same without it.
 - **Images some effects write are no longer refused.** A Series S log had them "not bound", though Direct3D promises that the console can

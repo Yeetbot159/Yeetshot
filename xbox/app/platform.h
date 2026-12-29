@@ -29,5 +29,7 @@ void platform_on_focus(bool focused);
 void platform_on_suspend();
 void platform_on_resume();
 void platform_on_close();
+/// The game's picture is gone for good (the graphics driver stopped): the game runs on, with no sound and no buttons
+void platform_on_picture_lost();
 
 }  // namespace longshot_xbox

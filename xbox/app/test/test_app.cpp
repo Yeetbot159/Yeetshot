@@ -47,6 +47,7 @@
 #include "../profiles.h"
 #include "../save_backup.h"
 #include "../settings.h"
+#include "../speakers.h"
 #include "../update.h"
 #include "../waited_call.h"
 #include "../../../host/uwp/uwp_log.h"
@@ -403,6 +404,39 @@ static void test_lost_picture() {
     CHECK(!lx::page_takes_over(true, false, true), "not over a game that goes on");
     CHECK(!lx::page_takes_over(true, true, false), "nor when it is the page that shows: once is enough");
     CHECK(!lx::page_takes_over(false, true, true), "nor when no game runs");
+    CHECK(lx::closes_lost_game(0xCF, true, true, false) && lx::closes_lost_game(0x1B, true, true, false), "that page's one button closes the app");
+    CHECK(!lx::closes_lost_game(0xCF, true, false, true) && !lx::closes_lost_game(0xCF, true, false, false) &&
+              !lx::closes_lost_game(0xCF, true, true, true) && !lx::closes_lost_game(0xCF, false, true, false),
+          "never a game that plays or starts, nor the page with no game");
+    CHECK(!lx::closes_lost_game(0xC3, true, true, false), "A, pressed through what people say, does not");
+}
+
+// (5.1 on every console: what people say is in the centre alone, and nobody spoke: issue 31)
+static void test_speakers() {
+    float m[6 * lx::kMostSpeakers];
+    auto on = [&](int source, int speaker) { return m[source + 6 * speaker]; };
+    CHECK(lx::speaker_matrix(2, 0x3, m), "a TV");
+    CHECK(on(0, 0) == 1 && on(0, 1) == 0 && on(1, 1) == 1 && on(2, 0) > 0.7f && on(2, 0) == on(2, 1) && on(4, 0) > 0.7f &&
+              on(4, 1) == 0 && on(5, 1) > 0.7f && on(3, 0) == 0.5f, "the centre is on both sides, what is behind on its own");
+    CHECK(lx::speaker_matrix(2, 0, m) && on(2, 1) > 0.7f, "two with no names are a TV's");
+    CHECK(lx::speaker_matrix(6, 0x3F, m), "5.1");
+    for (int s = 0; s < 6; s++)
+        for (int d = 0; d < 6; d++) CHECK(on(s, d) == (s == d ? 1.0f : 0.0f), "5.1 is as the game made it");
+    CHECK(lx::speaker_matrix(6, 0x60F, m) && on(4, 4) == 1 && on(5, 5) == 1, "5.1 with its pair at the sides");
+    CHECK(lx::speaker_matrix(8, 0x63F, m) && on(2, 2) == 1 && on(4, 4) == 1 && on(5, 5) == 1 && on(4, 6) == 0, "7.1");
+    CHECK(lx::speaker_matrix(4, 0x33, m) && on(2, 0) > 0.7f && on(4, 2) == 1 && on(5, 3) == 1, "four with no centre");
+    for (uint32_t mask : {0x3u, 0xBu, 0x7u, 0x33u, 0x3Fu, 0x60Fu, 0x63Fu, 0xFFu}) {
+        uint32_t n = 0;
+        for (uint32_t b = mask; b; b &= b - 1) n++;
+        CHECK(lx::speaker_matrix(n, mask, m), "a layout with a front pair");
+        for (int s = 0; s < 6; s++) {
+            float sum = 0;
+            for (uint32_t d = 0; d < n; d++) sum += on(s, int(d));
+            CHECK(sum >= 0.7f, "no channel of the game's is lost");
+        }
+    }
+    CHECK(!lx::speaker_matrix(1, 0x4, m) && !lx::speaker_matrix(8, 0, m) && !lx::speaker_matrix(6, 0x3, m) && !lx::speaker_matrix(9, 0x7FF, m),
+          "what is not known is Windows' to mix");
 }
 
 // (A held on Build for half a second was "A twice", and stopped the build)
@@ -503,6 +537,7 @@ int main() {
     test_held_keys();
     test_last_work();
     test_lost_picture();
+    test_speakers();
     test_write_file();
     test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");

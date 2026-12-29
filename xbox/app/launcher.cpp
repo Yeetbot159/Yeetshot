@@ -1410,6 +1410,9 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         w.KeyDown([this](auto&&, KeyEventArgs const& e) {
             lx::platform_on_key(unsigned(e.VirtualKey()), true);
             if (!g_playing && keys_.takes(unsigned(e.VirtualKey()), e.KeyStatus().WasKeyDown, GetTickCount64())) key(e.VirtualKey());
+            if (!e.KeyStatus().WasKeyDown &&
+                lx::closes_lost_game(unsigned(e.VirtualKey()), g_playing, g_start_failed, lx::present::game_shown()))
+                close_lost_game();
         });
         w.KeyUp([this](auto&&, KeyEventArgs const& e) {
             lx::platform_on_key(unsigned(e.VirtualKey()), false);
@@ -1539,12 +1542,27 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             if (lx::page_takes_over(g_playing, g_start_failed, lx::present::game_shown())) {
                 S.log("The game's picture is taken away: no more will come.");
                 lx::present::set_game(nullptr);
+                lx::platform_on_picture_lost();   // (it played on behind the page, heard and steered: issue 31)
+                S.note("The picture stopped: the console's graphics driver gave up. Press the Menu button to close YeetShot, then start it again.");
             }
             draw();
         }
     }
 
 private:
+    // (as the menu's Quit: the game writes a save it is in first. A thread that hangs in the stopped driver may keep it from that)
+    void close_lost_game() {
+        if (closing_) return;
+        closing_ = true;
+        S.note("Closing...");
+        lx::platform_on_close();
+        std::thread([] {
+            Sleep(15000);
+            TerminateProcess(GetCurrentProcess(), 0);
+        }).detach();
+    }
+    bool closing_ = false;
+
     void key(VirtualKey k) {
         const bool up = k == VirtualKey::Up || k == VirtualKey::GamepadDPadUp || k == VirtualKey::GamepadLeftThumbstickUp;
         const bool down = k == VirtualKey::Down || k == VirtualKey::GamepadDPadDown || k == VirtualKey::GamepadLeftThumbstickDown;
@@ -1734,7 +1752,7 @@ private:
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.stopping ? std::string("Stopping...") : S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Update", update, false, false, false, true},
-                {"Play", g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
+                {"Play", g_playing && g_start_failed ? "Press the Menu button to close" : g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
             };
         }
         const auto& t = S.tuning;

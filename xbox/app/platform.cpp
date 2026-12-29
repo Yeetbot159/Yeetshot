@@ -24,6 +24,7 @@
 
 #include "dcomp_shim.h"
 #include "gamepad_keys.h"
+#include "speakers.h"
 #include "waited_call.h"
 
 namespace longshot_xbox {
@@ -38,6 +39,7 @@ winrt::Windows::UI::Core::CoreWindow g_window{nullptr};
 PlatformPaths g_paths;
 std::function<void(const std::string&)> g_note, g_log;   // (the page and launcher.log; launcher.log alone)
 volatile uint8_t g_keys[256];
+std::atomic<bool> g_picture_lost{false};   // (platform_on_picture_lost)
 std::atomic<int> g_width{1920}, g_height{1080}, g_refresh_mhz{0};
 std::mutex g_events_mu;
 std::deque<LongshotUwpEvent> g_events;
@@ -193,6 +195,22 @@ void log_audio_failure(const char* operation, HRESULT result) {
     else log_line(line);
 }
 
+// (the game's 5.1 on what the console has: speakers.h. Said in the log, which is how a report tells which it was)
+void set_speakers(IXAudio2SourceVoice* voice) {
+    XAUDIO2_VOICE_DETAILS d{};
+    g_master->GetVoiceDetails(&d);
+    DWORD mask = 0;
+    g_master->GetChannelMask(&mask);   // (failed: 0, two speakers are a TV's then)
+    float matrix[6 * kMostSpeakers];
+    const bool ours = speaker_matrix(d.InputChannels, mask, matrix);
+    if (const HRESULT r = ours ? voice->SetOutputMatrix(g_master, 6, d.InputChannels, matrix) : S_OK; FAILED(r))
+        log_audio_failure("SetOutputMatrix", r);
+    char line[128];
+    std::snprintf(line, sizeof line, "audio: the game's 5.1 on the console's %u speakers (mask %#lx)%s", unsigned(d.InputChannels),
+                  static_cast<unsigned long>(mask), ours ? "" : ", mixed by Windows");
+    log_kept(line);
+}
+
 void* audio_open(uint32_t rate, uint32_t channels, uint32_t bits) {
     if (!rate || rate > 192000 || !channels || channels > 8 || bits != 16) return nullptr;
     {
@@ -226,6 +244,7 @@ void* audio_open(uint32_t rate, uint32_t channels, uint32_t bits) {
         delete s;
         return nullptr;
     }
+    if (channels == 6) set_speakers(s->voice);
     result = s->voice->Start();
     if (FAILED(result)) {
         log_audio_failure("source voice Start", result);
@@ -330,6 +349,7 @@ int read_gaming_input(uint32_t user_index, LongshotUwpGamepad* out) {
 
 int gamepad_read(uint32_t user_index, LongshotUwpGamepad* out) {
     if (!out) return 0;
+    if (g_picture_lost) return std::memset(out, 0, sizeof *out), 0;   // (nobody plays what they cannot see)
     const bool worked = g_gamepads.reader_works(), played = g_gamepads.keys_played();
     const int r = g_gamepads.choose(user_index, read_gaming_input(user_index, out), *out, g_keys);
     if (g_note && !worked && g_gamepads.reader_works()) g_note("Controller: the game reads it (Windows.Gaming.Input).");
@@ -393,6 +413,7 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
 }
 
 void platform_on_key(unsigned vk, bool down) {
+    if (g_picture_lost) return;
     if (vk < 256) g_keys[vk] = down ? 1 : 0;
     if (down) g_gamepads.key_down(vk);
 }
@@ -414,5 +435,12 @@ void platform_on_suspend() {
 }
 void platform_on_resume() { push(LONGSHOT_UWP_EV_RESUME); }
 void platform_on_close() { push(LONGSHOT_UWP_EV_CLOSE); }
+void platform_on_picture_lost() {
+    g_picture_lost = true;
+    for (auto& k : g_keys) k = 0;
+    for (uint32_t i = 0; i < 4; ++i) gamepad_rumble(i, 0, 0);
+    std::lock_guard lk(g_audio_mutex);
+    if (g_master) g_master->SetVolume(0);
+}
 
 }  // namespace longshot_xbox

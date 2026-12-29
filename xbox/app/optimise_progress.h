@@ -86,4 +86,10 @@ inline bool start_failed(const std::string& line) {
 /// picture stands still for good then, and what the player can do is said on the page under it
 inline bool page_takes_over(bool playing, bool failed, bool picture_up) { return playing && failed && picture_up; }
 
+/// Whether a press of the Menu button (Escape on a keyboard) closes the app: the game runs with no picture to come, and the page that says so is
+/// shown. Every button did nothing there, and the page looked frozen (issue 31). Not A: it is pressed through what people say
+inline bool closes_lost_game(unsigned vk, bool playing, bool failed, bool picture_up) {
+    return (vk == 0xCF || vk == 0x1B) && playing && failed && !picture_up;
+}
+
 }  // namespace longshot_xbox
