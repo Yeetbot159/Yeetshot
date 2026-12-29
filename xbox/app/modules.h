@@ -137,6 +137,8 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  200 KB of DXIL, and the driver stopped in the one of 220, issue 30)
         {"RX_D3D12_SSBO_LOOP", "1"},
         {"RX_D3D12_STUCK_S", "15"},
+        // (the few that take the driver long all the same, 16 to 23 s each at every start: made ahead while the menus play)
+        {"RX_D3D12_WARM_COMPUTE", "1"},
         // (and one that is large all the same never gets to the driver, which stopped in one of 300 KB and took the picture with it.
         //  On 4.0.46 one of 211 KB was made in 16 s, and the driver stopped in one of 220. With their writes' search in a loop the
         //  culling's should be under 100, so that none should be left out)

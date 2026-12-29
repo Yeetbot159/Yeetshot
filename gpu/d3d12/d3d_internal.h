@@ -728,6 +728,13 @@ bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob);
 /// (any thread) pso's blob kept for the next runs, under key: once, unless again (the driver refused the blob kept, which this
 /// one replaces)
 void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again = false);
+/// (any thread; RX_D3D12_WARM_COMPUTE) The compute pipelines earlier runs took long to make are made ahead on the idle lane, from
+/// the first call with the compute root signature on
+void warm_begin(ID3D12RootSignature* root);
+/// (a worker) The pipeline made ahead for key, waited for while it is being made. false: none, the caller makes it
+bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);
+/// (a worker) d's pipeline took ns to make: its shader kept for the next run when that was long
+void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns);
 /// (d3d_draw.cpp) The root signatures every pipeline is made with, as serialized, hashed: in the store's stamp
 uint64_t roots_hash();
 

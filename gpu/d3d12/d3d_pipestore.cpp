@@ -10,6 +10,12 @@
 // patches pipelines' shaders, and a blob of a patched one is no other run's).
 // Off on the Xbox's driver, which loses the device with it (file_open); RX_D3D12_PIPELINE_STORE=1: on there too.
 // RX_D3D12_PIPELINE_STORE_MB: how large the file may grow (4096 MB); past it nothing more is added.
+//
+// Where the store is off, RX_D3D12_WARM_COMPUTE=1 (the Xbox's) keeps the shaders, not the driver's blobs, of the compute
+// pipelines that took a second or more: longshot_d3d12_slow_compute.bin, the same layout of file. The next run makes those again
+// on the idle lane from its first pipeline on, one at a time, while the menus and the movies play. A Series S took 16 to 23 s for each of a
+// few culling programs, at every start, as Kokiri Forest came in and the picture stood still (issue 30). The game gets the one
+// made, or waits for the one being made (d3d_warm.h). Good for one translator too: with another its shaders are others.
 #include <io.h>
 #include <algorithm>
 #include <cstdio>
@@ -21,6 +27,8 @@
 
 #include "d3d_cachefile.h"   // (cache_file, cache_lock: the game folder's cache/, one Longshot at a time)
 #include "d3d_internal.h"
+#include "d3d_shader.h"   // (translator_stamp)
+#include "d3d_warm.h"
 
 namespace d3d {
 namespace {
@@ -204,6 +212,103 @@ void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again) {
     if (FAILED(pso->GetCachedBlob(blob.put())) || !blob) return;
     std::lock_guard<std::mutex> lk(store_mu);
     add_blob(key, blob.get(), again);
+}
+
+namespace {
+
+constexpr size_t kWarmMost = 32;                // (pipelines kept to make ahead)
+constexpr int64_t kWarmBytes = 8ll << 20;       // (their file)
+std::mutex slow_mu;                             // the file's: the workers add
+PipeFile slow_file;                             // (slow_mu)
+WarmTable<PipeKey, KeyHash, ID3D12PipelineState*> warm;   // (each made held by a reference of its own, for good)
+std::atomic<ID3D12RootSignature*> warm_root{nullptr};     // the root signature they are made with; null: off
+std::vector<PipeKey> warm_keys;                 // (the idle lane's, one at a time)
+size_t warm_at = 0, warm_made = 0;              // (as above)
+int64_t warm_t0 = 0;                            // (as above)
+
+std::string slow_path() { return cache_file("longshot_d3d12_slow_compute.bin"); }
+
+/// (the idle lane) The next of them made, then the one after it put behind what the lane has
+void warm_next() {
+    for (; warm_at < warm_keys.size(); warm_at++) {
+        if (memory_level() > 0) {   // (near the limit: the game's own first)
+            logf("d3d12: %zu slow compute pipelines are not made ahead: memory is short", warm_keys.size() - warm_at);
+            return;
+        }
+        const PipeKey key = warm_keys[warm_at];
+        std::vector<uint8_t> dxil;
+        {
+            std::lock_guard<std::mutex> g(slow_mu);
+            if (!slow_file.find(key, dxil)) continue;
+        }
+        if (!device_there() || !warm.begin(key, thread_handle())) continue;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = warm_root.load(std::memory_order_acquire);
+        d.CS = {dxil.data(), dxil.size()};
+        Ref<ID3D12PipelineState> pso;
+        const HRESULT hr = dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(pso.put()));
+        if (SUCCEEDED(hr) && pso) warm_made++, pso->AddRef();
+        warm.end(key, SUCCEEDED(hr) ? pso.get() : nullptr);
+        if (!device_there()) {   // (whatever it was that stopped the driver: the next start does as one without the file)
+            std::lock_guard<std::mutex> g(slow_mu);
+            slow_file.close();
+            remove(slow_path().c_str());
+            return logf("d3d12: the device went while slow compute pipelines were made ahead (%#lx): none are at the next start",
+                        (unsigned long)hr);
+        }
+        warm_at++;
+        return job_push_idle(warm_next);
+    }
+    logf("d3d12: %zu of %zu slow compute pipelines were made ahead, in %.1f s", warm_made, warm_keys.size(),
+         (double)(work_clock() - warm_t0) / 1e9);
+}
+
+}  // namespace
+
+void warm_begin(ID3D12RootSignature* root) {
+    static const bool on = env_int("RX_D3D12_WARM_COMPUTE", 0) > 0 && debug_level() <= 0;
+    static std::atomic<bool> begun{false};
+    if (!on || !root || begun.load(std::memory_order_relaxed) || begun.exchange(true)) return;
+    const std::string path = slow_path();
+    {
+        std::lock_guard<std::mutex> g(slow_mu);
+        if (!cache_lock(path)) return logf("d3d12: another Longshot uses %s: no pipeline is made ahead", path.c_str());
+        if (!slow_file.open(path.c_str(), store_stamp() ^ translator_stamp() * 31, kWarmBytes))
+            return logf("d3d12: %s does not open: no pipeline is made ahead", path.c_str());
+        for (const auto& [key, place] : slow_file.index) warm_keys.push_back(key), warm.add(key);
+        std::sort(warm_keys.begin(), warm_keys.end(),   // (the order they were first asked for)
+                  [](const PipeKey& a, const PipeKey& b) { return slow_file.index[a].at < slow_file.index[b].at; });
+    }
+    warm_root.store(root, std::memory_order_release);
+    if (warm_keys.empty()) return;
+    logf("d3d12: %zu compute pipelines earlier runs took long to make are made ahead, one at a time (RX_D3D12_WARM_COMPUTE)",
+         warm_keys.size());
+    warm_t0 = work_clock();
+    job_push_idle(warm_next);
+}
+
+bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out) {
+    if (!root || warm_root.load(std::memory_order_acquire) != root) return false;
+    const int64_t t0 = work_clock();
+    const auto made = warm.take(key, [](void* thread) {
+        if (thread) SetThreadPriority(thread, THREAD_PRIORITY_NORMAL);   // (the lane's lowest until now; the worker sets it back)
+    });
+    if (!made) return false;
+    (*made)->AddRef();
+    out.reset();
+    out.p = *made;
+    static std::atomic<int> told{0};
+    if (told++ < 32)
+        logf("d3d12: a slow compute pipeline was made ahead: the game waited %.1f s for it", (double)(work_clock() - t0) / 1e9);
+    return true;
+}
+
+void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns) {
+    if (!worth_warming(ns) || !d.pRootSignature || warm_root.load(std::memory_order_acquire) != d.pRootSignature) return;
+    std::lock_guard<std::mutex> g(slow_mu);
+    if (!slow_file.f || slow_file.index.size() >= kWarmMost) return;
+    if (!slow_file.add(key, (const uint8_t*)d.CS.pShaderBytecode, d.CS.BytecodeLength))
+        logf("d3d12: a slow compute pipeline's shader was not written: none are kept from here on");
 }
 
 }  // namespace d3d

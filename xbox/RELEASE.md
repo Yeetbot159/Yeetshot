@@ -14,10 +14,14 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **Only a shader as large as the ones that stopped the driver is left out**, over 216 KB, and the log names it. None should be that large any
   more. If one is, something may be missing from the picture, in place of no picture.
 - **The first start after this update is slower:** the shaders are made again.
+- **Less waiting at the forest from the second visit on.** A few shaders took the console 16 to 23 seconds each, at every start, and the
+  picture stood still for them. The next start makes those again in the background, one at a time, while you are in the menus. The first
+  visit after this update still waits.
 - **A shader that stops the graphics driver is left out at the next start.** Two logs of a Series S on 4.0.45.93 show it: the picture stood
   still for six minutes, and then the driver stopped as it made the same shader, at each start. If one still does it, the log names it and the
   next start goes past it; something may be missing from the picture. Only that one: others that were being made as the driver stopped, or that
-  a stopped driver never finished, were left out too, for nothing.
+  a stopped driver never finished, were left out too, for nothing. One that did it within 20 seconds was not named the first time, so that
+  it took two black pictures; now one is enough.
 
 ## Other fixes
 - **No more advice for a PC on the console** (issue 24): every start told you to close other programs and to add swap, which nobody can do on

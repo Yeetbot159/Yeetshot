@@ -1,0 +1,118 @@
+"""Direct3D 12: the compute pipelines that took the driver long are made ahead at the next start, once each.
+
+A Series S took 16 to 23 s for each of a few culling programs, at every start, with the picture standing still (issue 30).
+gpu/d3d12/d3d_warm.h, run here with threads:
+- one that is made is handed over, one being made is waited for (its thread hurried first), never made a second time beside it;
+- one the game asks for before its turn is the game's to make, and the idle lane passes it over;
+- one the driver refused is the game's to make; what is not on the list costs nothing;
+- only what took one second to a minute is worth it.
+And where it is used: the console alone has it on, a shader kept is good for one driver and one translator, only the game's root
+signature counts, and a lost device clears the list. No GPU, driver or game file:
+
+python -I -B tests/test_d3d12_warm.py [--cxx g++]
+"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from srccut import block  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+ROOT = Path(__file__).resolve().parents[1]
+D3D = ROOT / "gpu" / "d3d12"
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--cxx", default="g++")
+a = p.parse_args()
+
+
+def need(ok, why):
+    if not ok:
+        raise SystemExit("FAIL: " + why)
+
+
+store = re.sub(r"//[^\n]*", "", (D3D / "d3d_pipestore.cpp").read_text(encoding="utf-8"))
+begin = block(store, "void warm_begin(ID3D12RootSignature* root)")
+need('env_int("RX_D3D12_WARM_COMPUTE", 0)' in begin, "on where nothing asked for it")
+need("store_stamp() ^ translator_stamp()" in begin, "a shader of another driver's or translator's run is made ahead")
+nxt = block(store, "void warm_next()")
+need("memory_level() > 0" in nxt and nxt.index("memory_level() > 0") < nxt.index("CreateComputePipelineState"), "made ahead near the memory limit")
+need("remove(slow_path().c_str())" in nxt, "a start that lost the device making them does it again at the next")
+for fn in ("bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out)",
+           "void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns)"):
+    need(re.search(r"warm_root\.load\(std::memory_order_acquire\) != (root|d\.pRootSignature)", block(store, fn)), f"{fn}: any root signature")
+modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
+need('{"RX_D3D12_WARM_COMPUTE", "1"}' in modules, "the console does not make them ahead")
+
+TEST = r'''
+#include "d3d_warm.h"
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <thread>
+#include <vector>
+using namespace d3d;
+#define NEED(x) do { if (!(x)) { printf("FAIL: line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+using Table = WarmTable<int, std::hash<int>, const int*>;
+int main() {
+    static int things[64], lane;
+    const auto none = [](void*) { NEED(!"hurried"); };
+    {
+        Table t;
+        NEED(!t.take(1, none) && !t.begin(1, &lane));
+        for (int k = 1; k <= 4; k++) t.add(k);
+        NEED(!t.take(9, none));
+        NEED(t.begin(1, &lane) && !t.begin(1, &lane));
+        t.end(1, &things[1]);
+        NEED(t.take(1, none) == &things[1] && t.take(1, none) == &things[1]);   // (two programs of the same shader)
+        NEED(!t.take(2, none) && !t.begin(2, &lane) && !t.take(2, none));       // (the game's before its turn)
+        NEED(t.begin(3, &lane));
+        t.end(3, nullptr);                                                      // (refused)
+        NEED(!t.take(3, none));
+        NEED(t.begin(4, &lane));
+        std::atomic<int> hurried{0};
+        std::atomic<bool> ended{false};
+        std::thread w([&] {
+            while (!hurried) std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            ended = true;
+            t.end(4, &things[4]);
+        });
+        const auto got = t.take(4, [&](void* th) { NEED(th == &lane); hurried++; });
+        NEED(got == &things[4] && ended && hurried == 1);
+        w.join();
+    }
+    for (int round = 0; round < 300; round++) {   // (the lane and two of the game's threads at once: each made once)
+        Table t;
+        std::atomic<int> made[24]{};
+        for (int k = 0; k < 24; k++) t.add(k);
+        std::thread idle([&] {
+            for (int k = 0; k < 24; k++) if (t.begin(k, &lane)) made[k]++, t.end(k, &things[k]);
+        });
+        std::thread game([&] {
+            for (int k = 23; k >= 0; k--) {
+                const auto got = t.take(k, [](void*) {});
+                if (got) NEED(*got == &things[k]);
+                else made[k]++;
+            }
+        });
+        idle.join(), game.join();
+        for (int k = 0; k < 24; k++) NEED(made[k] == 1);
+    }
+    constexpr int64_t S = 1'000'000'000;
+    NEED(!worth_warming(S - 1) && worth_warming(S) && worth_warming(23 * S) && !worth_warming(60 * S));
+    puts("ok");
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    src, exe = Path(d) / "t.cpp", Path(d) / "t.exe"
+    src.write_text(TEST, encoding="utf-8")
+    subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread", f"-I{D3D}", str(src), "-o", str(exe)], check=True)
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    need(r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr)
+print("PASS: slow compute pipelines are made ahead once each, waited for while they are made, and never beside the game's own")

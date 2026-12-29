@@ -134,6 +134,7 @@ int main() {
     NEED(!stopped_in_pipeline(true, true, 38 * S, g.stopped(9, 4)));     // (the numbers make no sense)
     g.pass();
     NEED(!stopped_in_pipeline(true, true, 8 * S, g.stopped(6, 6)) && stopped_in_pipeline(true, true, 38 * S, g.stopped(6, 6)));
+    NEED(stopped_in_pipeline(true, true, 19008 * (S / 1000), g.stopped(6, 6)));   // (78ccf147's, in the first run that lost it)
     NEED(pipeline_blamed(0) && !pipeline_blamed(1));                     // (three were being made: the first back, and no other)
     // (the console's limit against the sizes and times of the players' logs)
     for (uint64_t fine : {15816, 19476, 33064, 64276, 89348, 95576, 101664, 215724}) NEED(!compute_too_large(fine, 216));

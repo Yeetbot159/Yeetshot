@@ -84,10 +84,11 @@ private:
 /// Whether the driver stopped in making a pipeline: the device was there as it began, is gone as it failed, `ns` later, and the GPU
 /// (`s`: what it stopped in) had finished what it was given. A Series S lost its device so at each start, 38 s into the same
 /// compute program, which nothing named (issue 29). `s.loose` draws the GPU does not number may be the cause as well, but no
-/// draw takes 20 s; a pipeline refused in less than 5 s was refused because the device had gone
+/// draw takes 10 s (20 until 78ccf147 took the driver with it after 19.0, issue 30: the draws are numbered only from the second loss
+/// on, so it would have taken two); a pipeline refused in less than 5 s was refused because the device had gone
 inline bool stopped_in_pipeline(bool there_before, bool gone_now, int64_t ns, const CrumbRing::Stopped& s) {
     constexpr int64_t kSecond = 1'000'000'000;
-    return there_before && gone_now && ns >= 5 * kSecond && s.known && s.in.empty() && (!s.loose || ns >= 20 * kSecond);
+    return there_before && gone_now && ns >= 5 * kSecond && s.known && s.in.empty() && (!s.loose || ns >= 10 * kSecond);
 }
 
 /// Whether one more pipeline is blamed for the device's loss, `blamed` of this run being so already: the first to come back alone.

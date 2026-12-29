@@ -3479,8 +3479,15 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
         if (told++ < 8)
             logf("d3d12: the pipeline store: the driver refused a blob (%#lx): the pipeline is made again", (unsigned long)hr);
     }
+    constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
+    warm_begin(early_root.load(std::memory_order_acquire));
+    if constexpr (compute)
+        if (warm_take(key, d.pRootSignature, out)) return *stored = true, S_OK;
+    const int64_t t0 = work_clock();
     const HRESULT hr = create(d);
     if (SUCCEEDED(hr)) pipestore_add(key, out.get(), refused);
+    if constexpr (compute)
+        if (SUCCEEDED(hr)) warm_add(key, d, work_clock() - t0);
     return hr;
 }
 
