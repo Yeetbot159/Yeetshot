@@ -58,7 +58,7 @@ int making = 0;                           // (jobs_mu) the workers making someth
 bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's ended without its job
 std::vector<JobRef> running;              // (jobs_mu) the jobs workers run
 int replaced = 0;                         // (jobs_mu) the workers started in place of one that is stuck, at once
-constexpr int kReplacedMost = 8;          // (each a compiler's memory and a thread that never rests)
+int stuck = 0;                            // (jobs_mu) the workers that are
 constexpr int kEndless = 60;              // (seconds: a program's pipeline not made by then is not asked for again)
 constexpr int kLaterWait = 8;             // (seconds a wait lasts once one ended without its job: the console's large ones take 4 to 6)
 constexpr int kIdleMost = 2;              // (the idle lane's work running at once: the other workers stay free for jobs)
@@ -109,7 +109,8 @@ void worker() {
             {
                 std::lock_guard<std::mutex> g(jobs_mu);
                 running.erase(std::find(running.begin(), running.end(), j));
-                if (!j->stuck) making--;
+                if (j->stuck) stuck--;
+                else making--;
                 if (j->replaced) ends = true, replaced--;
             }
             if (j->program && j->seconds >= kEndless) endless_drop(j->program);   // (it did end)
@@ -244,28 +245,33 @@ void jobs_tick() {
         bool another;
     };
     std::vector<Told> told;
+    const int level = memory_level();
     {
         std::lock_guard<std::mutex> g(jobs_mu);
         for (const JobRef& j : running) {
             j->seconds++;
             if (j->seconds == most) {
                 j->stuck = true;
-                making--;
+                stuck++, making--;
                 if (j->worker) SetThreadPriority(j->worker, THREAD_PRIORITY_LOWEST);
-                if (replaced < kReplacedMost) {
-                    j->replaced = true, replaced++;
-                    std::thread(worker).detach();
-                }
-                told.push_back({j->program, j->seconds, j->replaced});
+                told.push_back({j->program, j->seconds, false});
             }
             if (j->seconds == kEndless && j->program) told.push_back({j->program, j->seconds, false});
         }
+        // (each second, not only as one gets stuck: one kept back near the limit is replaced once there is room again)
+        for (const JobRef& j : running) {
+            if (!j->stuck || j->replaced || !pressure_replaces(level, workers + replaced - stuck, replaced)) continue;
+            j->replaced = true, replaced++;
+            std::thread(worker).detach();
+            told.push_back({j->program, j->seconds, true});
+        }
     }
     for (const Told& t : told) {
-        if (t.seconds == most)
-            logf("d3d12: a worker has made one thing for %d s (program %016llx)%s", t.seconds, (unsigned long long)t.program,
-                 t.another ? ": another worker takes its place (RX_D3D12_STUCK_S)" : "");
-        if (t.seconds == kEndless && t.program) endless_add(t.program);
+        if (t.another)
+            logf("d3d12: another worker takes the place of program %016llx's (RX_D3D12_STUCK_S)", (unsigned long long)t.program);
+        else if (t.seconds == most)
+            logf("d3d12: a worker has made one thing for %d s (program %016llx)", t.seconds, (unsigned long long)t.program);
+        if (!t.another && t.seconds == kEndless && t.program) endless_add(t.program);
     }
     queued_cv.notify_all();   // (one that was held back for the job that is stuck)
 }

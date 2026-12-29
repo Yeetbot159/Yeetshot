@@ -9,7 +9,7 @@ making a large shader, and its graphics driver stopped. The workers' own code, w
   still made; a wait raises the worker that runs its job, which goes back below the game's threads after it;
 - a wait with an end never makes its job on the thread that waits, not even the first one (the replay stood in the compiler);
 - jobs that never end take no worker: with all three held, three others make the rest, near the limit too, and once the held ones
-  end there are three again. A program not done after a minute is told, and told again when it ends after all.
+  end there are three again. Near the limit one takes the place of all three, the others once there is room. A program not done after a minute is told, and told again when it ends after all.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pressure.py [--cxx g++]
@@ -85,6 +85,7 @@ int main() {
     CHECK(pressure_level(9000, 0) == 0 && pressure_level(4600, 5024) == 0 && pressure_level(4624, 5024) == 1);
     CHECK(pressure_level(4874, 5024) == 2 && pressure_level(5058, 5024) == 3);
     CHECK(pressure_workers(0, 3) == 3 && pressure_workers(1, 3) == 1 && pressure_workers(3, 1) == 1 && pressure_workers(3, 0) == 0);
+    CHECK(pressure_replaces(0, 2, 7) && !pressure_replaces(0, 0, 8) && !pressure_replaces(1, 1, 1) && pressure_replaces(3, 0, 1));
     CHECK(pressure_count_ms(4324, 5024) < pressure_count_ms(2000, 5024) && pressure_count_ms(4324, 0) == 2000);
     for (int i = 0; i < 12; i++) job_push(work);
     all(12);
@@ -172,6 +173,29 @@ int main() {
     release = false, now_running = 0;
     std::vector<JobRef> held;
     std::atomic<int> holding{0};
+    for (int i = 0; i < 3; i++)
+        held.push_back(job_push([&] {
+            holding++;
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }, false, 100));
+    while (holding < 3) std::this_thread::yield();
+    done = 0, most = 0, level = 1;
+    for (int i = 0; i < 6; i++) job_push(work);
+    jobs_tick(), jobs_tick(), jobs_tick(), jobs_tick();
+    all(6);
+    level = 0, done = 0, most = 0;   // (near the limit one took the place of the three, not three: each would hold a compiler's memory)
+    for (int i = 0; i < 6; i++) job_push(work);
+    all(6);
+    CHECK(most == 1);
+    jobs_tick();   // (there is room again: the other two)
+    done = 0;
+    for (int i = 0; i < 12; i++) job_push(work);
+    all(12);
+    CHECK(most == 3);
+    release = true;
+    for (const JobRef& j : held) job_wait(j);
+    held.clear(), release = false, holding = 0, now_running = 0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));   // (the replaced ones end)
     for (int i = 0; i < 3; i++)
         held.push_back(job_push([&] {
             holding++;

@@ -22,6 +22,10 @@ inline int pressure_level(uint64_t used_mb, uint64_t limit_mb) {
 /// hundred, while it does. One near the limit: never none, as the replay waits for some of them
 inline int pressure_workers(int level, int workers) { return level >= 1 && workers > 1 ? 1 : workers; }
 
+/// Whether another worker takes the place of one that is stuck in the driver's compiler, which keeps its memory, some hundred MB:
+/// 8 at most. Near the limit only when every worker is stuck (`free` the ones that are not): one goes on, as pressure_workers says
+inline bool pressure_replaces(int level, int free, int replaced) { return replaced < 8 && (level < 1 || free <= 0); }
+
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {
     return limit_mb && used_mb + 900 >= limit_mb ? 500 : 2000;
