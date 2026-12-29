@@ -118,7 +118,10 @@ int main() {
     // (60 a second or nearly: off; 30: one refresh each; 20: two and one; 15: two each; it does not come and go round 36 a second)
     const bool ok = is(16 * ms, false, false, 0, 0) & is(22 * ms, true, false, 0, 0) & is(27 * ms, false, false, 0, 0) & is(27 * ms, true, true, 1, 1) &
                     is(33 * ms, false, true, 1, 1) & is(36 * ms, true, true, 1, 1) & is(50 * ms, true, true, 2, 1) & is(66 * ms, true, true, 2, 2) &
-                    is(400 * ms, true, true, 4, 4) & is(0, true, false, 0, 0);
+                    is(400 * ms, true, true, 4, 4) & is(0, true, false, 0, 0) &
+                    // (a GPU that needs 30 ms, the game itself 10: on, and it stays on; both quick: off)
+                    is(d3d::framegen_work(10 * ms, 30 * ms), false, true, 1, 1) & is(d3d::framegen_work(10 * ms, 30 * ms), true, true, 1, 1) &
+                    is(d3d::framegen_work(10 * ms, 12 * ms), true, false, 0, 0);
     return ok ? 0 : 1;
 }
 """, encoding="utf-8")

@@ -46,7 +46,8 @@ Hud& hud() {
 std::atomic<bool> making{false};
 bool paced = false;                              // (the pace is on: framegen_pace's was_on)
 int64_t last_frame = -1;                         // (the last of the game's frames the interpolation was given)
-int64_t work_ns = 0, shown_at = 0;               // (the game's own time a frame, smoothed; when the last frame's presents were done)
+int64_t work_ns = 0, shown_at = 0;               // (the time a frame needs, framegen_work; when the last frame's presents were done)
+int64_t cpu_ns = 0, gpu_ns = 0, gpu_seen = 0;    // (its two parts, smoothed; the GPU's time counted so far)
 const char* told = nullptr;
 uint64_t frames_made = 0, frames_asked = 0;
 
@@ -238,8 +239,8 @@ Image* framegen_frame(Target* src, const mkwvk::PresentSourceRect& r, int64_t no
         if (!pass(over, {&h.shown, &h.layer}, {made}, push, sizeof push, h.w, h.h)) return none("the HUD's pass was not recorded");
     }
     if (!making.exchange(true) && told != why)
-        logf("d3d12: frame generation: AMD FSR 3.1 makes a frame between each two of the game's (%ux%u, %s; the game's own %.1f ms a frame)",
-             r.w, r.h, split ? "the HUD apart" : "the HUD in it", (double)work_ns / 1e6);
+        logf("d3d12: frame generation: AMD FSR 3.1 makes a frame between each two of the game's (%ux%u, %s; the game's own %.1f ms a frame, the "
+             "GPU's %.1f)", r.w, r.h, split ? "the HUD apart" : "the HUD in it", (double)cpu_ns / 1e6, (double)gpu_ns / 1e6);
     told = why;
     frames_made++;
     return made;
@@ -247,16 +248,20 @@ Image* framegen_frame(Target* src, const mkwvk::PresentSourceRect& r, int64_t no
 
 void framegen_presented(int64_t blocked_ns) {
     if (!framegen_wanted()) {
-        work_ns = shown_at = 0;
+        work_ns = shown_at = cpu_ns = gpu_ns = 0;
         return;
     }
     const int64_t now = now_ns();
-    if (const int64_t took = now - shown_at - blocked_ns; shown_at && took > 0 && took < 250'000'000)   // (not over a loading's hitch)
-        work_ns = work_ns ? (work_ns * 7 + took) / 8 : took;
+    const int64_t took = now - shown_at, gpu_all = gpu_time_total(), gpu = gpu_all - std::exchange(gpu_seen, gpu_all);
+    if (shown_at && took > 0 && took < 250'000'000 && gpu < 250'000'000) {   // (not over a loading's hitch)
+        const auto smooth = [](int64_t was, int64_t is) { return was ? (was * 7 + is) / 8 : is; };
+        cpu_ns = smooth(cpu_ns, std::max<int64_t>(1, took - blocked_ns)), gpu_ns = smooth(gpu_ns, gpu);
+        work_ns = framegen_work(cpu_ns, gpu_ns);
+    }
     shown_at = now;
     if (frames_asked >= 600) {
-        logf("d3d12: frame generation: %llu made in the game's last %llu frames, its own time %.1f ms a frame", (unsigned long long)frames_made,
-             (unsigned long long)frames_asked, (double)work_ns / 1e6);
+        logf("d3d12: frame generation: %llu made in the game's last %llu frames, its own time %.1f ms a frame, the GPU's %.1f", (unsigned long long)frames_made,
+             (unsigned long long)frames_asked, (double)cpu_ns / 1e6, (double)gpu_ns / 1e6);
         frames_made = frames_asked = 0;
     }
 }

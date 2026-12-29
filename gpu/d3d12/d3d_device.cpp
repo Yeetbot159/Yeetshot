@@ -1,5 +1,6 @@
 // (longshot) The Direct3D 12 back end's device: the adapter, the device, one direct queue and its timeline, the command lists.
 // docs/d3d12.md, sections 6 and 10. The debug layer, DRED, markers and the capture tools are d3d_diag.cpp's.
+#include "d3d_framegen.h"   // (framegen_wanted: it paces by the GPU's time)
 #include "d3d_internal.h"
 #include "d3d_recorder.h"
 #include "d3d_stall.h"
@@ -306,7 +307,7 @@ ID3D12GraphicsCommandList* cmd() {
             return nullptr;
         s->now = s->list.get();
     }
-    s->timed = (mkwvk::fps_breakdown_on() || mkwvk::fps_load_now.load(std::memory_order_relaxed)) && gpu_time_ready();   // (the FPS counter's GPU time: the list's start)
+    s->timed = (mkwvk::fps_breakdown_on() || framegen_wanted() || mkwvk::fps_load_now.load(std::memory_order_relaxed)) && gpu_time_ready();   // (the FPS counter's GPU time: the list's start)
     if (s->timed) s->now->EndQuery(gt_heap.get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s->index);
     open_slot = s;
     diag_list_opened(s->now);   // (the open pass's event and timer go on in it)

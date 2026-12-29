@@ -621,12 +621,19 @@ void present(const nvn_tex* t, const int crop[4]) {
     xell_present_begins();   // (XeLL: the frame's simulation ends, its submission starts)
     // (at most RX_D3D12_FRAME_LATENCY frames queued, 2 by default: the swapchain's latency. Not with XeLL's latency reduction
     // on, which paces the frames: Intel asks for no other pacing beside it)
-    if (const UINT n = waitable && !xell_paces() ? frame_latency() : 0) {
+    // (frame generation presents twice a frame: two waits, a made frame's too, or the object counts up and holds nothing back any more;
+    // and one more may be queued, so that a whole frame of the game's still can)
+    static bool made_wait = false;   // (a made frame was presented and not waited for)
+    int64_t waited = 0;
+    if (const UINT n = waitable && !xell_paces() && frame_latency() ? frame_latency() + (framegen_wanted() ? 1 : 0) : 0) {
         if (n != latency_set && SUCCEEDED(swap->SetMaximumFrameLatency(n))) latency_set = n;
         // (the FPS counter's Breakdown: the frames before on the GPU, as the Vulkan back end's frame fence; the present itself
         // waits for no vsync unless the V-Sync row says On, options_vsync_now)
         mkwvk::FpsWait fw(mkwvk::fps_stats::kGpuWait);
+        const int64_t wait_at = work_clock();
+        if (std::exchange(made_wait, false)) WaitForSingleObjectEx(waitable, 1000, TRUE);
         WaitForSingleObjectEx(waitable, 1000, TRUE);
+        waited = work_clock() - wait_at;
     }
     {
         const int64_t lock_at = work_clock();   // (the frame trace's present_lock_ms and present_ms)
@@ -735,7 +742,8 @@ void present(const nvn_tex* t, const int crop[4]) {
                 const Waiting why("the console's present");
                 hr = swap->Present(sync, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
             }
-            framegen_presented(blocked + work_clock() - present_at);
+            made_wait = between;
+            framegen_presented(waited + blocked + work_clock() - present_at);
             xell_present_ends();
             xefg_presented();
             if (hr != DXGI_STATUS_OCCLUDED) device_ok(hr, "IDXGISwapChain::Present");

@@ -30,6 +30,10 @@ inline FramegenPace framegen_pace(int64_t work_ns, int64_t period_ns, bool was_o
     return p;
 }
 
+/// The time a frame needs: the game's own on the CPU, without what it waited, or the GPU's, the longer. (With a GPU that needs 30 ms the
+/// presents wait for the GPU as they do for the screen: with that wait taken off alone, such a game looked fast, and it came and went)
+inline int64_t framegen_work(int64_t cpu_ns, int64_t gpu_ns) { return std::max(cpu_ns, gpu_ns); }
+
 #ifndef FRAMEGEN_PACE_ONLY
 /// (any thread) Frame generation asked for and not refused here
 bool framegen_wanted();
@@ -45,7 +49,7 @@ void framegen_scene(const nvn_tex& out);
 /// (replay_mu, the present of the game's frame `now`, its picture src at r) The frame half way between the one before and this one, in
 /// R8G8B8A8_UNORM at r's size, and when both are shown. null: none this time, and the game's frame is shown alone as ever
 pass_image::Image* framegen_frame(Target* src, const mkwvk::PresentSourceRect& r, int64_t now, FramegenPace* pace);
-/// (replay_mu, after the frame's last present) blocked_ns: how long its presents waited, which is not the game's work
+/// (replay_mu, after the frame's last present) blocked_ns: how long it waited for the screen and in its presents
 void framegen_presented(int64_t blocked_ns);
 #endif
 
