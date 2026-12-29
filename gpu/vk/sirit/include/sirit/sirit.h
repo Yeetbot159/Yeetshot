@@ -1311,6 +1311,9 @@ public:
     // True for one active invocation in the subgroup.
     Id OpGroupNonUniformElect(Id result_type, Id scope);
 
+    // The sum of Value over the active invocations of the group (Reduce), or over those before this one (ExclusiveScan).
+    Id OpGroupNonUniformFAdd(Id result_type, Id scope, spv::GroupOperation operation, Id value);
+
     // Result is the Value of the invocation identified by the id Id to all active invocations in
     // the group.
     Id OpGroupNonUniformBroadcast(Id result_type, Id scope, Id value, Id id);

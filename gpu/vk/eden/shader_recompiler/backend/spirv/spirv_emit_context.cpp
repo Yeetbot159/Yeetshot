@@ -522,6 +522,74 @@ Id SubgroupCasLoop(EmitContext& ctx, Id cas_func, Id array_pointer) {
     return func;
 }
 
+// (longshot) profile.combine_f32_adds: a subgroup's adds to one word are summed first and one invocation's loop adds the sum,
+// so a word is fought over once for each subgroup, not once for each invocation. Every invocation still gets its own old value:
+// the word's before the sum, and what the invocations before it add.
+//
+// A round serves the word of the first invocation left, and the invocations that add to it leave. That one is always among
+// them, so there are at most as many rounds as invocations in a subgroup, and the count ends the loop there whatever the
+// driver makes of the group operations: SubgroupCasLoop ends only when it elects each invocation in turn.
+//
+// All of a round's group operations are on the way every invocation takes, and the old value's broadcast needs the elected
+// one's add: a compiler that moves what comes before the loop's exit out of the loop (DXC keeps such blocks in with dx.break,
+// which Mesa's DXIL has not) cannot then sum two words' adds into one
+constexpr u32 COMBINE_MAX_ROUNDS = 128;   // (the widest subgroup)
+
+Id CombinedF32Add(EmitContext& ctx, Id cas_func, Id array_pointer) {
+    const Id subgroup{ctx.Const(static_cast<u32>(spv::Scope::Subgroup))};
+    const Id func_type{ctx.TypeFunction(ctx.F32[1], ctx.U32[1], ctx.F32[1], array_pointer)};
+    const Id func{ctx.OpFunction(ctx.F32[1], spv::FunctionControlMask::MaskNone, func_type)};
+    const Id index{ctx.OpFunctionParameter(ctx.U32[1])};
+    const Id value{ctx.OpFunctionParameter(ctx.F32[1])};
+    const Id base{ctx.OpFunctionParameter(array_pointer)};
+    const Id f32_zero{ctx.Constant(ctx.F32[1], 0.0f)};
+    const Id f32_pointer{ctx.TypePointer(spv::StorageClass::Function, ctx.F32[1])};
+    ctx.AddLabel();
+    const Id old_var{ctx.AddLocalVariable(f32_pointer, spv::StorageClass::Function)};
+    const Id result_var{ctx.AddLocalVariable(f32_pointer, spv::StorageClass::Function)};
+    const Id rounds_var{CasTriesVariable(ctx)};
+    ctx.OpStore(result_var, f32_zero);
+    const Id header{ctx.OpLabel()};
+    const Id round{ctx.OpLabel()};
+    const Id selected{ctx.OpLabel()};
+    const Id selection_end{ctx.OpLabel()};
+    const Id next{ctx.OpLabel()};
+    const Id merge{ctx.OpLabel()};
+    ctx.OpBranch(header);
+    ctx.AddLabel(header);
+    ctx.OpLoopMerge(merge, next, spv::LoopControlMask::MaskNone);
+    ctx.OpBranch(round);
+
+    ctx.AddLabel(round);
+    const Id word{ctx.OpGroupNonUniformBroadcastFirst(ctx.U32[1], subgroup, index)};
+    const Id mine{ctx.OpIEqual(ctx.U1, index, word)};
+    const Id part{ctx.OpSelect(ctx.F32[1], mine, value, f32_zero)};
+    const Id sum{ctx.OpGroupNonUniformFAdd(ctx.F32[1], subgroup, spv::GroupOperation::Reduce, part)};
+    const Id before{ctx.OpGroupNonUniformFAdd(ctx.F32[1], subgroup, spv::GroupOperation::ExclusiveScan, part)};
+    const Id elected{ctx.OpGroupNonUniformElect(ctx.U1, subgroup)};
+    ctx.OpStore(old_var, f32_zero);
+    ctx.OpSelectionMerge(selection_end, spv::SelectionControlMask::MaskNone);
+    ctx.OpBranchConditional(elected, selected, selection_end);
+    ctx.AddLabel(selected);
+    ctx.OpStore(old_var, ctx.OpFunctionCall(ctx.F32[1], cas_func, word, sum, base));
+    ctx.OpBranch(selection_end);
+
+    ctx.AddLabel(selection_end);
+    const Id old{ctx.OpGroupNonUniformBroadcastFirst(ctx.F32[1], subgroup, ctx.OpLoad(ctx.F32[1], old_var))};
+    ctx.OpStore(result_var, ctx.OpFAdd(ctx.F32[1], old, before));
+    const Id rounds{ctx.OpIAdd(ctx.U32[1], ctx.OpLoad(ctx.U32[1], rounds_var), ctx.Const(1U))};
+    ctx.OpStore(rounds_var, rounds);
+    const Id done{ctx.OpLogicalOr(ctx.U1, mine,
+                                  ctx.OpUGreaterThanEqual(ctx.U1, rounds, ctx.Const(COMBINE_MAX_ROUNDS)))};
+    ctx.OpBranch(next);
+    ctx.AddLabel(next);
+    ctx.OpBranchConditional(done, merge, header);
+    ctx.AddLabel(merge);
+    ctx.OpReturnValue(ctx.OpLoad(ctx.F32[1], result_var));
+    ctx.OpFunctionEnd();
+    return func;
+}
+
 template <typename Desc>
 std::string NameOf(Stage stage, const Desc& desc, std::string_view prefix) {
     if (desc.count > 1) {
@@ -2162,7 +2230,13 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
         if (stage == Stage::Compute && !mesh_fallback && !profile.no_subgroup_f32_cas && profile.supported_spirv >= 0x00010300 &&
             profile.SupportsSubgroupStage(stage)) {
             AddCapability(spv::Capability::GroupNonUniform);
-            f32_add_cas = SubgroupCasLoop(*this, f32_add_cas, storage_types.U32.array);
+            if (profile.combine_f32_adds) {
+                AddCapability(spv::Capability::GroupNonUniformBallot);
+                AddCapability(spv::Capability::GroupNonUniformArithmetic);
+                f32_add_cas = CombinedF32Add(*this, f32_add_cas, storage_types.U32.array);
+            } else {
+                f32_add_cas = SubgroupCasLoop(*this, f32_add_cas, storage_types.U32.array);
+            }
         }
     }
     if (info.uses_atomic_f16x2_add) {

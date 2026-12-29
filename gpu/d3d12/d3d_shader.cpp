@@ -344,16 +344,16 @@ private:
 // ---------------------------------------------------------------- the D3D12 profile
 
 /// Whether a compute stage sums its subgroup's float adds to one storage buffer word before one invocation's compare-exchange
-/// loop adds them (profile.combine_f32_adds, Eden's CombinedF32Add): unset, yes; RX_D3D12_NO_WAVE_FADD=1 runs a loop for each
-/// invocation, as before. In translator_stamp
+/// loop adds them (profile.combine_f32_adds, Eden's CombinedF32Add; tests/test_float_add_subgroup.py): unset, yes;
+/// RX_D3D12_NO_WAVE_FADD=1 runs a loop for each invocation, as before. In translator_stamp
 bool wave_fadd() {
     static const bool on = !env_on("RX_D3D12_NO_WAVE_FADD");
     return on;
 }
 
 /// Whether a compute stage whose float adds to storage buffers discard their results, and which returns inside no loop, adds
-/// each workgroup's sum to a word once (profile.group_f32_adds, Eden's GroupF32Adds; docs/d3d12.md section 3.4): with the
-/// subgroup's sums (wave_fadd), unless RX_D3D12_NO_GROUP_FADD=1. In translator_stamp
+/// each workgroup's sum to a word once (profile.group_f32_adds, Eden's GroupF32Adds, which this tree's translator does not
+/// have: the subgroup's sums alone): with wave_fadd, unless RX_D3D12_NO_GROUP_FADD=1. In translator_stamp
 bool group_fadd() {
     static const bool on = wave_fadd() && !env_on("RX_D3D12_NO_GROUP_FADD");
     return on;
@@ -385,7 +385,7 @@ const Shader::Profile& profile() {
         q.support_int64_atomics = dev.caps.int64_atomics;
         q.support_float32_atomic_add = false;   // (DXIL has no float atomic add: Eden's compare-exchange loop)
         q.combine_f32_adds = wave_fadd();        // (one loop for a subgroup's adds to a word)
-        q.group_f32_adds = group_fadd();         // (and one for a workgroup's, where the program allows)
+        q.group_f32_adds = group_fadd();         // (asked for, but not in this tree's translator: group_fadd)
         q.no_subgroup_f32_cas = dev.caps.wave_min < 32 && wave16_renderer_selected();
         q.support_derivative_control = true;
         q.support_native_ndc = false;   // (the vertex stage converts NVN's -1..1 depth: RuntimeInfo::convert_depth_mode)

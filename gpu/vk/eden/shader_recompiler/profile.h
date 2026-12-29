@@ -56,7 +56,7 @@ struct Profile {
     bool combine_f32_adds{};
     /// (longshot) With combine_f32_adds: a compute stage whose float adds to storage buffers all discard their results, at
     /// most 8 of them in its code and to buffers nothing else in it reads or writes, and which returns inside no loop, adds
-    /// each workgroup's sum to a word once (GroupF32Adds)
+    /// each workgroup's sum to a word once (GroupF32Adds: not in this tree, nothing reads this)
     bool group_f32_adds{};
     /// (longshot) Do not combine a compute stage's float adds through the subgroup's cas loop: use one
     /// compare-exchange loop per invocation. The wave16 renderer needs the stage's subgroup operations

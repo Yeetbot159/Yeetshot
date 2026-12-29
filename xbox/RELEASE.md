@@ -47,13 +47,19 @@ In 4.0.43 the first load of Kokiri Forest went past 5 GB and the graphics driver
 - `launcher.log` says every minute how much of the game's code is in memory.
 - How much this saves on a console is not measured yet. If the game still stops, please send `longshot_log.txt` and `launcher.log`.
 
-## Still open: a black screen after the opening movie, with sound (issues 26 to 29)
+## A black screen after the opening movie, with sound (issues 27 to 29)
 - The console's graphics driver stops at the first picture of Kokiri Forest ("device lost", "the device hung"), and the game goes on
-  without a picture. The seven logs we have all stop at that same place, on Series S and X. **The cause is not found yet.**
+  without a picture. All the logs we have stop at that same place, on Series S and X.
+- **A likely cause is found and fixed.** A shader that adds up the light of the sky, first used outdoors, let every one of its threads
+  wait in line to change the same few numbers, in a loop with no end of its own. The driver resets a graphics chip that is busy for
+  about five seconds, and three of the logs show a stop of that length. The shader now adds up a whole group of 64 threads first and changes each number
+  once, which is up to 64 times fewer waits, and the loop always ends. That also makes it faster.
+- **It is not confirmed:** nobody has run this on a console yet. On a PC, 4,096 threads at once gave every sum right.
+- You do not have to build the game again for this fix. It is in the app.
 - **The log now says what the graphics chip was doing.** The console's driver cannot tell, so the renderer keeps its own notes.
 - **The next start leaves out what it stopped in,** so that the game may get past it. It can take a few starts, and something may be
   missing from the picture. This has not run on a console yet.
-- **Please do this:** when the picture goes black, close the app, start it again and load the same place, up to four times. Then send
+- **If the picture still goes black,** please close the app, start it again and load the same place, up to four times. Then send
   `longshot_log.txt`, `longshot_log_previous.txt` and `launcher.log`.
 - The log now names the stop where it is first met. Before, lines about "no typed UAV of that format" came first and led the search the
   wrong way.

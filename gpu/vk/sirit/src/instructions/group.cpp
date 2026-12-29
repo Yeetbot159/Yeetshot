@@ -41,6 +41,12 @@ Id Module::OpGroupNonUniformElect(Id result_type, Id scope) {
     return *code << OpId{spv::Op::OpGroupNonUniformElect, result_type} << scope << EndOp{};
 }
 
+Id Module::OpGroupNonUniformFAdd(Id result_type, Id scope, spv::GroupOperation operation, Id value) {
+    code->Reserve(6);
+    return *code << OpId{spv::Op::OpGroupNonUniformFAdd, result_type} << scope << static_cast<u32>(operation)
+                 << value << EndOp{};
+}
+
 Id Module::OpGroupNonUniformBroadcast(Id result_type, Id scope, Id value, Id id) {
     code->Reserve(6);
     return *code << OpId{spv::Op::OpGroupNonUniformBroadcast, result_type} << scope << value

@@ -22,6 +22,7 @@ AMD's, Mesa's Intel driver or NVK); set, RX_VK_NATIVE_FADD by #2042's rule on an
     python -I -B tests/test_native_float_atomic_add.py --headers <SPIRV-Headers/include> [--cxx g++] [--spirv-val spirv-val]
 """
 import argparse
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -101,6 +102,7 @@ struct EmitContext : Sirit::Module {
     Id Def(const IR::Value&) { return u32_zero_value; }
     void define_storage_buffers(const Info& info);
 };
+static Id UnpackHalfPair(EmitContext& ctx, Id word) { return ctx.OpUnpackHalf2x16(ctx.F32[2], word); }   // (unpack_half.h)
 @@CAS@@
 void EmitContext::define_storage_buffers(const Info& info) {
 @@DECIDE@@
@@ -355,7 +357,9 @@ def main():
                      cut(context, "Id CasTriesVariable(EmitContext& ctx)", "CasTriesVariable"),
                      cut(context, "Id CasLoopDone(EmitContext& ctx", "CasLoopDone"),
                      cut(context, "Id CasLoop(EmitContext& ctx", "CasLoop"),
-                     cut(context, "Id SubgroupCasLoop(EmitContext& ctx", "SubgroupCasLoop")])
+                     cut(context, "Id SubgroupCasLoop(EmitContext& ctx", "SubgroupCasLoop"),
+                     re.search(r"constexpr u32 COMBINE_MAX_ROUNDS = .*", context).group(0),
+                     cut(context, "Id CombinedF32Add(EmitContext& ctx", "CombinedF32Add")])
     helpers = "\n".join(cut(atomic, marker, "emit_spirv_atomic.cpp") for marker in (
         "Id StorageIndex(EmitContext& ctx", "Id StoragePointer(EmitContext& ctx", "std::pair<Id, Id> AtomicArgs(EmitContext& ctx",
         "Id EmitStorageAtomicAddF32(EmitContext& ctx"))
