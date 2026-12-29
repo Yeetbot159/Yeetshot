@@ -22,6 +22,8 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 ## Other fixes
 - **No more advice for a PC on the console** (issue 24): every start told you to close other programs and to add swap, which nobody can do on
   an Xbox. This one is in the game, not in the launcher: press **Update** on the Play tab to get it. The game plays the same without it.
+- **Images some effects write are no longer refused.** A Series S log had them "not bound", though Direct3D promises that the console can
+  read them. What it changes in the picture is not known yet; for a kind it does not promise, the log now says what the driver answered.
 - **Near the memory limit the renderer does less for nothing.** A copy of the game's memory that there was no room for was tried again at
   every draw, 210,000 times in one log. Now it waits a tenth of a second between two tries.
 - **The Xbox's button icons after Optimise ROMFS.** It made the pictures of the controller smaller, and the build then kept the game's own

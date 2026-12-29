@@ -360,6 +360,20 @@ bool is_integer(DXGI_FORMAT f) {
     }
 }
 
+/// The formats a device with TypedUAVLoadAdditionalFormats loads from a typed UAV, all of them by Direct3D's word (R32_FLOAT, _UINT
+/// and _SINT on every device)
+bool loads_with_the_cap(DXGI_FORMAT f) {
+    switch (f) {
+    case DXGI_FORMAT_R32G32B32A32_FLOAT: case DXGI_FORMAT_R32G32B32A32_UINT: case DXGI_FORMAT_R32G32B32A32_SINT:
+    case DXGI_FORMAT_R16G16B16A16_FLOAT: case DXGI_FORMAT_R16G16B16A16_UINT: case DXGI_FORMAT_R16G16B16A16_SINT:
+    case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UINT: case DXGI_FORMAT_R8G8B8A8_SINT:
+    case DXGI_FORMAT_R16_FLOAT: case DXGI_FORMAT_R16_UINT: case DXGI_FORMAT_R16_SINT:
+    case DXGI_FORMAT_R8_UNORM: case DXGI_FORMAT_R8_UINT: case DXGI_FORMAT_R8_SINT:
+        return true;
+    default: return false;
+    }
+}
+
 /// What a format's UAVs do on this device: 1 a typed UAV, 2 its stores, 4 its loads (CheckFeatureSupport, asked once a format)
 enum : uint32_t { kUavView = 1, kUavStore = 2, kUavLoad = 4 };
 uint32_t uav_support(DXGI_FORMAT f) {
@@ -379,6 +393,14 @@ uint32_t uav_support(DXGI_FORMAT f) {
         if (fs.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) r |= kUavView;
         if (fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) r |= kUavStore;
         if (fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) r |= kUavLoad;
+        // (a Series S has the cap, and its R16G16B16A16_FLOAT images were not bound all the same, issue 30)
+        if ((r & kUavView) && dev.caps.typed_loads && loads_with_the_cap(f)) r |= kUavLoad;
+    }
+    if (r != (kUavView | kUavStore | kUavLoad)) {
+        static int told;
+        if (told++ < 24)
+            logf("d3d12: DXGI format %d as a storage image: typed UAV %d, stores %d, loads %d (the driver said %#lx: %#x, %#x)", (int)f,
+                 !!(r & kUavView), !!(r & kUavStore), !!(r & kUavLoad), (unsigned long)hr, (unsigned)fs.Support1, (unsigned)fs.Support2);
     }
     return known[(int)f] = r;
 }
