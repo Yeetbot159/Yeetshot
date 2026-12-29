@@ -21,6 +21,10 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **AMD FSR 3.1 can be chosen,** in the launcher's Graphics tab (Upscaler) or in the game's own Graphics menu. It uses the frames before as well, for
   calmer edges and finer detail. It takes about 40 MB and more graphics time, and moving characters can leave a faint trail. FSR 1 stays the
   default. YeetShot tries FSR 3.1 on a small picture of its own first, and keeps FSR 1 if the console gets that wrong.
+- **AMD FSR 3.1's frame generation can be turned on** (Frame generation, in the same two places; off unless you turn it on). It shows a made
+  frame between each two of the game's, so 30 frames a second look nearer to 60. The game itself runs no faster and buttons answer a little
+  later. It takes about 65 MB more, uses FSR 3.1 as the upscaler, and rests while the game keeps up with the screen by itself. No console has
+  confirmed it yet.
 - **The Sharpness row works on the console now** (AMD's RCAS). A Series S starts at 30.
 - **The sun's shadows are drawn with twice the detail,** for about 9 MB.
 - These apply if you have not changed the settings yourself. No console has confirmed it yet; if play gets slower, set Render resolution back to 50 %.

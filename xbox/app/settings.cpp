@@ -57,6 +57,10 @@ const char* upscaler_name(const std::string& upscaler) {
     return upscaler == "fsr1" ? "AMD FSR 1" : upscaler == "fsr31" ? "AMD FSR 3.1" : "As set in the game";
 }
 
+const char* frame_generation_name(const std::string& frame_generation) {
+    return frame_generation == "off" ? "Off" : frame_generation == "on" ? "On (AMD FSR 3.1)" : "As set in the game";
+}
+
 void reset_tuning_defaults(AppSettings& s) {
     const AppSettings d;
     s.output_res = d.output_res;
@@ -102,6 +106,10 @@ AppSettings parse_settings(const std::string& ini) {
             const std::string v = line.substr(9);
             if (v == "fsr1" || v == "fsr31") s.upscaler = v;
         }
+        else if (line.rfind("frame_generation=", 0) == 0) {
+            const std::string v = line.substr(17);
+            if (v == "off" || v == "on") s.frame_generation = v;
+        }
         else if (line.rfind("output_res=", 0) == 0) {
             const std::string v = line.substr(11);
             if (v == "1280x720" || v == "1536x864" || v == "1920x1080" || v == "2048x1152") s.output_res = v;
@@ -146,6 +154,7 @@ std::string format_settings(const AppSettings& s) {
     if (!s.game_language.empty()) out += "game_language=" + s.game_language + "\n";
     if (!s.overlay.empty()) out += "overlay=" + s.overlay + "\n";
     if (!s.upscaler.empty()) out += "upscaler=" + s.upscaler + "\n";
+    if (!s.frame_generation.empty()) out += "frame_generation=" + s.frame_generation + "\n";
     if (s.build_storage != d.build_storage) out += "build_storage=" + s.build_storage + "\n";
     return out;
 }

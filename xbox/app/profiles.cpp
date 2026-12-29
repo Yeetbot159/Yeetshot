@@ -103,7 +103,7 @@ std::string app_type_note(uint64_t limit_bytes, uint64_t expected_limit_bytes) {
 }
 
 std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language, const std::string& overlay,
-                          const std::string& upscaler) {
+                          const std::string& upscaler, const std::string& frame_generation) {
     std::string out;
     for (const auto& [key, value] : p.options) out += key + "=" + value + "\n";
     out += "output_res=" + output_res + "\n";
@@ -112,6 +112,7 @@ std::string game_settings(const Profile& p, const std::string& output_res, const
     if (!overlay.empty())
         out += std::string("fps_counter=") + (overlay == "off" ? "0" : "1") + "\nfps_counter_load=" + (overlay == "full" ? "1" : "0") + "\n";
     if (!upscaler.empty()) out += std::string("dlss=") + (upscaler == "fsr31" ? "3" : "0") + "\n";   // (the Upscaler row: upscaler_rows.h)
+    if (!frame_generation.empty()) out += std::string("frame_generation=") + (frame_generation == "on" ? "2" : "0") + "\n";   // (Fixed, 2x)
     return out;
 }
 

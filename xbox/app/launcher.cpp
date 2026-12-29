@@ -1467,7 +1467,8 @@ void play() {
     const int limit_mb = settings.limit_mb;
     if (const std::string why = needs_restart(&module, &settings); !why.empty()) return restart_for(why, "Play");
     fs::create_directories(game_settings_folder(), ec);
-    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res, tuning.game_language, tuning.overlay, tuning.upscaler));
+    write_file(game_settings_folder() / "launcher.ini", lx::game_settings(profile, tuning.output_res, tuning.game_language, tuning.overlay, tuning.upscaler,
+                                                                              tuning.frame_generation));
     lx::modules::set_env(L"HOS_OUTPUT_RES", widen(tuning.output_res).c_str());
     lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
     lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
@@ -1556,7 +1557,7 @@ void play() {
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
-enum GfxRow { kOutRes, kUpscaler, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
+enum GfxRow { kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
@@ -1849,6 +1850,7 @@ private:
                 switch (row_) {
                 case kOutRes: cycle_choice<std::string>(S.tuning.output_res, {"1280x720", "1536x864", "1920x1080", "2048x1152"}, dir); break;
                 case kUpscaler: cycle_choice<std::string>(S.tuning.upscaler, {"", "fsr1", "fsr31"}, dir); break;
+                case kFrameGen: cycle_choice<std::string>(S.tuning.frame_generation, {"", "off", "on"}, dir); break;
                 case kShadowRes: cycle_choice<int>(S.tuning.shadow_res, {512, 1024, 1536, 2048}, dir); break;
                 case kRtPool: cycle_choice<int>(S.tuning.rt_pool_mb, {0, 305, 512, 768, 1024}, dir); break;
                 case kMaxRtDim: cycle_choice<int>(S.tuning.max_rt_dim, {1024, 1280, 1600, 2048}, dir); break;
@@ -1964,6 +1966,7 @@ private:
             return {
                 {"Output res", "<  " + t.output_res + "  >"},
                 {"Upscaler", std::string("<  ") + lx::upscaler_name(t.upscaler) + "  >"},
+                {"Frame generation", std::string("<  ") + lx::frame_generation_name(t.frame_generation) + "  >"},
                 {"Shadow res", "<  " + std::to_string(t.shadow_res) + " px  >"},
                 {"RT pool", t.rt_pool_mb > 0 ? "<  " + std::to_string(t.rt_pool_mb) + " MB  >" : "<  Auto  >"},
                 {"Max RT size", "<  " + std::to_string(t.max_rt_dim) + " px  >"},
@@ -2059,6 +2062,10 @@ private:
                 return {"Upscaler", "What draws the 3D up to the output size, on the D3D12 renderer. AMD FSR 1 is the lightest and looks at one "
                                     "frame. AMD FSR 3.1 also uses the frames before: finer detail and calmer edges, about 40 MB more memory and "
                                     "more GPU time, and moving characters can leave a faint trail. The game's Graphics menu has the row too."};
+            case kFrameGen:
+                return {"Frame generation", "On: AMD FSR 3.1 makes a frame between each two of the game's, on the D3D12 renderer, so motion looks "
+                                            "smoother. The game itself runs no faster, and buttons answer a little later. About 65 MB more memory, and "
+                                            "AMD FSR 3.1 is the upscaler with it. It rests while the game keeps up with the screen by itself."};
             case kShadowRes:
                 return {"Shadow resolution", "Sets HOS_SHADOW_RES. 1024 px, the default, gives crisper shadows. 512 px takes "
                                              "less memory (about 9 MB) and GPU time."};

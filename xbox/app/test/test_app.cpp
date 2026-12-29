@@ -803,14 +803,17 @@ int main() {
         CHECK(ends(lx::game_settings(lx::series_s(), "1280x720", "", "", "fsr31"), "1280x720\ndlss=3\n") &&
                   ends(lx::game_settings(lx::series_s(), "1280x720", "", "", "fsr1"), "1280x720\ndlss=0\n"),
               "the game gets the upscaler chosen in the launcher, by its Upscaler row's value");
+        CHECK(ends(lx::game_settings(lx::series_s(), "1280x720", "", "", "fsr31", "on"), "dlss=3\nframe_generation=2\n") &&
+                  ends(lx::game_settings(lx::series_s(), "1280x720", "", "", "", "off"), "1280x720\nframe_generation=0\n"),
+              "and frame generation, by its row's value");
         lx::AppSettings s;
-        s.game_language = "es-419", s.overlay = "full", s.upscaler = "fsr31";
+        s.game_language = "es-419", s.overlay = "full", s.upscaler = "fsr31", s.frame_generation = "on";
         const lx::AppSettings back = lx::parse_settings(lx::format_settings(s));
-        CHECK(back.game_language == "es-419" && back.overlay == "full" && back.upscaler == "fsr31", "all three are kept");
-        const lx::AppSettings junk = lx::parse_settings("game_language=xx\noverlay=loud\nupscaler=fsr9\n");
-        CHECK(junk.game_language.empty() && junk.overlay.empty() && junk.upscaler.empty(), "a language the game has not, or no overlay, is as set in the game");
+        CHECK(back.game_language == "es-419" && back.overlay == "full" && back.upscaler == "fsr31" && back.frame_generation == "on", "all four are kept");
+        const lx::AppSettings junk = lx::parse_settings("game_language=xx\noverlay=loud\nupscaler=fsr9\nframe_generation=9\n");
+        CHECK(junk.game_language.empty() && junk.overlay.empty() && junk.upscaler.empty() && junk.frame_generation.empty(), "a language the game has not, or no overlay, is as set in the game");
         lx::reset_tuning_defaults(s);
-        CHECK(s.game_language == "es-419" && s.overlay == "full" && s.upscaler == "fsr31", "Reset defaults leaves them");
+        CHECK(s.game_language == "es-419" && s.overlay == "full" && s.upscaler == "fsr31" && s.frame_generation == "on", "Reset defaults leaves them");
         CHECK(lx::game_languages().size() == 17 && std::string(lx::language_name("zh-Hans")) == "Chinese (Simplified)" &&
                   std::string(lx::language_name("")) == "As set in the game",
               "the game's 16 languages");

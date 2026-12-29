@@ -23,6 +23,7 @@ struct AppSettings {
     std::string game_language;   // (a code of game_languages(): "fr", "pt-BR")
     std::string overlay;         // ("off", "fps" the FPS counter, "full" with the CPU, GPU, RAM and VRAM lines)
     std::string upscaler;        // ("fsr1" the game's own row, which AMD FSR 1 draws on D3D12, "fsr31" AMD FSR 3.1)
+    std::string frame_generation;   // ("off", "on": AMD FSR 3.1's, a made frame between each two of the game's, on D3D12)
 
     // Extended Xbox graphics & memory tuning (defaults match the verified <5 GB Series S/X Dev Mode profile).
     std::string output_res = "1280x720";
@@ -52,6 +53,8 @@ const char* language_name(const std::string& code);
 const char* overlay_name(const std::string& overlay);
 // "fsr1" ... as the Upscaler row shows it
 const char* upscaler_name(const std::string& upscaler);
+// "off" ... as the Frame generation row shows it
+const char* frame_generation_name(const std::string& frame_generation);
 
 // Reset only the tuning fields back to the verified <5 GB Series S profile (preserving mode, renderer, and folders).
 void reset_tuning_defaults(AppSettings& s);
