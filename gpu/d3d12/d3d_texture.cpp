@@ -16,6 +16,7 @@
 //    back end does (gpu/vk/vk_texture.cpp texture_read_texels).
 #include "d3d_internal.h"
 #include "d3d_draw.h"
+#include "d3d_int_image.h"
 #include "d3d_pressure.h"
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
@@ -395,6 +396,15 @@ uint32_t uav_support(DXGI_FORMAT f) {
         if (fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) r |= kUavLoad;
         // (a Series S has the cap, and its R16G16B16A16_FLOAT images were not bound all the same, issue 30)
         if ((r & kUavView) && dev.caps.typed_loads && loads_with_the_cap(f)) r |= kUavLoad;
+        // (and a driver with the cap that denies one the cap promises says nothing of the others either: a Series S's names no load
+        // but the 32-bit formats', and its R16G16_FLOAT images, a pair of 256 x 256 the game reads and stores each frame, were left
+        // out, stores and all. The view is the one its stores take)
+        if ((r & kUavStore) && !(r & kUavLoad) && dev.caps.typed_loads) {
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT p{DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_FORMAT_SUPPORT1_NONE, D3D12_FORMAT_SUPPORT2_NONE};
+            if (SUCCEEDED(dev.dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &p, sizeof p)) &&
+                (p.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) && !(p.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD))
+                r |= kUavLoad;
+        }
     }
     if (r != (kUavView | kUavStore | kUavLoad)) {
         static int told;
@@ -500,6 +510,10 @@ struct Pooled {
     bool castable = false, uav = false;
 };
 std::vector<std::unique_ptr<Pooled>> pool;   // (replay_mu) the oldest first
+// (replay_mu) dead targets' integer images, for the next target of their size and format: the oldest first, kIntsKept at most
+std::vector<std::unique_ptr<IntImage, IntImageGone>> ints_pool;
+constexpr size_t kIntsKept = 8;
+uint64_t ints_bytes = 0;                     // (replay_mu) all of them, the targets' too
 uint64_t pool_bytes = 0;                     // (replay_mu)
 int64_t st_pool_taken = 0;                   // (replay_mu) targets made of a pooled resource
 
@@ -523,6 +537,43 @@ void pool_trim(uint64_t most) {
     while (n < pool.size() && (pool_bytes > most || pool[n]->pooled_at + kPoolPresents <= targets_now))
         pool_bytes -= std::min(pool_bytes, pool[n]->bytes), n++;
     pool.erase(pool.begin(), pool.begin() + (ptrdiff_t)n);
+    n = 0;
+    while (n < ints_pool.size() && (!most || ints_pool.size() - n > kIntsKept || ints_pool[n]->kept_at + kPoolPresents <= targets_now)) n++;
+    ints_pool.erase(ints_pool.begin(), ints_pool.begin() + (ptrdiff_t)n);
+}
+
+/// (replay_mu) The integer image beside a target of one layer (its first level): the pool's, else a new one. false: none
+bool ints_for(Target* t) {
+    if (t->ints) return true;
+    const D3D12_RESOURCE_DESC rd = desc_of(t->res.get());
+    for (size_t i = ints_pool.size(); i-- > 0;) {
+        IntImage& x = *ints_pool[i];
+        if (x.w != rd.Width || x.h != rd.Height || x.format != rd.Format) continue;
+        t->ints = std::move(ints_pool[i]);
+        ints_pool.erase(ints_pool.begin() + (ptrdiff_t)i);
+        return true;
+    }
+    if (!memory_room(int_image_bytes((uint32_t)rd.Width, rd.Height, rd.Format), "a target's integer image")) return false;
+    std::unique_ptr<IntImage, IntImageGone> x(new IntImage);
+    const HRESULT hr = int_image_make(dev.dev.get(), (uint32_t)rd.Width, rd.Height, rd.Format, *x);
+    ints_bytes += x->bytes;
+    if (!device_ok(hr, "CreateCommittedResource (a target's integer image)")) return false;
+    static int told;
+    if (told++ < 4)
+        logf("d3d12: 32-bit integers a shader stores into a render target (NVN format %#x, %ux%u) go through an image beside it: this "
+             "device casts no formats", t->d.format, t->d.width, t->d.height);
+    t->ints = std::move(x);
+    return true;
+}
+
+/// (replay_mu) What the last op stored as integers, into the target itself (ints_new)
+void ints_settle(Target* t) {
+    t->ints_new = false;   // (first: target_level_state looks at it)
+    target_level_state(t, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12GraphicsCommandList* c = cmd();
+    if (!c) return;
+    int_image_give(c, *t->ints, t->res.get(), t->e5);
+    list_copied();
 }
 
 /// (replay_mu, target_free: the GPU is past its last use) a dead target's resource kept for the next target asked of its
@@ -561,6 +612,13 @@ bool pool_take(const D3D12_RESOURCE_DESC& asked, DXGI_FORMAT format, Target& x) 
 }
 }  // namespace
 
+void IntImageGone::operator()(IntImage* x) const {
+    ints_bytes -= std::min(ints_bytes, x->bytes);
+    delete x;
+}
+
+uint64_t ops_done = 0;
+
 size_t target_count() { return n_targets; }
 
 void view_levels(uint32_t levels, const nvn_view* v, uint32_t* first, uint32_t* count) {
@@ -572,6 +630,7 @@ void view_levels(uint32_t levels, const nvn_view* v, uint32_t* first, uint32_t* 
 void target_level_state(Target* t, uint32_t first, uint32_t count, D3D12_RESOURCE_STATES to) {
     if (!t || !t->res || t->level_states.empty()) return;
     dump_note(t);   // (RX_D3D12_DUMP_TARGETS)
+    if (t->ints_new && t->ints_op != ops_done) ints_settle(t);
     std::vector<D3D12_RESOURCE_STATES>& st = t->level_states;
     const uint32_t n = (uint32_t)st.size();
     first = std::min(first, n - 1);
@@ -621,6 +680,7 @@ void target_state(Target* t, D3D12_RESOURCE_STATES to) {
 
 bool target_level_is(const Target* t, uint32_t level, D3D12_RESOURCE_STATES s) {
     if (!t || !t->res || t->level_states.empty()) return true;
+    if (t->ints_new && t->ints_op != ops_done) return false;   // (target_level_state settles them)
     return t->level_states[std::min<size_t>(level, t->level_states.size() - 1)] == s;
 }
 
@@ -2035,7 +2095,21 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
         nvn_tex kept = *t;
         kept.d.format = NVN_FORMAT_R11G11B10F;
         if (Target* rt = target_sampled(&kept, family(DXGI_FORMAT_R11G11B10_FLOAT))) {
-            if (!rt->e5 || !rt->castable) return texture_srv(&kept, v, dim, at);   // (floats stored there: as R11G11B10F)
+            if (!rt->e5 || !(rt->castable || (rt->ints && rt->ints->e5))) return texture_srv(&kept, v, dim, at);   // (floats stored there: as R11G11B10F)
+            if (!rt->castable) {   // (its bits in an image of that format, one level of one layer: ints_settle)
+                target_level_state(rt, 0, 1, kSampled);
+                IntImage& x = *rt->ints;
+                if (x.e5_state != kSampled)
+                    if (ID3D12GraphicsCommandList* c = cmd()) int_image_state(c, x.e5.get(), x.e5_state, kSampled);
+                nvn_view whole{};
+                if (v) whole = *v;
+                whole.set_levels = 1, whole.base_level = 0, whole.nlevels = 1;
+                if (make_srv(x.e5.get(), DXGI_FORMAT_R9G9B9E5_SHAREDEXP, mapping(t->d, v, sample_format(t->d.format)), &whole, dim, at,
+                             &x.srvs))
+                    return true;
+                refused("a render target's integers there, as RGB9E5", t, dim);
+                return false;
+            }
             // (RGB9E5 bits a shader stored as integers: sampled as RGB9E5, through its castable view)
             uint32_t level0, nlevels;
             view_levels(rt->levels, v, &level0, &nlevels);
@@ -2161,7 +2235,9 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
     // (the shader's own format when it names one; else the view's, as integers when the shader reads integers)
     DXGI_FORMAT f = u.as != DXGI_FORMAT_UNKNOWN ? u.as : uav_format(vf.view);
     if (u.as == DXGI_FORMAT_UNKNOWN && u.integer && f != DXGI_FORMAT_UNKNOWN && !is_integer(f)) f = integer_of(tf.res);
-    if (e5_bits) f = DXGI_FORMAT_R32_UINT;
+    // (an RGBA8 image through the game's R32UI view: whole texels, not a byte of each)
+    const bool view_u32 = u.as == DXGI_FORMAT_UNKNOWN && u.integer && v && v->set_format && v->format == NVN_FORMAT_R32UI;
+    if (e5_bits || (view_u32 && castable_family(tf.res))) f = DXGI_FORMAT_R32_UINT;
     // (32-bit integers into a target of another format of 32 bits: through its castable R32_UINT view, target_for)
     const bool cast_u32 = f == DXGI_FORMAT_R32_UINT && family(f) != tf.res && castable_family(tf.res);
     const uint32_t sup = uav_support(f);
@@ -2192,7 +2268,8 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
         }
         if (!x) why = "no render target of it";
         else if (!x->uav) why = "its render target has no unordered access";
-        else if (cast_u32 && !x->castable) why = "32-bit integers into another format, and its render target is not castable";
+        else if (cast_u32 && !x->castable && (level || u.dim != D3D12_UAV_DIMENSION_TEXTURE2D || target_slices(x->d) != 1))
+            why = "32-bit integers into another format, a later level or layer, and its render target is not castable";
         else if (level >= x->levels) why = "a level past its render target's";
     }
     if (why) {
@@ -2211,6 +2288,25 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
         st_uploads++;
     } else {
         target_refresh(x, t, tf);
+    }
+    if (cast_u32 && !x->castable) {   // (through the integer image beside it: d3d_int_image.h)
+        if (!ints_for(x)) return st_refused++, false;
+        if (!x->ints_new) {   // (its texels first: those the shader reads or leaves alone. Its state as it was: the same op may sample it)
+            const D3D12_RESOURCE_STATES was = x->level_states[0];
+            target_level_state(x, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            if (ID3D12GraphicsCommandList* c = cmd()) int_image_take(c, *x->ints, x->res.get()), list_copied();
+            target_level_state(x, 0, 1, was);
+        }
+        if (ID3D12GraphicsCommandList* c = cmd())
+            int_image_state(c, x->ints->ints.get(), x->ints->ints_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (u.written) {
+            x->ints_new = true, x->ints_op = ops_done;
+            x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now;
+        }
+        D3D12_UNORDERED_ACCESS_VIEW_DESC id{};
+        id.Format = DXGI_FORMAT_R32_UINT, id.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        view_uav(x->ints->ints.get(), nullptr, &id, at);
+        return true;
     }
     target_level_state(x, level, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (its level only: a chain samples the one before)
     if (u.written) x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now;
@@ -2616,6 +2712,10 @@ void target_free(Target* y) {
     for (const auto& [k, v] : y->read_only) dsv_heap.release(v);
     dump_set.erase(y);
     compute_depth_target_freed(y);
+    if (y->ints) {
+        y->ints->kept_at = targets_now;
+        ints_pool.push_back(std::move(y->ints));
+    }
     pool_put(*y);
     target_bytes -= std::min(target_bytes, y->bytes);
     n_targets--;
@@ -3050,7 +3150,7 @@ uint64_t targets_vram_census() {
              (unsigned)x->levels, (unsigned)x->d.format, x->bytes / 1048576.0,
              (long long)(targets_now - x->used_present), x->released_present >= 0 ? "yes" : "no");
     }
-    return heaps_total + tex_committed + target_bytes + pool_bytes;
+    return heaps_total + tex_committed + target_bytes + pool_bytes + ints_bytes;
 }
 
 // doc: docs/d3d12.md#84-dead-render-targets

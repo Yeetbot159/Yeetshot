@@ -511,6 +511,9 @@ bool only_draws(uint32_t op) {
 }
 
 void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
+    struct Done {   // (however it ends: what it stored is settled by the next op or present that uses it, d3d_texture.cpp ints_settle)
+        ~Done() { ops_done++; }
+    } const done;
     // (a lost device draws nothing more, while the game goes on: each draw was still worked out up to its views, most of the replay's time)
     if (dev.lost && only_draws(h->op)) {
         skipped++, work.ops[kOpLeftOut]++;

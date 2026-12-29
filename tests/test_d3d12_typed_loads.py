@@ -3,7 +3,8 @@
 A Series S has TypedUAVLoadAdditionalFormats, and its R16G16B16A16_FLOAT images were "not bound: no typed UAV of that format here"
 (issue 30). Direct3D promises the loads of a fixed list of formats with that cap; gpu/d3d12/d3d_texture.cpp uav_support, cut from its
 source, over a device that denies them:
-- with the cap the list's formats load, those outside it only when the driver says so;
+- with the cap the list's formats load, those outside it when the driver says so, or when it denies the list's too (its word is
+  worth nothing then: a Series S's);
 - without the cap nothing is added, and a format with no typed UAV gets no loads;
 - a removed device is not remembered as one without formats.
 No GPU, driver or game file:
@@ -43,10 +44,10 @@ enum DXGI_FORMAT { DXGI_FORMAT_UNKNOWN, @@FORMATS@@ };
 enum { D3D12_FORMAT_SUPPORT1_NONE = 0, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW = 1, D3D12_FORMAT_SUPPORT2_NONE = 0,
        D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE = 1, D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD = 2, D3D12_FEATURE_FORMAT_SUPPORT = 0 };
 struct D3D12_FEATURE_DATA_FORMAT_SUPPORT { DXGI_FORMAT Format; int Support1, Support2; };
-int one = 1, two = 1;
+int one = 1, two = 1, promised = 0;   // (promised: said of R16G16B16A16_FLOAT besides)
 HRESULT gone = 0;
 struct Device {
-    HRESULT CheckFeatureSupport(int, D3D12_FEATURE_DATA_FORMAT_SUPPORT* f, size_t) { f->Support1 = one, f->Support2 = two; return gone; }
+    HRESULT CheckFeatureSupport(int, D3D12_FEATURE_DATA_FORMAT_SUPPORT* f, size_t) { f->Support1 = one, f->Support2 = two | (f->Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? promised : 0); return gone; }
     HRESULT GetDeviceRemovedReason() { return gone; }
 } device;
 struct { Device* dev = &device; struct { bool typed_loads = false; } caps; } dev;
@@ -58,12 +59,16 @@ namespace n0 { @@SUPPORT@@ }
 namespace n1 { @@SUPPORT@@ }
 namespace n2 { @@SUPPORT@@ }
 namespace n3 { @@SUPPORT@@ }
+namespace n4 { @@SUPPORT@@ }
 int main() {
     const DXGI_FORMAT listed[] = {@@LISTED@@}, others[] = {@@OTHERS@@};
     for (DXGI_FORMAT f : listed) NEED(n0::uav_support(f) == (kUavView | kUavStore));                // (no cap: the driver's word)
     dev.caps.typed_loads = true;
     for (DXGI_FORMAT f : listed) NEED(n1::uav_support(f) == (kUavView | kUavStore | kUavLoad));
-    for (DXGI_FORMAT f : others) NEED(n1::uav_support(f) == (kUavView | kUavStore));
+    for (DXGI_FORMAT f : others) NEED(n1::uav_support(f) == (kUavView | kUavStore | kUavLoad));     // (it denies the promised ones)
+    promised = 2;
+    for (DXGI_FORMAT f : others) NEED(n4::uav_support(f) == (kUavView | kUavStore));                // (it does not: its word)
+    promised = 0;
     two = 3;
     for (DXGI_FORMAT f : others) NEED(n2::uav_support(f) == (kUavView | kUavStore | kUavLoad));
     one = two = 0;

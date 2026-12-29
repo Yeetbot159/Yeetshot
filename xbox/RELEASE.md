@@ -15,6 +15,13 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **Pipelines are kept only until YeetShot closes:** the console's graphics driver saves none. That step is short next to the first, and you can
   do it again before each session.
 
+## Wrong colours and light in play
+- **The picture's colours in play were worked out wrongly on every console, and are not any more.** Before the game enlarges its picture it
+  stores the colours in a packed form. The console's driver refused that store, so YeetShot enlarged the unpacked picture as if it were
+  packed: dark parts came out too dark and bright parts far too bright. The store now goes another way that the console allows. Made-up
+  pictures come out exactly right through it on a PC with the console's limits. No console has confirmed it yet.
+- **A second image next to it, and a pair the game reads and writes in some areas,** were refused as well and are taken now.
+
 ## The black or frozen picture (issues 27, 29 and 30)
 - **The largest shaders are smaller, not left out.** 4.0.46 made most of them small, but a Series S log of it still went black at Kokiri
   Forest: four shaders that decide what is drawn were still over 200 KB, and the graphics driver stopped as it made one of them, the same one

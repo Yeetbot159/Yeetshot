@@ -495,11 +495,12 @@ int main(int argc, char** argv) {
     guest = static_cast<uint8_t*>(VirtualAlloc(nullptr, kWindow, MEM_RESERVE, PAGE_READWRITE));
     NEED(guest && VirtualAlloc(guest + kPool, kPoolSize, MEM_COMMIT, PAGE_READWRITE));
 
-    // what the launcher's play() sets, then the console's limits: shader model 6.4, no GPU upload heap, copies of the pools
+    // what the launcher's play() sets, then the console's limits: shader model 6.4, no GPU upload heap, copies of the pools,
+    // no format casting
     for (const auto& [name, value] : lx::modules::renderer_memory_env(lx::modules::Renderer::d3d12))
         set_env(name.c_str(), value.c_str());
     for (const auto& [name, value] : {std::pair{"RX_D3D12", "1"}, {"RX_D3D12_FAKE_SHADER_MODEL", "4"}, {"RX_D3D12_NO_GPU_UPLOAD", "1"},
-                                      {"RX_D3D12_COPY_POOLS", "1"}, {"RX_D3D12_FAKE_WAVES", "32"}})
+                                      {"RX_D3D12_COPY_POOLS", "1"}, {"RX_D3D12_FAKE_WAVES", "32"}, {"RX_D3D12_NO_CASTING", "1"}})
         set_env(name, value);
     dxgi_hook();
     lx::modules::Config cfg;
@@ -637,15 +638,68 @@ int main(int argc, char** argv) {
         for (const std::string& l : said) taken |= l.find("a slow pipeline was made ahead: the game waited 0.0 s") != std::string::npos;
         if (!taken) out("FAILED: the game does not take the pipeline the preparation made"), failures++;
     }
+    // a pass stores packed colours as 32-bit integers into an image of another format, as the game's does before its upscaler (RGB9E5
+    // over the scene's R11G11B10F): what samples it next gets those colours. The second round stores over the first's
+    {
+        struct Way {
+            int format;
+            uint32_t bits, want;
+            const char* what;
+        };
+        uint64_t number = 100;
+        for (const Way& k : {Way{NVN_FORMAT_RGB9E5F, 0x80020080, 0xFF00FF80, "as RGB9E5"}, Way{NVN_FORMAT_RGB9E5F, 0x80000100, 0xFF0000FF, "as RGB9E5 again"},
+                             Way{NVN_FORMAT_RGBA8, 0xFF40C020, 0xFF40C020, "as RGBA8"}, Way{NVN_FORMAT_RGBA8, 0xFF102030, 0xFF102030, "as RGBA8 again"}}) {
+            const uint32_t code[] = {0x00027919, 0, 0x00002100, 0x000fe200,               // S2R R2, SR_TID.X
+                                     0x00037919, 0, 0x00002200, 0x000fe200,               // S2R R3, SR_TID.Y
+                                     0x00047802, k.bits, 0x00000f00, 0x000fe200,          // MOV R4, bits
+                                     0x02007b9b, 0x60804804, 0x00100f00, 0x000fe200,      // SUST.P.2D.RGBA image 0, [R2], R4
+                                     0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+            MadeUp m(15);   // (16 x 16 threads: the whole image)
+            const uint32_t bytes = sizeof code, side = 16;
+            for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+            memcpy(m.control + 0x5c, &side, 4);
+            const uint64_t at = kPool + 0x3000000 + number * 0x2000;
+            memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, code, sizeof code);
+            nvn_prog prog{};
+            prog.magic = 1, prog.nstage = 1, prog.serial = number++;
+            prog.sd[0] = {at + 0x1000, at};
+            const nvn_tex image = texture(kPool + (k.format == NVN_FORMAT_RGBA8 ? 0x100000 : 0), 16, 16, k.format, k.format);
+            const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+            nvn_view ints{};
+            ints.set_format = 1, ints.format = NVN_FORMAT_R32UI;
+            s.r->nvn_register_texture(300 + k.format, &image, &ints);
+            Commands c;
+            nvn_p_bind_handles b{};
+            b.stage = 5, b.n = 1, b.h[0] = 300 + k.format;
+            c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+            c.add(NOP_BIND_IMG, b);
+            c.add(NOP_DISPATCH, nvn_p_dispatch{1, 1, 1, 0});
+            nvn_p_copy_tt x{};
+            x.src = &image, x.dst = &shown, x.sr = {0, 0, 0, 16, 16, 1}, x.dr = {0, 0, 0, 1280, 720, 1};
+            c.add(NOP_COPY_T2T, x);
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            for (int go = 0; go < 100; go++) {   // (the first time its pipeline is made on another thread)
+                s.r->nvn_submit_q(&handle, 1, 1);
+                const int crop[4] = {0, 0, 1280, 720};
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                if (last_pixel[0] == k.want && last_pixel[1] == k.want) break;
+                Sleep(20);
+            }
+            if (last_pixel[0] == k.want && last_pixel[1] == k.want) printf("integers stored %s: %08x\n", k.what, last_pixel[0]);
+            else printf("FAILED: integers stored %s show %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
+        }
+    }
     int64_t shown = 0, draws = 0;
     int w = 0, h = 0;
     s.r->frame_info(&shown, &draws, &w, &h);
-    CHECK(shown == 63 && w == 1280 && h == 720);
+    CHECK(shown >= 67 && w == 1280 && h == 720);
     {
         std::lock_guard g(said_mu);
         for (const std::string& l : said)
             if (l.find(" failed (0x") != std::string::npos || l.find("device lost") != std::string::npos ||
-                l.find("a texture copy is left out") != std::string::npos)
+                l.find("a texture copy is left out") != std::string::npos || l.find("a storage image (") != std::string::npos)
                 printf("FAILED: the renderer said: %s\n", l.c_str()), failures++;
     }
     out(failures ? "FAILED" : "ok");

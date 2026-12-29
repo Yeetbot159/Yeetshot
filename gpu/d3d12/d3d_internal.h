@@ -303,6 +303,9 @@ struct SrvCache {
     std::vector<Entry> e;
     uint32_t next = 0;   // (the entry the next one made takes, once there are as many as are kept)
 };
+struct IntImage;   // (d3d_int_image.h)
+struct IntImageGone { void operator()(IntImage* x) const; };
+extern uint64_t ops_done;   // (replay_mu) the op stream's ops replayed: which one something was bound for
 struct Target {
     uint64_t gpu = 0;
     nvn_texdesc d{};
@@ -331,6 +334,11 @@ struct Target {
     std::vector<std::pair<uint64_t, D3D12_CPU_DESCRIPTOR_HANDLE>> views;   // (target_view's others, by format and layers)
     std::vector<std::pair<SIZE_T, D3D12_CPU_DESCRIPTOR_HANDLE>> read_only;  // (a depth target's read-only DSVs, by the view each twins)
     SrvCache srvs;                        // (its SRVs made so far)
+    // (no caps.relaxed_casting) what shaders store to it as 32-bit integers: held there, newer than res while ints_new, and taken
+    // into res by the first use of it after the op that stores (target_level_state)
+    std::unique_ptr<IntImage, IntImageGone> ints;
+    bool ints_new = false;
+    uint64_t ints_op = 0;                 // (ops_done as it was bound)
 };
 DXGI_FORMAT dxgi_format(int nvn_format, bool* depth, bool* stencil);
 Target* target_for(const nvn_tex* t);   // the render target for a texture, made (cleared to 0) on first use; null: none
