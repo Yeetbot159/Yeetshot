@@ -236,8 +236,14 @@ impl DocOptions {
             .collect();
         let (mut read, mut set) = (Vec::new(), Vec::new());
         for key in launcher.keys() {
-            let (Some(d), Some(t)) = (self.decl(key), launcher.value_text(key)) else { continue };
+            let Some(t) = launcher.value_text(key) else { continue };
+            let script = launcher_script_decls();
+            let of_script = || script.1.iter().find(|d| d.key == key);
+            let Some(d) = self.decl(key).or_else(of_script) else { continue };
             let Some(text) = held_text(d, t.trim()) else { continue };
+            if self.schema.owner(key).is_none() {
+                lock(&self.owners).insert(key.to_owned(), script.0.clone());
+            }
             // (the record read as the line is: one an older Longshot wrote, a preset by its number, is the same choice)
             if before.get(key).and_then(|was| held_text(d, was)).as_ref() != Some(&text) {
                 doc.set(key, &text);
@@ -984,6 +990,25 @@ fn held_text(d: &SettingDecl, text: &str) -> Option<String> {
         Saved::Preset(_, id) => Some(id),
         Saved::Key(vk) => Some(key_names::name(vk).unwrap_or_default()),
     }
+}
+
+/// The FPS counter's settings, a script mod's (`game/mods/fps-counter`), with its id: a launcher's file may set them too
+/// (the Xbox app's Performance overlay row), read before the script mods start, whose settings no built-in mod declares.
+fn launcher_script_decls() -> &'static (String, Vec<SettingDecl>) {
+    static DECLS: std::sync::LazyLock<(String, Vec<SettingDecl>)> = std::sync::LazyLock::new(|| {
+        let text = include_str!("../../../mods/fps-counter/mod.toml");
+        match api::manifest::parse_toml(text.as_bytes(), api::manifest::Reader::System) {
+            Ok(m) => {
+                let kept = m.settings.iter().filter(|s| s.store == api::settings::Store::Options);
+                (m.id.clone(), kept.map(api::settings::decl::decl_of).collect())
+            }
+            Err(e) => {
+                host_sys::log::warn(&format!("game: the FPS counter's settings could not be read for a launcher: {e}"));
+                (String::new(), Vec::new())
+            }
+        }
+    });
+    &DECLS
 }
 
 /// Whether two texts of `key`'s line hold the same value (`output_res`'s sizes by their numbers).
@@ -2156,6 +2181,33 @@ fog_sky_scattering_percent = 150
         let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
         assert_eq!(d.line("game_language").as_deref(), Some("it"));
         assert_eq!(d.snapshot().game_language, 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Xbox app's Performance overlay row (xbox/app/profiles.cpp game_settings): the FPS counter and its load lines.
+    #[test]
+    fn the_xbox_apps_overlay_turns_on_the_counter_and_its_load_lines() {
+        let dir = scratch("launcher-overlay");
+        let file = dir.join("settings.toml");
+        std::fs::write(dir.join(settings_file::LAUNCHER_FILE), "fps_counter=1\nfps_counter_load=1\n").expect("written");
+        for start in ["the first start", "the next"] {
+            let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+            assert_eq!(d.line("fps_counter").as_deref(), Some("1"), "{start}");
+            assert_eq!(d.line("fps_counter_load").as_deref(), Some("1"), "{start}");
+            let _ = d.flush();
+        }
+        // (in the counter's own table, where it looks for them)
+        let written = std::fs::read_to_string(&file).expect("the file");
+        let own = written.split("[\"system/fps-counter\"]").nth(1).expect("the counter's table");
+        let own = own.split("\n[").next().unwrap_or_default();
+        assert!(own.contains("fps_counter = ") && own.contains("fps_counter_load = "), "{written}");
+        // (turned off in the game: the launcher's unchanged file does not turn it on again)
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        d.set_line("fps_counter_load", "0");
+        assert!(d.flush());
+        drop(d);
+        let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
+        assert_eq!(d.line("fps_counter_load").as_deref(), Some("0"), "the game's choice stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
