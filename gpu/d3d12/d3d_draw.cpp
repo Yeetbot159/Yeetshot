@@ -3454,6 +3454,9 @@ void tell_needs(uint64_t key, uint64_t needs) {
          lacks ? "; this device has not: " : "", lacks ? dxil_feature_names(lacks).c_str() : "");
 }
 
+/// (any thread) Whether the device is there still, by its own word: dev.lost comes with the first failure device_ok sees
+bool device_there() { return SUCCEEDED(dev.dev->GetDeviceRemovedReason()); }
+
 /// A pipeline made on a worker: from the pipeline store's blob of it when it has one (CachedPSO: the driver compiles nothing),
 /// as before when it has none or the driver refuses it, and then kept in the store. stored: whether the store's blob made it
 template <class Desc>
@@ -3560,6 +3563,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
+        const bool there = device_there();
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx", (unsigned long long)pkey);
@@ -3571,6 +3575,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
             pe->pso.reset();
+            if (there && !device_there()) pipeline_lost(pkey, ns);
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: draws: program %016llx: no pipeline (%#lx): %u inputs, %u targets (first format %d), depth format %d, "
@@ -3633,6 +3638,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         const Waiting why("the driver makes the compute pipeline of program", key);
         const int64_t t0 = work_clock();
         bool stored = false;
+        const bool there = device_there();
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         work_add(stored ? kWorkStored : kWorkCompute, ns);
@@ -3651,6 +3657,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         }
         if (FAILED(hr)) {
             pe->pso.reset();
+            if (there && !device_there()) pipeline_lost(key, ns);
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: dispatches: program %016llx (NVN stage %d): no pipeline (%#lx)", (unsigned long long)key, nvn_stage,

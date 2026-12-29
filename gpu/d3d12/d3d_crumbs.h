@@ -81,6 +81,15 @@ private:
     bool round = false;   // (past 2^32 once)
 };
 
+/// Whether the driver stopped in making a pipeline: the device was there as it began, is gone as it failed, `ns` later, and the GPU
+/// (`s`: what it stopped in) had finished what it was given. A Series S lost its device so at each start, 38 s into the same
+/// compute program, which nothing named (issue 29). `s.loose` draws the GPU does not number may be the cause as well, but no
+/// draw takes 20 s; a pipeline refused in less than 5 s was refused because the device had gone
+inline bool stopped_in_pipeline(bool there_before, bool gone_now, int64_t ns, const CrumbRing::Stopped& s) {
+    constexpr int64_t kSecond = 1'000'000'000;
+    return there_before && gone_now && ns >= 5 * kSecond && s.known && s.in.empty() && (!s.loose || ns >= 20 * kSecond);
+}
+
 /// The programs that hung the GPU, by the build they did it in: a line each, "<build> <key>", the build with no spaces
 class HungPrograms {
 public:
@@ -160,6 +169,9 @@ bool program_hung(uint64_t key);
 bool program_endless(uint64_t key);
 void endless_add(uint64_t key);
 void endless_drop(uint64_t key);
+/// (any thread) This program's pipeline failed after ns, and the device that was there as it began is gone: when the driver stopped
+/// in it, it is said and left out from the next start on, as an endless one is
+void pipeline_lost(uint64_t key, int64_t ns);
 
 /// (replay_mu) The operations recorded while it lives are this program's
 struct CrumbFor {

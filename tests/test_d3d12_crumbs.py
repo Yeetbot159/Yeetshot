@@ -5,6 +5,7 @@ gpu/d3d12/d3d_crumbs.h decides from the two numbers the GPU writes:
 - the oldest operation begun and not finished is the one; those begun after it are told as well, those never reached are not;
 - with draws that are not numbered before it, nothing is blamed, only told;
 - numbers that make no sense blame nothing; they may go round past 2^32;
+- a pipeline is blamed when the driver went with it after a while, and the GPU had nothing left to do;
 - the file holds one build's programs: another build's are passed over, and so is a line that is none.
 And the recorder numbers every draw and dispatch, the renderer's own passes are not taken for the program they run in the middle
 of, and the console has both switches on. No GPU, driver or game file:
@@ -109,6 +110,19 @@ int main() {
     NEED(again.size() == 2 && again.holds(0xabc) && again.holds(0x685adb41edc19de7ull));
     for (uint64_t k = 1; k < 100; k++) again.add(k);
     NEED(again.size() == HungPrograms::kMost);
+
+    // (a player's two logs: all the GPU was given was done, and the driver went 38 s into the same pipeline)
+    constexpr int64_t S = 1'000'000'000;
+    CrumbRing g(8);
+    for (uint64_t k = 1; k < 7; k++) put(g, k);
+    NEED(stopped_in_pipeline(true, true, 38 * S, g.stopped(4, 4)));
+    NEED(!stopped_in_pipeline(false, true, 38 * S, g.stopped(4, 4)));    // (gone before it began)
+    NEED(!stopped_in_pipeline(true, false, 38 * S, g.stopped(4, 4)));    // (refused, the device still there)
+    NEED(!stopped_in_pipeline(true, true, S, g.stopped(4, 4)));          // (made while the device went)
+    NEED(!stopped_in_pipeline(true, true, 38 * S, g.stopped(5, 4)));     // (a dispatch hung)
+    NEED(!stopped_in_pipeline(true, true, 38 * S, g.stopped(9, 4)));     // (the numbers make no sense)
+    g.pass();
+    NEED(!stopped_in_pipeline(true, true, 8 * S, g.stopped(6, 6)) && stopped_in_pipeline(true, true, 38 * S, g.stopped(6, 6)));
     puts("ok");
 }
 '''

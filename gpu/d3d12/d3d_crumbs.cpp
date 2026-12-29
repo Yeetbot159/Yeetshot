@@ -47,6 +47,7 @@ bool write_programs(const char* file, const HungPrograms& p) {
 }
 
 std::mutex endless_mu;
+HungPrograms killers;   // (endless_mu) those the driver stopped in this run
 /// (endless_mu) read from the file at its first use; empty and never written without RX_D3D12_SKIP_HUNG
 struct Endless {
     const bool on = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
@@ -175,8 +176,25 @@ void endless_add(uint64_t key) {
 }
 void endless_drop(uint64_t key) {
     std::lock_guard<std::mutex> g(endless_mu);
+    if (killers.holds(key)) return;   // (it ended with the device)
     if (endless().on && endless().p.drop(key) && write_programs(kEndlessFile, endless().p))
         logf("d3d12: program %016llx's pipeline is made after all: it is not left out", (unsigned long long)key);
+}
+
+void pipeline_lost(uint64_t key, int64_t ns) {
+    if (!key || !crumbs_on) return;
+    {
+        std::lock_guard<std::mutex> g(mu);
+        look();
+        if (!stopped_in_pipeline(true, true, ns, ring.stopped(kept_began, kept_done))) return;
+    }
+    std::lock_guard<std::mutex> g(endless_mu);
+    if (!killers.add(key)) return;
+    logf("d3d12: device lost: the driver stopped as it made the pipeline of program %016llx, after %.1f s", (unsigned long long)key,
+         (double)ns / 1e9);
+    if (endless().on && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
+        logf("d3d12: device lost: program %016llx is left out from the next start on, so that the game may go past it",
+             (unsigned long long)key);
 }
 
 void crumbs_tell() {
@@ -199,6 +217,8 @@ void crumbs_report() {
     if (s.loose)
         logf("d3d12: device lost: it may have stopped in one of %u draws after operation %u, which are not numbered (they are at the "
              "next start)", s.loose, kept_done);
+    else if (s.in.empty() && [] { std::lock_guard<std::mutex> e(endless_mu); return killers.size() > 0; }())
+        logf("d3d12: device lost: no draw or dispatch was unfinished: it stopped in the pipeline named above");
     else if (s.in.empty())
         logf("d3d12: device lost: no draw or dispatch was unfinished: it stopped in something else, a copy or a clear");
     const Crumb* const c = s.culprit();
