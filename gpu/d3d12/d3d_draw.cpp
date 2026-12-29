@@ -5999,11 +5999,17 @@ static bool builtin_build(BuiltinPass& b, const uint32_t* spv, size_t words) {
     D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_compute.get();
     d.CS = {st.dxil.data(), st.dxil.size()};
+    // (a console's driver can take minutes over a shader, or stop in it: the stall's lines name the one it is in)
+    const Waiting in(b.name.c_str());
+    const int64_t at = work_clock();
     if (!device_ok(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(b.pso.put())), "CreateComputePipelineState (a pass of "
                                                                                        "the back end's own)")) {
+        logf("d3d12: %s (%zu KB of DXIL) was not made", b.name.c_str(), st.dxil.size() >> 10);
         debug_messages();
         return false;
     }
+    if (const int64_t took = work_clock() - at; took > 1'000'000'000 || env_on("RX_D3D12_PASS_SYNC"))
+        logf("d3d12: %s took %.1f s to make (%zu KB of DXIL)", b.name.c_str(), (double)took / 1e9, st.dxil.size() >> 10);
     return true;
 }
 
