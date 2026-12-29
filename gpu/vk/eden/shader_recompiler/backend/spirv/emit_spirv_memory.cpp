@@ -36,7 +36,7 @@ Id StoragePointer(EmitContext& ctx, const IR::Value& binding, const IR::Value& o
     if (!binding.IsImmediate()) {
         throw NotImplementedException("Dynamic storage buffer indexing");
     }
-    const Id ssbo{ctx.ssbos[binding.U32()].*member_ptr};
+    const Id ssbo{ctx.Ssbo(binding.U32(), member_ptr, type_def.array)};
     const Id index{StorageIndex(ctx, offset, element_size, index_offset)};
     return ctx.OpAccessChain(type_def.element, ssbo, ctx.u32_zero_value, index);
 }
@@ -82,7 +82,7 @@ void WriteStorageByCasLoop(EmitContext& ctx, const IR::Value& binding, const IR:
 // guards and readers therefore cannot disagree when a buffer grows, shrinks or falls back to the game's own range.
 Id EmitStorageBufferLength(EmitContext& ctx, const IR::Value& binding) {
     if (!binding.IsImmediate()) throw NotImplementedException("Dynamic storage buffer length");
-    const Id ssbo{ctx.ssbos[binding.U32()].U32};
+    const Id ssbo{ctx.Ssbo(binding.U32(), &StorageDefinitions::U32, ctx.storage_types.U32.array)};
     const Id words{ctx.OpArrayLength(ctx.U32[1], ssbo, 0U)};
     return ctx.OpShiftLeftLogical(ctx.U32[1], words, ctx.Const(2u));
 }

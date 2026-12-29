@@ -93,6 +93,7 @@ struct EmitContext : Sirit::Module {
     Id shared_memory_u32{};
     StorageTypes storage_types{};
     std::array<StorageDefinitions, 1> ssbos{};
+    Id Ssbo(size_t index, Id StorageDefinitions::*member, Id) { return ssbos[index].*member; }   // (no StorageArrayMode here)
     Id f32_add_cas{};
     Id f32_red_cas{};
     bool native_f32_add{};

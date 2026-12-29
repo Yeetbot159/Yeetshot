@@ -471,8 +471,8 @@ void translator_init_impl() {
         Shader::Backend::SPIRV::global_table_loop = env_int("RX_D3D12_GM_LOOP", 1) != 0;
         // (mma_layout.h storage_search_loop: a stage's single storage buffers one descriptor array, so that the search over them
         // at each global access is a loop, as the tables' is, not each buffer's test written out: the largest compute stages
-        // carried 13 of them at each of 49 accesses. Registers as before (registers_of). Off until its GPU A/B in the game:
-        // RX_D3D12_SSBO_LOOP=1 turns it on)
+        // carried 13 of them at each of 49 accesses. Compute stages alone; registers as before (registers_of). Off until its GPU
+        // A/B in the game but for the console, whose driver stopped in a culling program's 220 KB: RX_D3D12_SSBO_LOOP=1 turns it on)
         Shader::Backend::SPIRV::storage_search_loop = env_int("RX_D3D12_SSBO_LOOP", 0) != 0;
         // (mma_layout.h graphics_table_loads: a global load reads the guest page table alone, as the Vulkan back end's do on
         // this GPU, not after a search of the program's storage buffers and their tables. RX_D3D12_GP_TABLE=4:
@@ -713,7 +713,7 @@ void registers_of(const Shader::Info& info, const Rebound& rb, Stage& st) {
     // (DefineSsbos: one binding a descriptor, a table's too. Under emit_spirv.h StorageArrayMode the singles, all before the
     // tables, are one array at the first one's binding: single j is that array's register + j, rebind having given the array
     // as many in a row)
-    const bool arrayed = Shader::Backend::SPIRV::StorageArrayMode(info);
+    const bool arrayed = Shader::Backend::SPIRV::StorageArrayMode(info, st.nvn_stage == 5);
     const uint32_t first = b;
     for (const auto& d : info.storage_buffers_descriptors) {
         const bool element = arrayed && d.count == 1 && reg(first) != Stage::kNoReg;

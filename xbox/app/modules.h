@@ -133,11 +133,14 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  read: with it the driver never finished four of the culling's pipelines, and each kept a worker for good. A worker that
         //  makes one thing for 15 s is replaced)
         {"RX_D3D12_COMPUTE_TABLE_ALONE", "1"},
+        // (and their writes search the buffers in a loop: written out at each write the search left two of the culling programs over
+        //  200 KB of DXIL, and the driver stopped in the one of 220, issue 30)
+        {"RX_D3D12_SSBO_LOOP", "1"},
         {"RX_D3D12_STUCK_S", "15"},
         // (and one that is large all the same never gets to the driver, which stopped in one of 300 KB and took the picture with it.
-        //  The smallest that failed was 177 KB, the largest that did not 99 KB. What the table alone leaves of the culling's shaders is
-        //  21 KB and some 4 KB a write, so that none should be left out)
-        {"RX_D3D12_COMPUTE_MOST_KB", "160"},
+        //  On 4.0.46 one of 211 KB was made in 16 s, and the driver stopped in one of 220. With their writes' search in a loop the
+        //  culling's should be under 100, so that none should be left out)
+        {"RX_D3D12_COMPUTE_MOST_KB", "216"},
     };
 }
 

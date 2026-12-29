@@ -1,18 +1,23 @@
-# YeetShot Xbox Series S and X D3D12 (v4.1.0.0) - the picture stays
+# YeetShot Xbox Series S and X D3D12 (v4.1.0.0) - smaller shaders
 
 An experimental test build. **Not run on a console yet.** Everything in [4.0.46](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.0.46) is in it, so its notes say what else is new.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, and your game if the Build storage is Internal.
 
-## The black or frozen picture (issues 27 and 29)
-- **No shader that large gets to the driver any more.** In the logs every compute shader up to 100 KB was done within 6 seconds, and those of
-  180 KB and more took up to five minutes or stopped the driver, which is the black or frozen picture. One over 160 KB is now left out from
-  the first start, and the log names it. None should be that large any more: 4.0.46 made the ones that failed about ten times smaller, so the
-  picture should keep its details.
+## The black or frozen picture (issues 27, 29 and 30)
+- **The largest shaders are smaller, not left out.** 4.0.46 made most of them small, but a Series S log of it still went black at Kokiri
+  Forest: four shaders that decide what is drawn were still over 200 KB, and the graphics driver stopped as it made one of them, the same one
+  in both runs with a full log. The part that was left, the same search written out at every write, is now a loop. In a test shader like them
+  that is 78 KB in place of 204 KB, and both versions wrote the same results in 3,000 random runs on a PC. How the console's driver takes it
+  is not known yet.
+- **Only a shader as large as the ones that stopped the driver is left out**, over 216 KB, and the log names it. None should be that large any
+  more. If one is, something may be missing from the picture, in place of no picture.
+- **The first start after this update is slower:** the shaders are made again.
 - **A shader that stops the graphics driver is left out at the next start.** Two logs of a Series S on 4.0.45.93 show it: the picture stood
-  still for six minutes, and then the driver stopped as it made the same shader, at each start. 4.0.46 makes that shader much smaller, so it
-  should not happen any more. If another one does it, the log names it and the next start goes past it; something may be missing from the picture.
+  still for six minutes, and then the driver stopped as it made the same shader, at each start. If one still does it, the log names it and the
+  next start goes past it; something may be missing from the picture. Only that one: others that were being made as the driver stopped, or that
+  a stopped driver never finished, were left out too, for nothing.
 
 ## Other fixes
 - **No more advice for a PC on the console** (issue 24): every start told you to close other programs and to add swap, which nobody can do on

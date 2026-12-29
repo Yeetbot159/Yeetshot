@@ -683,7 +683,8 @@ int main() {
                   memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" &&
                   memory("RX_D3D12_COMPUTE_WAIT") == "1" && memory("RX_D3D12_CRUMBS") == "1" && memory("RX_D3D12_SKIP_HUNG") == "1" &&
                   memory("RX_D3D12_PIPE_WAIT_S") == "20" && memory("RX_D3D12_STALL_S") == "20" &&
-                  memory("RX_D3D12_COMPUTE_TABLE_ALONE") == "1" && memory("RX_D3D12_STUCK_S") == "15" &&
+                  memory("RX_D3D12_COMPUTE_TABLE_ALONE") == "1" && memory("RX_D3D12_SSBO_LOOP") == "1" &&
+                  memory("RX_D3D12_STUCK_S") == "15" && memory("RX_D3D12_COMPUTE_MOST_KB") == "216" &&
                   memory("RX_D3D12_WS_TRIM_MB") == "0",
               "the Direct3D 12 low-memory profile sets the verified <5 GB Series S caps, sparse split, zero reclaim, rings and tight caches");
         CHECK(lx::modules::renderer_memory_env(vk).empty(), "the Vulkan back end gets no D3D12 memory switches");

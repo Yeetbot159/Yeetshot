@@ -19,6 +19,10 @@ nineteen modules. Two more vertex fixtures check that the 32-bit and
 128-bit load helpers default to `DontInline` and that the runtime workaround
 switches only the 128-bit helper to `Inline`.
 
+Two modules hold one compute program of the culling ones' shape, its single
+storage buffers' search written out and in loops (`storage_search_loop`, the
+Xbox's): every helper carries 5 tests of an address where it carried up to 29.
+
 The additional `--cas-loops OUTPUT_DIRECTORY` case emits one real compute IR
 program with shared/storage byte writes, a storage/global float atomic add and
 a global compare-and-swap. With `RX_VK_FOLLOW_STORES=1`, it checks seven emitted

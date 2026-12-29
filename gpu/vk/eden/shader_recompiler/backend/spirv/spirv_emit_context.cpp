@@ -328,7 +328,23 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
 
     u32 index{};
     size_t table{};
+    if (ctx.ssbo_array_size) {   // (longshot, emit_spirv.h StorageArrayMode: the singles, all before the tables)
+        const Id array{ctx.TypeArray(struct_type, ctx.Const(ctx.ssbo_array_size))};
+        const Id id{ctx.AddGlobalVariable(ctx.TypePointer(spv::StorageClass::StorageBuffer, array), spv::StorageClass::StorageBuffer)};
+        ctx.Decorate(id, spv::Decoration::Binding, binding);
+        ctx.Decorate(id, spv::Decoration::DescriptorSet, 0U);
+        ctx.Name(id, "ssbo_array");
+        if (ctx.profile.supported_spirv >= 0x00010400) {
+            ctx.interfaces.push_back(id);
+        }
+        ctx.ssbo_array.*member_type = id;
+    }
     for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
+        if (ctx.ssbo_array_size && desc.count == 1) {
+            index += 1;
+            binding += 1;
+            continue;
+        }
         if (desc.count > 1) {   // (longshot: a storage buffer table, Info::global_tables)
             const Id array{ctx.TypeArray(struct_type, ctx.Const(desc.count))};
             const Id id{ctx.AddGlobalVariable(ctx.TypePointer(spv::StorageClass::StorageBuffer, array),
@@ -1403,12 +1419,19 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         OpBranch(end_label);
         AddLabel(end_label);
     }};
+    // (longshot, emit_spirv.h StorageArrayMode) the loops' counter for a caller that opens its function's first block itself
+    // (define_body's add_label false: the compare-exchange loops), made among that block's variables; none without the array
+    const auto array_counter{[&]() -> Id {
+        return ssbo_array_size ? AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]), spv::StorageClass::Function)
+                               : Id{};
+    }};
     const auto define_body{[&](DefPtr ssbo_member, Id addr, Id element_pointer, u32 shift,
-                               auto&& callback, bool add_label = true) {
+                               auto&& callback, bool add_label = true, Id own_counter = Id{}) {
         if (add_label) AddLabel();
         // (longshot, global_table_loop: the tables' entries in a loop, its counter here, where the function's variables must be.
         // The CAS loops' callers open the block themselves: theirs stay written out)
-        const Id table_counter{global_table_loop && add_label && !ssbo_tables.empty()
+        const Id table_counter{Sirit::ValidId(own_counter) ? own_counter
+                               : add_label && ((global_table_loop && !ssbo_tables.empty()) || ssbo_array_size)
                                    ? AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]), spv::StorageClass::Function)
                                    : Id{}};
         if (Sirit::ValidId(table_counter)) AddCapability(spv::Capability::StorageBufferArrayDynamicIndexing);   // (the tables by k)
@@ -1426,7 +1449,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             for (size_t index = 0; index < num_buffers; ++index) {
                 const auto& ssbo{info.storage_buffers_descriptors[index]};
                 if (index == miss_index || ssbo.count != 1 || ssbo.cbuf_index == 0 || ssbo.cbuf_offset % 8 != 0 ||
-                    !Sirit::ValidId(ssbos[index].*ssbo_member) || !Sirit::ValidId(cbufs[ssbo.cbuf_index].U32x2)) {
+                    !HasSsbo(index, ssbo_member) || !Sirit::ValidId(cbufs[ssbo.cbuf_index].U32x2)) {
                     continue;
                 }
                 candidate[index] = true;
@@ -1472,6 +1495,78 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 continue;
             }
             const auto& ssbo{info.storage_buffers_descriptors[index]};
+            // (longshot, emit_spirv.h StorageArrayMode) buffers one after another whose words lie in one constant buffer, 16 bytes
+            // apart in any order: the same test as the written-out one below in a loop over them, in their order, as the tables'
+            // further down. Written out it is some 300 bytes of DXIL a buffer at every write (Mesa inlines each): the culling's
+            // 78ccf147, 220 KB of it, took the Xbox's driver with it (issue 30)
+            if (Sirit::ValidId(table_counter) && ssbo_array_size && Sirit::ValidId(struct_pointer_of(ssbo_member))) {
+                u32 low{ssbo.cbuf_offset}, high{ssbo.cbuf_offset}, run{1};
+                for (; index + run < ssbo_array_size && run < 16; ++run) {
+                    const auto& d{info.storage_buffers_descriptors[index + run]};
+                    const u32 l{std::min(low, d.cbuf_offset)}, h{std::max(high, d.cbuf_offset)};
+                    if (d.cbuf_index != ssbo.cbuf_index || (d.cbuf_offset ^ ssbo.cbuf_offset) % 16 != 0 || (h - l) / 16 > 15) break;
+                    low = l, high = h;
+                }
+                if (run >= STORAGE_ARRAY_MIN && low % 8 == 0) {
+                    u64 slots{};   // (which of the 16 places from `low` on each one's words are at, 4 bits a buffer)
+                    bool in_order{true};
+                    for (u32 k = 0; k < run; ++k) {
+                        const u32 slot{(info.storage_buffers_descriptors[index + k].cbuf_offset - low) / 16};
+                        slots |= u64{slot} << (4 * k);
+                        in_order &= slot == k;
+                    }
+                    const Id header{OpLabel()};
+                    const Id check{OpLabel()};
+                    const Id body{OpLabel()};
+                    const Id next{OpLabel()};
+                    const Id done{OpLabel()};
+                    OpStore(table_counter, zero);
+                    OpBranch(header);
+                    AddLabel(header);
+                    OpLoopMerge(done, next, spv::LoopControlMask::DontUnroll);
+                    OpBranch(check);
+                    AddLabel(check);
+                    const Id k{OpLoad(U32[1], table_counter)};
+                    OpBranchConditional(OpULessThan(U1, k, Const(run)), body, done);
+                    AddLabel(body);
+                    const Id slot{in_order ? k
+                                           : OpBitwiseAnd(U32[1],
+                                                          OpUConvert(U32[1], OpShiftRightLogical(U64, Constant(U64, slots),
+                                                                                                 OpShiftLeftLogical(U32[1], k, Const(2U)))),
+                                                          Const(15U))};
+                    const Id addr_word{OpIAdd(U32[1], Const(low / 8), OpShiftLeftLogical(U32[1], slot, Const(1U)))};
+                    const Id size_word{OpIAdd(U32[1], Const(low / 4 + 2), OpShiftLeftLogical(U32[1], slot, Const(2U)))};
+                    const Id unaligned_addr{OpBitcast(
+                        U64, OpLoad(U32[2], OpAccessChain(uniform_types.U32x2, cbufs[ssbo.cbuf_index].U32x2, zero, addr_word)))};
+                    const Id ssbo_addr{OpBitwiseAnd(U64, unaligned_addr, Constant(U64, u64{~(profile.min_ssbo_alignment - 1U)}))};
+                    const Id ssbo_size{OpUConvert(
+                        U64, OpLoad(U32[1], OpAccessChain(uniform_types.U32, cbufs[ssbo.cbuf_index].U32, zero, size_word)))};
+                    const Id sized_end{OpIAdd(U64, unaligned_addr, ssbo_size)};
+                    const Id element{index ? OpIAdd(U32[1], k, Const(static_cast<u32>(index))) : k};
+                    const Id elements{
+                        OpArrayLength(U32[1], OpAccessChain(struct_pointer_of(ssbo_member), ssbo_array.*ssbo_member, element), 0U)};
+                    const Id bound_end{
+                        OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
+                    const Id ssbo_end{OpSelect(U64, OpULessThan(U1, bound_end, sized_end), bound_end, sized_end)};
+                    const Id cond{OpLogicalAnd(U1, OpUGreaterThanEqual(U1, addr, ssbo_addr), OpULessThan(U1, addr, ssbo_end))};
+                    const Id then_label{OpLabel()};
+                    const Id else_label{OpLabel()};
+                    OpSelectionMerge(else_label, spv::SelectionControlMask::MaskNone);
+                    OpBranchConditional(cond, then_label, else_label);
+                    AddLabel(then_label);
+                    const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
+                    const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
+                    callback(OpAccessChain(element_pointer, ssbo_array.*ssbo_member, element, zero, ssbo_index));   // (ends in a return)
+                    AddLabel(else_label);
+                    OpBranch(next);
+                    AddLabel(next);
+                    OpStore(table_counter, OpIAdd(U32[1], k, Const(1U)));
+                    OpBranch(header);
+                    AddLabel(done);
+                    index += run - 1;
+                    continue;
+                }
+            }
             const Id ssbo_addr_cbuf_offset{Const(ssbo.cbuf_offset / 8)};
             const Id ssbo_size_cbuf_offset{Const(ssbo.cbuf_offset / 4 + 2)};
             const Id ssbo_addr_pointer{OpAccessChain(
@@ -1487,8 +1582,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             // (EvilOOT) no further than what is bound: a buffer the back end could not bind is a null descriptor (length 0), and an
             // address in its range read 0 through it instead of going on to the page table (the game's ambient light probes: 0, the
             // foliage and signs black)
-            if (Sirit::ValidId(struct_pointer_of(ssbo_member)) && Sirit::ValidId(ssbos[index].*ssbo_member)) {
-                const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
+            if (Sirit::ValidId(struct_pointer_of(ssbo_member)) && HasSsbo(index, ssbo_member)) {
+                const Id elements{OpArrayLength(U32[1], Ssbo(index, ssbo_member, struct_pointer_of(ssbo_member)), 0U)};
                 const Id bound_end{OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
                 ssbo_end = OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end);
             }
@@ -1499,7 +1594,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpSelectionMerge(else_label, spv::SelectionControlMask::MaskNone);
             OpBranchConditional(cond, then_label, else_label);
             AddLabel(then_label);
-            const Id ssbo_id{ssbos[index].*ssbo_member};
+            const Id ssbo_id{Ssbo(index, ssbo_member, struct_pointer_of(ssbo_member))};
             const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
             const Id ssbo_pointer{OpAccessChain(element_pointer, ssbo_id, zero, ssbo_index)};
@@ -1782,6 +1877,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                                                spv::StorageClass::Function)};
         const Id tries_var{AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]),
                                             spv::StorageClass::Function)};
+        const Id counter{array_counter()};
         const auto cas_loop{[&](Id pointer) {
             OpStore(expected_var, OpLoad(U32[1], pointer, spv::MemoryAccessMask::Aligned, 4U));
             OpStore(tries_var, u32_zero_value);
@@ -1809,7 +1905,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpBranch(begin_label);
         }};
         define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2,
-                    [&](Id ssbo_pointer) { cas_loop(ssbo_pointer); }, false);
+                    [&](Id ssbo_pointer) { cas_loop(ssbo_pointer); }, false, counter);
         guest_lookup(addr, 4U, [&](Id target) {
             if (gp_level >= 3) {
                 cas_loop(psb_member(U32[1], target));
@@ -1834,6 +1930,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                                                                        spv::StorageClass::Function)};
         const Id tries_var{native_f32_add ? Id{} : AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]),
                                                                     spv::StorageClass::Function)};
+        const Id counter{array_counter()};
         const auto cas_loop{[&](Id pointer) {
             OpStore(expected_var, OpLoad(U32[1], pointer, spv::MemoryAccessMask::Aligned, 4U));
             OpStore(tries_var, u32_zero_value);   // (a ceiling of attempts, as every compare-exchange loop has: #548)
@@ -1864,10 +1961,10 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpReturnValue(OpAtomicFAddEXT(F32[1], pointer, Const(static_cast<u32>(spv::Scope::Device)), u32_zero_value, value));
         }};
         if (native_f32_add) {
-            define_body(&StorageDefinitions::F32, addr, storage_types.F32.element, 2, native_add, false);
+            define_body(&StorageDefinitions::F32, addr, storage_types.F32.element, 2, native_add, false, counter);
         } else {
             define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2,
-                        [&](Id ssbo_pointer) { cas_loop(ssbo_pointer); }, false);
+                        [&](Id ssbo_pointer) { cas_loop(ssbo_pointer); }, false, counter);
         }
         if (follow_stores) guest_lookup(addr, 4U, [&](Id target) {
             if (gp_level < 3) OpReturnValue(ConstantNull(F32[1]));
@@ -2165,6 +2262,12 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
         return;
     }
     AddExtension("SPV_KHR_storage_buffer_storage_class");
+    ssbo_array_size = 0;
+    if (StorageArrayMode(info, stage == Stage::Compute && !mesh_fallback)) {   // (longshot)
+        for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
+            ssbo_array_size += desc.count == 1;
+        }
+    }
 
     IR::Type used_types{profile.support_descriptor_aliasing ? info.used_storage_buffer_types
                                                             : IR::Type::U32};

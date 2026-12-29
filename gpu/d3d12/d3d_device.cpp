@@ -127,6 +127,8 @@ static void move_ref(Ref<T>& to, Ref<T>& from) {
     from.p = nullptr;
 }
 
+bool device_there() { return SUCCEEDED(dev.dev->GetDeviceRemovedReason()); }
+
 bool device_ok(HRESULT hr, const char* what) {
     if (SUCCEEDED(hr)) return true;
     const HRESULT why = dev.dev ? dev.dev->GetDeviceRemovedReason() : S_OK;

@@ -6,6 +6,7 @@ gpu/d3d12/d3d_crumbs.h decides from the two numbers the GPU writes:
 - with draws that are not numbered before it, nothing is blamed, only told;
 - numbers that make no sense blame nothing; they may go round past 2^32;
 - a pipeline is blamed when the driver went with it after a while, and the GPU had nothing left to do;
+- one pipeline is blamed for a lost device, the first that came back, and none is called endless once the device is gone;
 - the file holds one build's programs: another build's are passed over, and so is a line that is none.
 And the recorder numbers every draw and dispatch, the renderer's own passes are not taken for the program they run in the middle
 of, and the console has both switches on. No GPU, driver or game file:
@@ -61,9 +62,15 @@ modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 for switch in ("RX_D3D12_CRUMBS", "RX_D3D12_SKIP_HUNG"):
     need(f'{{"{switch}", "1"}}' in modules, f"{switch} is not on on the console")
 
-need('{"RX_D3D12_COMPUTE_MOST_KB", "160"}' in modules, "the console gives its driver compute shaders of any size")
+need('{"RX_D3D12_COMPUTE_MOST_KB", "216"}' in modules, "the console gives its driver compute shaders of any size")
 make = draw[draw.index("std::unique_ptr<Pipe> compute_pipe_make("):]
 need(make.index("compute_too_large(") < make.index("job_push("), "a compute shader the driver stops in is given to it")
+
+crumbs = source("d3d_crumbs.cpp")
+need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns)"),
+     "every pipeline being made as the device went is left out, not only the one that took it")
+need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key)"),
+     "a pipeline a lost device never finishes is left out for good")
 
 TEST = r'''
 #include "d3d_crumbs.h"
@@ -127,9 +134,10 @@ int main() {
     NEED(!stopped_in_pipeline(true, true, 38 * S, g.stopped(9, 4)));     // (the numbers make no sense)
     g.pass();
     NEED(!stopped_in_pipeline(true, true, 8 * S, g.stopped(6, 6)) && stopped_in_pipeline(true, true, 38 * S, g.stopped(6, 6)));
+    NEED(pipeline_blamed(0) && !pipeline_blamed(1));                     // (three were being made: the first back, and no other)
     // (the console's limit against the sizes and times of the players' logs)
-    for (uint64_t fine : {15816, 19476, 33064, 64276, 89348, 95576, 101664}) NEED(!compute_too_large(fine, 160));
-    for (uint64_t bad : {181504, 182952, 282884, 308020}) NEED(compute_too_large(bad, 160) && !compute_too_large(bad, 0));
+    for (uint64_t fine : {15816, 19476, 33064, 64276, 89348, 95576, 101664, 215724}) NEED(!compute_too_large(fine, 216));
+    for (uint64_t bad : {225560, 282884, 308020}) NEED(compute_too_large(bad, 216) && !compute_too_large(bad, 0));   // (stopped it)
     puts("ok");
 }
 '''

@@ -170,6 +170,7 @@ void draws_list_closing(ID3D12GraphicsCommandList* l);
 /// wait, its kind). slot: a wait for ring space, which its caller times into kWorkRingWait and the counter takes from there
 /// (d3d_menu.cpp slot_wait_ns): not timed here, or it would count twice
 void gpu_wait(uint64_t value, bool slot = false);
+bool device_there();   // (any thread) whether the device is there still, by its own word: dev.lost comes with the first failure device_ok sees
 bool device_ok(HRESULT hr, const char* what);   // false and logged on a failure; a removed device says why (DRED)
 void rings_flushed(uint64_t value);     // (d3d_draw.cpp; cmd_flush) the open list went to the GPU as value: what it took is freed then
 /// (d3d_draw.cpp, replay_mu) a copy or a resolve was recorded on the open list: the next draw begins a list of its own

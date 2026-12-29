@@ -90,9 +90,14 @@ inline bool stopped_in_pipeline(bool there_before, bool gone_now, int64_t ns, co
     return there_before && gone_now && ns >= 5 * kSecond && s.known && s.in.empty() && (!s.loose || ns >= 20 * kSecond);
 }
 
+/// Whether one more pipeline is blamed for the device's loss, `blamed` of this run being so already: the first to come back alone.
+/// The others the driver was making fail with the device it took with it (two beside 78ccf147 on a Series S, issue 30), and each
+/// left out is something less in the picture
+inline bool pipeline_blamed(size_t blamed) { return blamed == 0; }
+
 /// Whether a compute stage of so many bytes of DXIL is not given to the driver (RX_D3D12_COMPUTE_MOST_KB, 0: any is). On a Series
-/// S, of the 21 stages the players' logs time, those up to 101,664 bytes took 6 s at most; 181,504 and 182,952 took five minutes
-/// each, 282,884 took 30 s, and the driver stopped in the one of 308,020
+/// S the driver stopped in one of 308,020 bytes (4.0.45) and in one of 225,560 (4.0.46), and made one of 215,724 in 16 s. Some of
+/// 181,504 and more took five minutes: such a one holds a worker, not the picture (d3d_jobs.cpp), and is not the limit's
 inline bool compute_too_large(uint64_t bytes, int most_kb) { return most_kb > 0 && bytes > (uint64_t)most_kb * 1024; }
 
 /// The programs that hung the GPU, by the build they did it in: a line each, "<build> <key>", the build with no spaces

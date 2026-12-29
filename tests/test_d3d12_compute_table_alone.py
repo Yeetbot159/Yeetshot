@@ -48,4 +48,10 @@ for make in ("compute_pipe_make(", "Pipe* graphics_pipeline_keyed("):
 need(len(re.findall(r"job_push\(\[pe, d", draw)) == 2, "another pipeline made on a worker: is it left out too?")
 need(len(re.findall(r"if \(there && !device_there\(\)\) pipeline_lost\(p?key, ns\);", draw)) == 2,
      "a pipeline that took the driver with it is not named, nor left out at the next start")
+# (their writes: the search of the single storage buffers in a loop, compute stages' alone, the registers told so as well)
+need('{"RX_D3D12_SSBO_LOOP", "1"}' in modules, "each write's search written out buffer by buffer")
+need("StorageArrayMode(info, st.nvn_stage == 5)" in shader and "(uint64_t)storage_search_loop << 9" in shader,
+     "the registers of the array are not the emitter's, or it is not in the program cache's stamp")
+emitter = (ROOT / "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp").read_text(encoding="utf-8")
+need("StorageArrayMode(info, stage == Stage::Compute && !mesh_fallback)" in emitter, "the emitter makes the array for other stages")
 print("the console's compute programs read memory through the page table alone")

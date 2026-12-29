@@ -141,17 +141,18 @@ enum class MeshFallbackLayout : u32 { Aos = 0, Soa = 1, Packed4 = 2 };
 // (longshot, mma_layout.h storage_search_loop) the fewest single storage buffers a stage declares as one array
 constexpr size_t STORAGE_ARRAY_MIN = 3;
 /// Whether this stage's single storage buffers are one array variable per typed view (DefineSsbos), at the first one's binding:
-/// storage_search_loop on, a stage that searches them (uses_global_memory: the others keep the SPIR-V
-/// they had), STORAGE_ARRAY_MIN of them or more, and all of them before the first table (so that single j is descriptor j and
-/// binding first + j, the registers as before)
-[[nodiscard]] inline bool StorageArrayMode(const Info& info) {
-    if (!storage_search_loop || !info.uses_global_memory) return false;
+/// storage_search_loop on, a compute stage (compute: not the mesh fallback's) that searches them (uses_global_memory: the others
+/// keep the SPIR-V they had), STORAGE_ARRAY_MIN of them or more, and all of them before the first table (so that single j is
+/// descriptor j and binding first + j, the registers as before). Not with a buffer the search passes over (the miss log's at
+/// c0+0xff0, a simulated-turf private one) nor with native_global_bounds, whose search is another
+[[nodiscard]] inline bool StorageArrayMode(const Info& info, bool compute) {
+    if (!storage_search_loop || !compute || !info.uses_global_memory || info.native_global_bounds) return false;
     size_t singles{};
     bool table_seen{};
     for (const StorageBufferDescriptor& d : info.storage_buffers_descriptors) {
         if (d.count > 1) {
             table_seen = true;
-        } else if (table_seen || d.count == 0) {
+        } else if (table_seen || d.count == 0 || IsSimTurfStorage(d) || (d.cbuf_index == 0 && d.cbuf_offset == 0xff0U)) {
             return false;
         } else {
             ++singles;

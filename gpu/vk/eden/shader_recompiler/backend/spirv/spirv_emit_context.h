@@ -258,6 +258,19 @@ public:
 
     std::array<UniformDefinitions, Info::MAX_CBUFS> cbufs{};
     std::array<StorageDefinitions, Info::MAX_SSBOS> ssbos{};
+    // (longshot, emit_spirv.h StorageArrayMode) the single storage buffers as one array a typed view, single j its element j; their
+    // ssbos are left empty then. 0 elements: each a variable of its own, as ever
+    StorageDefinitions ssbo_array{};
+    u32 ssbo_array_size{};
+
+    [[nodiscard]] bool HasSsbo(size_t index, Id StorageDefinitions::*member) const {
+        return Sirit::ValidId(ssbo_array_size ? ssbo_array.*member : ssbos[index].*member);
+    }
+    /// A pointer to storage buffer `index`'s block (struct_pointer: its type, StorageTypeDefinition::array), inside a function
+    [[nodiscard]] Id Ssbo(size_t index, Id StorageDefinitions::*member, Id struct_pointer) {
+        return ssbo_array_size ? OpAccessChain(struct_pointer, ssbo_array.*member, Const(static_cast<u32>(index)))
+                               : ssbos[index].*member;
+    }
     std::vector<TextureBufferDefinition> texture_buffers;
     std::vector<ImageBufferDefinition> image_buffers;
     std::vector<TextureDefinition> textures;

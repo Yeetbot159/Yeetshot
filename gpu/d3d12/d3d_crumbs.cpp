@@ -170,6 +170,7 @@ bool program_endless(uint64_t key) {
     return endless().p.size() && endless().p.holds(key);
 }
 void endless_add(uint64_t key) {
+    if (!device_there()) return;   // (a driver that is gone finishes nothing: 7650519f was left out for good so, issue 30)
     std::lock_guard<std::mutex> g(endless_mu);
     if (endless().on && endless().p.add(key) && write_programs(kEndlessFile, endless().p))
         logf("d3d12: program %016llx's pipeline is not made after a minute: it is left out from the next start on", (unsigned long long)key);
@@ -189,7 +190,7 @@ void pipeline_lost(uint64_t key, int64_t ns) {
         if (!stopped_in_pipeline(true, true, ns, ring.stopped(kept_began, kept_done))) return;
     }
     std::lock_guard<std::mutex> g(endless_mu);
-    if (!killers.add(key)) return;
+    if (!pipeline_blamed(killers.size()) || !killers.add(key)) return;
     logf("d3d12: device lost: the driver stopped as it made the pipeline of program %016llx, after %.1f s", (unsigned long long)key,
          (double)ns / 1e9);
     if (endless().on && endless().p.add(key) && write_programs(kEndlessFile, endless().p))

@@ -3454,9 +3454,6 @@ void tell_needs(uint64_t key, uint64_t needs) {
          lacks ? "; this device has not: " : "", lacks ? dxil_feature_names(lacks).c_str() : "");
 }
 
-/// (any thread) Whether the device is there still, by its own word: dev.lost comes with the first failure device_ok sees
-bool device_there() { return SUCCEEDED(dev.dev->GetDeviceRemovedReason()); }
-
 /// A pipeline made on a worker: from the pipeline store's blob of it when it has one (CachedPSO: the driver compiles nothing),
 /// as before when it has none or the driver refuses it, and then kept in the store. stored: whether the store's blob made it
 template <class Desc>

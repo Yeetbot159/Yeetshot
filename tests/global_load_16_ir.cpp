@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -841,6 +842,94 @@ static void check_table_loop() {
     std::printf("PASS: storage buffer table searched in a loop\n");
 }
 
+// (mma_layout.h storage_search_loop, RX_D3D12_SSBO_LOOP=1; the Xbox's) a compute program of the culling ones' shape: 13 single storage
+// buffers, the tracked ones first and the slots' own after them, one of another constant buffer among them, then a table of 16; global
+// writes, reads and atomics of every size, and accesses that name their buffer. Emitted both ways: CI validates the two modules, and
+// here the singles are one array searched in a DontUnroll loop at every kind of access, a write's code no longer growing with them
+static std::vector<u32> emit_storage_search(bool loop, u32 writes) {
+    ObjectPool<IR::Inst> inst_pool;
+    IR::Block block{inst_pool};
+    IR::Program program;
+    program.stage = Stage::Compute;
+    program.workgroup_size = {1, 1, 1};
+    program.blocks.push_back(&block);
+    program.post_order_blocks.push_back(&block);
+    IR::AbstractSyntaxNode node{};
+    node.type = IR::AbstractSyntaxNode::Type::Block;
+    node.data.block = &block;
+    program.syntax_list.push_back(node);
+    program.syntax_list.push_back({.type = IR::AbstractSyntaxNode::Type::Return});
+    for (u32 i = 0; i < writes; ++i) {
+        IR::IREmitter ir{block};
+        const auto word{[&](u32 at) { return ir.GetCbuf(ir.Imm32(0U), ir.Imm32(at)); }};
+        const IR::U64 address{ir.PackUint2x32(ir.CompositeConstruct(word(0x800 + 8 * i), word(0x804 + 8 * i)))};
+        const IR::U32 a{ir.Imm32(0x01010101U * (i + 1))}, b{ir.Imm32(i)};
+        IR::U32 got{ir.Imm32(0U)};
+        switch (i % 10) {
+        case 0: ir.WriteGlobal32(address, a); break;
+        case 1: ir.WriteGlobal64(address, ir.CompositeConstruct(a, b)); break;
+        case 2: ir.WriteGlobal128(address, ir.CompositeConstruct(a, b, b, a)); break;
+        case 3: got = ir.LoadGlobal32(address); break;
+        case 4: got = IR::U32{ir.GlobalAtomicIAdd(address, a)}; break;
+        case 5: ir.WriteGlobalU16(address, a); break;
+        case 6: got = ir.BitCast<IR::U32>(ir.GlobalAtomicF32Add(address, ir.Imm32(1.5f))); break;
+        case 7: got = ir.GlobalAtomicCompareExchange(address, ir.Imm32(7U), a); break;
+        case 8: got = IR::U32{ir.CompositeExtract(ir.LoadGlobal128(address), 2)}; break;
+        case 9: got = IR::U32{ir.CompositeExtract(ir.LoadGlobal64(address), 1)}; break;
+        }
+        block.AppendNewInst(IR::Opcode::WriteStorage32, {ir.Imm32(12U), ir.Imm32(4 * i), got});
+    }
+    {
+        IR::IREmitter ir{block};
+        block.AppendNewInst(IR::Opcode::StorageAtomicIAdd32, {ir.Imm32(3U), ir.Imm32(16U), ir.Imm32(5U)});
+        block.AppendNewInst(IR::Opcode::StorageAtomicAddF32, {ir.Imm32(4U), ir.Imm32(20U), ir.Imm32(1.0f)});
+        block.AppendNewInst(IR::Opcode::WriteStorageU8, {ir.Imm32(5U), ir.Imm32(9U), ir.Imm32(0xa5U)});
+        IR::IREmitter{block}.Epilogue();
+    }
+    TestEnvironment env;
+    Optimization::CollectShaderInfoPass(env, program);
+    for (const u32 slot : {5U, 2U, 9U}) program.info.storage_buffers_descriptors.push_back({0, 0x310 + 16 * slot, 1, true});
+    program.info.storage_buffers_descriptors.push_back({0, 0x208, 1, true});   // (no slot: written out, or ends the run before it)
+    for (const u32 slot : {0U, 1U, 3U, 4U, 6U, 7U, 8U, 10U}) program.info.storage_buffers_descriptors.push_back({0, 0x310 + 16 * slot, 1, true});
+    program.info.storage_buffers_descriptors.push_back({0, 0x410, 1, true});   // (the results': no address is in it)
+    program.info.storage_buffers_descriptors.push_back({0, 0x600, 16, true});
+    program.info.used_constant_buffer_types |= IR::Type::U32 | IR::Type::U32x2;
+    program.info.used_storage_buffer_types |= IR::Type::U32 | IR::Type::U32x2 | IR::Type::U32x4;
+    Profile profile{};
+    profile.supported_spirv = 0x00010600;
+    profile.support_int64 = true;
+    profile.support_descriptor_aliasing = true;
+    profile.unified_descriptor_binding = true;
+    profile.min_ssbo_alignment = 16;
+    Shader::Backend::SPIRV::global_table_loop = true;
+    Shader::Backend::SPIRV::storage_search_loop = loop;
+    const auto code = EmitSPIRV(profile, program);
+    Shader::Backend::SPIRV::storage_search_loop = false;
+    Shader::Backend::SPIRV::global_table_loop = false;
+    return code;
+}
+
+static void check_storage_loop() {
+    const auto out = inspect(save_module("ssbo-search-written-out", emit_storage_search(false, 40)));
+    const auto loop = inspect(save_module("ssbo-search-loop", emit_storage_search(true, 40)));
+    // (a function's loops asked not to unroll, and the most tests of an address it carries: two comparisons each)
+    const auto most = [](const ModuleInfo& m, spv::Op op) {
+        size_t now = 0, best = 0;
+        for (const auto& inst : m.instructions) {
+            if (inst.op == spv::Op::OpFunction) now = 0;
+            if (inst.op == op && (op != spv::Op::OpLoopMerge || inst.words[2] == spv::LoopControlDontUnrollMask)) best = std::max(best, ++now);
+        }
+        return best;
+    };
+    if (most(out, spv::Op::OpLoopMerge) != 1) fail("the written-out search has another loop than the table's");
+    if (most(loop, spv::Op::OpLoopMerge) != 3) fail("the single storage buffers are not searched in loops (two runs, and the table)");
+    // (written out: 13 and the table's, twice in the compare-exchange helpers, whose table is written out as well)
+    if (most(out, spv::Op::OpArrayLength) != 29 || most(loop, spv::Op::OpArrayLength) != 5)
+        fail("the search in loops still carries each buffer's test");
+    std::printf("PASS: single storage buffers searched in loops, %zu tests a function where %zu were written out\n",
+                most(loop, spv::Op::OpArrayLength), most(out, spv::Op::OpArrayLength));
+}
+
 // (mma_layout.h graphics_table_loads, RX_VK_GP_TABLE) a stage's global loads through the guest page table: 0 searches the bound
 // storage buffer, 1 reads the table alone (no search left in the load helpers), 2 keeps the search and records a load the two read
 // otherwise in the miss buffer (c0+0xff0). In every stage that takes it, each OpSelectionMerge right before its branch: the check's
@@ -1052,6 +1141,7 @@ int main(int argc, char** argv) {
     check_vertex_load_controls(false, "vertex-global-load-default");
     check_vertex_load_controls(true, "vertex-global-load-inline128");
     check_table_loop();
+    check_storage_loop();
     for (const auto& [stage, label] : {std::pair{Stage::VertexB, "vertex"}, std::pair{Stage::Fragment, "fragment"},
                                        std::pair{Stage::Compute, "compute"}, std::pair{Stage::Task, "task"},
                                        std::pair{Stage::Mesh, "mesh"}})
