@@ -195,8 +195,8 @@ static void test_update() {
     fs::create_directories(dir);
     // (a Windows program of one part, 0x400 to 0x600)
     std::string pe(0x600, '\0');
-    pe[0] = 'M', pe[1] = 'Z', pe[0x3c] = char(0x80);
-    pe[0x80] = 'P', pe[0x81] = 'E', pe[0x86] = 1, pe[0x94] = char(0xf0);
+    pe[0] = 'M', pe[1] = 'Z', pe[0x3c] = '\x80';
+    pe[0x80] = 'P', pe[0x81] = 'E', pe[0x86] = 1, pe[0x94] = '\xf0';
     const size_t part = 0x80 + 24 + 0xf0;
     pe[part + 17] = 2, pe[part + 21] = 4;
     auto write = [&](const std::string& s) { std::ofstream(module, std::ios::binary) << s; };
@@ -214,7 +214,7 @@ static void test_update() {
         all &= !lx::whole_module(module);
     }
     std::string far = pe;
-    far[0x3c] = far[0x3d] = far[0x3e] = far[0x3f] = char(0xff);
+    far[0x3c] = far[0x3d] = far[0x3e] = far[0x3f] = '\xff';
     write(far), all &= !lx::whole_module(module);
     write(std::string(0x600, 'x')), all &= !lx::whole_module(module);
     CHECK(all, "nor one whose head is cut or is no program's");
@@ -1021,21 +1021,21 @@ int main() {
         touch(game / "romfs" / "Pack" / "ZsDic.pack.zs", 1);   // (a copy broken off)
         whole(game / "romfs-optimised", "Product.Nin_Ounce_NVN2.HeapDef.byml.zs");
         whole(game / "romfs-optimised-2", "Default.Nin_Ounce_NVN2.HeapDef.byml.zs");
-        const auto romfs = lx::find_romfs_folders({d}), exefs = lx::find_exefs_folders({d});
-        CHECK(romfs.size() == 3 && exefs.size() == 2 && romfs[0].missing == "System/Resource" && romfs[1].missing.empty() &&
-                  romfs[2].missing.empty(),
+        const auto found_romfs = lx::find_romfs_folders({d}), found_exefs = lx::find_exefs_folders({d});
+        CHECK(found_romfs.size() == 3 && found_exefs.size() == 2 && found_romfs[0].missing == "System/Resource" && found_romfs[1].missing.empty() &&
+                  found_romfs[2].missing.empty(),
               "a ROMFS that is not whole is known by the first file it lacks");
         const auto pick = [&](const fs::path& r, const fs::path& e) {
-            const auto c = lx::choose_folders(romfs, exefs, r, e);
-            return std::pair(romfs[c.romfs].folder.filename().string(), exefs[c.exefs].folder.parent_path().filename().string());
+            const auto c = lx::choose_folders(found_romfs, found_exefs, r, e);
+            return std::pair(found_romfs[c.romfs].folder.filename().string(), found_exefs[c.exefs].folder.parent_path().filename().string());
         };
         CHECK(pick({}, {}) == std::pair(std::string("romfs-optimised"), std::string("game")), "the first choice is a whole ROMFS and the ExeFS beside it");
         CHECK(pick(game / "romfs", d / "Dump" / "ExeFS") == std::pair(std::string("romfs-optimised"), std::string("Dump")),
               "a last choice that is not whole gives way to one that is; the ExeFS stays the player's");
         CHECK(pick(game / "romfs-optimised-2", {}) == std::pair(std::string("romfs-optimised-2"), std::string("game")),
               "the player's last choice is kept");
-        const std::vector<lx::DataFolder> broken(romfs.begin(), romfs.begin() + 1);
-        CHECK(lx::choose_folders(broken, exefs, {}, {}).romfs == 0 && lx::choose_folders({}, {}, {}, {}).romfs == -1,
+        const std::vector<lx::DataFolder> broken(found_romfs.begin(), found_romfs.begin() + 1);
+        CHECK(lx::choose_folders(broken, found_exefs, {}, {}).romfs == 0 && lx::choose_folders({}, {}, {}, {}).romfs == -1,
               "the only ROMFS there is chosen, whole or not; none when there is none");
         fs::remove_all(d);
     }
