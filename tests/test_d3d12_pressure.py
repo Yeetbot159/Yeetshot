@@ -101,6 +101,11 @@ int main() {
     CHECK(pressure_replaces(4100, 5024, 1, 2, 0) && !pressure_replaces(4300, 5024, 1, 2, 0));   // (room for all three's memory yet?)
     CHECK(pressure_making(1, true, 0, 1, 1) == 1 && pressure_making(0, false, 1, 1, 1) == 2 && pressure_making(2, true, 0, 1, 1) == 2);
     CHECK(pressure_limit_mb(5024, 0) == 5024 && pressure_limit_mb(5024, 1) == 4928 && pressure_limit_mb(0, 1) == 0);
+    // (a frame with 17 pipelines the driver does not get done, each waited for as long as it may be: 160 s before)
+    int64_t frame_waited = 0;
+    for (int i = 0; i < 17; i++) frame_waited += frame_wait_s(20, frame_waited) * 1'000'000'000ll;
+    CHECK(frame_waited == 36'000'000'000ll);
+    CHECK(frame_wait_s(20, 0) == 20 && frame_wait_s(20, 8'500'000'000) == 12 && frame_wait_s(20, INT64_MAX) == 1 && frame_wait_s(0, 5) == 0);
     CHECK(pressure_count_ms(4324, 5024) < pressure_count_ms(2000, 5024) && pressure_count_ms(4324, 0) == 2000);
     for (int i = 0; i < 12; i++) job_push(work);
     all(12);

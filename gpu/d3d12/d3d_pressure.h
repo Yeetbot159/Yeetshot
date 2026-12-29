@@ -62,6 +62,13 @@ inline bool pressure_apart(uint64_t used_mb, uint64_t limit_mb) { return pressur
 /// closes the app with no last word (https://github.com/yeetbot159/yeetshot/issues/32). One that is made after all is taken out again
 inline bool pressure_blames(uint64_t used_mb, uint64_t limit_mb) { return pressure_level(used_mb, limit_mb) >= 2; }
 
+/// How many seconds the replay waits for one pipeline (0: without end): `most` for all of a frame's together, `waited_ns` of it gone,
+/// then one second each. Each had its own 20 s, then 8 s: a frame with 17 of them stood still for 160 s in a Series S's log
+/// (https://github.com/yeetbot159/yeetshot/issues/31)
+inline int frame_wait_s(int most, int64_t waited_ns) {
+    return most <= 0 ? 0 : (std::max)(1, most - (int)(std::min<int64_t>)(waited_ns / 1'000'000'000, most));
+}
+
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {
     return limit_mb && used_mb + 900 >= limit_mb ? 500 : 2000;

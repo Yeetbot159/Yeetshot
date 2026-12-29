@@ -32,6 +32,7 @@
 #include "d3d_settings.h"
 #include "d3d_framegen.h"
 #include "d3d_temporal.h"
+#include "d3d_pressure.h"   // (frame_wait_s)
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
 #include "d3d_upscale.h"
@@ -3785,15 +3786,20 @@ bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 constexpr size_t kSmallPipe = 32 * 1024;
 
 /// Waited for (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline. false: not made in
-/// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end), and what asks for it is left out until it is. The console's driver
+/// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end; a frame's waits together, frame_wait_s), and what asks for it is left out until it is. The console's driver
 /// took over 2 s for some, and one run stood still for good while the first scene's were made (issue 29)
 bool pipe_wait(Pipe& pe) {
     if (job_done(pe.job)) return true;
     if (pe.late) return false;
     static const int most = env_int("RX_D3D12_PIPE_WAIT_S", 0);
+    static int64_t frame = -1, waited = 0;   // (replay_mu: the frame's waits so far)
+    int64_t now = 0;
+    frame_info(&now, nullptr, nullptr, nullptr);
+    if (std::exchange(frame, now) != now) waited = 0;
     const Waiting why("the replay waits for the pipeline of program", pe.program);
     const int64_t t0 = work_clock();
-    const bool made = job_wait_most(pe.job, most, pe.bytes <= kSmallPipe);
+    const bool made = job_wait_most(pe.job, frame_wait_s(most, waited), pe.bytes <= kSmallPipe);
+    waited += work_clock() - t0;
     work_add(kWorkWaitPipeline, work_clock() - t0);
     if (made) return true;
     pe.late = true;
