@@ -428,7 +428,7 @@ SW(RX_D3D12_ONLY_DEPTH_GPU, diag, string, "every one", "The one depth target (GP
 SW(RX_D3D12_ONLY_DRAW_KEY, diag, string, "every one", "The one program (key, hex) that is drawn.")
 SW(RX_D3D12_ONLY_GUEST_KEY, diag, string, "every one", "The programs (keys, hex) drawn among those that use the game's 32-lane waves.")
 SW(RX_D3D12_PEEL_LAYERS, diag, int, "8", "The most layers of RX_D3D12_COMPUTE_PEEL.")
-SW(RX_D3D12_PIPELINE_STORE, hw, bool, "on, but off with Qualcomm's driver", "=1 keeps the made pipelines on disk there too.")
+SW(RX_D3D12_PIPELINE_STORE, hw, bool, "on, but off with the Xbox's driver, which lost the device with it", "=1 keeps the made pipelines on disk there too.")
 SW(RX_D3D12_PIPELINE_STORE_MB, tune, int, "4096 (512 with RX_D3D12_LEAN_MEMORY)", "The MB of made pipelines kept on disk.")
 SW(RX_D3D12_PIPE_SKIP, kill, bool, "on: a draw that may be left out does not wait for its pipeline", "=0 waits for every one.")
 SW(RX_D3D12_PIPE_WAIT_S, tune, int, "0: as long as it takes", "The most seconds a draw or dispatch waits for its pipeline before it is left out (the console: 20).")

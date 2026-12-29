@@ -346,7 +346,7 @@ void __stdcall message_logged(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY sev
 
 // ---------------------------------------------------------------- DRED
 
-// doc: docs/d3d12-tools.md#4-dred
+// doc: docs/d3d12.md#11-finding-a-fault
 // The breadcrumbs (a write after each operation of each command list) cost the B580 0.8 ms of GPU a frame standing in the
 // market (10.7 against 9.9 ms); the page faults and the breadcrumbs' contexts nothing to be seen. So a run tracks the page
 // faults alone, and the run after a lost device everything, once: a lost device leaves a mark in cache/ (dred_mark_lost), the
