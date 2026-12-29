@@ -33,6 +33,7 @@
 #include "d3d_framegen.h"
 #include "d3d_temporal.h"
 #include "d3d_pressure.h"   // (frame_wait_s)
+#include "d3d_retry.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
 #include "d3d_upscale.h"
@@ -3595,6 +3596,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         const int64_t t0 = work_clock();
         bool stored = false;
         const bool there = device_there();
+        (void)memory_there(kPipelineBytes, 5000);   // (a wait at the memory limit: the driver does not outlive a refusal either)
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx", (unsigned long long)pkey);
@@ -3678,6 +3680,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         const int64_t t0 = work_clock();
         bool stored = false;
         const bool there = device_there();
+        (void)memory_there(kPipelineBytes, 5000);   // (a wait at the memory limit: the driver does not outlive a refusal either)
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         work_add(stored ? kWorkStored : kWorkCompute, ns);

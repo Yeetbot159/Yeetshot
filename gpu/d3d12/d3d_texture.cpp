@@ -18,6 +18,8 @@
 #include "d3d_draw.h"
 #include "d3d_int_image.h"
 #include "d3d_pressure.h"
+#include "d3d_retry.h"
+#include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
 #include "shaders/scaled_copy_comp_spv.h"
@@ -37,6 +39,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
@@ -2854,6 +2857,32 @@ void heaps_give_back() {
     if (set) set(nullptr, kOptimizeResources, &how, sizeof how);
 }
 
+/// (std::set_new_handler) operator new asks malloc again each time this returns
+void allocation_refused() {
+    static std::atomic<int> told{0};
+    thread_local int tries = 0;
+    thread_local int64_t last = 0;
+    if (mkwvk::t_new_nothrow) throw std::bad_alloc();   // (a nothrow new with a fallback for its null)
+    const int64_t now = work_clock();
+    if (now - last > 250'000'000) tries = 0;   // (another allocation's)
+    last = now;
+    const bool may = t_may_run_out > 0;
+    if (!refused_again(tries, may)) {
+        tries = 0;
+        if (may) throw std::bad_alloc();
+        logf("d3d12: no memory for the renderer in %d s, %llu MB in use: the app cannot go on", 5000 / 1000,
+             (unsigned long long)(private_commit_bytes() >> 20));
+        if (host && host->out_of_memory) host->out_of_memory("the renderer's C++ allocations");   // (does not return)
+        throw std::bad_alloc();
+    }
+    if (tries++ % 10 == 0) heaps_give_back();   // (twice a second)
+    if (tries == 1 && told++ < 8)
+        logf("d3d12: the system refused the renderer memory, %llu MB in use: asked again for up to %d s",
+             (unsigned long long)(private_commit_bytes() >> 20), may ? 1 : 5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(kRefusedMs));
+    last = work_clock();
+}
+
 uint64_t hard_limit_mb() {
     static const uint64_t mb = (uint64_t)std::max(0, env_int("RX_D3D12_HARD_LIMIT_MB", 0));
     return mb;
@@ -2908,6 +2937,30 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
 }
 
 }  // namespace
+
+void memory_waits_start() {
+    static const bool set = (std::set_new_handler(allocation_refused), true);
+    (void)set;
+}
+
+bool memory_there(size_t bytes, int ms) {
+    // (committed and let go at once, never touched: some microseconds. What else asks meanwhile may still take it)
+    const auto there = [&] {
+        void* const p = VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        return p && VirtualFree(p, 0, MEM_RELEASE);
+    };
+    if (there()) return true;
+    static std::atomic<int> told{0};
+    if (told++ < 16)
+        logf("d3d12: the system has no %zu MB left for a shader, %llu MB in use: waited for up to %.0f s", bytes >> 20,
+             (unsigned long long)(private_commit_bytes() >> 20), ms / 1000.0);
+    heaps_give_back();
+    for (; ms > 0; ms -= kRefusedMs) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kRefusedMs));
+        if (there()) return true;
+    }
+    return false;
+}
 
 int memory_level() { return hard_limit_level(); }
 uint64_t process_memory_mb() { return hard_limit_mb() ? memory.now() >> 20 : 0; }

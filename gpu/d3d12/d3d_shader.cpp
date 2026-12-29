@@ -986,6 +986,8 @@ bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, 
     }
     const std::vector<uint32_t>& in = dev.caps.heap_indexed ? spirv : tabled;
     const int64_t t0 = work_clock();
+    // (Mesa does not outlive a refused malloc. Put off where the program is tried again; else tried all the same)
+    if (!memory_there(kTranslateBytes, 2000) && t_may_run_out) throw std::bad_alloc();
     const bool converted = m.convert(in.data(), in.size(), nullptr, 0, stage, "main", NO_DXIL_VALIDATION, &dbg, &conf, &logger, &obj);
     work_add(kWorkDxil, work_clock() - t0);
     if (!converted) {
@@ -1777,6 +1779,7 @@ void translate_back(Program& p, Back& b) {
     dump_key = p.key;   // (thread_local: this thread's)
     std::string why;
     try {
+        const MayRunOut put_off;
         // (RX_D3D12_GP_TABLE=4: T emitted with the table alone, S with the search where a stage has its IR again; S kept where
         // its code differs, made into DXIL as T's is, and given up for the program when it fails or binds other registers)
         const bool two = gp_table_mode() == 4;
@@ -1888,6 +1891,7 @@ void translate_into(Program& p, const State& s, const Code* vsc, const Code* fsc
     translator_init();
     auto back = std::make_shared<Back>();
     try {
+        const MayRunOut put_off;
         int questions = 0;
         if (csc) {
             Env env{s, *csc, Shader::Stage::Compute};
@@ -2054,6 +2058,7 @@ void translate_mesh_back(Program& p, MeshBack& b) {
     dump_key = p.key;   // (thread_local: this thread's)
     std::string why;
     try {
+        const MayRunOut put_off;
         // (RX_D3D12_GP_TABLE=4: T emitted with the table alone, S with the search where the front end made a stage's IR again;
         // S kept where its code differs, made into DXIL as T's is, and given up for the program when it fails or binds other
         // registers, as translate_back's)
@@ -2183,6 +2188,7 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
     using Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
     auto back = std::make_shared<MeshBack>();
     try {
+        const MayRunOut put_off;
         int questions = 0;
         const std::array<u32, 3> regs = mesh_registers_of(task, mesh);
         if (task) {

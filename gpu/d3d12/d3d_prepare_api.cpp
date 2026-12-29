@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "d3d_internal.h"
+#include "d3d_retry.h"
 #include "d3d_prepare.h"
 #include "d3d_shader.h"
 #include "d3d_stall.h"
@@ -30,6 +31,7 @@ void quiet(const char*) {}
 int prepare(const LongshotPrepareAsk& ask, PrepareFollow& follow) {
     if (dev.dev && !device_there()) return LONGSHOT_PREPARE_LOST;
     if (!host) host = no_game(ask.log ? ask.log : quiet);
+    memory_waits_start();
     if (!translator_found()) {
         logf("d3d12: the preparation: no spirv_to_dxil.dll beside longshot_d3d12.dll");
         return LONGSHOT_PREPARE_NO_RENDERER;

@@ -21,4 +21,28 @@ inline bool translate_again(size_t tries, int64_t failed_at, int64_t now) {
     return now - failed_at >= (wait < 60'000'000'000 ? wait : 60'000'000'000);
 }
 
+/// (this thread) Work that a std::bad_alloc only puts off, such as a translation: a refused allocation is waited for shortly
+inline constinit thread_local int t_may_run_out = 0;
+struct MayRunOut {
+    MayRunOut() { t_may_run_out++; }
+    ~MayRunOut() { t_may_run_out--; }
+    MayRunOut(const MayRunOut&) = delete;
+    MayRunOut& operator=(const MayRunOut&) = delete;
+};
+
+constexpr int kRefusedMs = 50;   // (between two tries of a refused allocation)
+/// Whether an allocation refused `tries` times, kRefusedMs apart, is tried once more: for 5 s, as the game's own are
+/// (host/mkw_glue.c hos_alloc_failed), and for 1 s where running out is only put off
+inline bool refused_again(int tries, bool may_run_out) { return tries < (may_run_out ? 1000 : 5000) / kRefusedMs; }
+
+/// (d3d_texture.cpp) The renderer's C++ allocations wait for memory when refused, and say so. Without it the first one threw
+/// std::bad_alloc, which little but a translation catches: the app closed with no last line
+/// (https://github.com/yeetbot159/yeetshot/issues/33). Called once, before anything is made
+void memory_waits_start();
+/// (d3d_texture.cpp; any thread) Whether so many bytes can be had of the system now, or within `ms`. For what cannot go on without:
+/// Mesa and the driver's compiler read the null a refused malloc gives them
+bool memory_there(size_t bytes, int ms);
+constexpr size_t kTranslateBytes = 48u << 20;   // (what a large shader's conversion takes at its most, about)
+constexpr size_t kPipelineBytes = 64u << 20;    // (a pipeline's, but for the few the driver takes hundreds for)
+
 }  // namespace d3d
