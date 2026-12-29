@@ -21,6 +21,9 @@
 // was made after them. A job of a program that is not done after a minute is told to endless_add (d3d_crumbs.h): the next runs of
 // this build do not ask for it.
 //
+// A small pipeline the replay waits for gets a thread of its own when no worker is free within a second (run_apart): three large
+// culling programs held the workers for 11 to 18 s, and the picture stood still 8 s for one of 2,536 bytes queued behind them.
+//
 // As many workers make something at a time as the console's memory limit leaves room for (d3d_pressure.h), one near it: three
 // large shaders at once took the hundreds of MB that were left.
 #include "d3d_crumbs.h"
@@ -59,6 +62,7 @@ bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's
 std::vector<JobRef> running;              // (jobs_mu) the jobs workers run
 int replaced = 0;                         // (jobs_mu) the workers started in place of one that is stuck, at once
 int stuck = 0;                            // (jobs_mu) the workers that are
+bool apart = false;                       // (jobs_mu) a small job has a thread of its own (run_apart), one at a time
 constexpr int kEndless = 60;              // (seconds: a program's pipeline not made by then is not asked for again)
 constexpr int kLaterWait = 8;             // (seconds a wait lasts once one ended without its job: the console's large ones take 4 to 6)
 constexpr int kIdleMost = 2;              // (the idle lane's work running at once: the other workers stay free for jobs)
@@ -77,6 +81,46 @@ void run_here(Job& j) {
         j.state.store(2, std::memory_order_release);
     }
     done_cv.notify_all();
+}
+
+/// (jobs_mu held) j is this thread's to run, no longer queued
+void job_begins(const JobRef& j, void* self) {
+    making++;
+    j->state.store(1, std::memory_order_relaxed);
+    j->worker = self;
+    running.push_back(j);
+}
+
+/// j has run: whether its thread ends with it, another having taken its place
+bool job_ended(const JobRef& j) {
+    bool ends = false;
+    {
+        std::lock_guard<std::mutex> g(jobs_mu);
+        running.erase(std::find(running.begin(), running.end(), j));
+        if (j->stuck) stuck--;
+        else making--;
+        if (j->replaced) ends = true, replaced--;
+    }
+    if (j->program && j->seconds >= kEndless) endless_drop(j->program);   // (it did end)
+    return ends;
+}
+
+/// (jobs_mu held) A thread for j alone, which is queued: one more than the workers, so counted as one started in a stuck one's place
+void run_apart(const JobRef& j) {
+    queue.erase(std::find(queue.begin(), queue.end(), j));
+    apart = true;
+    j->replaced = true, replaced++;
+    job_begins(j, nullptr);   // (at the priority a thread starts with, the game's threads': the replay waits for it)
+    std::thread([j] {
+        thread_named(L"worker");
+        run_here(*j);
+        (void)job_ended(j);
+        {
+            std::lock_guard<std::mutex> g(jobs_mu);
+            apart = false;
+        }
+        queued_cv.notify_all();   // (it counted as one being made)
+    }).detach();
 }
 
 void worker() {
@@ -100,12 +144,9 @@ void worker() {
                 queued_cv.wait_for(lk, std::chrono::milliseconds(100));   // (until the one ends, or there is room again)
             }
             if (!queue.empty()) {
-                making++;
                 j = std::move(queue.front());
                 queue.pop_front();
-                j->state.store(1, std::memory_order_relaxed);
-                j->worker = self;
-                running.push_back(j);
+                job_begins(j, self);
             } else {
                 low = std::move(idle.front());
                 idle.pop_front();
@@ -115,16 +156,7 @@ void worker() {
         if (j) {
             run_here(*j);
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);   // (a wait may have raised it: hurry_worker)
-            bool ends = false;
-            {
-                std::lock_guard<std::mutex> g(jobs_mu);
-                running.erase(std::find(running.begin(), running.end(), j));
-                if (j->stuck) stuck--;
-                else making--;
-                if (j->replaced) ends = true, replaced--;
-            }
-            if (j->program && j->seconds >= kEndless) endless_drop(j->program);   // (it did end)
-            if (ends) return;
+            if (job_ended(j)) return;
             continue;
         }
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
@@ -200,7 +232,7 @@ bool job_done(const JobRef& j) {
 
 static thread_local int ran_in_wait = 0;   // (job_wait running the job it waits for on this thread)
 
-bool job_wait_most(const JobRef& j, int seconds) {
+bool job_wait_most(const JobRef& j, int seconds, bool small) {
     if (job_done(j)) return true;
     std::unique_lock<std::mutex> lk(jobs_mu);
     const auto done = [&] { return j->state.load(std::memory_order_relaxed) == 2; };
@@ -220,13 +252,16 @@ bool job_wait_most(const JobRef& j, int seconds) {
     if (seconds <= 0) return done_cv.wait(lk, done), true;
     // (once one never came back, the next are waited for a shorter time. In whole seconds: a console that stops the app stops
     // this thread too, and the time it was stopped is one of them at most)
-    for (int s = gave_up ? std::min(seconds, kLaterWait) : seconds; s > 0; s--)
+    for (int s = gave_up ? std::min(seconds, kLaterWait) : seconds; s > 0; s--) {
         if (done_cv.wait_for(lk, std::chrono::seconds(1), done)) return true;
+        if (small && !apart && j->state.load(std::memory_order_relaxed) == 0 && pressure_apart(process_memory_mb(), memory_limit_mb()))
+            run_apart(j);
+    }
     gave_up = true;
     return false;
 }
 
-void job_wait(const JobRef& j) { (void)job_wait_most(j, 0); }
+void job_wait(const JobRef& j) { (void)job_wait_most(j, 0, false); }
 
 bool job_run_in_wait() { return ran_in_wait > 0; }
 

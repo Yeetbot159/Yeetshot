@@ -55,7 +55,7 @@ JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program
 void jobs_tick();
 void job_push_idle(std::function<void()> run);
 void job_wait(const JobRef& j);
-bool job_wait_most(const JobRef& j, int seconds);
+bool job_wait_most(const JobRef& j, int seconds, bool small = false);
 inline void* thread_handle() { return GetCurrentThread(); }
 bool job_done(const JobRef& j);
 }

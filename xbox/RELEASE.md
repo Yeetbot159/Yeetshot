@@ -24,6 +24,9 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 - **Less waiting at the forest from the second visit on.** A few shaders took the console 16 to 23 seconds each, at every start, and the
   picture stood still for them. The next start makes those again in the background, one at a time, while you are in the menus. The first
   visit after this update still waits.
+- **A small shader no longer waits behind the large ones.** Three large ones took up all the room to make shaders, and in a Series X log the
+  picture stood still 8 seconds for a tiny one behind them, whose part was then missing for a while. It is now made beside them when there
+  is memory for it. No console has confirmed it yet.
 - **A shader that stops the graphics driver is left out at the next start.** Two logs of a Series S on 4.0.45.93 show it: the picture stood
   still for six minutes, and then the driver stopped as it made the same shader, at each start. If one still does it, the log names it and the
   next start goes past it; something may be missing from the picture. Only that one: others that were being made as the driver stopped, or that

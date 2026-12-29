@@ -53,6 +53,10 @@ inline bool pressure_replaces(uint64_t used_mb, uint64_t limit_mb, int stuck, in
     return pressure_level(used_mb + kLargeMb * (uint64_t)((std::max)(stuck, 0) + free), limit_mb) < 1;
 }
 
+/// Whether a small pipeline the replay waits for is made beside the large ones that hold every worker (job_wait_most): with a large
+/// one's room left before the soft level, though a small one takes far less
+inline bool pressure_apart(uint64_t used_mb, uint64_t limit_mb) { return pressure_level(used_mb + kLargeMb, limit_mb) < 1; }
+
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {
     return limit_mb && used_mb + 900 >= limit_mb ? 500 : 2000;

@@ -756,8 +756,9 @@ void jobs_tick();
 void job_push_idle(std::function<void()> run);
 bool job_done(const JobRef& j);           // it has run: what it made can be read (null: a job of none, done)
 void job_wait(const JobRef& j);           // done when it returns: run here if no worker has started it
-/// As job_wait, so many seconds at most, and then never run here (0: without end, as job_wait): whether it is done
-bool job_wait_most(const JobRef& j, int seconds);
+/// As job_wait, so many seconds at most, and then never run here (0: without end, as job_wait): whether it is done. small: made on a
+/// thread of its own when no worker is free within a second
+bool job_wait_most(const JobRef& j, int seconds, bool small = false);
 void* thread_handle();                    // (d3d_device.cpp) this thread's own handle, which other threads may use
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it

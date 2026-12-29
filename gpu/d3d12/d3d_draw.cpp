@@ -3319,7 +3319,7 @@ bool push_block(const Program& p, uint32_t width, uint32_t height, uint32_t out[
 struct Pipe {
     JobRef job;                          // its making: pso is read once it is done (pipe_made)
     uint64_t program = 0;                // (its program's key, for the log)
-    size_t bytes = 0;                    // (a compute pipeline's DXIL, for the log)
+    size_t bytes = 0;                    // (its shaders' DXIL)
     bool late = false;                   // (replay_mu) waited for as long as may be, and not made: not waited for again
     Ref<ID3D12PipelineState> pso;        // (null: the device refused it)
     D3D12_INPUT_ELEMENT_DESC e[16]{};    // (a graphics pipeline's input elements, for the worker)
@@ -3560,6 +3560,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     d.pRootSignature = root_graphics.get();
     d.VS = {sv[0].dxil.data(), sv[0].dxil.size()};
     if (sv.size() > 1) d.PS = {sv[1].dxil.data(), sv[1].dxil.size()};
+    pe->bytes = d.VS.BytecodeLength + d.PS.BytecodeLength;
     d.BlendState = fx.blend;
     d.SampleMask = fx.sample_mask;
     d.RasterizerState = fx.raster;
@@ -3743,6 +3744,9 @@ Pipe* compute_pipeline(const Program& p, bool* fresh) { return stage_pipeline(p.
 
 bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 
+/// (bytes of DXIL) A pipeline this small does not wait behind the large ones: the slowest compute one in the players' logs took 1.5 s
+constexpr size_t kSmallPipe = 32 * 1024;
+
 /// Waited for (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline. false: not made in
 /// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end), and what asks for it is left out until it is. The console's driver
 /// took over 2 s for some, and one run stood still for good while the first scene's were made (issue 29)
@@ -3752,7 +3756,7 @@ bool pipe_wait(Pipe& pe) {
     static const int most = env_int("RX_D3D12_PIPE_WAIT_S", 0);
     const Waiting why("the replay waits for the pipeline of program", pe.program);
     const int64_t t0 = work_clock();
-    const bool made = job_wait_most(pe.job, most);
+    const bool made = job_wait_most(pe.job, most, pe.bytes <= kSmallPipe);
     work_add(kWorkWaitPipeline, work_clock() - t0);
     if (made) return true;
     pe.late = true;
