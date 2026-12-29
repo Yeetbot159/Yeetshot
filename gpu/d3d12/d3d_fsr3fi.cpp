@@ -135,8 +135,6 @@ struct FiImages {
     int32_t frame_index = 0;
     std::chrono::steady_clock::time_point last{};
     std::vector<std::pair<uint64_t, ID3D12Resource*>> gone;
-    ViewHeap clears;   // (the cleared images' views where no shader sees them)
-    D3D12_CPU_DESCRIPTOR_HANDLE clear_at[6 + 2 * kOfLevels]{};
     std::vector<Image*> images() {
         std::vector<Image*> a{&luma[0], &luma[1], &vector, &confidence, &histogram, &previous_histogram, &scd_temp, &scd_output, &dilated_depth,
                               &dilated_motion, &depth_previous, &depth_made, &game_x, &game_y, &flow_x, &flow_y, &disocclusion, &pyramid,
@@ -150,7 +148,6 @@ FiImages& st() {
     static FiImages& s = *new FiImages;   // (never destroyed, as the device)
     return s;
 }
-enum ClearSlot { kClearDepthPrevious, kClearDepthMade, kClearTemp, kClearOutput, kClearHistogram, kClearPreviousHistogram, kClearLuma };
 
 void drop(FiImages& s) {
     const auto let_go = [&](Ref<ID3D12Resource>& r) {
@@ -214,25 +211,12 @@ bool make_images(FiImages& s, uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh
                                                     IID_PPV_ARGS(s.counters.put())),
                    "CreateCommittedResource (FSR 3.1 frame generation's counters)"))
         return false;
-    if (!s.clears.heap) {
-        if (!s.clears.create(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, (UINT)std::size(s.clear_at))) return false;
-        for (D3D12_CPU_DESCRIPTOR_HANDLE& h : s.clear_at) s.clears.alloc(&h);
-    }
-    uav(s.depth_previous, s.clear_at[kClearDepthPrevious]), uav(s.depth_made, s.clear_at[kClearDepthMade]);
-    uav(s.scd_temp, s.clear_at[kClearTemp]), uav(s.scd_output, s.clear_at[kClearOutput]);
-    uav(s.histogram, s.clear_at[kClearHistogram]), uav(s.previous_histogram, s.clear_at[kClearPreviousHistogram]);
-    for (uint32_t i = 0; i < 2; i++)
-        for (uint32_t l = 0; l < s.luma[i].levels; l++) uav(s.luma[i], s.clear_at[kClearLuma + i * kOfLevels + l], l);
     s.rw = rw, s.rh = rh, s.dw = dw, s.dh = dh;
     s.whole = s.fresh = true, s.parity = 0, s.frame_index = 0;
     if (&s == &st())
         logf("d3d12: AMD FSR 3.1 frame generation: %ux%u from the depth and motion of %ux%u, %.1f MB of images", dw, dh, rw, rh,
              (double)bytes / 1048576.0);
     return true;
-}
-
-bool clear(Image& im, D3D12_CPU_DESCRIPTOR_HANDLE kept, const float* floats = nullptr, uint32_t level = 0) {
-    return builtin_clear([&](D3D12_CPU_DESCRIPTOR_HANDLE at) { uav(im, at, level); }, kept, im.res.get(), floats);
 }
 
 void counters_view(const FiImages& s, D3D12_CPU_DESCRIPTOR_HANDLE at) {
@@ -305,22 +289,13 @@ bool record(FiImages& s, const Fsr3FiFrame& f, bool reset, float frame_ms) {
     OfSpdConstants of_spd{};
     of_spd.mips = 4, of_spd.num_work_groups = of_spd.num_work_groups_pyramid = frame_x * frame_y;
 
-    ID3D12GraphicsCommandList* l = cmd();
-    if (!l) return false;
-    std::vector<D3D12_RESOURCE_BARRIER> b;
-    for (Image* im : {&s.depth_previous, &s.depth_made, &s.scd_temp, &s.scd_output, &s.histogram, &s.previous_histogram, &s.luma[0], &s.luma[1]})
-        to(*im, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
-    flush_barriers(l, b);
-    const float zero[4]{};
-    bool ok = clear(s.depth_previous, s.clear_at[kClearDepthPrevious]) && clear(s.depth_made, s.clear_at[kClearDepthMade]);
-    if (reset && ok) {
-        ok = clear(s.scd_temp, s.clear_at[kClearTemp]) && clear(s.scd_output, s.clear_at[kClearOutput]) &&
-             clear(s.histogram, s.clear_at[kClearHistogram]) && clear(s.previous_histogram, s.clear_at[kClearPreviousHistogram], zero);
-        for (uint32_t i = 0; i < 2; i++)
-            for (uint32_t v = 0; v < s.luma[i].levels && ok; v++) ok = clear(s.luma[i], s.clear_at[kClearLuma + i * kOfLevels + v], nullptr, v);
+    bool ok = clear(s.depth_previous) && clear(s.depth_made);
+    if (reset) {
+        for (Image* im : {&s.scd_temp, &s.scd_output, &s.histogram, &s.previous_histogram}) ok = ok && clear(*im);
+        for (Image& luma : s.luma)
+            for (uint32_t v = 0; v < luma.levels && ok; v++) ok = clear(luma, v);
     }
-    if (!ok || !(l = cmd())) return false;
-    stores_seen(l);
+    if (!ok) return false;
 
     // the optical flow, over this frame's luma and the frame before's
     const auto groups = [](uint32_t size, uint32_t tile) { return (std::max(1u, size) + tile - 1) / tile; };
@@ -366,7 +341,9 @@ bool record(FiImages& s, const Fsr3FiFrame& f, bool reset, float frame_ms) {
                  frame_y, frame) &&
              // (its present is the same colour: d3d_framegen.cpp lays the HUD over the made frame itself)
              run(s, kInpainting, {s.scd_output, s.pyramid, *f.color, *f.color}, {s.made}, k, dx, dy);
-    if (!ok || !(l = cmd())) return false;
+    ID3D12GraphicsCommandList* const l = ok ? cmd() : nullptr;
+    if (!l) return false;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
     to(*f.color, D3D12_RESOURCE_STATE_COPY_SOURCE, b), to(s.previous, D3D12_RESOURCE_STATE_COPY_DEST, b), flush_barriers(l, b);
     l->CopyResource(s.previous.res.get(), f.color->res.get());
     list_copied();

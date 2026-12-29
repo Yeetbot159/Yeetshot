@@ -217,10 +217,8 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
 /// keep; null when it cannot be. builtin_dispatch draws it, given what is in its constant buffers
 BuiltinPass* builtin_make(const char* name, const uint32_t* spv, size_t words, uint32_t cbvs, uint32_t srvs, uint32_t uavs,
                           uint32_t samplers);
-/// (replay_mu) An image in UNORDERED_ACCESS cleared: view writes its view, kept is the same view in a heap no shader sees; floats, or
-/// null for integers' 0. The caller's barriers go around it
-bool builtin_clear(const std::function<void(D3D12_CPU_DESCRIPTOR_HANDLE at)>& view, D3D12_CPU_DESCRIPTOR_HANDLE kept, ID3D12Resource* res,
-                   const float* floats);
+/// (replay_mu) With RX_D3D12_PASS_SYNC=1, what was just recorded named in the log and waited for
+void pass_step(const char* what);
 /// (d3d_draw.cpp, replay_mu) Another library recorded on the open list (Intel's XeSS: its own descriptor heaps, root signature and
 /// pipelines): what the back end keeps of what is set on the list is forgotten, the next draw or dispatch sets all of it again
 void list_state_lost();

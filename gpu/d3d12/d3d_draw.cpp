@@ -6077,29 +6077,15 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
     D3D12_RESOURCE_BARRIER u{};   // (its stores before what reads them next)
     u.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     l->ResourceBarrier(1, &u);
-    static const bool one_by_one = env_on("RX_D3D12_PASS_SYNC");
-    if (one_by_one) {   // (one that stops the device, or the process with it, is the last one named)
-        logf("d3d12: pass: %s, %u x %u x %u groups", b->name.c_str(), gx, gy, gz);
-        gpu_wait(cmd_flush());
-    }
+    pass_step(b->name.c_str());
     return true;
 }
 
-bool builtin_clear(const std::function<void(D3D12_CPU_DESCRIPTOR_HANDLE at)>& view, D3D12_CPU_DESCRIPTOR_HANDLE kept, ID3D12Resource* res,
-                   const float* floats) {
-    if (!setup()) return false;
-    const uint64_t slot = views.alloc(1, 1);   // (may send the open list to the GPU: cmd after it)
-    ID3D12GraphicsCommandList* l = slot == kNone ? nullptr : cmd();
-    if (!l) return false;
-    set_heaps(l);
-    view(view_at(slot));
-    const D3D12_GPU_DESCRIPTOR_HANDLE gpu{view_gpu.ptr + slot * view_step};
-    if (floats) l->ClearUnorderedAccessViewFloat(gpu, kept, res, floats, 0, nullptr);
-    else {
-        const UINT zero[4]{};
-        l->ClearUnorderedAccessViewUint(gpu, kept, res, zero, 0, nullptr);
-    }
-    return true;
+void pass_step(const char* what) {
+    static const bool one_by_one = env_on("RX_D3D12_PASS_SYNC");   // (what stops the device, or the process with it, is the last one named)
+    if (!one_by_one) return;
+    logf("d3d12: pass: %s", what);
+    gpu_wait(cmd_flush());
 }
 
 // ---------------------------------------------------------------- ASTC decoded on the GPU

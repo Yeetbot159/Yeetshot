@@ -85,8 +85,6 @@ struct Fsr3Images {
     float previous_jitter[2]{}, frame_index = 0.0f;
     std::chrono::steady_clock::time_point last{};
     std::vector<std::pair<uint64_t, ID3D12Resource*>> gone;
-    ViewHeap clears;      // (the cleared images' views where no shader sees them, as Direct3D wants them)
-    D3D12_CPU_DESCRIPTOR_HANDLE clear_at[4 + kSpdLevels + 1]{};
     std::vector<Image*> images() {
         std::vector<Image*> a{&farthest_depth, &shading_change, &new_locks, &spd_mips, &farthest_depth_mip1, &dilated_motion, &dilated_depth,
                               &nearest_depth, &reactive_masks, &frame_info, &spd_atomic, &lanczos, &no_reactive};
@@ -98,7 +96,6 @@ Fsr3Images& st() {
     static Fsr3Images& s = *new Fsr3Images;   // (never destroyed, as the device)
     return s;
 }
-enum ClearSlot { kClearNearest, kClearAtomic, kClearInfo, kClearAccumulation, kClearMips = kClearAccumulation + 2 };
 
 void drop(Fsr3Images& s) {
     for (Image* im : s.images()) {
@@ -138,19 +135,8 @@ bool make_images(Fsr3Images& s, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t 
         if (!make(*k.im, k.format, k.w, k.h, "CreateCommittedResource (an image of AMD FSR 3.1's)", k.levels,
                   k.im != &s.lanczos && k.im != &s.no_reactive))
             return false;
-    if (!s.clears.heap) {
-        if (!s.clears.create(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, (UINT)std::size(s.clear_at))) return false;
-        for (D3D12_CPU_DESCRIPTOR_HANDLE& h : s.clear_at) s.clears.alloc(&h);
-    }
-    uav(s.nearest_depth, s.clear_at[kClearNearest]), uav(s.spd_atomic, s.clear_at[kClearAtomic]), uav(s.frame_info, s.clear_at[kClearInfo]);
-    for (int i = 0; i < 2; i++) uav(s.accumulation[i], s.clear_at[kClearAccumulation + i]);
-    for (uint32_t k = 0; k < spd; k++) uav(s.spd_mips, s.clear_at[kClearMips + k], k);
     if (&s == &st()) logf("d3d12: AMD FSR 3.1: %ux%u to %ux%u, %.1f MB of images", rw, rh, ow, oh, (double)bytes / 1048576.0);
     return true;
-}
-
-bool clear(Fsr3Images& s, Image& im, int slot, const float* floats, uint32_t level = 0) {
-    return builtin_clear([&](D3D12_CPU_DESCRIPTOR_HANDLE at) { uav(im, at, level); }, s.clear_at[slot], im.res.get(), floats);
 }
 
 /// The Lanczos weights accumulate reads: 128 of them, as AMD's library makes them
@@ -291,19 +277,15 @@ static bool execute(Fsr3Images& s, const Fsr3Frame& f) {
 
     s.whole = false;   // (until every pass is recorded: a frame cut short leaves no history worth keeping)
     if (!s.lut && !put_weights(s)) return false;
-    ID3D12GraphicsCommandList* l = cmd();
-    if (!l) return false;
-    std::vector<D3D12_RESOURCE_BARRIER> b;
     const uint32_t p = s.parity, q = p ^ 1u;
-    for (Image* im : {&s.nearest_depth, &s.spd_atomic, &s.spd_mips, &s.accumulation[p], &s.frame_info})
-        to(*im, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
-    flush_barriers(l, b);
-    const float zero[4]{}, info[4] = {-1.0f, 1.0f, 0.0f, 0.0f};
-    bool ok = clear(s, s.nearest_depth, kClearNearest, nullptr) && clear(s, s.spd_atomic, kClearAtomic, nullptr);
-    for (uint32_t i = 0; i < s.spd_mips.levels && ok; i++) ok = clear(s, s.spd_mips, kClearMips + (int)i, zero, i);
-    if (reset && ok) ok = clear(s, s.accumulation[p], kClearAccumulation + (int)p, zero) && clear(s, s.frame_info, kClearInfo, info);
-    if (!ok || !(l = cmd())) return false;
-    stores_seen(l);
+    bool ok = clear(s.nearest_depth) && clear(s.spd_atomic);
+    for (uint32_t i = 0; i < s.spd_mips.levels && ok; i++) ok = clear(s.spd_mips, i);
+    if (reset && ok)
+        ok = clear(s.accumulation[p]) && put_texels(s.frame_info, [](uint32_t, uint32_t, uint8_t* texel) {
+                 const float info[4] = {-1.0f, 1.0f, 0.0f, 0.0f};
+                 std::memcpy(texel, info, sizeof info);
+             });
+    if (!ok) return false;
 
     const auto mip = [&](uint32_t level) { return At(s.spd_mips, std::min(level, s.spd_mips.levels - 1)); };
     const auto groups = [](uint32_t size) { return (std::max(1u, size) + 7) / 8; };
@@ -313,10 +295,7 @@ static bool execute(Fsr3Images& s, const Fsr3Frame& f) {
          run(kLumaPyramid, {luma, s.farthest_depth},
              {s.spd_atomic, s.frame_info, mip(0), mip(1), mip(2), mip(3), mip(4), mip(5), s.farthest_depth_mip1}, k, spd, spd_x, spd_y);
     // (both pyramids count their groups in the one counter, and the last one through makes the small levels: from 0 for each)
-    ok = ok && clear(s, s.spd_atomic, kClearAtomic, nullptr);
-    if (!ok || !(l = cmd())) return false;
-    stores_seen(l);
-    ok = run(kShadingChangePyramid, {luma, s.luma[q], s.dilated_motion, s.frame_info},
+    ok = ok && clear(s.spd_atomic) && run(kShadingChangePyramid, {luma, s.luma[q], s.dilated_motion, s.frame_info},
              {s.spd_atomic, mip(0), mip(1), mip(2), mip(3), mip(4), mip(5)}, k, spd, spd_x, spd_y) &&
          run(kShadingChange, {s.spd_mips}, {s.shading_change}, k, spd, groups(s.rw / 2), groups(s.rh / 2)) &&
          run(kPrepareReactivity,

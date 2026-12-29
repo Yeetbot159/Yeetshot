@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         print(r.stdout.strip())
         if (r.returncode & 0xF0000000) == 0xC0000000:   # (it crashed: once more, the GPU waited for after each pass, to name the one)
             again = subprocess.run(program + args, cwd=d, capture_output=True, text=True, errors="replace", timeout=400,
-                                   env={**os.environ, "RX_D3D12_PASS_SYNC": "1"})
+                                   env={**os.environ, "RX_D3D12_PASS_SYNC": "1", "RX_D3D12_RECORDER": "0"})
             print("---- once more, one pass at a time:\n" + "\n".join(again.stdout.strip().splitlines()[-60:]))
         if r.returncode or not r.stdout.strip().endswith("ok"):
             raise SystemExit("%s (exit code %#x) %s" % (what, r.returncode & 0xFFFFFFFF, r.stderr.strip()[-2000:]))

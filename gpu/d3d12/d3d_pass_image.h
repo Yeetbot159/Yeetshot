@@ -3,6 +3,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cstring>
+#include <utility>
 #include <vector>
 
 #include "d3d_internal.h"
@@ -92,6 +94,49 @@ inline void stores_seen(ID3D12GraphicsCommandList* l) {   // (what was stored be
     l->ResourceBarrier(1, &u);
 }
 
+/// A buffer of zeros of at least this many bytes in video memory, or null
+inline ID3D12Resource* zeros(uint64_t bytes) {
+    static Ref<ID3D12Resource>& buffer = *new Ref<ID3D12Resource>;   // (never destroyed, as the device)
+    static std::vector<std::pair<uint64_t, ID3D12Resource*>>& gone = *new std::vector<std::pair<uint64_t, ID3D12Resource*>>;
+    static uint64_t size = 0;
+    if (!gone.empty()) {
+        const uint64_t done = dev.fence ? dev.fence->GetCompletedValue() : 0;
+        std::erase_if(gone, [done](const auto& x) { return x.first <= done && (x.second->Release(), true); });
+    }
+    if (buffer && size >= bytes) return buffer.get();
+    if (buffer) gone.emplace_back(dev.signaled + 1, std::exchange(buffer.p, nullptr));
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = size = (bytes + 65535) & ~65535ull;
+    bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1, bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                    IID_PPV_ARGS(buffer.put())),
+                   "CreateCommittedResource (the zeros images are cleared from)"))
+        return nullptr;
+    return buffer.get();   // (as Direct3D makes it: zeros; promoted to a copy's source as it is used)
+}
+
+/// One level of an image filled with zeros, by a copy: ClearUnorderedAccessView* crashed Microsoft's software device here
+inline bool clear(Image& im, uint32_t level = 0) {
+    const uint32_t w = std::max(1u, im.width >> level), h = std::max(1u, im.height >> level), pitch = (w * texel_bytes(im.format) + 255) & ~255u;
+    ID3D12Resource* const from = zeros((uint64_t)pitch * h);
+    ID3D12GraphicsCommandList* l = from ? cmd() : nullptr;
+    if (!l) return false;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    to(im, D3D12_RESOURCE_STATE_COPY_DEST, b), flush_barriers(l, b);
+    D3D12_TEXTURE_COPY_LOCATION a{}, d{};
+    a.pResource = from, a.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    a.PlacedFootprint.Footprint = {im.format, w, h, 1, pitch};
+    d.pResource = im.res.get(), d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, d.SubresourceIndex = level;
+    l->CopyTextureRegion(&d, 0, 0, 0, &a, nullptr);
+    list_copied();
+    pass_step("an image's zeros");
+    return true;
+}
+
 // ---- a pass tried on a small picture of its own (fsr3_try, fsr3fi_try) ----
 
 /// An image's texels from the CPU: fill(x, y, texel) writes each
@@ -113,6 +158,7 @@ bool put_texels(Image& im, F&& fill) {
     d.pResource = im.res.get(), d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     l->CopyTextureRegion(&d, 0, 0, 0, &a, nullptr);
     list_copied();
+    pass_step("an image's texels");
     return true;
 }
 
