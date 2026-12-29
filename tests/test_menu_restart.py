@@ -72,6 +72,14 @@ def sources():
     if "hos_log_flush();" not in finish or not (end.index("game_restart_via_builder()") < end.index("hos_close_finish();")
                                                 < end.index("ExitProcess(0);")):
         raise SystemExit("hos_close.c: the restart is not asked of the builder before the close's flush and the exit")
+    # (the console has no builder: the app asks it to start the app again, which ends the process, so after the saves and the flush)
+    if not end.index("hos_close_finish();") < end.index("if (again) hos_uwp_restart();") < end.index("ExitProcess(0);"):
+        raise SystemExit("hos_close.c: the console's restart is not after the close's work and before the exit")
+    uwp = (ROOT / "host" / "uwp" / "display_uwp.c").read_text(encoding="utf-8")
+    app = (ROOT / "xbox" / "app" / "launcher.cpp").read_text(encoding="utf-8")
+    said = 'hos_uwp->log("status: restart");'
+    if said not in function(uwp, "void hos_uwp_restart(void) {") or 's == "status: restart") return lx::platform_restart();' not in app:
+        raise SystemExit("the console's restart does not reach the launcher")
     # (only the builder starts the game: the close starts no process, Windows' nor Linux's)
     for gone in ("CreateProcessW(", "execve(", "execvp(", "/proc/self/cmdline", "GetCommandLineW()"):
         if gone in close_c:

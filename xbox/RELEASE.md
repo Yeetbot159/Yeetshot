@@ -25,7 +25,9 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 
 ## Other fixes
 - **The page after the graphics driver stopped answers.** The game played on behind it, heard and steered, and no button did anything (issue
-  31). Now the game goes quiet, and the **Menu** button closes YeetShot so that you can start it again.
+  31). Now the game goes quiet, and the **Menu** button restarts YeetShot.
+- **Restart now restarts.** The menu's **Restart now** only closed YeetShot on the console. The app now asks the console to start it again; if
+  the console refuses, it closes as before and the launcher's log says so. No console has confirmed it yet.
 - **5.1 on a console with fewer speakers.** With **Speaker layout** set to 5.1 by hand, one player heard the music and nobody speak (issue 31):
   the game puts what people say in the centre alone. The app now puts every channel the console has no speaker for on the front pair, and the
   log says which speakers the console has. No console has confirmed it yet; if voices are still missing, set the layout to **Stereo**.

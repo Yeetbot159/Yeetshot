@@ -79,8 +79,14 @@ void hos_quit(int code) {
 void hos_window_closed_exit(void) {
     const LONG again = restart_asked;
     hos_log(again ? "display: window closed for a restart (the Insert menu's Restart now)" : "display: window closed, exiting");
+#ifndef LONGSHOT_UWP
     if (again == 1 && !game_restart_via_builder())
         hos_log("restart: the builder did not take the restart: the game only exits");
+#endif
     hos_close_finish();
+#ifdef LONGSHOT_UWP
+    void hos_uwp_restart(void);   /* (uwp/display_uwp.c: no builder there, the console starts the app again. Last: it may end us) */
+    if (again) hos_uwp_restart();
+#endif
     ExitProcess(0);
 }

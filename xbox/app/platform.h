@@ -28,7 +28,10 @@ void platform_on_resize(int width, int height);
 void platform_on_focus(bool focused);
 void platform_on_suspend();
 void platform_on_resume();
-void platform_on_close();
+/// again: closed to be started again (platform_restart)
+void platform_on_close(bool again = false);
+/// (any thread but the window's; all is saved) The console is asked to start the app again, which ends this one. Back only when it did not
+void platform_restart();
 /// The game's picture is gone for good (the graphics driver stopped): the game runs on, with no sound and no buttons
 void platform_on_picture_lost();
 

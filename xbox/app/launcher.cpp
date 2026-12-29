@@ -1300,6 +1300,7 @@ void play() {
     const fs::path game_folder = romfs_folder.parent_path();
     lx::platform_set_log([](const std::string& s) {
         if (s == "status: closed") return g_last_run.ended();
+        if (s == "status: restart") return lx::platform_restart();
         g_last_run.status(s);
         S.log(s);
     });
@@ -1543,7 +1544,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
                 S.log("The game's picture is taken away: no more will come.");
                 lx::present::set_game(nullptr);
                 lx::platform_on_picture_lost();   // (it played on behind the page, heard and steered: issue 31)
-                S.note("The picture stopped: the console's graphics driver gave up. Press the Menu button to close YeetShot, then start it again.");
+                S.note("The picture stopped: the console's graphics driver gave up. Press the Menu button to restart YeetShot. If it only closes, start it again yourself.");
             }
             draw();
         }
@@ -1554,10 +1555,10 @@ private:
     void close_lost_game() {
         if (closing_) return;
         closing_ = true;
-        S.note("Closing...");
-        lx::platform_on_close();
+        S.note("Restarting...");
+        lx::platform_on_close(true);
         std::thread([] {
-            Sleep(15000);
+            Sleep(30000);
             TerminateProcess(GetCurrentProcess(), 0);
         }).detach();
     }
@@ -1752,7 +1753,7 @@ private:
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.stopping ? std::string("Stopping...") : S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Update", update, false, false, false, true},
-                {"Play", g_playing && g_start_failed ? "Press the Menu button to close" : g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
+                {"Play", g_playing && g_start_failed ? "Press the Menu button to restart" : g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
             };
         }
         const auto& t = S.tuning;

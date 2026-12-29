@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <xaudio2.h>
 
+#include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -434,7 +435,22 @@ void platform_on_suspend() {
     push(LONGSHOT_UWP_EV_SUSPEND);
 }
 void platform_on_resume() { push(LONGSHOT_UWP_EV_RESUME); }
-void platform_on_close() { push(LONGSHOT_UWP_EV_CLOSE); }
+void platform_on_close(bool again) { push(LONGSHOT_UWP_EV_CLOSE, again ? 1 : 0); }
+void platform_restart() {
+    using winrt::Windows::ApplicationModel::Core::AppRestartFailureReason;
+    using winrt::Windows::ApplicationModel::Core::CoreApplication;
+    using winrt::Windows::Foundation::AsyncStatus;
+    using Answer = winrt::Windows::Foundation::IAsyncOperation<AppRestartFailureReason>;
+    int why = -1;   // (no answer)
+    try {
+        const auto asked = on_window_thread<Answer>([]() -> Answer { return CoreApplication::RequestRestartAsync(L""); });
+        if (asked && *asked) {
+            for (int i = 0; i < 250 && asked->Status() == AsyncStatus::Started; ++i) Sleep(20);
+            if (asked->Status() == AsyncStatus::Completed) why = int(asked->GetResults());
+        }
+    } catch (...) {}
+    log_kept(("The console did not start YeetShot again (" + std::to_string(why) + "): it only closes.").c_str());
+}
 void platform_on_picture_lost() {
     g_picture_lost = true;
     for (auto& k : g_keys) k = 0;

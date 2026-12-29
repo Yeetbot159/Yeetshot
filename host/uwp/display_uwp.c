@@ -73,11 +73,15 @@ int hos_window_menu_mouse(int free, int esc_opened) {
     (void)free, (void)esc_opened;
     return 0;
 }
-/* (the menu's Restart and Quit, from the game's thread: taken by display_main, which closes as when the console does. Nothing on the
-   console starts the app again: after a Restart the player opens it and presses Play) */
+/* (the menu's Restart and Quit, from the game's thread: taken by display_main, which closes as when the console does. After a
+   Restart the app is asked to have the console start it again; where it does not, the player opens it) */
 static volatile LONG close_wanted;   /* (1 quit, 2 restart) */
 void hos_window_restart(void) { InterlockedExchange(&close_wanted, 2); }
 void hos_window_quit(void) { InterlockedExchange(&close_wanted, 1); }
+/* (all closed and saved: the app's platform_restart. It returns only where the console did not) */
+void hos_uwp_restart(void) {
+    if (hos_uwp && hos_uwp->log) hos_uwp->log("status: restart");
+}
 
 int hos_screen_primary(int *width, int *height) {
     if (hos_uwp && hos_uwp->window_size) {
@@ -245,6 +249,7 @@ static DWORD WINAPI display_main(void *p) {
         while (hos_uwp->poll_event(&e)) {
             switch (e.type) {
             case LONGSHOT_UWP_EV_CLOSE:
+                if (e.a) hos_restart_ask();   /* (to be started again: xbox/app/launcher.cpp close_lost_game) */
                 rx_close_asked();
                 hos_window_closed_exit();
                 break;
