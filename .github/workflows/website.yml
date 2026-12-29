@@ -9,9 +9,12 @@ on:
     types: [completed]
   release:
     types: [published, edited, deleted]
+  # (each commit: the site counts them, and copies parts of the README)
   push:
     branches: [xbox-series-5gb]
-    paths: [README.md]
+  # (and now and then without one, for the download numbers)
+  schedule:
+    - cron: "41 */2 * * *"
   workflow_dispatch:
 
 permissions: {}
