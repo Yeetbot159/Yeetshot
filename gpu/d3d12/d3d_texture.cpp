@@ -1987,20 +1987,36 @@ bool make_srv(ID3D12Resource* res, DXGI_FORMAT format, UINT map, const nvn_view*
 }
 
 /// Whether a big texture's storage (32 MB and more) is all zero, read where it is on a few threads, stopping at the first byte that
-/// is not; false when it is smaller, or not in guest memory in one piece (gpu/vk/vk_texture.cpp upload_all_zero)
+/// is not; false when it is smaller, or not in guest memory in one piece (gpu/vk/vk_texture.cpp upload_all_zero). What the game
+/// never used is only reserved: it is zero, and a look at it would make the system back it. The 288 and 32 MB of two shadow maps
+/// nothing had written were in use so on a Series S from an area's load to its first picture (reclaim_zero_sweep), and 64 MB more
+/// as another was closed at its memory limit (issue 41)
 bool storage_all_zero(uint64_t gpu, uint64_t size) {
     if (size < (32ull << 20)) return false;
     uint64_t avail = 0;
     const uint8_t* p = host->gpu_ptr(gpu, &avail);
     if (!p || avail < size) return false;
     const int64_t t0 = work_clock();
+    uint64_t untouched = 0;
+    constexpr uint64_t kPiece = 65536;
+    std::vector<std::pair<uint64_t, uint64_t>> used;   // (the pieces to read)
+    for (uint64_t at = 0; at < size;) {
+        MEMORY_BASIC_INFORMATION mi{};
+        const bool known = VirtualQuery(p + at, &mi, sizeof mi) == sizeof mi;
+        const uint64_t end = known ? std::min(size, (uint64_t)(static_cast<const uint8_t*>(mi.BaseAddress) + mi.RegionSize - p)) : size;
+        if (!known || mi.State != MEM_RESERVE)
+            for (uint64_t i = at; i < end; i += kPiece) used.push_back({i, std::min(end, i + kPiece)});
+        else
+            untouched += end - at;
+        at = end;
+    }
     std::atomic<bool> found{false};
-    const unsigned n = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u);
-    const auto part = [&](unsigned k) {
-        const uint64_t lo = size * k / n & ~7ull, hi = k + 1 == n ? size : size * (k + 1) / n & ~7ull;
-        for (uint64_t at = lo; at < hi && !found.load(std::memory_order_relaxed); at += 65536) {
-            const uint64_t end = std::min(hi, at + 65536);
-            uint64_t acc = 0, i = at;
+    std::atomic<size_t> next{0};
+    const unsigned n = (unsigned)std::min<size_t>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u), used.size() / 64 + 1);
+    const auto part = [&] {
+        for (size_t k; !found.load(std::memory_order_relaxed) && (k = next.fetch_add(1, std::memory_order_relaxed)) < used.size();) {
+            auto [i, end] = used[k];
+            uint64_t acc = 0;
             for (; i + 8 <= end; i += 8) {
                 uint64_t w;
                 std::memcpy(&w, p + i, 8);
@@ -2011,14 +2027,15 @@ bool storage_all_zero(uint64_t gpu, uint64_t size) {
         }
     };
     std::vector<std::thread> th;
-    for (unsigned k = 1; k < n; k++) th.emplace_back(part, k);
-    part(0);
+    for (unsigned k = 1; k < n; k++) th.emplace_back(part);
+    part();
     for (auto& t : th) t.join();
     static int told;
     if (told++ < 8)
-        logf("d3d12: a texture's storage of %llu MB is %s (checked in %.1f ms)", (unsigned long long)(size >> 20),
+        logf("d3d12: a texture's storage of %llu MB is %s (checked in %.1f ms; %llu MB of it never used, not read)",
+             (unsigned long long)(size >> 20),
              found.load() ? "not all zero: uploaded" : "all zero: not uploaded, a new resource holds zeros",
-             (double)(work_clock() - t0) / 1e6);
+             (double)(work_clock() - t0) / 1e6, (unsigned long long)(untouched >> 20));
     return !found.load();
 }
 
