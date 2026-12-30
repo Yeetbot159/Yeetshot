@@ -109,6 +109,7 @@ void stamp_page(uint64_t p, uint32_t g) {
 
 std::atomic<uint64_t> st_pool_eager_commit{0};
 std::atomic<int64_t> held_asks{0}, held_ns{0};   // (how often the system was asked what guest memory is held: guest_held, and how long that took: the collection's line)
+int64_t copied_runs = 0, copied_ns = 0;   // (replay_mu) the written runs that went into the pools' copies, and that part's time
 
 }  // namespace
 
@@ -135,10 +136,10 @@ void memory_collect_written() {
     work_add(kWorkCollect, took, std::max<int64_t>(n, 0) << kPageShift);   // (the frame trace's collect_ms)
     found += std::max<int64_t>(n, 0);
     if (++calls % 600 == 0) {   // (what the collection costs a submit)
-        logf("d3d12: the CPU's writes collected: %.2f ms a submit, %.1f pages; the system asked %.1f times what memory is held, %.3f ms",
-             ms / 600, found / 600.0, held_asks.exchange(0, std::memory_order_relaxed) / 600.0,
+        logf("d3d12: the CPU's writes collected: %.2f ms a submit, %.1f pages; into the pools' copies %.3f ms, %.1f runs; the system asked %.1f times "
+             "what memory is held, %.3f ms", ms / 600, found / 600.0, copied_ns / 600e6, copied_runs / 600.0, held_asks.exchange(0, std::memory_order_relaxed) / 600.0,
              held_ns.exchange(0, std::memory_order_relaxed) / 600e6);
-        ms = 0, found = 0;
+        ms = 0, found = 0, copied_runs = 0, copied_ns = 0;
     }
 }
 
@@ -1343,10 +1344,12 @@ void copy_pools_collected(uint32_t before) {
         for (const auto& [lo, o] : opened)
             if (o->split || o->copy_cpu) at.push_back(o);
     }
+    const auto t0 = std::chrono::steady_clock::now();
     CopyPools::Pass pass;   // (the pools are in order of address, so one answer serves many runs)
     for (Opened* const o : at) {
         runs.clear();
         memory_written_runs(o->lo, o->hi - o->lo, before, &runs);
+        copied_runs += (int64_t)runs.size();
         for (const auto& [a, b] : runs) {
             if (copy_pools()) copies().collected(a, b, &pass);
             if (!o->split) continue;
@@ -1366,6 +1369,7 @@ void copy_pools_collected(uint32_t before) {
             }
         }
     }
+    copied_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
 }
 
 void copy_pools_mark(uint64_t lo, uint64_t hi) {
