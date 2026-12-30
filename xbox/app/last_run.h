@@ -100,6 +100,7 @@ public:
         std::string time;   // ("21:16:29")
         uint64_t used_mb = 0, own_mb = 0, code_mb = 0;
         uint64_t window_ms = 0;   // (since the window's thread last went round: the console may close an app whose window does not answer)
+        uint64_t refused = 0, error = 0;   // (reads of the game's code, or memory for it, that failed since the start, and the last one's error)
     };
     static constexpr uint64_t kSlots = 120, kSlot = 64;
     explicit LastMinute(std::filesystem::path file = {}) : path_(std::move(file)) {}
@@ -119,9 +120,10 @@ public:
         std::lock_guard lk(m_);
         if (!f_.is_open()) return;
         char line[kSlot + 1];
-        const int n = snprintf(line, sizeof line, "%llu %.8s %llu %llu %llu %llu", static_cast<unsigned long long>(n_ + 1), s.time.c_str(),
+        const int n = snprintf(line, sizeof line, "%llu %.8s %llu %llu %llu %llu %llu %llu", static_cast<unsigned long long>(n_ + 1), s.time.c_str(),
                                static_cast<unsigned long long>(s.used_mb), static_cast<unsigned long long>(s.own_mb),
-                               static_cast<unsigned long long>(s.code_mb), static_cast<unsigned long long>(s.window_ms));
+                               static_cast<unsigned long long>(s.code_mb), static_cast<unsigned long long>(s.window_ms),
+                               static_cast<unsigned long long>(s.refused), static_cast<unsigned long long>(s.error));
         if (n <= 0 || n >= int(kSlot)) return;
         std::fill(line + n, line + kSlot - 1, ' ');
         line[kSlot - 1] = '\n';
@@ -137,10 +139,10 @@ public:
         std::vector<std::pair<unsigned long long, Sample>> all;
         std::ifstream f(path_, std::ios::binary);
         for (std::string l; std::getline(f, l) && all.size() < kSlots;) {
-            unsigned long long n = 0, used = 0, own = 0, code = 0, window = 0;
+            unsigned long long n = 0, used = 0, own = 0, code = 0, window = 0, refused = 0, error = 0;
             char time[9] = "";
-            if (sscanf(l.c_str(), "%llu %8s %llu %llu %llu %llu", &n, time, &used, &own, &code, &window) >= 5)
-                all.push_back({n, {time, used, own, code, window}});
+            if (sscanf(l.c_str(), "%llu %8s %llu %llu %llu %llu %llu %llu", &n, time, &used, &own, &code, &window, &refused, &error) >= 5)
+                all.push_back({n, {time, used, own, code, window, refused, error}});
         }
         std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         std::vector<Sample> out;

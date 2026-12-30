@@ -1281,7 +1281,9 @@ uint64_t minute_sample() {
     GetLocalTime(&t);
     char clock[16];
     snprintf(clock, sizeof clock, "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
-    g_last_minute.add({clock, used, own_memory() >> 20, g_code_held >> 20, round && at > round ? at - round : 0});
+    unsigned error = 0;
+    const unsigned refused = pel_demand_refused(&error);
+    g_last_minute.add({clock, used, own_memory() >> 20, g_code_held >> 20, round && at > round ? at - round : 0, refused, error});
     return used;
 }
 

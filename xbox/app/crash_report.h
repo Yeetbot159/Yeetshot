@@ -197,6 +197,8 @@ inline std::filesystem::path save_crash_report(const std::filesystem::path& fold
         f << "The game ran with: " << version << "\nIts last status: " << status << "\nThis app: " << about << "\n";
         if (!memory.empty()) {
             if (const std::string still = stood_still(memory); !still.empty()) f << still << "\n";
+            if (const LastMinute::Sample& s = memory.back(); s.refused)
+                f << "The game's code could not be read, or had no memory, " << s.refused << " times, the last with error " << s.error << "\n";
             f << "\n==== Its memory to the end, twice a second (MB in use, by the app's own count, the game's code in it; ms since the window answered) ====\n";
             for (const LastMinute::Sample& s : memory) f << s.time << "  " << s.used_mb << "  " << s.own_mb << "  " << s.code_mb << "  " << s.window_ms << "\n";
         }

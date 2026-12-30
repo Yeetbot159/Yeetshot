@@ -60,6 +60,7 @@ size_t pel_size(pel_module *m);
 size_t pel_demand_size(pel_module *m);
 size_t pel_demand_read(pel_module *m);
 size_t pel_demand_held(pel_module *m);   /* (and in memory now) */
+unsigned pel_demand_refused(unsigned *error);   /* reads of it, and pages for it, refused so far, and the last one's error */
 /* Gives back the code that did not run lately, for a console short of memory. Goes round the module's code, `chunks` pieces of
  * 64 KB in memory at a call, any thread: one is first taken out of reach, and, when nothing used it by the hand's next round,
  * out of memory. Code that runs again is read from the file again. Returns the bytes given back. */

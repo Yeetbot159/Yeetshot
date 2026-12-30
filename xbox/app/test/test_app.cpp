@@ -574,8 +574,9 @@ static void test_last_minute() {
     CHECK(lx::stood_still(all).empty() && lx::stood_still({}).empty() && lx::stood_still({{"a"}, {"10:00:00"}, {"09:59:59"}}).empty(), "no gap; no time; a clock set back");
     w.begin();
     CHECK(w.read().empty(), "the next game's starts empty");
-    w.add({"10:28:47", 4680, 4664, 127, 1234});
-    CHECK(lx::LastMinute(file).read().at(0).window_ms == 1234, "how long the window did not answer");
+    w.add({"10:28:47", 14680, 14664, 1127, 12345678, 4294967295, 1167});
+    const auto one = lx::LastMinute(file).read();
+    CHECK(one.size() == 1 && one[0].window_ms == 12345678 && one[0].refused == 4294967295 && one[0].error == 1167, "how long the window did not answer, and what was refused: the longest line fits");
     w.begin();
     lx::LastMinute().begin();
     held.reset();
@@ -619,14 +620,15 @@ static void test_crash_report() {
     for (int i = 0; i < 12; ++i) {
         std::tm t{};
         t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 29, t.tm_hour = 23, t.tm_min = i, t.tm_sec = 5;
-        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "", {{"23:10:43", 5060, 4990, 128}, {"23:11:04", 5071, 5001, 128, 21040}});
+        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "", {{"23:10:43", 5060, 4990, 128}, {"23:11:04", 5071, 5001, 128, 21040, 37, 1167}});
     }
     CHECK(last.filename() == "crash_2026-12-29_23-11-05.txt" && fs::exists(last) && !fs::exists(dir / "crash_2026-12-29_23-01-05.txt") &&
               fs::exists(dir / "crash_2026-12-29_23-02-05.txt") && fs::exists(dir / "crash_notes.md"), "the newest ten stay, and no other file is touched");
     const std::string text = lx::last_lines(last, 100000);
     CHECK(text.find("graphics driver stopped") != std::string::npos && text.find("4100 MB in use") != std::string::npos && text.find("the game's lines") != std::string::npos &&
               text.find("(there is none)") != std::string::npos && text.find("23:11:04  5071  5001  128  21040\n") != std::string::npos &&
-              text.find("Nothing ran for 21 s, from 23:10:43 to 23:11:04\n") != std::string::npos, "it holds what happened, the memory and the logs' lines");
+              text.find("Nothing ran for 21 s, from 23:10:43 to 23:11:04\n") != std::string::npos &&
+              text.find("37 times, the last with error 1167\n") != std::string::npos, "it holds what happened, the memory and the logs' lines");
     CHECK(fs::exists(lx::save_crash_report(dir, std::tm{}, lost, "", "", "", "", "")), "a console with no date has its report too");
     { std::ofstream f(dir / "file"); f << 1; }
     CHECK(lx::save_crash_report(dir / "file" / "in", std::tm{}, lost, "", "", "", "", "").empty(), "a folder that cannot be made: said, not thrown");

@@ -154,6 +154,19 @@ static uint8_t *chunk_span(const demand *d, uint8_t *p, size_t *size) {
     return lo;
 }
 
+/* Reads and pages refused so far, and the last one's error: a drive that stops answering ends the game with no word of its own, as
+ * what would say it is code on that drive too */
+static volatile LONG g_demand_refused, g_demand_error;
+static void demand_refused(void) {
+    const LONG error = (LONG)GetLastError();
+    InterlockedExchange(&g_demand_error, error);
+    InterlockedIncrement(&g_demand_refused);
+}
+unsigned pel_demand_refused(unsigned *error) {
+    if (error) *error = (unsigned)g_demand_error;
+    return (unsigned)g_demand_refused;
+}
+
 /* The chunk holding p, read if it was not, and with its access back if it had none (under the lock). */
 static int demand_chunk(demand *d, uint8_t *p) {
     const size_t i = chunk_index(d, p);
@@ -177,6 +190,7 @@ static int demand_chunk(demand *d, uint8_t *p) {
         o.OffsetHigh = (DWORD)(from >> 32);
         DWORD got = 0;
         if (!ReadFile(d->file, g_demand_chunk + done, (DWORD)(want - done), &got, &o) || !got) {
+            demand_refused();
             if (++tries > 500) return 0;
             Sleep(10);
             continue;
@@ -185,6 +199,7 @@ static int demand_chunk(demand *d, uint8_t *p) {
     }
     /* (at the app's memory limit the renderer gives some back within a few frames: wait for it, five seconds at most) */
     for (tries = 0; !mem_alloc(lo, size, MEM_COMMIT); ++tries) {
+        demand_refused();
         if (tries == 500) return 0;
         Sleep(10);
     }
