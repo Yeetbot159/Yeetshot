@@ -65,7 +65,7 @@ and no console report has come back yet.
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
 | Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one player ran it for 14 minutes without a crash, at 60 pictures a second near the end with the Insert menu open. The first ten minutes are still slow, and the picture can stand still for a minute or more. 4.1.2 and the newest nightly change that, **not confirmed on a console yet** ([39](https://github.com/Yeetbot159/Yeetshot/issues/39), [36](https://github.com/Yeetbot159/Yeetshot/issues/36), [38](https://github.com/Yeetbot159/Yeetshot/issues/38), [37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
 | Great Deku Tree | **Open.** The game crashes on the way there, and nobody has got inside on a console yet ([31](https://github.com/Yeetbot159/Yeetshot/issues/31)) |
-| Lost Woods | **Open.** The game crashes when you go in. Full memory is the main suspect, not proven ([37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
+| Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Full memory is the main suspect, not proven ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
 | The whole game, start to finish | Nobody has reported it |
 
 **Known limits**
