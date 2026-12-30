@@ -1,0 +1,392 @@
+// (longshot) The draws' pipelines made before play (docs/d3d12.md section 3.9): Precompile's last step, where the driver takes the pipeline
+// store for them. A Series S made 2,184 in one session, 26 minutes of its driver's work, and what they draw was missing until
+// then (issue 41). First those play asked for, in any run and with any build: each is noted by its program and its state
+// (longshot_d3d12_draws.bin), and an update that changes the shaders costs only the time to make them again, not their being missed in
+// play. Then the draws of the lists players sent for Vulkan, with what those do not say taken from the draws noted (d3d_drawstates.h),
+// where that gives enough of what play did ask for; for RX_D3D12_DRAWS_AHEAD minutes at a time, the next Precompile going on from there.
+#include "d3d_drawlist.h"
+
+#include <sys/stat.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+
+#include "d3d_cachefile.h"
+#include "d3d_crumbs.h"
+#include "d3d_internal.h"
+#include "d3d_pipeline.h"
+#include "d3d_prepare.h"
+#include "d3d_prepare_journal.h"
+
+namespace d3d {
+namespace {
+
+using Desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC;
+constexpr auto seen_walk = [](auto& d, auto&& f) { draw_seen(d, f); };
+constexpr auto hidden_walk = [](auto& d, auto&& f) { draw_hidden(d, f); };
+
+int draws_minutes() {
+    static const int minutes = debug_level() > 0 ? 0 : std::max(env_int("RX_D3D12_DRAWS_AHEAD", 0), 0);
+    return minutes;
+}
+
+std::mutex notes_mu;
+DrawStates notes;           // (notes_mu)
+bool notes_open = false;    // (notes_mu)
+
+/// (notes_mu held) keep: their states too, for Precompile
+bool notes_read(bool keep) {
+    static const std::string path = cache_file("longshot_d3d12_draws.bin");
+    static const bool ours = cache_lock(path) != 0;   // (another Longshot's otherwise)
+    notes_open = true;
+    if (ours && notes.open(path, keep)) return true;
+    logf("d3d12: %s does not open: the draws' pipelines are not noted for Precompile", path.c_str());
+    return false;
+}
+
+/// Which of a program's variants a pipeline was made with: its shaders' bytes
+uint64_t code_of(const void* vs, size_t vs_bytes, const void* ps, size_t ps_bytes) { return draw_hash(ps, ps_bytes, draw_hash(vs, vs_bytes)); }
+
+// ---- the lists' draws
+
+using Heads = std::unordered_map<uint64_t, StageHead>;
+
+/// The vertex and fragment stages of the shader list, by the key the players' lists name them by: read through once (hundreds of MB), and
+/// kept beside the caches for the next Precompile. told: asked now and then whether to stop
+template <class Told>
+Heads heads_of(const std::string& list, Told&& told) {
+    struct {
+        uint64_t magic = 0x3144414548533344ull, size = 0, time = 0, n = 0;   // ("D3SHEAD1")
+    } want, have;
+    struct _stat64 st{};
+    if (!_stat64(list.c_str(), &st)) want.size = (uint64_t)st.st_size, want.time = (uint64_t)st.st_mtime;
+    const std::string path = cache_file("longshot_d3d12_stage_heads.bin");
+    std::vector<StageHead> all;
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        if (fread(&have, sizeof have, 1, f) == 1 && have.magic == want.magic && have.size == want.size && have.time == want.time && have.n <= (1u << 20)) {
+            all.resize((size_t)have.n);
+            if (fread(all.data(), sizeof(StageHead), all.size(), f) != all.size()) all.clear();
+        }
+        fclose(f);
+    }
+    if (all.empty()) {
+        FILE* f = fopen(list.c_str(), "rb");
+        SeedList seeds;
+        bool whole = f && seed_list_read(f, &seeds);
+        std::vector<uint8_t> bytes;
+        for (size_t i = 0; whole && i < seeds.stages.size(); i++) {
+            const SeedStage& s = seeds.stages[i];
+            if (i % 256 == 0 && told()) whole = false;
+            if (s.stage > 1 || s.control_bytes < 0xd8) continue;   // (a vertex or a fragment stage's)
+            bytes.resize((size_t)s.control_bytes + s.code_bytes);
+            StageHead h{};
+            if (!_fseeki64(f, s.at, SEEK_SET) && fread(bytes.data(), 1, bytes.size(), f) == bytes.size() &&
+                stage_head({bytes.data(), bytes.data() + s.control_bytes, s.code_bytes}, &h) && h.stage >= 0)
+                all.push_back(h);
+        }
+        if (f) fclose(f);
+        if (!whole) return {};
+        want.n = all.size();
+        if (FILE* o = fopen(path.c_str(), "wb")) {
+            const bool ok = fwrite(&want, sizeof want, 1, o) == 1 && fwrite(all.data(), sizeof(StageHead), all.size(), o) == all.size();
+            if (fclose(o) || !ok) remove(path.c_str());
+        }
+    }
+    Heads out;
+    for (const StageHead& h : all) out.emplace(h.key, h);
+    return out;
+}
+
+/// The bound state a draw of the lists had, as far as they say, and its pipeline's description but for the shaders and the inputs.
+/// false: no draw of this back end's
+bool listed_drawn(const ListedState& r, State& s, Desc& d) {
+    static constexpr int prims[] = {NVN_DRAW_PRIMITIVE_POINTS, NVN_DRAW_PRIMITIVE_LINES, NVN_DRAW_PRIMITIVE_LINE_STRIP, NVN_DRAW_PRIMITIVE_TRIANGLES,
+                                    NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP};   // (VkPrimitiveTopology's order)
+    if (r.topology >= std::size(prims)) return false;
+    s.nvattr = (int)r.nvattr;
+    std::memcpy(s.vattr, r.vattr, sizeof s.vattr);
+    for (int i = 0; i < 16; i++) {
+        s.vstream[i].stride = (decltype(s.vstream[i].stride))r.stride[i], s.vstream[i].divisor = (decltype(s.vstream[i].divisor))r.divisor[i];
+        s.vbuf[i].address = 1;   // (bound)
+    }
+    static_assert(sizeof s.blend[0] == 8, "a record's word");
+    std::memcpy(s.blend, r.blend, sizeof s.blend);
+    s.color.blend_en = (decltype(s.color.blend_en))r.blend_en, s.color.logic_op = NVN_LOGIC_OP_COPY;
+    s.chmask.mask = r.chmask, s.poly.mode = (decltype(s.poly.mode))r.poly_mode, s.depth_clamp = r.depth_clamp != 0;
+    s.ms.a2c = (decltype(s.ms.a2c))r.a2c;
+    TargetFormats tg;
+    target_formats_listed(r, &tg);
+    if (!tg.nrt && tg.dsv == DXGI_FORMAT_UNKNOWN) return false;
+    Fixed fx;
+    fixed_state(s, prims[r.topology], -1, tg.rtv, tg.dsv, tg.samples, &fx);
+    d = {};
+    d.BlendState = fx.blend, d.SampleMask = fx.sample_mask, d.RasterizerState = fx.raster, d.DepthStencilState = fx.depth;
+    d.PrimitiveTopologyType = fx.topology_type, d.NumRenderTargets = tg.nrt, d.DSVFormat = tg.dsv;
+    for (UINT i = 0; i < tg.nrt; i++) d.RTVFormats[i] = tg.rtv[i];
+    d.SampleDesc.Count = (UINT)std::max(tg.samples, 1);
+    return true;
+}
+
+// ---- what is made
+
+struct Item {
+    uint64_t name = 0, program = 0;
+    const DrawState* play = nullptr;       // (one play asked for; else one of the lists:)
+    const ListedState* listed = nullptr;
+    DrawHidden hidden{};
+};
+/// Shared with the workers: one the driver sticks in ends after Precompile has
+struct Making {
+    std::vector<DrawState> play;
+    std::vector<ListedState> listed;
+    std::vector<Item> items;
+    std::atomic<uint32_t> made{0}, kept{0}, refused{0};
+    std::atomic<bool> lost{false};
+    std::mutex mu;
+    DrawsMade done;   // (mu)
+};
+
+/// The guesses for the players' lists added to w.items after the `played` ones there. told: as heads_of's
+template <class Told>
+void guesses_add(const std::string& list, Making& w, Told&& told) {
+    const std::string at = list.substr(0, list.find_last_of("\\/") + 1) + "longshot_pipeline_states_shipped.bin";
+    const auto stop_said = [&] { return logf("d3d12: the preparation: no draws of the players' lists are made: %zu that play asked for are too few to go by", w.play.size()); };
+    if (!draws_worth(w.play.size(), w.play.size())) return stop_said();
+    const Heads heads = heads_of(list, told);
+    if (heads.empty()) return;
+    std::vector<ListedDraw> draws;
+    size_t all = 0, mesh = 0, unknown = 0, unmade = 0;
+    auto s = std::make_unique<State>();
+    const bool read = listed_read(at, [&](const ListedState& r) {
+        const uint32_t place = (uint32_t)all++;
+        if (r.mesh) return void(mesh++);   // (their programs are made with a stage the shader list has not)
+        const auto vs = heads.find(r.code[0]), fs = heads.find(r.code[1]);
+        if (vs == heads.end() || (r.code[1] && fs == heads.end())) return void(unknown++);
+        TargetFormats tg;
+        target_formats_listed(r, &tg);
+        ListedDraw l;
+        l.program = drawn_key(vs->second, r.code[1] ? &fs->second : nullptr, r.vattr, tg.types);
+        l.vertex = r.code[0], l.fragment = r.code[1], l.at = place;
+        if (progcache_has(l.program) <= 0) return void(unmade++);
+        Desc d;
+        *s = State{};
+        if (listed_drawn(r, *s, d) && draw_words(l.seen, d, seen_walk)) draws.push_back(l);
+    });
+    if (!read) return logf("d3d12: the preparation: %s is not there: only the draws play asked for are made ahead", at.c_str());
+    const DrawPicks p = draws_pick(w.play, draws);
+    logf("d3d12: the preparation: the players' lists name %zu draws, %zu of them with shaders kept here (%zu mesh, %zu of no shader of this game "
+         "file, %zu with shaders left to play); of %zu pipelines play asked for they name %zu, and the guess gives %zu: %s",
+         all, draws.size(), mesh, unknown, unmade, p.tried, p.known, p.found,
+         p.picks.empty() ? "not enough to go by, so none is made" : "enough to go by");
+    if (p.picks.empty()) return;
+    // (the records of those not made yet, as many as the minutes may do: read again, as all of them take 50 MB)
+    const size_t most = (size_t)draws_minutes() * 200;
+    std::unordered_map<uint32_t, std::vector<size_t>> wanted;   // (by place, the items)
+    size_t before = 0;
+    for (const DrawPick& k : p.picks) {
+        const ListedDraw& l = draws[k.listed];
+        Item it;
+        it.program = l.program, it.hidden = k.hidden;
+        it.name = draw_hash(k.hidden.data(), sizeof k.hidden, draw_hash(l.seen.data(), sizeof l.seen, l.program ^ l.at));
+        if (w.done.done(it.name, [](const DrawsMade::Key& key) { return pipestore_has({key.a, key.b}, true); })) {
+            before++;
+            continue;
+        }
+        if (w.listed.size() >= most) continue;
+        wanted[l.at].push_back(w.items.size()), w.items.push_back(it), w.listed.emplace_back();
+    }
+    size_t place = 0, n = 0;
+    (void)listed_read(at, [&](const ListedState& r) {
+        const auto it = wanted.find((uint32_t)place++);
+        if (it == wanted.end()) return;
+        for (const size_t i : it->second) w.listed[n] = r, w.items[i].listed = &w.listed[n], n++;
+    });
+    std::erase_if(w.items, [](const Item& i) { return !i.play && !i.listed; });
+    w.kept += (uint32_t)before;
+    logf("d3d12: the preparation: %zu guesses for them, %zu made by an earlier Precompile; %zu are for this one, the likeliest first, for %d minutes at most",
+         p.picks.size(), before, n, draws_minutes());
+}
+
+/// (a worker) The item's pipelines, with each of these variants of its program
+void item_make(const std::shared_ptr<Making>& w, const Item& item, const std::vector<std::shared_ptr<const Program>>& programs) {
+    std::vector<DrawsMade::Key> keys;
+    for (const std::shared_ptr<const Program>& p : programs) {
+        Desc d{};
+        InputLayout il;
+        const std::vector<Stage>* stages = &p->stages;
+        if (item.play) {
+            draw_unwords(item.play->seen, d, seen_walk), draw_unwords(item.play->hidden, d, hidden_walk);
+            il.n = item.play->elements;
+            for (UINT i = 0; i < il.n; i++) {
+                const uint32_t* const e = &item.play->element[i * kDrawElementWords];
+                il.e[i] = {"TEXCOORD", e[0], (DXGI_FORMAT)e[1], e[2], e[3], (D3D12_INPUT_CLASSIFICATION)e[4], e[5]};
+            }
+            if (p->search.size() && code_of(p->search[0].dxil.data(), p->search[0].dxil.size(), p->search.size() > 1 ? p->search[1].dxil.data() : nullptr,
+                                            p->search.size() > 1 ? p->search[1].dxil.size() : 0) == item.play->code)
+                stages = &p->search;
+        } else {
+            const auto s = std::make_unique<State>();
+            if (!listed_drawn(*item.listed, *s, d)) return;
+            draw_unwords(item.hidden, d, hidden_walk);
+            input_layout(*s, p->vertex_inputs, &il);
+        }
+        d.InputLayout = {il.e, il.n};
+        PipeKey key{};
+        const MadeAhead a = draw_ahead(*p, *stages, d, &key);
+        if (a == MadeAhead::kLost) return void(w->lost = true);
+        if (a == MadeAhead::kMade) w->made++;
+        if (a == MadeAhead::kKept) w->kept++;
+        if (a == MadeAhead::kRefused) w->refused++, key = {};
+        if (a != MadeAhead::kHad) keys.push_back({key.a, key.b});
+    }
+    std::lock_guard<std::mutex> g(w->mu);
+    w->done.add(item.name, keys);
+}
+
+/// The variants of the item's program to make it with: the one play had, where the shaders are as they were; else the two newest
+std::vector<std::shared_ptr<const Program>> variants_of(const Item& item) {
+    std::vector<std::shared_ptr<const Program>> out;
+    for (std::unique_ptr<Program>& kept : progcache_peek(item.program)) {
+        const auto had = [&](const std::vector<Stage>& v) {
+            return !v.empty() && code_of(v[0].dxil.data(), v[0].dxil.size(), v.size() > 1 ? v[1].dxil.data() : nullptr, v.size() > 1 ? v[1].dxil.size() : 0) == item.play->code;
+        };
+        const bool own = item.play && (had(kept->stages) || had(kept->search));
+        if (own) out.clear();
+        out.push_back(std::move(kept));
+        if (own) return out;
+    }
+    if (out.size() > 2) out.erase(out.begin(), out.end() - 2);
+    return out;
+}
+
+}  // namespace
+
+void draw_note(uint64_t program, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
+    if (!draws_minutes() || d.InputLayout.NumElements > kDrawElements) return;
+    DrawState s;
+    s.program = program, s.code = code_of(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength);
+    if (!draw_words(s.seen, d, seen_walk) || !draw_words(s.hidden, d, hidden_walk)) return;
+    s.elements = d.InputLayout.NumElements;
+    for (UINT i = 0; i < s.elements; i++) {
+        const D3D12_INPUT_ELEMENT_DESC& e = d.InputLayout.pInputElementDescs[i];
+        const uint32_t w[kDrawElementWords] = {e.SemanticIndex, (uint32_t)e.Format, e.InputSlot, e.AlignedByteOffset, (uint32_t)e.InputSlotClass, e.InstanceDataStepRate};
+        std::memcpy(&s.element[i * kDrawElementWords], w, sizeof w);
+    }
+    std::lock_guard<std::mutex> g(notes_mu);
+    if (notes_open || notes_read(false)) notes.add(s);
+}
+
+PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
+    using Clock = std::chrono::steady_clock;
+    const auto seconds_since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+    if (!draws_minutes() || follow.memory_short) return PrepareEnd::kDone;
+    if (!pipestore_on() || !pipestore_draws())
+        return logf("d3d12: the preparation: the draws' pipelines are made in play: this driver's are not kept on the disk"), PrepareEnd::kDone;
+    const auto w = std::make_shared<Making>();
+    {
+        std::lock_guard<std::mutex> g(notes_mu);
+        if (notes_read(true)) w->play = notes.states();
+        (void)notes_read(false);   // (the game that starts in this process adds to them)
+    }
+    PrepareStep step{2, 0, 0, 0, 0};
+    if (follow.at(step)) return PrepareEnd::kStopped;
+    (void)w->done.open(cache_file("longshot_d3d12_draws_made.bin"), translator_stamp());
+    for (const DrawState& s : w->play) {
+        Item it;
+        it.name = draw_hash(&s, sizeof s), it.program = s.program, it.play = &s;
+        if (w->done.done(it.name, [](const DrawsMade::Key& k) { return pipestore_has({k.a, k.b}, true); })) w->kept++;
+        else w->items.push_back(it);
+    }
+    size_t played = w->items.size();
+    logf("d3d12: the preparation: %zu pipelines of draws were noted in play, %zu of them are to be made", w->play.size(), played);
+    bool stopped = false;
+    w->listed.reserve((size_t)draws_minutes() * 200);   // (the items point into it)
+    guesses_add(list, *w, [&] { return stopped = stopped || follow.at(step); });
+    // (what the app ended in is made last and alone, and after two such ends left to play: prepare_pipelines')
+    PrepareJournal journal;
+    journal.open(cache_file("longshot_d3d12_prepare_draws.bin"), translator_stamp());
+    std::vector<Item> again;
+    size_t skipped = 0;
+    std::vector<Item> order;
+    for (size_t i = 0; i < w->items.size(); i++) {
+        const int ends = journal.ends(w->items[i].name);
+        if (ends >= PrepareJournal::kSkip) skipped++;
+        else (ends ? again : order).push_back(w->items[i]);
+        if (ends && w->items[i].play) played--;
+    }
+    if (skipped || !again.empty())
+        logf("d3d12: the preparation: %zu draws whose pipelines the app ended in are made last, one at a time, and %zu after two such ends left to play", again.size(), skipped);
+    const size_t alone = order.size();
+    order.insert(order.end(), again.begin(), again.end());
+    step.total = (uint32_t)order.size(), step.work_total = order.size();
+    struct InFlight {
+        JobRef job;
+        Clock::time_point since;
+        uint64_t name;
+    };
+    std::vector<InFlight> flight;
+    const auto settle = [&](size_t most) {
+        while (!stopped && !w->lost) {
+            std::erase_if(flight, [&](const InFlight& f) {
+                if (!job_done(f.job) && seconds_since(f.since) < kPipeMostS) return false;
+                if (w->lost) return false;   // (what was in the driver's hands stays in the journal)
+                step.done++, step.work_done++, journal.done(f.name);
+                return true;
+            });
+            if (w->lost) return;
+            stopped = follow.at(step);
+            if (flight.size() <= most) return;
+            (void)job_wait_for(flight.front().job, 50);
+        }
+    };
+    const auto t0 = Clock::now();
+    auto guessing = t0;
+    const uint64_t from_mb = process_memory_mb();
+    const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + kPipesMostMb; };
+    size_t without = 0;
+    for (size_t i = 0; i < order.size() && !stopped && !w->lost; i++) {
+        if (over(process_memory_mb()) || i >= alone) settle(0);
+        if (stopped || w->lost) break;
+        if (over(process_memory_mb()) && over(memory_recount_mb())) {
+            follow.memory_short = true;
+            logf("d3d12: the preparation: the other %zu draws' pipelines are made in play: %llu MB in use", order.size() - i, (unsigned long long)process_memory_mb());
+            break;
+        }
+        const Item& item = order[i];
+        if (i == played) guessing = Clock::now();
+        // (a guess is not worth the room of what play will ask for)
+        if (!pipestore_on() || (item.listed && (seconds_since(guessing) > draws_minutes() * 60.0 || !pipestore_roomy()))) {
+            logf("d3d12: the preparation: the other %zu draws' pipelines are left to the next Precompile, or to play: %s", order.size() - i,
+                 !pipestore_on() ? "the pipeline store is full" : pipestore_roomy() ? "the time for them is over" : "the pipeline store keeps its last quarter for play");
+            break;
+        }
+        std::vector<std::shared_ptr<const Program>> programs = variants_of(item);
+        if (programs.empty()) {   // (translated in play, for a state Precompile translates none for)
+            without++, step.done++, step.work_done++;
+            continue;
+        }
+        journal.begin(item.name);
+        const uint64_t program = item.program;
+        flight.push_back({job_push([w, item, programs = std::move(programs)] { item_make(w, item, programs); }, false, program), Clock::now(), item.name});
+        settle(kPipesFlight);
+    }
+    settle(0);
+    if (w->lost) pipestore_lost();
+    else
+        for (const InFlight& f : flight) journal.done(f.name);   // (stopped by the player: the app does not end in them)
+    follow.pipelines += w->made, follow.pipelines_kept += w->kept;
+    logf("d3d12: the preparation: %u pipelines of draws made and kept on the disk in %.0f s%s, %u kept from before (%u refused by the driver, %zu whose shaders are not made "
+         "yet); %llu MB in use",
+         w->made.load(), seconds_since(t0), stopped ? ", stopped" : "", w->kept.load(), w->refused.load(), without, (unsigned long long)process_memory_mb());
+    if (w->lost) return PrepareEnd::kLost;
+    if (stopped) return PrepareEnd::kStopped;
+    step.done = step.total, step.work_done = step.work_total;
+    (void)follow.at(step);
+    return PrepareEnd::kDone;
+}
+
+}  // namespace d3d

@@ -801,19 +801,19 @@ int main() {
         // (a second start: the first 10,000 are there already and go by in a second, then 10 programs a second)
         o.at({LONGSHOT_PREPARE_SHADERS, 0, 38809, 0, 388090000}, t);
         o.at({LONGSHOT_PREPARE_SHADERS, 10000, 38809, 100000000, 388090000}, t + 1000);
-        CHECK(o.words(t + 1000) == "Step 1 of 2: shaders  |  25.7%  |  10000 of 38809  |  working out the time left", "no guess from what was there");
+        CHECK(o.words(t + 1000) == "Step 1 of 3: shaders  |  25.7%  |  10000 of 38809  |  working out the time left", "no guess from what was there");
         const auto on = [&](uint32_t from, uint32_t to) {
             for (uint32_t s = from; s <= to; s++) o.at({LONGSHOT_PREPARE_SHADERS, 10000 + s * 10, 38809, 100000000 + s * 100000ull, 388090000}, t + 1000 + s * 1000);
         };
         on(1, 300);
-        CHECK(o.words(t + 301000) == "Step 1 of 2: shaders  |  33.4%  |  13000 of 38809  |  5 min so far  |  about 43 min left", "the pace now, not the start's");
+        CHECK(o.words(t + 301000) == "Step 1 of 3: shaders  |  33.4%  |  13000 of 38809  |  5 min so far  |  about 43 min left", "the pace now, not the start's");
         lx::PrepareProgress away = o;
         away.paused(3600000);
         CHECK(away.words(t + 301000 + 3600000) == o.words(t + 301000), "the time out of the app is not Precompile's");
         for (uint32_t s = 301; s <= 480; s++) o.at({LONGSHOT_PREPARE_SHADERS, 13000, 38809, 130000000, 388090000}, t + 1000 + s * 1000);
         CHECK(o.left() == "taking longer than expected", "one that sticks is said");
         o.at({LONGSHOT_PREPARE_PIPELINES, 0, 300, 0, 9000000}, t + 500000);
-        CHECK(o.fraction == 0 && o.words(t + 500000) == "Step 2 of 2: pipelines  |  0.0%  |  0 of 300  |  8 min so far  |  working out the time left", "the second step has a bar of its own");
+        CHECK(o.fraction == 0 && o.words(t + 500000) == "Step 2 of 3: pipelines  |  0.0%  |  0 of 300  |  8 min so far  |  working out the time left", "the second step has a bar of its own");
         o.at({LONGSHOT_PREPARE_PIPELINES, 300, 300, 9000000, 9000000}, t + 560000);
         CHECK(o.fraction == 1 && o.left().empty(), "whole when it is done");
         lx::PrepareProgress none;

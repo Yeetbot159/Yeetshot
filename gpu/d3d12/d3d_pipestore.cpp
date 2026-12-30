@@ -253,6 +253,21 @@ bool pipestore_has(const PipeKey& key, bool draw) {
     return file.f && file.index.count(key) > 0;
 }
 
+bool pipestore_roomy() {
+    std::lock_guard<std::mutex> lk(store_mu);
+    file_open();
+    return file.f && file.end < file.most / 4 * 3;
+}
+
+MadeAhead pipestore_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
+    if (pipestore_has(key, true)) return MadeAhead::kKept;
+    if (!device_there()) return MadeAhead::kLost;
+    Ref<ID3D12PipelineState> pso;
+    const bool ok = SUCCEEDED(dev.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(pso.put()))) && pso;
+    if (ok) pipestore_add(key, pso.get(), true);
+    return !device_there() ? MadeAhead::kLost : ok ? MadeAhead::kMade : MadeAhead::kRefused;
+}
+
 void pipestore_loaded(int64_t ns) {
     std::lock_guard<std::mutex> lk(store_mu);
     const bool slow = loads.loaded(ns);

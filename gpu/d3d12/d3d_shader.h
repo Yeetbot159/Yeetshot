@@ -174,6 +174,16 @@ struct PrepareStage {
     const uint8_t* code = nullptr;
     uint32_t code_bytes = 0;
 };
+/// (d3d_drawlist.cpp) What a draw's program key takes of a vertex or fragment stage of the shader list: its own key and its header.
+/// stage -1: a header and no code. false: not a stage
+struct StageHead {   // stamp:
+    uint64_t key;   // stamp:
+    int32_t stage, pad;   // stamp:
+    uint8_t sph[80];   // stamp:
+};   // stamp:
+bool stage_head(const PrepareStage& s, StageHead* out);   // stamp:
+/// graphics_key of a draw with these stages (fs null: none), vertex attributes and colour outputs (Shader::AttributeType)
+uint64_t drawn_key(const StageHead& vs, const StageHead* fs, const uint32_t vattr[16], const uint8_t types[8]);   // stamp:
 /// What prepare_program did with a program of the list
 enum class Prepared {
     kQueued,      // translated: its back half on a worker (*out), kept in the program cache once whole

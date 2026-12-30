@@ -31,7 +31,7 @@ struct SeedList {
 bool seed_list_read(FILE* f, SeedList* out);
 
 /// How far a preparation asked for by the launcher is (d3d_prepare_api.cpp, docs/d3d12.md section 3.9): its step (0 the shaders, 1 the
-/// pipelines), what is done of it, and the same by the size of its code
+/// pipelines, 2 the draws' ones), what is done of it, and the same by the size of its code
 struct PrepareStep {
     int step = 0;
     uint32_t done = 0, total = 0;
@@ -56,6 +56,14 @@ struct PreparedProgram {
 /// that starts in this process
 PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made);
 PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow);
+/// (d3d_drawlist.cpp) After those, and only where the disk keeps them: the draws' pipelines play asked for, then those that the players'
+/// lists beside the shader list name
+PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow);
+constexpr size_t kPipesFlight = 6;           // (more than the workers: one the driver sticks in does not hold the rest)
+// (one not made by then is waited for no more. The largest take a Series S 107 to 163 s: at 120 the three or four of them still being
+// made held hundreds of MB, which counted as the pipelines', and it stopped after 237 of 4,063)
+constexpr double kPipeMostS = 240;
+constexpr uint64_t kPipesMostMb = 500;       // (what they may add to the memory in use: the game needs the rest)
 
 /// (api_start, the swapchain made) RX_D3D12_PREPARE=1: the preparation started on a thread of its own, the game going on
 void prepare_start();

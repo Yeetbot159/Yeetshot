@@ -33,8 +33,12 @@ game's 4,063 compute shaders, because the driver keeps none between starts and t
   no game is running. If it works, all of them are made once and stay on the console, also when YeetShot closes. The first time takes a while. You can stop and
   go on later.
 - **Missing objects and textures should come back sooner in places you have been to.** Most of what is missing waits for a pipeline of something drawn. A Series S made
-  2,463 of those in one run, 31 minutes of work for its driver, and forgot them all when YeetShot closed. They cannot be made before you play, but if the
-  console can save them, each is made only once.
+  2,463 of those in one run, 31 minutes of work for its driver, and forgot them all when YeetShot closed. If the console can save them, each is made
+  only once.
+- **Precompile now makes those too, before you play.** YeetShot notes which ones the game asked for, so that after an update Precompile makes them again and
+  the game does not have to. It then goes on with the 78,000 that players' lists name, the likeliest first, for up to 30 minutes at a time. Those lists were made on PCs and
+  leave a part out, which YeetShot guesses from what your console has shown. So it needs a first session: **play for a while, then press Precompile again.**
+  A wrong guess does no harm, and if too many would be wrong it makes none. This works only if your console can save pipelines.
 - **What you look at comes first.** Pipelines were made in the order they were first needed, so those of places you had left went before those of the
   room you stood in. Now the one the picture misses most goes first.
 - **One damaged file no longer stops every build.** On a player's USB drive the console could not replace one file that Build keeps for the next

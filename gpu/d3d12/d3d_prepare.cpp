@@ -292,14 +292,9 @@ constexpr uint64_t kSlowest[] = {
     0x51183fe750d5d0c8ull, 0xf0fed2bbccae7bdcull, 0x6344c53d07706e30ull, 0x102f5b0abb0f1e63ull, 0x4247f1b4c3ce6cf3ull,
     0xee7764a6b1ef459cull, 0x4b03b3040d7cf076ull, 0x8a8304edb7bdf4bfull, 0x3de6d86ec7e6720eull, 0x28dd2baa17ba10e1ull,
     0x7984161db3e053b5ull, 0x5b9ba94d1c822e80ull};
-constexpr size_t kPipesFlight = 6;           // (more than the workers: one the driver sticks in does not hold the rest)
-// (one not made by then is waited for no more. The largest take a Series S 107 to 163 s: at 120 the three or four of them still being
-// made held hundreds of MB, which counted as the pipelines', and it stopped after 237 of 4,063)
-constexpr double kPipeMostS = 240;
 /// What the pipeline store is tried with (d3d_storetrial.h): some a Series S takes 1 to 3 s for, so that a load tells itself apart
 constexpr uint64_t kTried[] = {0x7984161db3e053b5ull, 0x5b9ba94d1c822e80ull, 0x8a8304edb7bdf4bfull, 0x4b03b3040d7cf076ull,
                                0x3de6d86ec7e6720eull, 0x4247f1b4c3ce6cf3ull};
-constexpr uint64_t kPipesMostMb = 500;       // (what they may add to the memory in use: the game needs the rest)
 
 constexpr size_t kTriedDraws = 8;
 /// The pipeline store tried, once: with those of kTried the list has, or its first compute programs', and with the draws of the

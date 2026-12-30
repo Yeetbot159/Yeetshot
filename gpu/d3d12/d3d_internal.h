@@ -385,6 +385,8 @@ Attachment target_view(Target* t, const nvn_view* v);
 DXGI_FORMAT colour_format(const nvn_tex* t, const nvn_view* v);
 /// The same for the depth attachment: UNKNOWN for a colour format
 DXGI_FORMAT depth_format(const nvn_tex* t, const nvn_view* v);
+/// Either's, of a texture of this NVN format drawn through a view of format view (0: none)
+DXGI_FORMAT drawn_format(int nvn, int view, bool want_depth);
 /// The read-only twin of a depth attachment's view (made once; null: none), for a draw that samples its depth target: D3D12
 /// samples a depth target and tests against it at once only through a read-only view, the target in DEPTH_READ and a shader
 /// resource state (kDepthSampled), not bound writable in DEPTH_WRITE as it is sampled (docs/d3d12.md section 8.2)
@@ -763,6 +765,7 @@ struct PipeKey {
     uint64_t a = 0, b = 0;
     bool operator==(const PipeKey& o) const { return a == o.a && b == o.b; }
 };
+enum class MadeAhead { kMade, kHad, kKept, kRefused, kLost };   // (kHad: nothing to do; kKept: the store has it; kLost: the device is gone)
 /// (any thread) The driver's blob of the pipeline an earlier run made with key, into blob. false: the store has none (or is off)
 /// draw: a graphics pipeline's
 bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob, bool draw);
@@ -776,6 +779,10 @@ bool pipestore_on();
 bool pipestore_draws();
 bool pipestore_remakes();
 bool pipestore_has(const PipeKey& key, bool draw);
+/// (Precompile) Whether over a quarter of its file is left
+bool pipestore_roomy();
+/// (a worker, Precompile) d's pipeline made and kept on the disk alone, unless it is there
+MadeAhead pipestore_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
 /// (any thread) One was made from its blob in ns: said now and then, and with RX_D3D12_PIPELINE_STORE=2 many slow ones put the store off
 void pipestore_loaded(int64_t ns);
 /// (the launcher's Precompile, no job running; RX_D3D12_PIPELINE_STORE=2) Whether this driver takes the store, tried once with these
@@ -795,7 +802,6 @@ void warm_begin(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
 /// (any thread) Their list opened, with nothing made: how many there are. 0 as well where the switch is off (warm_on)
 size_t warm_open(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
 bool warm_on();
-enum class MadeAhead { kMade, kHad, kKept, kRefused, kLost };   // (kHad: nothing to do; kKept: the store has it; kLost: the device is gone)
 /// (any thread, after warm_open) The i-th of them made here, for the game to take; or a compute pipeline of any program
 /// later: one of those that take longest (warm_last) is not made, and *later set
 MadeAhead warm_make(size_t i, bool* later = nullptr);

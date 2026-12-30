@@ -978,26 +978,23 @@ Attachment target_view(Target* t, const nvn_view* v) {
 
 DXGI_FORMAT colour_format(const nvn_tex* t, const nvn_view* v) {
     if (!t || !t->gpu || !t->d.width || !t->d.height) return DXGI_FORMAT_UNKNOWN;
+    return drawn_format((int)t->d.format, v && v->set_format ? (int)v->format : 0, false);
+}
+
+DXGI_FORMAT drawn_format(int nvn, int view, bool want_depth) {
     bool depth = false, stencil = false;
-    const DXGI_FORMAT format = dxgi_format(t->d.format, &depth, &stencil);   // (target_for's)
-    if (depth || format == DXGI_FORMAT_UNKNOWN) return DXGI_FORMAT_UNKNOWN;
-    if (v && v->set_format && v->format != t->d.format) {   // (target_view's: a view's format of the target's family)
-        const DXGI_FORMAT vf = dxgi_format(v->format, &depth, &stencil);
-        if (vf != DXGI_FORMAT_UNKNOWN && !depth && family(vf) == family(format)) return vf;
+    const DXGI_FORMAT format = dxgi_format(nvn, &depth, &stencil);   // (target_for's)
+    if (depth != want_depth || format == DXGI_FORMAT_UNKNOWN) return DXGI_FORMAT_UNKNOWN;
+    if (view && view != nvn) {   // (target_view's: a view's format of the target's family)
+        const DXGI_FORMAT vf = dxgi_format(view, &depth, &stencil);
+        if (vf != DXGI_FORMAT_UNKNOWN && depth == want_depth && family(vf) == family(format)) return vf;
     }
     return format;
 }
 
 DXGI_FORMAT depth_format(const nvn_tex* t, const nvn_view* v) {
     if (!t || !t->gpu || !t->d.width || !t->d.height) return DXGI_FORMAT_UNKNOWN;
-    bool depth = false, stencil = false;
-    const DXGI_FORMAT format = dxgi_format(t->d.format, &depth, &stencil);   // (target_for's)
-    if (!depth || format == DXGI_FORMAT_UNKNOWN) return DXGI_FORMAT_UNKNOWN;
-    if (v && v->set_format && v->format != t->d.format) {   // (target_view's)
-        const DXGI_FORMAT vf = dxgi_format(v->format, &depth, &stencil);
-        if (vf != DXGI_FORMAT_UNKNOWN && depth && family(vf) == family(format)) return vf;
-    }
-    return format;
+    return drawn_format((int)t->d.format, v && v->set_format ? (int)v->format : 0, true);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE depth_view_read_only(const Attachment& a) {

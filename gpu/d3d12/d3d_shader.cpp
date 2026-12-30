@@ -2749,6 +2749,25 @@ Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::
     return Prepared::kQueued;
 }
 
+bool stage_head(const PrepareStage& s, StageHead* out) {   // stamp:
+    uint32_t end = 0, len = 0;   // stamp:
+    uint16_t st = 0;   // stamp:
+    if (!control_end(s.control, &end) || end > s.code_bytes) return false;   // stamp:
+    std::memcpy(&len, s.control + 0x38, 4), std::memcpy(&st, s.control + 0x56, 2);   // stamp:
+    *out = {};   // stamp:
+    out->stage = len <= kAmpereHeader + 16 ? -1 : (int32_t)st;   // stamp:
+    out->key = hash_bytes(s.code, end, hash_bytes(s.control, kControlSize));   // stamp:
+    static_assert(sizeof out->sph == sizeof(Shader::ProgramHeader));   // stamp:
+    std::memcpy(out->sph, s.code, std::min<size_t>(sizeof out->sph, end));   // stamp:
+    return true;   // stamp:
+}   // stamp:
+uint64_t drawn_key(const StageHead& vs, const StageHead* fs, const uint32_t vattr[16], const uint8_t types[8]) {   // stamp:
+    Code v, f;   // stamp:
+    v.key = vs.key, std::memcpy(v.sph, vs.sph, sizeof v.sph);   // stamp:
+    if (fs) f.key = fs->key, std::memcpy(f.sph, fs->sph, sizeof f.sph);   // stamp:
+    return graphics_key(v, fs ? &f : nullptr, vattr, types);   // stamp:
+}   // stamp:
+
 bool program_made(const Program& p) {
     return job_done(p.making);
 }

@@ -2228,10 +2228,10 @@ private:
                                   "a finished game is built again from the files compiled before, only what changed is compiled. The game "
                                   "you have stays until the new one is done."};
             case kPrecompile:
-                return {"Precompile", "Makes the game's shaders and its slowest pipelines before you play, so that there are fewer stops and missing "
-                                      "things in the game. The first time can take an hour or more and up to 3 GB of the console's storage. Shaders are kept until an "
-                                      "update changes them; pipelines only until YeetShot closes, so press Play right after. Press A twice to stop: what "
-                                      "is made is kept."};
+                return {"Precompile", "Makes the game's shaders and pipelines before you play, so that there are fewer stops and missing "
+                                      "things in the game. The first time can take hours and up to 4 GB of the console's storage. Press it again after you have played: "
+                                      "it learns from what you saw, and makes more. Press A twice to stop: what is made is kept, but if your console cannot save "
+                                      "pipelines, press Play right after. It says so at the end."};
             case kPlay:
                 return {"Start the game", "Loads YeetShot's game module from Longshot\\game and launches with D3D12 <5 GB "
                                           "budgets plus your Graphics & Advanced tab settings."};

@@ -41,11 +41,12 @@ struct PrepareProgress {
         return s < 360000 ? time_left(unsigned(s)) : "working out the time left";
     }
 
-    /// "Step 1 of 2: shaders  |  31.2%  |  12108 of 38809  |  12 min so far  |  about 25 min left"; empty before it starts
+    /// "Step 1 of 3: shaders  |  31.2%  |  12108 of 38809  |  12 min so far  |  about 25 min left"; empty before it starts
     std::string words(uint64_t now) const {
         if (fraction < 0) return {};
         char s[96];
-        std::snprintf(s, sizeof s, "Step %d of 2: %s  |  %.1f%%  |  %u of %u", step + 1, step == LONGSHOT_PREPARE_SHADERS ? "shaders" : "pipelines",
+        std::snprintf(s, sizeof s, "Step %d of 3: %s  |  %.1f%%  |  %u of %u", step + 1,
+                      step == LONGSHOT_PREPARE_SHADERS ? "shaders" : step == LONGSHOT_PREPARE_PIPELINES ? "pipelines" : "pipelines of draws",
                       std::floor(fraction * 1000) / 10, done_, total_);
         std::string out = s;
         if (const uint64_t minutes = began_ && now > began_ ? (now - began_) / 60000 : 0) out += "  |  " + std::to_string(minutes) + " min so far";

@@ -27,6 +27,7 @@
 
 #include "d3d_dxil_features.h"
 #include "d3d_draw.h"
+#include "d3d_drawlist.h"
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
 #include "d3d_settings.h"
@@ -3652,6 +3653,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         const int64_t t0 = work_clock();
         bool stored = false;
         const bool there = device_there();
+        draw_note(pkey, d);   // (for the next Precompile)
         (void)memory_there(kPipelineBytes, 5000);   // (a wait at the memory limit: the driver does not outlive a refusal either)
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
@@ -5057,6 +5059,36 @@ void target_formats_ahead(const nvn_p_set_rt& rt, TargetFormats* out) {
         if (g.rtv[i] == DXGI_FORMAT_UNKNOWN) g.rtv[i] = DXGI_FORMAT_R8G8B8A8_UNORM;
     g.dsv = depth_format(rt.depth, rt.has_dview ? &rt.dview : nullptr);
     if (g.dsv != DXGI_FORMAT_UNKNOWN) g.samples = std::max(rt.depth->d.samples, 1);
+}
+
+void target_formats_listed(const ListedState& r, TargetFormats* out) {
+    TargetFormats& g = *out;
+    g = {};
+    for (int i = 0; i < 8; i++) {
+        const DXGI_FORMAT f = i < (int)r.targets && r.color_nvn[i] ? drawn_format((int)r.color_nvn[i], (int)r.view_nvn[i], false) : DXGI_FORMAT_UNKNOWN;
+        if (f != DXGI_FORMAT_UNKNOWN) g.types[i] = color_type(f), g.rtv[i] = f, g.nrt = (UINT)i + 1;
+    }
+    for (UINT i = 0; i < g.nrt; i++)
+        if (g.rtv[i] == DXGI_FORMAT_UNKNOWN) g.rtv[i] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (r.has_depth) g.dsv = drawn_format((int)r.depth_nvn, 0, true);
+    g.samples = std::max((int)r.samples, 1);
+}
+
+MadeAhead draw_ahead(const Program& p, const std::vector<Stage>& stages, D3D12_GRAPHICS_PIPELINE_STATE_DESC d, PipeKey* key) {
+    if (p.failed || p.compute || stages.empty() || stages[0].dxil.empty() || program_endless(p.key) || program_hung(p.key)) return MadeAhead::kHad;
+    d.pRootSignature = root_graphics.get();
+    d.VS = {stages[0].dxil.data(), stages[0].dxil.size()};
+    if (stages.size() > 1) d.PS = {stages[1].dxil.data(), stages[1].dxil.size()};
+    if (!d.pRootSignature || shaders_stopped(p.key, d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength)) return MadeAhead::kHad;
+    *key = pipe_key(d);
+    const Waiting why("the driver makes, for Precompile, the pipeline of program", p.key);
+    const bool there = device_there();
+    const int64_t t0 = work_clock();
+    (void)memory_there(kPipelineBytes, 5000);
+    const MadeAhead a = pipestore_make(*key, d);
+    if (a == MadeAhead::kLost && there)
+        pipeline_lost(p.key, work_clock() - t0, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
+    return a;
 }
 
 const void* op_ahead(const State& s, const AheadOp& op, const TargetFormats& tg, int64_t* pipes) {

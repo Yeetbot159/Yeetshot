@@ -64,6 +64,7 @@ and **9 GB is not reachable with switches alone**. The blockers are concrete:
 | `RX_D3D12_TARGET_POOL_MB` | 256 | render targets kept for reuse |
 | `RX_D3D12_PIPELINE_STORE_MB` | 4,096 | the pipeline store's capacity |
 | `RX_D3D12_WARM_COMPUTE` | 0 (Xbox: 1) | the pipelines that took a quarter of a second or more are made ahead at the next start: 512 at most, 48 MB of shaders |
+| `RX_D3D12_DRAWS_AHEAD` | 0 (Xbox: 30) | Precompile makes the pipelines of the draws play asked for, and for that many minutes those of the players' lists; on the disk only |
 | `RX_D3D12_BOUNCE_CAP_MB` | 16 | the per-frame bounce allocations |
 | **`RX_D3D12_LEAN_MEMORY`** | off | **new**: gives the budget switches above their small-machine values (texture 3,072, mirror 128, target pool 64, pipeline store 512) and turns on `RX_D3D12_WS_TRIM_MB=4000`, *when a switch of its own is not set*. Nothing changes unless it is asked for; a switch set by hand still wins. `d3d_device.cpp` `env_int`, the texture budget's own read in `d3d_texture.cpp` |
 

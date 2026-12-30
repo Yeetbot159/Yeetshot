@@ -44,6 +44,7 @@ int prepare(const LongshotPrepareAsk& ask, PrepareFollow& follow) {
     PrepareEnd end = prepare_list(ask.list ? ask.list : "", follow, programs);
     job_workers_set(0);   // (the driver's compiler takes hundreds of MB for one: as many at once as in the game)
     if (end == PrepareEnd::kDone) end = prepare_pipelines(programs, follow);
+    if (end == PrepareEnd::kDone && device_there()) end = prepare_draws(ask.list ? ask.list : "", follow);
     if (!device_there() || end == PrepareEnd::kLost) return LONGSHOT_PREPARE_LOST;
     return end == PrepareEnd::kDone      ? LONGSHOT_PREPARE_DONE
            : end == PrepareEnd::kStopped ? LONGSHOT_PREPARE_STOPPED
