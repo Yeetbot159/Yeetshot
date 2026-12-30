@@ -3122,12 +3122,15 @@ uint64_t memory_recount_mb() {
 }
 uint64_t memory_limit_mb() { return hard_limit_mb(); }
 
+static bool room_refused = false;   // (replay_mu) a target, a texture or a copy found no room since textures_frame last looked
+
 bool memory_room(uint64_t bytes, const char* what, bool target) {
     uint64_t limit = hard_limit_mb() << 20;
     if (!limit) return true;
     if (dev.lost) return false;   // (nothing is made any more: 46,000 copies were tried and counted in a player's log, issue 29)
-    if (!memory.fits(bytes + (kCompilerMb << 20), limit)) limit = pressure_limit_mb(hard_limit_mb(), jobs_running()) << 20;
-    if (!target && limit > 2 * (kTargetsMb << 20)) limit -= kTargetsMb << 20;   // (the render targets' part)
+    // (jobs_running is asked only where it matters. The targets' part counts there too: without it textures filled that part first)
+    const int making = memory.fits(bytes + ((kCompilerMb + kTargetsMb) << 20), limit) ? 0 : jobs_running();
+    limit = pressure_room_mb(hard_limit_mb(), making, target) << 20;
     hard_limit_level();   // (its thread counts from the first call on)
     if (!memory.fits(bytes, limit)) {
         pool_trim(0);   // (the resources kept for the next targets first)
@@ -3140,6 +3143,7 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
         for (int i = 0; target && i < 2 && !memory.fits(bytes, limit) && warm_give(); i++) {}
     }
     if (!memory.fits(bytes, limit)) {
+        room_refused = true;   // (textures_frame lets some go for the next)
         // (after the first ones a line every 5 s: some 1,400 of them were in a player's log, issue 34)
         static int64_t refused = 0, said_at = 0;
         const int64_t now = work_clock();
@@ -3264,6 +3268,9 @@ void textures_frame(int64_t present) {
         const uint64_t keep = (uint64_t)(hlevel >= 3 ? 320 : hlevel == 2 ? 384 : 512) << 20;
         if (tex_bytes > keep) over = std::max(over, tex_bytes - keep);
     }
+    // (the min_age below holds here too: what the last frames used stays)
+    over = std::max(over, pressure_textures_go(tex_bytes, room_refused));
+    room_refused = false;
     if (!over) return;
     const uint64_t done = dev.fence->GetCompletedValue();
     const uint64_t min_age = hlevel >= 3 ? 60 : (hlevel == 2 ? 90 : (hlevel == 1 ? 120 : (pressed ? (cap_mb > 0 ? 60 : 90) : 120)));

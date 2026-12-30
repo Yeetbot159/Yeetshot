@@ -1,4 +1,4 @@
-# YeetShot Xbox Series S and X D3D12 (v4.1.3.0) - Shorter stand-stills
+# YeetShot Xbox Series S and X D3D12 (v4.2.0.0) - More made ready before you play
 
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
@@ -59,6 +59,15 @@ As an area loads, YeetShot looks whether two very large textures are still empty
 288 and 32 MB, although the game had stored nothing there. The memory came back with the next picture, but during a load there is none. A Series S
 session ended at its memory limit seconds after another such look, at 64 MB.
 - **Memory the game has never used is no longer read.** Whether this prevents crashes while loading is not known until players have tried it.
+
+## The picture went black for a while (issue 41)
+A player's picture on a Series S went black for a while as they walked, with the game going on. In their log, memory was full for some three minutes, and
+YeetShot refused parts of the picture 160,000 times. 96 MB were being kept free for a shader in the making, and textures had filled the 32 MB meant for
+the picture.
+- **The picture may now use half of those 96 MB**, and textures stay out of its 32 MB.
+- **When something finds no room, textures not used lately go first.** They stayed before, up to 384 MB of them. This may also bring missing textures back sooner.
+
+No console has run this yet.
 
 ## A build waits less on a Series S (issues 38, 39 and 41)
 At the end of a build YeetShot joins the game's 623 files. Since 4.1.2 it gave the linker a list of them first, up to three times. On a Series S

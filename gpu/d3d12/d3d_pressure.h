@@ -60,6 +60,17 @@ constexpr uint64_t kTargetsMb = 32;
 inline uint64_t pressure_limit_mb(uint64_t limit_mb, int making) {
     return making > 0 && limit_mb > 2 * kCompilerMb ? limit_mb - kCompilerMb : limit_mb;
 }
+/// How far what is made may go: textures and copies to pressure_limit_mb less the targets' part, a render target halfway into what the
+/// compiler is left as well. Some 160,000 targets were refused in three minutes of a Series S's log, at 4,925 MB of 5,024, while one
+/// pipeline after another was made: a black picture, with the game going on (https://github.com/yeetbot159/yeetshot/issues/41)
+inline uint64_t pressure_room_mb(uint64_t limit_mb, int making, bool target) {
+    const uint64_t room = pressure_limit_mb(limit_mb, making);
+    if (target) return room < limit_mb ? room + kCompilerMb / 2 : room;
+    return room > 2 * kTargetsMb ? room - kTargetsMb : room;
+}
+/// How many bytes of sampled textures go, those unused longest first, once something found no room: an eighth of them at each
+/// look, until it fits. In that log 380 MB of them stayed, as they were under what the level lets them keep (384 MB)
+inline uint64_t pressure_textures_go(uint64_t held, bool refused) { return refused ? held / 8 : 0; }
 
 /// Whether another worker takes the place of one that is stuck in the driver's compiler: 8 at most. The `stuck` ones and the ones
 /// that are not (`free`) may each take a large shader's memory yet, kLargeMb: one more only with room for them all, or the console,
