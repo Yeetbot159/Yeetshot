@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -21,9 +22,10 @@ public:
         std::lock_guard lk(m_);
         file_ = file;
     }
-    void started(const std::string& version) {
+    // (free_mb: what is free in the app's own storage)
+    void started(const std::string& version, uint64_t free_mb = 0) {
         std::lock_guard lk(m_);
-        running_ = true, version_ = version, status_ = "none yet";
+        running_ = true, version_ = version, status_ = "none yet", free_mb_ = free_mb;
         write("running");
     }
     // (a status line of the game's, uwp_status.h)
@@ -53,34 +55,39 @@ public:
         std::error_code ec;
         std::filesystem::remove(file_, ec);
     }
-    // The run before, once: `crashed` is false after one that ended as it should
+    // The run before, once: `crashed` is false after one that ended as it should. paused: the console froze it first, which is how
+    // the player's own closing looks, and also how the console closes a game after it saved a copy of it (crash_report.h console_copy_mb)
     struct Before {
         bool crashed = false;
         std::string version, status;
+        bool paused = false;
+        uint64_t free_mb = 0;   // (as it started; 0: not known)
     };
     Before before() {
         std::lock_guard lk(m_);
         if (running_ || file_.empty()) return {};
-        std::string state, version, status;
+        std::string state, version, status, free;
         {
             std::ifstream f(file_, std::ios::binary);
-            std::getline(f, state), std::getline(f, version), std::getline(f, status);
+            std::getline(f, state), std::getline(f, version), std::getline(f, status), std::getline(f, free);
         }
         std::error_code ec;
         std::filesystem::remove(file_, ec);
-        if (state != "running" && state != "crashed") return {};
-        return {true, version, status};
+        const bool crashed = state == "running" || state == "crashed";
+        if (!crashed && state != "suspended") return {};
+        return {crashed, version, status, !crashed, std::strtoull(free.c_str(), nullptr, 10)};
     }
 
 private:
     void write(const char* state) {
         if (file_.empty()) return;
         std::ofstream f(file_, std::ios::binary | std::ios::trunc);
-        f << state << "\n" << version_ << "\n" << status_ << "\n";
+        f << state << "\n" << version_ << "\n" << status_ << "\n" << free_mb_ << "\n";
     }
     std::mutex m_;
     std::filesystem::path file_;
     std::string version_, status_;
+    uint64_t free_mb_ = 0;
     bool running_ = false;
 };
 
@@ -92,6 +99,7 @@ public:
     struct Sample {
         std::string time;   // ("21:16:29")
         uint64_t used_mb = 0, own_mb = 0, code_mb = 0;
+        uint64_t window_ms = 0;   // (since the window's thread last went round: the console may close an app whose window does not answer)
     };
     static constexpr uint64_t kSlots = 120, kSlot = 64;
     explicit LastMinute(std::filesystem::path file = {}) : path_(std::move(file)) {}
@@ -111,9 +119,9 @@ public:
         std::lock_guard lk(m_);
         if (!f_.is_open()) return;
         char line[kSlot + 1];
-        const int n = snprintf(line, sizeof line, "%llu %.8s %llu %llu %llu", static_cast<unsigned long long>(n_ + 1), s.time.c_str(),
+        const int n = snprintf(line, sizeof line, "%llu %.8s %llu %llu %llu %llu", static_cast<unsigned long long>(n_ + 1), s.time.c_str(),
                                static_cast<unsigned long long>(s.used_mb), static_cast<unsigned long long>(s.own_mb),
-                               static_cast<unsigned long long>(s.code_mb));
+                               static_cast<unsigned long long>(s.code_mb), static_cast<unsigned long long>(s.window_ms));
         if (n <= 0 || n >= int(kSlot)) return;
         std::fill(line + n, line + kSlot - 1, ' ');
         line[kSlot - 1] = '\n';
@@ -129,9 +137,10 @@ public:
         std::vector<std::pair<unsigned long long, Sample>> all;
         std::ifstream f(path_, std::ios::binary);
         for (std::string l; std::getline(f, l) && all.size() < kSlots;) {
-            unsigned long long n = 0, used = 0, own = 0, code = 0;
+            unsigned long long n = 0, used = 0, own = 0, code = 0, window = 0;
             char time[9] = "";
-            if (sscanf(l.c_str(), "%llu %8s %llu %llu %llu", &n, time, &used, &own, &code) == 5) all.push_back({n, {time, used, own, code}});
+            if (sscanf(l.c_str(), "%llu %8s %llu %llu %llu %llu", &n, time, &used, &own, &code, &window) >= 5)
+                all.push_back({n, {time, used, own, code, window}});
         }
         std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         std::vector<Sample> out;

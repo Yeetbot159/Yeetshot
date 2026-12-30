@@ -4,6 +4,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -114,6 +115,60 @@ inline void judge_memory(CrashSaid& said, const std::vector<LastMinute::Sample>&
     said.line = std::to_string(most) + " of " + std::to_string(allowed_mb) + " MB were in use in its last seconds";
 }
 
+// Less than this free in the app's own storage, where the saves are, is said at Play: two such copies' room
+inline constexpr uint64_t kSavesRoomMb = 10u << 10;
+
+// How much of the app's own storage went while the game ran, when that is a copy of its memory; else 0. The console saves such a copy of
+// a game that crashed or that it closes for a reason of its own, then freezes it and ends it: three such ends in issues 39 and 40 took
+// 4.4, 4.7 and 5.1 GB for games of 4,351, 4,680 and 5,091 MB, and looked like the player's own closing. (used_mb: the game's at its end)
+inline uint64_t console_copy_mb(uint64_t free_before, uint64_t free_now, uint64_t used_mb) {
+    if (!free_before || free_now >= free_before || used_mb < 1024) return 0;
+    const uint64_t lost = free_before - free_now;
+    return lost >= used_mb * 3 / 4 && lost <= used_mb * 5 / 4 + 256 ? lost : 0;
+}
+
+// "4680" of a status line's "4680 MB in use"
+inline uint64_t status_mb(const std::string& status) {
+    size_t at = status.find(" MB in use");
+    if (at == std::string::npos) return 0;
+    const size_t end = at;
+    while (at && status[at - 1] >= '0' && status[at - 1] <= '9') --at;
+    return at < end ? std::strtoull(status.c_str() + at, nullptr, 10) : 0;
+}
+
+inline std::string gb_text(uint64_t mb) {
+    char b[32];
+    snprintf(b, sizeof b, "%.1f GB", double(mb) / 1024);
+    return b;
+}
+
+// A game that said nothing, and that the console kept a copy of
+inline void judge_copy(CrashSaid& said, uint64_t copy_mb) {
+    if (said.why != CrashSaid::Why::unknown || !copy_mb) return;
+    said.what = "The console closed the game, and " + gb_text(copy_mb) + " of its own storage went with it: most likely a crash dump, a copy of the game's memory.";
+    said.advice = "Start the game again and load your last save. If it happens at the same place, send the report.";
+}
+
+// The longest time in the game's last minute with nothing of the app running, from 5 s on: "Nothing ran for 21 s, from 10:28:47 to
+// 10:29:08"; "" when there was none
+inline std::string stood_still(const std::vector<LastMinute::Sample>& last) {
+    const auto seconds = [](const std::string& t) {
+        int h = 0, m = 0, s = 0;
+        return sscanf(t.c_str(), "%d:%d:%d", &h, &m, &s) == 3 ? h * 3600 + m * 60 + s : -1;
+    };
+    int most = 4;
+    std::string text;
+    for (size_t i = 1; i < last.size(); ++i) {
+        const int a = seconds(last[i - 1].time), b = seconds(last[i].time);
+        if (a < 0 || b < 0) continue;
+        const int gap = (b - a + 86400) % 86400;   // (over midnight too)
+        if (gap <= most || gap > 43200) continue;
+        most = gap;
+        text = "Nothing ran for " + std::to_string(gap) + " s, from " + last[i - 1].time + " to " + last[i].time;
+    }
+    return text;
+}
+
 // "4640, 4655, 5071 MB": every other of the last ten seconds' samples, for the launcher's log
 inline std::string last_seconds(const std::vector<LastMinute::Sample>& last) {
     std::string text;
@@ -141,8 +196,9 @@ inline std::filesystem::path save_crash_report(const std::filesystem::path& fold
         if (!said.line.empty()) f << "The log says: " << said.line << "\n";
         f << "The game ran with: " << version << "\nIts last status: " << status << "\nThis app: " << about << "\n";
         if (!memory.empty()) {
-            f << "\n==== Its memory to the end, twice a second (MB in use, by the app's own count, the game's code in it) ====\n";
-            for (const LastMinute::Sample& s : memory) f << s.time << "  " << s.used_mb << "  " << s.own_mb << "  " << s.code_mb << "\n";
+            if (const std::string still = stood_still(memory); !still.empty()) f << still << "\n";
+            f << "\n==== Its memory to the end, twice a second (MB in use, by the app's own count, the game's code in it; ms since the window answered) ====\n";
+            for (const LastMinute::Sample& s : memory) f << s.time << "  " << s.used_mb << "  " << s.own_mb << "  " << s.code_mb << "  " << s.window_ms << "\n";
         }
         f << "\n==== The game's log, its last lines (longshot_log.txt) ====\n" << (game_log.empty() ? "(there is none)\n" : game_log)
           << "\n==== The launcher's log, its last lines (launcher.log) ====\n" << (launcher_log.empty() ? "(there is none)\n" : launcher_log);

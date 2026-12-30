@@ -217,9 +217,11 @@ State S;
 lx::LastRun g_last_run;   // (its file: Run)
 lx::LastWork g_last_work;
 lx::LastMinute g_last_minute;
+std::atomic<uint64_t> g_window_round{0};   // (when the window's thread last went round)
 
 // A game that crashed: its report is saved, and the page shows the pop-up of it. now: it is still there, with no picture to come
-void crash_shown(const std::string& version, const std::string& status, bool now) {
+// copy_mb: what the console's copy of it took of the app's own storage, or 0
+void crash_shown(const std::string& version, const std::string& status, bool now, uint64_t copy_mb = 0) {
     fs::path base, log;
     uint64_t allowed = 0;
     {
@@ -234,7 +236,7 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     const std::string game = lx::last_lines(base / "Longshot" / "longshot_log.txt", kGameLog), launcher = lx::last_lines(log, kLauncherLog);
     lx::CrashSaid said = lx::what_crashed(game, launcher);
     const std::vector<lx::LastMinute::Sample> memory = g_last_minute.read();
-    if (!now) lx::judge_memory(said, memory, allowed);
+    if (!now) lx::judge_memory(said, memory, allowed), lx::judge_copy(said, copy_mb);
     const std::time_t t = std::time(nullptr);
     std::tm at{};
     localtime_s(&at, &t);
@@ -245,6 +247,8 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     S.note("The game crashed (" + version + "). " + said.what + (where.empty() ? " The report could not be saved." : " The report: " + where));
     S.log("Its last status: " + status);
     if (!memory.empty()) S.log("Its memory in the last seconds, to " + memory.back().time + ": " + lx::last_seconds(memory) + ".");
+    if (const std::string still = lx::stood_still(memory); !still.empty()) S.log(still + ".");
+    if (copy_mb) S.log("The app's own storage has " + std::to_string(copy_mb) + " MB less than as the game started: a copy of its memory, most likely.");
     std::lock_guard lk(S.m);
     S.crash = {true, now, said, status.rfind("status: ", 0) == 0 ? status.substr(8) : status, where};
 }
@@ -270,6 +274,13 @@ std::string free_space(const fs::path& p) {
     std::error_code ec;
     const auto s = fs::space(p, ec);
     return ec ? "unknown (" + ec.message() + ")" : mb(s.available);
+}
+
+// (MB free in the app's own storage; 0: not known)
+uint64_t own_free_mb() {
+    std::error_code ec;
+    const auto s = fs::space(local_folder, ec);
+    return ec ? 0 : s.available >> 20;
 }
 
 // The end of the work S.work was set for, however its function is left: an exception kept every row refused as busy until the app was
@@ -449,7 +460,11 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
     if (!g_playing) {
         // (the drive with the game's log not there yet: the scan that finds it says it)
         if (romfs >= 0)
-            if (const lx::LastRun::Before run = g_last_run.before(); run.crashed) crash_shown(run.version, run.status, false);
+            if (const lx::LastRun::Before run = g_last_run.before(); run.crashed || run.paused) {
+                const std::vector<lx::LastMinute::Sample> memory = g_last_minute.read();
+                const uint64_t copy = lx::console_copy_mb(run.free_mb, own_free_mb(), memory.empty() ? lx::status_mb(run.status) : memory.back().used_mb);
+                if (run.crashed || copy) crash_shown(run.version, run.status, false, copy);
+            }
         if (const std::string work = g_last_work.before(); !work.empty()) S.note(work);
     }
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
@@ -1259,6 +1274,17 @@ void last_memory() {
     last_words(text);
 }
 
+// One look at the app's memory, for the report of a crash. The MB in use
+uint64_t minute_sample() {
+    const uint64_t used = console_memory() >> 20, round = g_window_round, at = GetTickCount64();
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char clock[16];
+    snprintf(clock, sizeof clock, "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
+    g_last_minute.add({clock, used, own_memory() >> 20, g_code_held >> 20, round && at > round ? at - round : 0});
+    return used;
+}
+
 // (while the game runs: its code that did not run lately goes back to the console near the limit, and launcher.log says every
 // minute how much of it is in memory. A thread of its own: the page's stands still in a load)
 void watch_code(pel_module* m, uint64_t limit_mb) {
@@ -1278,12 +1304,7 @@ void watch_code(pel_module* m, uint64_t limit_mb) {
             continue;
         }
         g_code_held = pel_demand_held(m);
-        const uint64_t used = console_memory() >> 20;
-        SYSTEMTIME t{};
-        GetLocalTime(&t);
-        char clock[16];
-        snprintf(clock, sizeof clock, "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
-        g_last_minute.add({clock, used, own_memory() >> 20, g_code_held >> 20});
+        const uint64_t used = minute_sample();
         if (const size_t look = lx::code_to_look_at(used, limit_mb, g_code_held >> 20)) given += pel_demand_trim(m, look);
         if (n % (60000 / lx::kCodeTrimEveryMs)) continue;
         S.log("status: " + std::to_string(used) + " MB in use, " + std::to_string(own_memory() >> 20) + " MB by the app's own count" +
@@ -1587,6 +1608,8 @@ void play() {
     S.log("Play: this game was built by " + lx::built_with_text(base) + " (its file: " + file_facts(module) + "); ROMFS " +
           narrow(romfs_folder.wstring()) + "; " + free_space(drive) + " free on its drive, " + free_space(local_folder) +
           " in the app's own storage.");
+    if (const uint64_t left = own_free_mb(); left && left < lx::kSavesRoomMb)
+        S.note("Only " + lx::gb_text(left) + " is free in the console's own storage, where your saves are, and a crash can take 5 GB of it. Make room soon.");
     const Settings settings = renderer_settings(at);
     const lx::Profile& profile = *settings.profile;
     const lx::AppSettings& tuning = settings.tuning;
@@ -1667,7 +1690,7 @@ void play() {
             std::lock_guard lk(S.m);
             version = S.version;
         }
-        g_last_run.started(version);
+        g_last_run.started(version, own_free_mb());
         g_last_minute.begin();
     }
     g_playing = true;
@@ -1752,6 +1775,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             lx::platform_on_suspend();
             g_last_run.suspended(true);
             g_last_work.suspended(true);
+            if (g_playing) minute_sample();   // (a console that closes the game itself stands it still first: the gap shows)
             suspended_at_ = GetTickCount64();
             if (g_playing || working()) S.log("The console suspends the app.");
         });
@@ -1759,6 +1783,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             lx::platform_on_resume();
             g_last_run.suspended(false);
             g_last_work.suspended(false);
+            if (g_playing) g_last_minute.begin();   // (the time away is none of the game's)
             if (g_playing || working()) S.log("The console resumes the app.");
             // (a build or the optimiser stands still while the app is suspended: said, and not counted as its time)
             const uint64_t away = suspended_at_ ? GetTickCount64() - suspended_at_ : 0;
@@ -1859,6 +1884,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         init_graphics();
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+            g_window_round = GetTickCount64();
             keep_awake();
             look_for_drive(wanted_romfs, wanted_exefs);
             // (the graphics driver stopped, issues 19 and 21: the message was on the page, under a picture that never moves again)
