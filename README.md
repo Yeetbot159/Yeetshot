@@ -15,7 +15,8 @@
   <a href="#when-something-goes-wrong">Problems</a> |
   <a href="#windows-pc">Windows PC</a> |
   <a href="#building-from-source">Building</a> |
-  <a href="#talk-and-support">Discord + Support</a> |
+  <a href="#discord">Discord</a> |
+  <a href="https://ko-fi.com/yeetbot159"><b>Support</b></a> |
   <a href="#license">License + Credits</a>
 </p>
 
@@ -50,7 +51,8 @@ Ocarina of Time are trademarks of Nintendo.
 - [Windows PC](#windows-pc)
 - [How it works](#how-it-works) and [what is in this repository](#what-is-in-this-repository)
 - [Building from source](#building-from-source)
-- [Talk and support](#talk-and-support)
+- [Support YeetShot](#support-yeetshot)
+- [Discord](#discord)
 - [Contributing](#contributing), [License](#license), [Credits](#credits)
 
 ## Where it stands
@@ -386,14 +388,16 @@ powershell -ExecutionPolicy Bypass -File xbox\app\test\run.ps1
 **Releases** are made by pushing a tag: `xbox-v*` for the Xbox, with the version in the first line of [`xbox/RELEASE.md`](xbox/RELEASE.md), and
 `pc-v*` for the PC.
 
-## Talk and support
+## Support YeetShot
 
-**Talk about the project** in the channel **#dev-dx12** of the [Magic Bean Discord](https://discord.gg/magicbean): join the server, then open
-that channel. It is the server of the team behind Longshot, so follow its rules, and share no game files there. A problem you want fixed
-still needs [an issue](#reporting-a-problem), where it does not get lost.
+YeetShot is free. If you like the work, you can leave a tip: **[Support YeetShot on Ko-fi](https://ko-fi.com/yeetbot159)**. It buys no
+extra downloads or features.
 
-**Support YeetShot** with a tip on [Ko-fi](https://ko-fi.com/yeetbot159), if you like the work. YeetShot is free, and a tip buys no extra
-downloads or features.
+## Discord
+
+The project is talked about in the channel **#dev-dx12** of the [Magic Bean Discord](https://discord.gg/magicbean): join the server, then
+open that channel. It is the server of the team behind Longshot, so follow its rules, and share no game files there. A problem you want
+fixed still needs [an issue](#reporting-a-problem), where it does not get lost.
 
 ## Contributing
 
