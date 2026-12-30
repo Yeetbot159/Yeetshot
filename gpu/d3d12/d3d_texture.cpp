@@ -34,6 +34,7 @@
 #include "../vk/texture_budget.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -981,6 +982,18 @@ DXGI_FORMAT colour_format(const nvn_tex* t, const nvn_view* v) {
     if (v && v->set_format && v->format != t->d.format) {   // (target_view's: a view's format of the target's family)
         const DXGI_FORMAT vf = dxgi_format(v->format, &depth, &stencil);
         if (vf != DXGI_FORMAT_UNKNOWN && !depth && family(vf) == family(format)) return vf;
+    }
+    return format;
+}
+
+DXGI_FORMAT depth_format(const nvn_tex* t, const nvn_view* v) {
+    if (!t || !t->gpu || !t->d.width || !t->d.height) return DXGI_FORMAT_UNKNOWN;
+    bool depth = false, stencil = false;
+    const DXGI_FORMAT format = dxgi_format(t->d.format, &depth, &stencil);   // (target_for's)
+    if (!depth || format == DXGI_FORMAT_UNKNOWN) return DXGI_FORMAT_UNKNOWN;
+    if (v && v->set_format && v->format != t->d.format) {   // (target_view's)
+        const DXGI_FORMAT vf = dxgi_format(v->format, &depth, &stencil);
+        if (vf != DXGI_FORMAT_UNKNOWN && depth && family(vf) == family(format)) return vf;
     }
     return format;
 }
@@ -2082,10 +2095,14 @@ const nvn_view* colour_view(const Target* rt, const nvn_view* v, uint32_t level0
 
 void refused(const char* why, const nvn_tex* t, D3D12_SRV_DIMENSION dim) {
     st_refused++;
-    static int logged;
-    if (logged++ < 32)
+    // (each texture and reason once: one 4x4 texture took all of the lines of a tester's log, every frame)
+    static std::vector<std::array<uint64_t, 2>> told;
+    const std::array<uint64_t, 2> what{(uint64_t)t->gpu, (uint64_t)(uintptr_t)why * 16 + (uint64_t)dim};
+    if (told.size() < 48 && std::find(told.begin(), told.end(), what) == told.end()) {
+        told.push_back(what);
         logf("d3d12: a sampled texture (NVN format %#x, target %d, %ux%u at %#llx) is not sampled as dimension %d: %s", t->d.format,
              t->d.target, t->d.width, t->d.height, (unsigned long long)t->gpu, (int)dim, why);
+    }
 }
 
 }  // namespace

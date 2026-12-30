@@ -368,6 +368,8 @@ Attachment target_view(Target* t, const nvn_view* v);
 /// target or view made: UNKNOWN for a depth format, one with no render target, or none. For draws the replay has not reached yet
 /// (d3d_replay.cpp translate_ahead)
 DXGI_FORMAT colour_format(const nvn_tex* t, const nvn_view* v);
+/// The same for the depth attachment: UNKNOWN for a colour format
+DXGI_FORMAT depth_format(const nvn_tex* t, const nvn_view* v);
 /// The read-only twin of a depth attachment's view (made once; null: none), for a draw that samples its depth target: D3D12
 /// samples a depth target and tests against it at once only through a read-only view, the target in DEPTH_READ and a shader
 /// resource state (kDepthSampled), not bound writable in DEPTH_WRITE as it is sampled (docs/d3d12.md section 8.2)
@@ -731,10 +733,12 @@ std::string rings_line();
 /// the GPU runs a long submit's work while the rest of it is recorded. Sent only at each submit's end, the GPU waited for the
 /// whole of it and then the CPU for the GPU: at the save, 41 ms of recording and 45 ms of GPU work a frame, in turn
 void send_if_long();
-/// (replay_mu; d3d_replay.cpp) A draw, a mesh draw or a dispatch the replay runs waits for its program's translation: the op
-/// stream after it is read on, and each later draw's and dispatch's program not translated is started now, so that the workers
-/// make them side by side while the replay waits. Nothing outside an op the replay runs. RX_D3D12_TRANSLATE_AHEAD=0: nothing
+/// (replay_mu; d3d_replay.cpp) A draw, a mesh draw or a dispatch the replay runs waits for its program's translation, or for its
+/// pipeline: the op stream after it is read on, and each later draw's and dispatch's program not translated is started now, so that
+/// the workers make them side by side while the replay waits, and (RX_D3D12_PIPES_AHEAD) the pipelines of those that are. Nothing
+/// outside an op the replay runs. RX_D3D12_TRANSLATE_AHEAD=0: nothing
 void translate_ahead();
+bool pipes_ahead();   // (RX_D3D12_PIPES_AHEAD=1, the console's)
 int64_t drawn_unsent();   // (replay_mu) the draws and dispatches recorded since the open list was last sent
 int64_t work_clock();   // (steady) nanoseconds
 
@@ -760,7 +764,8 @@ size_t warm_open(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
 bool warm_on();
 enum class MadeAhead { kMade, kHad, kRefused, kLost };   // (kHad: nothing to do; kLost: the device is gone)
 /// (any thread, after warm_open) The i-th of them made here, for the game to take; or a compute pipeline of any program
-MadeAhead warm_make(size_t i);
+/// later: one of those that take longest (warm_last) is not made, and *later set
+MadeAhead warm_make(size_t i, bool* later = nullptr);
 MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);
 /// (a worker) The pipeline made ahead for key, waited for while it is being made. false: none, the caller makes it
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);

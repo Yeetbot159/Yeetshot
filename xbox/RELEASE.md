@@ -1,5 +1,8 @@
 # YeetShot Xbox Series S and X D3D12 (v4.1.2.0) - The picture that went black
 
+> **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
+> [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
+
 An experimental build. **No player has confirmed on a console yet that the picture stays with the fix below.** It comes from a player's report,
 and was tested on a PC. If something goes wrong, the last section says what to send.
 Everything in [4.1.1](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.1.1) is in it: YeetShot waits for memory instead of closing,
@@ -26,6 +29,19 @@ A Series S played Kokiri Forest for 24 minutes, but two earlier runs ended: one 
   that stopped without a word left nothing of that before.
 - When Precompile stops early, the log now says why: as many pipelines as fit beside the game are made, and the others during play.
 - When the game's build has to try its last step again, the build log says what the linker reported.
+
+## The long freeze as Kokiri Forest loads, and the missing parts after it (issue 36)
+On a Series S the picture stood still for 84 to 94 seconds as the forest loaded, and then parts of Link, the houses and the leaves were missing
+or plain for minutes. YeetShot asked the graphics driver for one shader pipeline, waited for it, and only then found out about the next one, 338
+times, while two of its three workers had nothing to do.
+- **While it waits for one, YeetShot now reads on through the picture and starts the others too**, so that they are made side by side. How
+  much shorter the freeze gets on a console is not measured yet.
+- **The slowest ones are made ahead too, after all the others.** Two of the forest's take a Series S up to two minutes each. The slowest was
+  never made ahead, so what it draws was missing for the first minutes of every visit.
+- **Two are made at a time** instead of one while the menus and the opening play.
+
+No log so far shows the Great Deku Tree itself failing: the Series S runs ended before it, in the forest, by the slowdown, the memory or this
+freeze. If you still cannot get to it, please send the logs.
 
 ## Kokiri Forest loads, but at a picture in some seconds (issue 36)
 On a tester's Series S the forest was drawn without a crash, but the picture stood still for 90 seconds and hardly moved after it: the console's

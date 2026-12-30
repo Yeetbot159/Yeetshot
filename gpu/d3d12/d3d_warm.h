@@ -13,9 +13,12 @@
 namespace d3d {
 
 /// Whether a pipeline that took `ns` is one to make ahead: a quarter of a second or more, and it did end. Kokiri Forest asks for some
-/// hundred of those at once, and the game goes at a picture in 10 s until they are made (issue 36). Past a minute and a half it is not: the
-/// others would wait behind it (a Series S takes 64 to 72 s for its longest, at every start)
-inline bool worth_warming(int64_t ns) { return ns >= 250'000'000 && ns < 90'000'000'000; }
+/// hundred of those at once, and the game goes at a picture in 10 s until they are made (issue 36). Past a minute and a half a compute one is
+/// not, and past four a graphics one: the others would wait behind it
+inline bool worth_warming(int64_t ns, bool graphics) { return ns >= 250'000'000 && ns < (graphics ? 240 : 90) * 1'000'000'000ll; }
+/// Whether a graphics one is made after all the others: two of Kokiri Forest's take a Series S 64 to 113 s each, at every start, with what
+/// they draw missing until then, and with the others behind them those would be missing too
+inline bool warm_last(int64_t ns) { return ns >= 30'000'000'000; }
 /// Whether it is a slow one, which is kept when memory is short
 inline bool warm_slow(int64_t ns) { return ns >= 1'000'000'000; }
 /// Whether there is a place for it beside the `kept` ones: the last quarter is the slow ones'

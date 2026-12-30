@@ -677,6 +677,46 @@ int main(int argc, char** argv) {
         for (const std::string& l : said) taken |= l.find("a slow pipeline was made ahead: the game waited 0.0 s") != std::string::npos;
         if (!taken) out("FAILED: the game does not take the pipeline the preparation made"), failures++;
     }
+    // twelve programs drawn into a new target, then into one of another format: the first of these waits for its pipeline, and the
+    // other eleven's are begun there (issue 36: each was asked for only once the one before it was made)
+    {
+        constexpr int kDrawn = 12;
+        nvn_prog progs[kDrawn]{};
+        for (uint32_t i = 0; i < kDrawn; i++) {
+            const uint32_t code[] = {0x00077802, 0x3f000000 + i, 0x00000f00, 0x000fe200,   // MOV R7, a number of its own
+                                     0x0000794d, 0, 0x03800000, 0x000fea00};               // EXIT
+            MadeUp m(0);
+            uint8_t stage[0x80 + sizeof code]{};
+            const uint32_t header = 1 | 3 << 5 | 1 << 10, bytes = sizeof stage;   // (a vertex program's)
+            memcpy(stage, &header, 4), memcpy(stage + 0x80, code, sizeof code);
+            for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+            memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+            const uint64_t at = kPool + 0x3800000 + i * 0x2000;
+            memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, stage, sizeof stage);
+            progs[i].magic = 1, progs[i].nstage = 1, progs[i].serial = 2000 + i;
+            progs[i].sd[0] = {at + 0x1000, at};
+        }
+        for (const int format : {NVN_FORMAT_RGBA8, NVN_FORMAT_RGBA16F}) {
+            const nvn_tex into = texture(kPool + (8u << 20), 64, 64, format, ++serial);
+            Commands c;
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &into;
+            c.add(NOP_SET_RT, rt);
+            for (const nvn_prog& p : progs) {
+                c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&p, 1});
+                c.add(NOP_DRAW, nvn_p_draw{NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 3, 0, 1});
+            }
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+        }
+        std::lock_guard g(said_mu);
+        bool begun = false;
+        for (const std::string& l : said) begun |= l.find("0 programs being translated, 11 pipelines begun") != std::string::npos;
+        if (begun) printf("the frame's other pipelines are begun at the first wait\n");
+        else printf("FAILED: the frame's other pipelines are not begun at the first wait\n"), failures++;
+    }
     // a pass stores packed colours as 32-bit integers into an image of another format, as the game's does before its upscaler (RGB9E5
     // over the scene's R11G11B10F): what samples it next gets those colours. The second round stores over the first's
     {

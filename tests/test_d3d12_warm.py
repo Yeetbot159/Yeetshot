@@ -43,7 +43,7 @@ need('env_int("RX_D3D12_WARM_COMPUTE", 0)' in begin, "on where nothing asked for
 need("store_stamp() ^ translator_stamp()" in begin, "a shader of another driver's or translator's run is made ahead")
 nxt = block(store, "void warm_next()")
 need("memory_level() > 0" in nxt and nxt.index("memory_level() > 0") < nxt.index("warm_make("), "made ahead near the memory limit")
-need("remove(slow_path().c_str())" in block(store, "MadeAhead warm_make(size_t i)"), "a start that lost the device making them does it again at the next")
+need("remove(slow_path().c_str())" in block(store, "MadeAhead warm_make(size_t i, bool* later)"), "a start that lost the device making them does it again at the next")
 for fn in ("bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out)",
            "void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns)",
            "void warm_add(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, int64_t ns)"):
@@ -152,7 +152,9 @@ int main() {
         for (int k = 0; k < 24; k++) NEED(made[k] == 1);
     }
     constexpr int64_t S = 1'000'000'000;
-    NEED(!worth_warming(S / 4 - 1) && worth_warming(S / 4) && !warm_slow(S - 1) && warm_slow(S) && worth_warming(72 * S) && !worth_warming(90 * S));
+    for (const bool g : {false, true}) NEED(!worth_warming(S / 4 - 1, g) && worth_warming(S / 4, g) && worth_warming(72 * S, g) && !worth_warming(240 * S, g));
+    NEED(!worth_warming(90 * S, false) && worth_warming(113 * S, true));   // (Kokiri Forest's two longest, 64 to 113 s)
+    NEED(!warm_slow(S - 1) && warm_slow(S) && !warm_last(29 * S) && warm_last(64 * S));
     NEED(warm_place(0, S / 4) && !warm_place(kWarmMost * 3 / 4, S / 4) && warm_place(kWarmMost * 3 / 4, S) && !warm_place(kWarmMost, S));
     puts("ok");
 }
@@ -161,6 +163,86 @@ with tempfile.TemporaryDirectory() as d:
     src, exe = Path(d) / "t.cpp", Path(d) / "t.exe"
     src.write_text(TEST, encoding="utf-8")
     subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread", f"-I{D3D}", str(src), "-o", str(exe)], check=True)
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    need(r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr)
+
+# warm_next as it is, on two threads: each pipeline is made once, and those that take longest after all the others are begun, one at a time
+LANES = r'''
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+#define NEED(x) do { if (!(x)) { printf("FAIL: line %d: %s\\n", __LINE__, #x); exit(1); } } while (0)
+enum class MadeAhead { kMade, kHad, kRefused, kLost };
+std::mutex warm_lane_mu;
+std::vector<int> warm_keys;
+size_t warm_at = 0, warm_made = 0;
+std::vector<size_t> warm_after;
+int warm_lanes = 0, level = 0, ends = 0;
+int64_t warm_t0 = 0;
+constexpr int N = 40, kLost = 1000;
+std::atomic<int> begun{0}, last_now{0}, made[N], lost_at{kLost};
+int memory_level() { return level; }
+int64_t work_clock() { return 0; }
+template <class... T> void logf(const char* f, T...) { ends += f[11] == 'o'; }   // ("d3d12: %zu of ...")
+std::mutex mu;
+std::deque<void (*)()> queue;
+void job_push_idle(void (*f)()) { std::lock_guard<std::mutex> g(mu); queue.push_back(f); }
+bool longest(size_t i) { return i % 13 == 0; }
+MadeAhead warm_make(size_t i, bool* later) {
+    if (later && longest(i)) return *later = true, MadeAhead::kHad;
+    if (i % 7 == 3) return MadeAhead::kHad;   // (the game's already)
+    if ((int)i == lost_at) return MadeAhead::kLost;
+    if (longest(i)) NEED(warm_at == warm_keys.size() && last_now++ == 0);
+    std::this_thread::yield();
+    made[i]++;
+    if (longest(i)) last_now--;
+    return MadeAhead::kMade;
+}
+@NEXT@
+void lanes() {
+    warm_at = warm_made = 0, warm_after.clear(), warm_lanes = 2, ends = 0;
+    for (auto& m : made) m = 0;
+    const auto lane = [] {
+        for (;;) {
+            void (*f)() = nullptr;
+            {
+                std::lock_guard<std::mutex> g(mu);
+                if (!queue.empty()) f = queue.front(), queue.pop_front();
+            }
+            if (f) f();
+            std::lock_guard<std::mutex> g(warm_lane_mu);
+            if (!warm_lanes) return;
+        }
+    };
+    job_push_idle(warm_next), job_push_idle(warm_next);
+    std::thread a(lane), b(lane);
+    a.join(), b.join();
+    NEED(warm_lanes == 0 && queue.empty());
+}
+int main() {
+    for (int i = 0; i < N; i++) warm_keys.push_back(i);
+    for (int round = 0; round < 500; round++) {
+        lanes();
+        for (int i = 0; i < N; i++) NEED(made[i] == (longest(i) || i % 7 != 3 ? (i % 7 == 3 ? 0 : 1) : 0));
+        NEED(ends == 1 && warm_made > 25);
+    }
+    lost_at = 9, lanes();
+    NEED(warm_made < 25);
+    lost_at = kLost, level = 1, lanes();
+    NEED(!warm_made);
+    puts("ok");
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    src, exe = Path(d) / "l.cpp", Path(d) / "l.exe"
+    src.write_text(LANES.replace("@NEXT@", block(store, "void warm_next()")), encoding="utf-8")
+    subprocess.run([a.cxx, "-std=c++20", "-O1", "-pthread", str(src), "-o", str(exe)], check=True)
     r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
     need(r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr)
 

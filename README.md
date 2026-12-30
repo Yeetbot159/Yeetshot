@@ -27,8 +27,12 @@ You need your own copy of the game. This repository and its releases hold **no g
 one**. Never commit, upload or share anything made from your game: builds, `romfs` and `exefs` folders, `.nup` files.
 
 > [!IMPORTANT]
-> **This is a test build, not a finished port.** Players have reached the title screen, the menus and the opening on real consoles,
-> and the game has then stopped around Kokiri Forest. Read [Where it stands](#where-it-stands) before you spend an evening on it.
+> **This is a test build, not a finished port.** Players have reached Kokiri Forest and the Great Deku Tree on real consoles,
+> and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
+
+**The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
+[docs.yeetshot.com](https://docs.yeetshot.com).** The downloads are this repository's
+[Releases](https://github.com/Yeetbot159/Yeetshot/releases). No other site is ours.
 
 YeetShot is an unofficial fan project, not affiliated with or endorsed by Nintendo or Microsoft. The Legend of Zelda and
 Ocarina of Time are trademarks of Nintendo.
@@ -59,7 +63,7 @@ and no console report has come back yet.
 | Picture and sound | Works since 4.0.41 on a Series X and 4.0.43 on a Series S ([19](https://github.com/Yeetbot159/Yeetshot/issues/19), [21](https://github.com/Yeetbot159/Yeetshot/issues/21)) |
 | Controller | Works in a game built with 4.0.40 or newer |
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
-| Kokiri Forest and everything after it | **Open.** Two causes were found in players' logs. The graphics chip hung in the shader for the outdoor light: 4.0.46 replaces it, and a Series X got past that place with the new one. After it, the console never finished making some of the culling shaders, and the picture stayed black with the sound going on: 4.0.46 and 4.1.0 make them much smaller, 4.1.0 also uses less memory there and corrects the colours, **not confirmed on a console yet** ([29](https://github.com/Yeetbot159/Yeetshot/issues/29), [27](https://github.com/Yeetbot159/Yeetshot/issues/27), [28](https://github.com/Yeetbot159/Yeetshot/issues/28)) |
+| Kokiri Forest and everything after it | **Open.** Players walk around in it on both consoles, and one on a Series X got inside the Great Deku Tree. On a Series S it could slow down to a picture in 10 seconds or run out of memory, and it stands still for a minute or more as the forest first loads. 4.1.2 changes all three, **not confirmed on a console yet** ([36](https://github.com/Yeetbot159/Yeetshot/issues/36), [38](https://github.com/Yeetbot159/Yeetshot/issues/38), [37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
 | The whole game, start to finish | Nobody has reported it |
 
 **Known limits**

@@ -3590,8 +3590,10 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     d.DSVFormat = dsv;
     d.SampleDesc.Count = (UINT)std::max(samples, 1);
     // (one the driver never finished: no job and no pipeline, which its draws are left out for)
+    // (whether its stages read the guest's memory by address, each such read being in its shader twice: for the log below)
+    const bool reads_guest = std::any_of(sv.begin(), sv.end(), [](const Stage& st) { return st.info.uses_global_memory; });
     if (!program_endless(pkey) && !shaders_stopped(pkey, d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength))
-        pe->job = job_push([pe, d, pkey] {
+        pe->job = job_push([pe, d, pkey, reads_guest] {
         const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3603,7 +3605,10 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         work_add(stored ? kWorkStored : kWorkPipeline, ns);
         if (ns >= 250'000'000) {
             static std::atomic<int> told{0};
-            if (told++ < 30) logf("d3d12: program %016llx's pipeline took %.0f ms to make, %zu bytes of DXIL", (unsigned long long)pkey, (double)ns / 1e6, pe->bytes);
+            if (told++ < (ns >= 5'000'000'000 ? 60 : 30))
+                logf("d3d12: program %016llx's pipeline took %.0f ms to make, %zu bytes of DXIL (vertex %zu, fragment %zu%s)",
+                     (unsigned long long)pkey, (double)ns / 1e6, pe->bytes, (size_t)d.VS.BytecodeLength, (size_t)d.PS.BytecodeLength,
+                     reads_guest ? ", reads memory by address" : "");
         }
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
@@ -3795,6 +3800,7 @@ bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 bool pipe_wait(Pipe& pe) {
     if (job_done(pe.job)) return true;
     if (pe.late) return false;
+    if (pipes_ahead()) translate_ahead();   // (what the frame asks for after it is made beside it, not each in its turn)
     static const int most = env_int("RX_D3D12_PIPE_WAIT_S", 0);
     static int64_t frame = -1, waited = 0;   // (replay_mu: the frame's waits so far)
     int64_t now = 0;
@@ -3829,6 +3835,15 @@ bool compute_pipe_ready(Pipe& pe, bool fresh, bool wait) {
 
 
 // ---------------------------------------------------------------- vertices and indices
+
+/// Whether a draw's indices are made here, its primitive drawn as another (topology_of)
+bool prim_converted(int prim, int drawn_as) { return drawn_as != prim && prim != NVN_DRAW_PRIMITIVE_QUAD_STRIP; }
+/// The index type a draw's pipeline is told (fixed_state, its strips' cut): 2 for 32-bit ones and the made ones, 1 for the game's 8-
+/// and 16-bit ones, -1 for none
+int strip_index(const DrawArgs& a, int drawn_as) {
+    const bool converted = prim_converted(a.prim, drawn_as);
+    return converted || (a.indexed && a.itype == 2) ? 2 : a.indexed ? 1 : -1;
+}
 
 /// The colour output type a fragment stage writes to a target of format f (Shader::AttributeType)
 uint8_t color_type(DXGI_FORMAT f) {
@@ -4917,29 +4932,67 @@ static void program_wait_ahead(const Program& p) {
     program_wait(p);
 }
 
-void colour_types(const Attachment color[8], const Attachment& depth, uint8_t types[8]) {
+void target_formats(const Attachment color[8], const Attachment& depth, TargetFormats* out) {
     DrawTargets tg;
     draw_targets(color, depth, &tg);
-    std::memcpy(types, tg.types, 8);
+    TargetFormats& f = *out;
+    std::copy(std::begin(tg.types), std::end(tg.types), f.types);
+    std::copy(std::begin(tg.rtv), std::end(tg.rtv), f.rtv);
+    f.nrt = tg.nrt, f.dsv = tg.dsv, f.samples = tg.samples;
 }
 
-void colour_types_ahead(const nvn_p_set_rt& rt, uint8_t types[8]) {
+void target_formats_ahead(const nvn_p_set_rt& rt, TargetFormats* out) {
+    TargetFormats& g = *out;
+    g = {};
     for (int i = 0; i < 8; i++) {
-        types[i] = 0;
         if (i >= rt.n || !rt.color[i]) continue;
         const nvn_view* v = rt.has_cview[i] ? &rt.cview[i] : nullptr;
         bool twice = false;   // (a view at two slots: the later one left unattached, as draw_targets has it)
         for (int j = 0; j < i && !twice; j++)
             twice = rt.color[j] == rt.color[i] && rt.has_cview[j] == rt.has_cview[i] && (!v || !std::memcmp(&rt.cview[j], v, sizeof *v));
         const DXGI_FORMAT f = twice ? DXGI_FORMAT_UNKNOWN : colour_format(rt.color[i], v);
-        if (f != DXGI_FORMAT_UNKNOWN) types[i] = color_type(f);
+        if (f == DXGI_FORMAT_UNKNOWN) continue;
+        g.types[i] = color_type(f), g.rtv[i] = f, g.nrt = (UINT)i + 1;
+        g.samples = std::max(rt.color[i]->d.samples, 1);
     }
+    for (UINT i = 0; i < g.nrt; i++)   // (a gap: as draw_targets has it)
+        if (g.rtv[i] == DXGI_FORMAT_UNKNOWN) g.rtv[i] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    g.dsv = depth_format(rt.depth, rt.has_dview ? &rt.dview : nullptr);
+    if (g.dsv != DXGI_FORMAT_UNKNOWN) g.samples = std::max(rt.depth->d.samples, 1);
 }
 
-const void* program_ahead(const State& s, bool compute, const uint8_t types[8]) {
+const void* op_ahead(const State& s, const AheadOp& op, const TargetFormats& tg, int64_t* pipes) {
+    const bool compute = op.kind == AheadOp::kDispatch;
     const uint8_t none[8]{};
-    const Program* p = program_for(s, compute, compute ? none : types);
-    return p && !program_made(*p) ? p : nullptr;
+    const Program* p = program_for(s, compute, compute ? none : tg.types);
+    if (!p) return nullptr;
+    if (!program_made(*p)) return p;
+    // (its pipelines by the same keys as the replay's, dispatch_one, draw_one and mesh_one, whose own they are when it gets there. One
+    // that sees another state there makes its own then, as before)
+    if (!pipes || p->failed || p->stages.empty() || p->compute != compute || program_hung(p->key) || !setup()) return nullptr;
+    const size_t had = pipelines.size() + compute_pipelines.size();
+    const auto asked = [&] { *pipes += (int64_t)(pipelines.size() + compute_pipelines.size() - had); };
+    if (compute) {
+        (void)stage_pipeline(p->stages[0], p->key);
+        return asked(), nullptr;
+    }
+    if ((!tg.nrt && tg.dsv == DXGI_FORMAT_UNKNOWN) || p->mesh != (op.kind == AheadOp::kMesh)) return nullptr;
+    D3D_PRIMITIVE_TOPOLOGY topology;
+    const int prim = p->mesh ? p->mesh_prim : op.draw.prim;
+    int drawn_as = prim;
+    if (!topology_of(prim, &topology, &drawn_as)) return nullptr;
+    Fixed fx;
+    InputLayout il{};
+    if (p->mesh) {
+        fixed_state(s, drawn_as, -1, tg.rtv, tg.dsv, tg.samples, &fx);
+        for (const Stage& st : p->mesh_cs) (void)stage_pipeline(st, p->key);
+    } else {
+        if (op.draw.count <= 0 || op.draw.instances <= 0) return nullptr;
+        fixed_state(s, drawn_as, strip_index(op.draw, drawn_as), tg.rtv, tg.dsv, tg.samples, &fx);
+        input_layout(s, p->vertex_inputs, &il);
+    }
+    (void)graphics_pipeline(*p, fx, il, tg.rtv, tg.nrt, tg.dsv, tg.samples);
+    return asked(), nullptr;
 }
 
 namespace {
@@ -5235,12 +5288,12 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     D3D_PRIMITIVE_TOPOLOGY topology;
     int drawn_as = a.prim;
     if (!topology_of(a.prim, &topology, &drawn_as)) return left(st_other, "its primitive");
-    const bool converted = drawn_as != a.prim && a.prim != NVN_DRAW_PRIMITIVE_QUAD_STRIP;
+    const bool converted = prim_converted(a.prim, drawn_as);
     const bool indexed = a.indexed || converted;
     // (the index buffer D3D12 reads: 16-bit for the game's 8- and 16-bit indices, 32-bit for its 32-bit ones and the made ones)
     const bool wide = converted || a.itype == 2;
     Fixed fx;
-    fixed_state(s, drawn_as, indexed ? (wide ? 2 : 1) : -1, tg.rtv, tg.dsv, tg.samples, &fx);
+    fixed_state(s, drawn_as, strip_index(a, drawn_as), tg.rtv, tg.dsv, tg.samples, &fx);
     InputLayout il;
     input_layout(s, p->vertex_inputs, &il);
     if (dlog) {

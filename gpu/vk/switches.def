@@ -434,6 +434,7 @@ SW(RX_D3D12_PASS_SYNC, diag, bool, "off", "=1 names each of the back end's own c
 SW(RX_D3D12_PEEL_LAYERS, diag, int, "8", "The most layers of RX_D3D12_COMPUTE_PEEL.")
 SW(RX_D3D12_PIPELINE_STORE, hw, bool, "on, but off with the Xbox's driver, which lost the device with it", "=1 keeps the made pipelines on disk there too.")
 SW(RX_D3D12_PIPELINE_STORE_MB, tune, int, "4096 (512 with RX_D3D12_LEAN_MEMORY)", "The MB of made pipelines kept on disk.")
+SW(RX_D3D12_PIPES_AHEAD, tune, bool, "off", "=1 starts the pipelines of the work submitted after one the replay waits for, so that the workers make them side by side (on in the console package).")
 SW(RX_D3D12_PIPE_SKIP, kill, bool, "on: a draw that may be left out does not wait for its pipeline", "=0 waits for every one.")
 SW(RX_D3D12_PIPE_WAIT_S, tune, int, "0: as long as it takes", "The most seconds a draw or dispatch waits for its pipeline before it is left out (the console: 20).")
 SW(RX_D3D12_PIX, diag, string, "off", "The .wpix file a PIX GPU capture of the draw log's frame is written to.")

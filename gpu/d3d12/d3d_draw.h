@@ -38,14 +38,28 @@ bool dispatch(const State& s);
 /// A dispatch whose group counts the GPU reads at addr (NOP_DISPATCH_INDIRECT): from the pool opened in place there, so what an
 /// earlier pass wrote is what it takes. false: left out (the arguments are not in a pool opened in place)
 bool dispatch_indirect(const State& s, uint64_t addr);
-/// The colour types a draw into these targets writes with (the fragment stage's outputs' types: a program's key holds them)
-void colour_types(const Attachment color[8], const Attachment& depth, uint8_t types[8]);
-/// The colour types of the draws after a NOP_SET_RT the replay has not reached (colour_types', no target or view made)
-void colour_types_ahead(const nvn_p_set_rt& rt, uint8_t types[8]);
-/// (replay_mu; d3d_replay.cpp translate_ahead) The program a draw (a mesh draw's too) or a dispatch further on asks for with the
-/// state s the replay will have there, its translation started now when it is not made (its front end here, its back half on a
-/// worker), as the replay's draw would. Not null: it is being translated
-const void* program_ahead(const State& s, bool compute, const uint8_t types[8]);
+/// What a draw's targets give its program (types: what the fragment stage's outputs are written as, which the program's key holds) and
+/// its pipeline
+struct TargetFormats {
+    uint8_t types[8]{};
+    DXGI_FORMAT rtv[8]{};
+    UINT nrt = 0;
+    DXGI_FORMAT dsv = DXGI_FORMAT_UNKNOWN;
+    int samples = 1;
+};
+/// A draw's into these targets
+void target_formats(const Attachment color[8], const Attachment& depth, TargetFormats* out);
+/// Those of the draws after a NOP_SET_RT the replay has not reached (target_formats', no target or view made)
+void target_formats_ahead(const nvn_p_set_rt& rt, TargetFormats* out);
+/// (replay_mu; d3d_replay.cpp translate_ahead) What a draw, a mesh draw or a dispatch further on asks for, with the state s the replay
+/// will have there, started now as the replay's would: its program's translation when it is not made (its front end here, its back
+/// half on a worker), else, unless pipes is null, its pipelines, those not asked for before counted in it. Not null: the program, which is
+/// being translated
+struct AheadOp {
+    enum Kind { kDraw, kMesh, kDispatch } kind = kDraw;
+    DrawArgs draw;   // (kDraw's: its primitive, count and index type)
+};
+const void* op_ahead(const State& s, const AheadOp& op, const TargetFormats& targets, int64_t* pipes);
 /// NOP_BARRIER: the GPU's work before it done with its writes before the work after it starts
 void barrier();
 bool draw_log_on();   // (RX_D3D12_LOG_DRAWS: the frame being logged is recorded now)

@@ -13,7 +13,7 @@
 //
 // Where the store is off, RX_D3D12_WARM_COMPUTE=1 (the Xbox's) keeps the shaders and the state, not the driver's blobs, of the
 // pipelines that took a quarter of a second or more: longshot_d3d12_slow_compute.bin, the same layout of file. The next run makes those again
-// on the idle lane from its first pipeline on, one at a time, while the menus and the movies play. A Series S took 16 to 23 s for each of a
+// on the idle lane from its first pipeline on, two at a time, while the menus and the movies play. A Series S took 16 to 23 s for each of a
 // few culling programs, at every start, as Kokiri Forest came in and the picture stood still (issue 30). The game gets the one
 // made, or waits for the one being made (d3d_warm.h). Good for one translator too: with another its shaders are others. The launcher's
 // Precompile (d3d_prepare.cpp) makes them, and more, before the game starts.
@@ -223,14 +223,19 @@ PipeFile slow_file;                             // (slow_mu)
 WarmTable<PipeKey, KeyHash, ID3D12PipelineState*> warm;   // (each made held by a reference of its own, until warm_drop)
 std::atomic<ID3D12RootSignature*> warm_root{nullptr}, warm_root_graphics{nullptr};   // what they are made with; null: off
 std::vector<PipeKey> warm_keys;                 // (set once: warm_open)
-size_t warm_at = 0, warm_made = 0;              // (the idle lane's, one at a time)
-int64_t warm_t0 = 0;                            // (as above)
+std::mutex warm_lane_mu;                        // the idle lane's, two of them side by side:
+size_t warm_at = 0, warm_made = 0;              // (warm_lane_mu) the next of warm_keys, and those made
+std::vector<size_t> warm_after;                 // (warm_lane_mu) those that take longest, made once the others are begun
+int warm_lanes = 0;                             // (warm_lane_mu)
+int64_t warm_t0 = 0;                            // (set once: warm_begin)
+constexpr int kWarmLanes = 2;
 
 std::string slow_path() { return cache_file("longshot_d3d12_slow_compute.bin"); }
 
 /// A graphics pipeline's record: its description as it is but for what its pointers point to, which follows (a compute one's record
 /// is its shader alone: "DXBC")
-constexpr uint32_t kGraphics = 0x3147534C;   // ("LSG1")
+constexpr uint32_t kGraphics = 0x3147534C;       // ("LSG1")
+constexpr uint32_t kGraphicsLast = 0x3247534C;   // ("LSG2": the same, of one that is made last, warm_last)
 struct GraphicsHead {
     uint32_t magic, vs, ps, elements;
     D3D12_BLEND_DESC blend;
@@ -250,12 +255,12 @@ struct GraphicsElement {
 };
 
 /// d's record; empty when it has what a record has no room for (no pipeline of the game's draws)
-std::vector<uint8_t> graphics_record(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
+std::vector<uint8_t> graphics_record(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool last) {
     std::vector<uint8_t> out;
     if (d.HS.BytecodeLength || d.DS.BytecodeLength || d.GS.BytecodeLength || d.StreamOutput.NumEntries || d.NodeMask || d.Flags) return out;
     const auto put = [&out](const void* p, size_t n) { out.insert(out.end(), (const uint8_t*)p, (const uint8_t*)p + n); };
     GraphicsHead h{};
-    h.magic = kGraphics, h.vs = (uint32_t)d.VS.BytecodeLength, h.ps = (uint32_t)d.PS.BytecodeLength, h.elements = d.InputLayout.NumElements;
+    h.magic = last ? kGraphicsLast : kGraphics, h.vs = (uint32_t)d.VS.BytecodeLength, h.ps = (uint32_t)d.PS.BytecodeLength, h.elements = d.InputLayout.NumElements;
     h.blend = d.BlendState, h.raster = d.RasterizerState, h.depth = d.DepthStencilState;
     h.sample_mask = d.SampleMask, h.targets = d.NumRenderTargets, h.strip_cut = d.IBStripCutValue, h.topology = d.PrimitiveTopologyType;
     std::copy(std::begin(d.RTVFormats), std::end(d.RTVFormats), h.rtv);
@@ -274,11 +279,16 @@ std::vector<uint8_t> graphics_record(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d
     return out;
 }
 
-/// The pipeline of a record made, with the root signatures the game's have. E_INVALIDARG: not a record of key's
-HRESULT record_make(const PipeKey& key, const std::vector<uint8_t>& r, Ref<ID3D12PipelineState>& out) {
+uint32_t record_magic(const std::vector<uint8_t>& r) {
     uint32_t magic = 0;
     if (r.size() >= 4) memcpy(&magic, r.data(), 4);
-    if (magic != kGraphics) {
+    return magic;
+}
+
+/// The pipeline of a record made, with the root signatures the game's have. E_INVALIDARG: not a record of key's
+HRESULT record_make(const PipeKey& key, const std::vector<uint8_t>& r, Ref<ID3D12PipelineState>& out) {
+    const uint32_t magic = record_magic(r);
+    if (magic != kGraphics && magic != kGraphicsLast) {
         D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
         d.pRootSignature = warm_root.load(std::memory_order_acquire);
         d.CS = {r.data(), r.size()};
@@ -309,32 +319,55 @@ HRESULT record_make(const PipeKey& key, const std::vector<uint8_t>& r, Ref<ID3D1
     return dev.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(out.put()));
 }
 
-/// (the idle lane) The next of them made, then the one after it put behind what the lane has
+/// (the idle lane, kWarmLanes of them) The next of them made, then the one after it put behind what the lane has. Those that take longest
+/// come once the others are begun, one of the lanes at a time
 void warm_next() {
-    for (; warm_at < warm_keys.size(); warm_at++) {
-        if (memory_level() > 0) {   // (near the limit: the game's own first)
-            logf("d3d12: %zu slow pipelines are not made ahead: memory is short", warm_keys.size() - warm_at);
+    for (;;) {
+        size_t i = 0;
+        bool last = false;
+        {
+            std::lock_guard<std::mutex> g(warm_lane_mu);
+            const size_t left = warm_keys.size() - warm_at + warm_after.size();
+            if (left && memory_level() > 0) {   // (near the limit: the game's own first)
+                logf("d3d12: %zu slow pipelines are not made ahead: memory is short", left);
+                warm_at = warm_keys.size(), warm_after.clear();
+            }
+            if (warm_at < warm_keys.size()) {
+                i = warm_at++;
+            } else if (!warm_after.empty() && warm_lanes == 1) {
+                i = warm_after.back(), warm_after.pop_back(), last = true;
+            } else {
+                if (--warm_lanes == 0)
+                    logf("d3d12: %zu of %zu slow pipelines were made ahead, in %.1f s", warm_made, warm_keys.size(),
+                         (double)(work_clock() - warm_t0) / 1e9);
+                return;
+            }
+        }
+        bool later = false;
+        const MadeAhead made = warm_make(i, last ? nullptr : &later);
+        std::lock_guard<std::mutex> g(warm_lane_mu);
+        if (later) warm_after.push_back(i);
+        if (made == MadeAhead::kHad) continue;
+        if (made == MadeAhead::kLost) {
+            warm_at = warm_keys.size(), warm_after.clear(), warm_lanes--;
             return;
         }
-        const MadeAhead made = warm_make(warm_at);
-        if (made == MadeAhead::kHad) continue;
-        if (made == MadeAhead::kLost) return;
         warm_made += made == MadeAhead::kMade;
-        warm_at++;
-        return job_push_idle(warm_next);
+        break;
     }
-    logf("d3d12: %zu of %zu slow pipelines were made ahead, in %.1f s", warm_made, warm_keys.size(), (double)(work_clock() - warm_t0) / 1e9);
+    job_push_idle(warm_next);
 }
 
 }  // namespace
 
-MadeAhead warm_make(size_t i) {
+MadeAhead warm_make(size_t i, bool* later) {
     const PipeKey key = warm_keys[i];
     std::vector<uint8_t> record;
     {
         std::lock_guard<std::mutex> g(slow_mu);
         if (!slow_file.find(key, record)) return MadeAhead::kHad;
     }
+    if (later && record_magic(record) == kGraphicsLast) return *later = true, MadeAhead::kHad;
     if (!device_there() || !warm.begin(key, thread_handle())) return MadeAhead::kHad;
     Ref<ID3D12PipelineState> pso;
     const int64_t t0 = work_clock();
@@ -394,9 +427,10 @@ void warm_begin(ID3D12RootSignature* compute, ID3D12RootSignature* graphics) {
     if (!compute || begun.load(std::memory_order_relaxed) || begun.exchange(true)) return;
     const size_t n = warm_open(compute, graphics);
     if (!n) return;
-    logf("d3d12: %zu pipelines earlier runs took long to make are made ahead, one at a time (RX_D3D12_WARM_COMPUTE)", n);
+    logf("d3d12: %zu pipelines earlier runs took long to make are made ahead, two at a time (RX_D3D12_WARM_COMPUTE)", n);
     warm_t0 = work_clock();
-    job_push_idle(warm_next);
+    warm_lanes = kWarmLanes;
+    for (int k = 0; k < kWarmLanes; k++) job_push_idle(warm_next);
 }
 
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out) {
@@ -430,13 +464,13 @@ void warm_keep(const PipeKey& key, const uint8_t* record, size_t n, int64_t ns) 
 }  // namespace
 
 void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns) {
-    if (!worth_warming(ns) || !d.pRootSignature || warm_root.load(std::memory_order_acquire) != d.pRootSignature) return;
+    if (!worth_warming(ns, false) || !d.pRootSignature || warm_root.load(std::memory_order_acquire) != d.pRootSignature) return;
     warm_keep(key, (const uint8_t*)d.CS.pShaderBytecode, d.CS.BytecodeLength, ns);
 }
 
 void warm_add(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, int64_t ns) {
-    if (!worth_warming(ns) || !d.pRootSignature || warm_root_graphics.load(std::memory_order_acquire) != d.pRootSignature) return;
-    const std::vector<uint8_t> record = graphics_record(d);
+    if (!worth_warming(ns, true) || !d.pRootSignature || warm_root_graphics.load(std::memory_order_acquire) != d.pRootSignature) return;
+    const std::vector<uint8_t> record = graphics_record(d, warm_last(ns));
     if (!record.empty()) warm_keep(key, record.data(), record.size(), ns);
 }
 

@@ -1047,7 +1047,9 @@ struct Ahead {
     uint64_t value = 0;
     size_t at = 0, off = 0;
     State s;
-    uint8_t types[8]{};   // (the draws' colour types there: the targets' formats)
+    TargetFormats targets;   // (the draws' there)
+    bool missed = false;     // (it went by a draw whose program was being translated, so its pipelines were not started)
+    int64_t looked = 0;      // (work_clock: when it last read from the replay's own place)
 };
 std::unique_ptr<Ahead> ahead;   // (made at the first look: a State is 20 KB)
 
@@ -1058,6 +1060,11 @@ bool before(uint64_t value, size_t at, size_t off, uint64_t value2, size_t at2, 
 
 }  // namespace
 
+bool pipes_ahead() {
+    static const bool on = env_int("RX_D3D12_PIPES_AHEAD", 0) != 0;
+    return on;
+}
+
 // doc: docs/d3d12.md#36-workers
 // At a load whose targets hold no earlier picture, every draw waits for its program (d3d_draw.cpp may_leave_out), and each waited
 // for its own in turn as the replay came to it: the save's first load with the program cache cold held one frame 15.9 s, 269
@@ -1067,24 +1074,31 @@ bool before(uint64_t value, size_t at, size_t off, uint64_t value2, size_t at2, 
 // the replay's as it will be there (the bindings and fixed-function state, bind; the targets' formats): a program the op stream
 // will not draw that way (a uniform update the look did not apply changed a texture's answer) is translated once more where the
 // replay draws it, as before. A look stops after kAheadNs of this thread's time, and the next wait reads on from there. Near the
-// memory limit it stops at kAheadNearLimit programs: the workers make one at a time there, and each one queued holds its IR
+// memory limit it stops at kAheadNearLimit programs: the workers make one at a time there, and each one queued holds its IR.
+// The pipelines were made each in its turn as well (RX_D3D12_PIPES_AHEAD): a Series S stood still for 90 s as Kokiri Forest loaded, 84
+// of them waiting for 338 pipelines, 79 s of the driver's work with one worker of three at it (issue 36). Those of the programs that are
+// translated are started here too, and a look that went by some that were not yet goes over the same ops again, kAgainNs later
 void translate_ahead() {
     static const bool on = env_int("RX_D3D12_TRANSLATE_AHEAD", 1) != 0;
     if (!on || !replay_at.q || !replay_at.p) return;
     constexpr int64_t kAheadNs = 1'000'000'000;
     constexpr size_t kAheadNearLimit = 8;
+    constexpr int64_t kAgainNs = 500'000'000;
+    const bool pipes = pipes_ahead();
     const size_t most = memory_level() > 0 ? kAheadNearLimit : SIZE_MAX;
     Queue& q = *replay_at.q;
     const Pending& now = *replay_at.p;
     if (!ahead) ahead = std::make_unique<Ahead>();
     Ahead& a = *ahead;
-    if (a.q != &q || !before(now.value, replay_at.at, replay_at.next, a.value, a.at, a.off)) {   // (from here: the replay's)
+    const int64_t t0 = work_clock();
+    if (a.q != &q || !before(now.value, replay_at.at, replay_at.next, a.value, a.at, a.off) ||
+        (pipes && a.missed && t0 - a.looked >= kAgainNs)) {   // (from here: the replay's)
         a.q = &q, a.value = now.value, a.at = replay_at.at, a.off = replay_at.next;
         a.s = q.s;
-        colour_types(q.color, q.depth, a.types);
+        target_formats(q.color, q.depth, &a.targets);
+        a.missed = false, a.looked = t0;
     }
-    const int64_t t0 = work_clock();
-    int64_t ops = 0, wants = 0;
+    int64_t ops = 0, wants = 0, begun = 0;
     std::unordered_set<const void*> making;
     bool stop = false;
     for (const Pending& p : q.pending) {
@@ -1098,14 +1112,24 @@ void translate_ahead() {
                 if (h->op == NOP_END || h->size < sizeof(nvn_op_hdr)) break;
                 switch (h->op) {
                 case NOP_SET_RT:
-                    if (const auto* rt = payload<nvn_p_set_rt>(h)) colour_types_ahead(*rt, a.types);
+                    if (const auto* rt = payload<nvn_p_set_rt>(h)) target_formats_ahead(*rt, &a.targets);
                     break;
                 case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_MESH:   // (an indirect draw is left out: M3)
                 case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT: {
-                    const bool compute = h->op == NOP_DISPATCH || h->op == NOP_DISPATCH_INDIRECT;
-                    if (!a.s.has_prog || (!compute && a.s.raster_discard)) break;
+                    AheadOp o;
+                    if (h->op == NOP_DISPATCH || h->op == NOP_DISPATCH_INDIRECT) o.kind = AheadOp::kDispatch;
+                    else if (h->op == NOP_DRAW_MESH) o.kind = AheadOp::kMesh;
+                    else if (h->op == NOP_DRAW) {
+                        const auto d = payload_or_zero<nvn_p_draw>(h);
+                        o.draw.prim = d.prim, o.draw.count = d.count, o.draw.instances = d.instances;
+                    } else {
+                        const auto d = payload_or_zero<nvn_p_draw_idx>(h);
+                        o.draw.prim = d.prim, o.draw.count = d.count, o.draw.instances = d.instances;
+                        o.draw.indexed = true, o.draw.itype = d.itype;
+                    }
+                    if (!a.s.has_prog || (o.kind != AheadOp::kDispatch && a.s.raster_discard)) break;
                     wants++;
-                    if (const void* m = program_ahead(a.s, compute, a.types)) making.insert(m);
+                    if (const void* m = op_ahead(a.s, o, a.targets, pipes ? &begun : nullptr)) making.insert(m), a.missed = true;
                     stop = work_clock() - t0 >= kAheadNs || making.size() >= most;
                     break;
                 }
@@ -1126,10 +1150,10 @@ void translate_ahead() {
     work_add(kWorkAhead, took);
     work_add_n(kWorkAheadMaking, (int64_t)making.size(), 0, 0, 0);
     static int told = 0;
-    if (told < 20 && making.size() > 1) {
+    if (told < 20 && (making.size() > 1 || begun > 1)) {
         told++;
-        logf("d3d12: read on %lld ops past a wait for a translation: %lld draws and dispatches, %zu programs being translated "
-             "(%.0f ms%s)", (long long)ops, (long long)wants, making.size(), (double)took / 1e6, stop ? ", stopped there" : "");
+        logf("d3d12: read on %lld ops past a wait: %lld draws and dispatches, %zu programs being translated, %lld pipelines begun "
+             "(%.0f ms%s)", (long long)ops, (long long)wants, making.size(), (long long)begun, (double)took / 1e6, stop ? ", stopped there" : "");
     }
 }
 
