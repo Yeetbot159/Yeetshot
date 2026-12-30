@@ -25,6 +25,19 @@ waited for one after another that had not even begun:
   shaders made ahead of time still held memory. Now some of those go first.
 - **The log says what a long stand-still waited for**: how many pipelines, for how long, and how much memory was in use.
 
+## Precompile can make every pipeline, not only about 240
+A pipeline is a shader that the console's graphics driver has made ready to use. Precompile made all the shaders, but only 237 of the pipelines for the
+game's 4,063 compute shaders, because the driver keeps none between starts and the memory has room for no more.
+- **Precompile now tests once whether your console can save them.** Early versions lost the picture when they tried, so it happens in Precompile, where
+  no game is running. If it works, all of them are made once and stay on the console, also when YeetShot closes. The first time takes a while. You can stop and
+  go on later.
+- **If the console cannot save them**, Precompile says that the graphics driver gave up. Open YeetShot again and press Precompile once more: it then
+  works as before.
+- **It also stopped too early.** The three or four slowest pipelines were still being made after two minutes, and their memory counted as
+  if it were full. Precompile now waits for them.
+
+No console has run this yet.
+
 ## A build waits about three minutes less on a Series S (issues 38 and 39)
 At the end of a build YeetShot joins the game's 623 files. Since 4.1.2 it gave the linker a list of them first, up to three times. On a Series S
 the system refused one file or another at every try, and the build waited over three minutes before it

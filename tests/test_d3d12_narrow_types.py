@@ -46,7 +46,9 @@ need("caps.fp16" in stamp[:stamp.index("\n}\n")], "programs translated for a dev
 
 store = text("d3d_pipestore.cpp")
 opened = store[store.index("file_tried = true;"):]
-need(opened.index('dev.name.rfind("SraKmd", 0) == 0') < opened.index("cache_file("), "the pipeline store opens on the console's driver")
+need('dev.name.rfind("SraKmd", 0) == 0 ? 0 : 1' in store[store.index("int store_mode()"):store.index("file_tried = true;")] and
+     opened.index("if (!store_mode()) return") < opened.index("trial_state() != StoreTrial::kWorks)") < opened.index("cache_file("),
+     "the pipeline store opens on the console's driver, which was not found to take it")
 
 draw = text("d3d_draw.cpp")
 need(draw.count("tell_needs(") == 3, "a refused graphics or compute pipeline does not say what its shaders need")

@@ -41,7 +41,8 @@ struct PrepareStep {
 struct PrepareFollow {
     std::function<bool(const PrepareStep&)> at;   // (the preparing thread, often; true: stop)
     size_t made = 0, kept = 0, left = 0;          // the shaders translated now, kept from before, left to play
-    size_t pipelines = 0;
+    size_t pipelines = 0, pipelines_kept = 0;     // (made now, on the disk from before)
+    bool saved = false;                           // (the pipelines stay on the disk: d3d_pipestore.cpp)
     bool memory_short = false;                    // (more pipelines would have taken the game's memory)
 };
 enum class PrepareEnd { kDone, kStopped, kNoList, kNoCache, kLost };
@@ -51,7 +52,8 @@ struct PreparedProgram {
     bool compute = false;
 };
 /// Every program of the shader list at path translated into the program cache unless it is kept; made: those with compute pipelines.
-/// Then their pipelines made, the slowest first, and held for the game that starts in this process
+/// Then their pipelines made, the slowest first, and kept on the disk where the driver takes that; else as many as fit held for the game
+/// that starts in this process
 PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made);
 PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow);
 

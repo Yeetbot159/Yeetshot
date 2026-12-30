@@ -70,9 +70,9 @@ private:
 };
 
 /// Storage the app's own drive should have free before Precompile (bytes): the whole list's shaders are about 3 GB (38 KB each in the
-/// players' logs, 38,809 programs, some in more than one variant), less what is there already, and 1 GB stays for the saves
+/// players' logs, 38,809 programs, some in more than one variant) and the pipelines at most 1 GB, less what is there already, and 1 GB stays for the saves
 inline uint64_t prepare_room(uint64_t kept) {
-    constexpr uint64_t kAll = 3ull << 30;
+    constexpr uint64_t kAll = 4ull << 30;
     return (kAll > kept ? kAll - kept : 0) + (1ull << 30);
 }
 /// Free storage under which it stops: a full drive would take the saves' room
@@ -82,17 +82,20 @@ constexpr uint64_t kPrepareLeastRoom = 768ull << 20;
 inline std::string prepare_said(const LongshotPrepareGot& g, bool no_room) {
     const auto n = [](uint32_t v, const char* one, const char* more) { return std::to_string(v) + " " + (v == 1 ? one : more); };
     const std::string made = n(g.shaders, "shader", "shaders") + " and " + n(g.pipelines, "pipeline", "pipelines") + " made" +
-                             (g.shaders_kept ? ", " + n(g.shaders_kept, "shader was", "shaders were") + " there from before" : std::string());
+                             (g.shaders_kept && g.pipelines_kept ? ", " + n(g.shaders_kept, "shader", "shaders") + " and " + n(g.pipelines_kept, "pipeline", "pipelines") + " were there from before"
+                              : g.shaders_kept ? ", " + n(g.shaders_kept, "shader was", "shaders were") + " there from before" : std::string());
     if (no_room) return "Precompile stopped: the console's storage is nearly full. " + made + ", and they are kept.";
     switch (g.result) {
     case LONGSHOT_PREPARE_DONE:
+        if (g.pipelines_saved && g.memory_short) return "Precompile made what fits in memory at once: " + made + ". All of it is kept. For the rest, close YeetShot, open it and press Precompile again.";
+        if (g.pipelines_saved) return "Precompile is done: " + made + ". All of it is kept, also when YeetShot closes. Press Play whenever you like.";
         return "Precompile is done: " + made + ". Press Play now, without closing YeetShot: the pipelines are kept only until it closes, the shaders for good.";
     case LONGSHOT_PREPARE_STOPPED:
-        return "Precompile stopped: " + made + ". The shaders are kept: it goes on from there the next time.";
+        return "Precompile stopped: " + made + (g.pipelines_saved ? ". They are kept: it goes on from there the next time." : ". The shaders are kept: it goes on from there the next time.");
     case LONGSHOT_PREPARE_NO_LIST:
         return "The game has no list of its shaders yet: press Build, which writes it.";
     case LONGSHOT_PREPARE_LOST:
-        return "The console's graphics driver gave up during Precompile. The shaders made so far are kept. YeetShot has to start again before you play.";
+        return "The console's graphics driver gave up during Precompile. The shaders made so far are kept. YeetShot has to start again: then press Precompile once more, which goes without what stopped it.";
     default:
         return "Precompile could not run: the renderer did not start, or the shaders could not be saved (is the console's storage full?). launcher.log says why.";
     }

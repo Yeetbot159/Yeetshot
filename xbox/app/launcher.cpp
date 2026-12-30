@@ -1593,8 +1593,9 @@ void prepare() {
         make(&ask, &got);
     }
     g_prepare_lost = got.result == LONGSHOT_PREPARE_LOST;
-    S.log("Precompile: result " + std::to_string(got.result) + ", " + std::to_string(got.shaders_left) + " shaders left to play, " +
-          std::to_string(got.memory_mb) + " MB in use" + (got.memory_short ? ": as many pipelines as fit beside the game; the others are made in play." : "."));
+    S.log("Precompile: result " + std::to_string(got.result) + ", " + std::to_string(got.shaders_left) + " shaders left to play, the pipelines " +
+          (got.pipelines_saved ? "kept on the disk, " : "held in memory, ") + std::to_string(got.memory_mb) + " MB in use" +
+          (got.memory_short ? ": as many pipelines as fit beside the game; the others are made in play." : "."));
     S.note(lx::prepare_said(got, going.no_room));
 }
 

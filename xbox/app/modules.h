@@ -113,7 +113,10 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         {"RX_D3D12_HARD_LIMIT_MB", "5024"},
         {"RX_D3D12_TEXTURE_BUDGET_MB", "512"},
         {"RX_D3D12_MIRROR_MB", "0"},
-        {"RX_D3D12_PIPELINE_STORE_MB", "16"},
+        // (the driver's made pipelines on the disk: it lost the device with them in every early run, so Precompile tries it once and the
+        //  renderer goes without from the first loss on. 4,063 compute programs and the mesh draws' are too many to hold in memory)
+        {"RX_D3D12_PIPELINE_STORE", "2"},
+        {"RX_D3D12_PIPELINE_STORE_MB", "1024"},
         {"RX_D3D12_TARGET_POOL_MB", "64"},
         {"RX_D3D12_BOUNCE_HOMES", "0"},
         {"RX_D3D12_BOUNCE_CAP_MB", "2"},

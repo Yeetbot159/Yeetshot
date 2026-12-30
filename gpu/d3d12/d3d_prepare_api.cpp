@@ -1,6 +1,7 @@
 // (longshot) The preparation with no game running, for the launcher (d3d_prepare_api.h; docs/d3d12.md section 3.9): the device made as
 // the game makes it, in the game's own process, so that the game finds the shaders on the disk and the pipelines in memory. A driver
-// that keeps no pipeline between runs, as the console's, makes the same ones again at every start; those held here are taken by the
+// that keeps no pipeline between runs, as the console's, makes the same ones again at every start, unless it takes the pipeline store
+// (d3d_storetrial.h); without it those held here are taken by the
 // game that starts next (d3d_warm.h). mkwvk_init then finds the device there and takes it (d3d_api.cpp).
 #include "d3d_prepare_api.h"
 
@@ -78,6 +79,7 @@ extern "C" __declspec(dllexport) void longshot_d3d12_prepare(const LongshotPrepa
     got->result = d3d::prepare(*ask, follow);
     if (held && !stop) tell();
     got->shaders = (uint32_t)follow.made, got->shaders_kept = (uint32_t)follow.kept, got->shaders_left = (uint32_t)follow.left;
-    got->pipelines = (uint32_t)follow.pipelines, got->memory_short = follow.memory_short;
+    got->pipelines = (uint32_t)follow.pipelines, got->pipelines_kept = (uint32_t)follow.pipelines_kept, got->pipelines_saved = follow.saved;
+    got->memory_short = follow.memory_short;
     got->memory_mb = d3d::dev.dev ? (uint32_t)d3d::process_memory_mb() : 0;
 }

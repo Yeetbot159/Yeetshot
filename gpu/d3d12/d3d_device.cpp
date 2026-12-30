@@ -140,6 +140,7 @@ bool device_ok(HRESULT hr, const char* what) {
             logf("d3d12: device lost: %s failed (%#lx): the device was removed (%#lx). Nothing more is drawn", what,
                  (unsigned long)hr, (unsigned long)why);
             dred_report();
+            (void)pipestore_lost();
             if (host && host->log_flush) host->log_flush();
             // (the performance summary's last, with the lost device, once: nothing more is drawn, so nothing more is measured)
             mkwvk::perf_report_final(mkwvk::perf_report::kDeviceLost);

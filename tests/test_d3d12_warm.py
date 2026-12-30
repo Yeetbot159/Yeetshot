@@ -195,7 +195,7 @@ LANES = r'''
 #include <thread>
 #include <vector>
 #define NEED(x) do { if (!(x)) { printf("FAIL: line %d: %s\\n", __LINE__, #x); exit(1); } } while (0)
-enum class MadeAhead { kMade, kHad, kRefused, kLost };
+enum class MadeAhead { kMade, kHad, kKept, kRefused, kLost };
 std::mutex warm_lane_mu;
 std::vector<int> warm_keys;
 size_t warm_at = 0, warm_made = 0;
@@ -213,7 +213,7 @@ void job_push_idle(void (*f)()) { std::lock_guard<std::mutex> g(mu); queue.push_
 bool longest(size_t i) { return i % 13 == 0; }
 MadeAhead warm_make(size_t i, bool* later) {
     if (later && longest(i)) return *later = true, MadeAhead::kHad;
-    if (i % 7 == 3) return MadeAhead::kHad;   // (the game's already)
+    if (i % 7 == 3) return i % 2 ? MadeAhead::kHad : MadeAhead::kKept;   // (the game's already, or on the disk)
     if ((int)i == lost_at) return MadeAhead::kLost;
     if (longest(i)) NEED(warm_at == warm_keys.size() && last_now++ == 0);
     std::this_thread::yield();

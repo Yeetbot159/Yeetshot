@@ -9,10 +9,10 @@
 extern "C" {
 #endif
 
-enum { LONGSHOT_PREPARE_VERSION = 1 };
+enum { LONGSHOT_PREPARE_VERSION = 2 };
 
 /* The two steps: every shader of the game's list translated and kept on the disk; then the driver's pipelines made from those the
-   game waits longest for, held until the process ends */
+   game waits longest for: every one, kept on the disk, where the driver takes that; else as many as fit, held until the process ends */
 enum { LONGSHOT_PREPARE_SHADERS = 0, LONGSHOT_PREPARE_PIPELINES = 1 };
 
 typedef struct LongshotPrepareAt {
@@ -41,7 +41,8 @@ enum {
 typedef struct LongshotPrepareGot {
     int result;
     uint32_t shaders, shaders_kept, shaders_left;   /* translated now, kept from before, left to the game */
-    uint32_t pipelines;                             /* made now and held */
+    uint32_t pipelines, pipelines_kept;             /* made now, on the disk from before */
+    uint32_t pipelines_saved;                       /* 1: they stay on the disk; 0: held until the process ends */
     uint32_t memory_short;                          /* 1: more pipelines would have taken the memory the game needs */
     uint32_t memory_mb;                             /* what the process has in use now */
 } LongshotPrepareGot;

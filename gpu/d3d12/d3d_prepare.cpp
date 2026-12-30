@@ -293,8 +293,30 @@ constexpr uint64_t kSlowest[] = {
     0xee7764a6b1ef459cull, 0x4b03b3040d7cf076ull, 0x8a8304edb7bdf4bfull, 0x3de6d86ec7e6720eull, 0x28dd2baa17ba10e1ull,
     0x7984161db3e053b5ull, 0x5b9ba94d1c822e80ull};
 constexpr size_t kPipesFlight = 6;           // (more than the workers: one the driver sticks in does not hold the rest)
-constexpr double kPipeMostS = 120;           // (one not made by then is waited for no more)
+// (one not made by then is waited for no more. The largest take a Series S 107 to 163 s: at 120 the three or four of them still being
+// made held hundreds of MB, which counted as the pipelines', and it stopped after 237 of 4,063)
+constexpr double kPipeMostS = 240;
+/// What the pipeline store is tried with (d3d_storetrial.h): some a Series S takes 1 to 3 s for, so that a load tells itself apart
+constexpr uint64_t kTried[] = {0x7984161db3e053b5ull, 0x5b9ba94d1c822e80ull, 0x8a8304edb7bdf4bfull, 0x4b03b3040d7cf076ull,
+                               0x3de6d86ec7e6720eull, 0x4247f1b4c3ce6cf3ull};
 constexpr uint64_t kPipesMostMb = 500;       // (what they may add to the memory in use: the game needs the rest)
+
+/// The pipeline store tried, once: with those of kTried the list has, or its first compute programs'. false: the device is gone
+bool store_tried(const std::vector<PreparedProgram>& programs) {
+    std::vector<std::shared_ptr<const Program>> some;
+    for (const bool known : {true, false}) {
+        for (const PreparedProgram& p : programs) {
+            if (some.size() >= std::size(kTried)) break;
+            if (!p.compute || (known && std::find(std::begin(kTried), std::end(kTried), p.key) == std::end(kTried))) continue;
+            for (std::unique_ptr<Program>& kept : progcache_peek(p.key)) {
+                some.push_back(std::move(kept));
+                break;
+            }
+        }
+        if (!some.empty()) break;
+    }
+    return pipelines_trial(some);
+}
 
 }  // namespace
 
@@ -302,8 +324,11 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     const auto t0 = Clock::now();
     const size_t slow = pipelines_slow();
     if (!warm_on()) return logf("d3d12: the preparation: no pipelines are made ahead (RX_D3D12_WARM_COMPUTE is off)"), PrepareEnd::kDone;
+    if (!store_tried(programs)) return PrepareEnd::kLost;
+    const bool saved = follow.saved = pipestore_on();
     // (what earlier runs waited for, then the known slowest, then every other compute program: a dispatch waits for its pipeline, a
-    // draw is left out meanwhile. The other mesh programs are left to play: there are thousands, and most are quick)
+    // draw is left out meanwhile. The other mesh programs, thousands and most of them quick, come last and only where the disk keeps
+    // what is made: in memory they would not fit)
     std::vector<const PreparedProgram*> order;
     for (const uint64_t k : kSlowest)
         for (const PreparedProgram& p : programs)
@@ -311,23 +336,29 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     const size_t known = order.size();
     for (const PreparedProgram& p : programs)
         if (p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) order.push_back(&p);
+    const size_t compute = order.size();
+    if (saved)
+        for (const PreparedProgram& p : programs)
+            if (!p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) order.push_back(&p);
     PrepareStep step{1, 0, (uint32_t)(slow + order.size()), 0, 0};
     // (the slow ones' share of the work: their time is not their size's. A pipeline of the rest takes a tenth of a second)
     constexpr uint64_t kSlowWork = 400'000;
     const auto work = [&](size_t i) { return i < slow + known ? kSlowWork : order[i - slow]->code; };
     const size_t items = slow + order.size();
     for (size_t i = 0; i < items; i++) step.work_total += work(i);
-    logf("d3d12: the preparation: %zu slow pipelines of earlier runs, %zu of the known slowest and %zu more compute programs' are made "
-         "for the game to take; %llu MB in use",
-         slow, known, order.size() - known, (unsigned long long)process_memory_mb());
+    logf("d3d12: the preparation: %zu slow pipelines of earlier runs, %zu of the known slowest and %zu more compute programs' and %zu mesh "
+         "programs' are made %s; %llu MB in use",
+         slow, known, compute - known, order.size() - compute, saved ? "and kept on the disk" : "for the game to take",
+         (unsigned long long)process_memory_mb());
     const uint64_t from_mb = process_memory_mb();
     struct Counted {   // (the workers': one left behind counts later than this function lives)
-        std::atomic<uint32_t> made{0}, refused{0};
+        std::atomic<uint32_t> made{0}, kept{0}, refused{0};
         std::atomic<bool> lost{false};
     };
     const auto n = std::make_shared<Counted>();
     const std::function<void(MadeAhead)> count = [n](MadeAhead a) {
         if (a == MadeAhead::kMade) n->made++;
+        if (a == MadeAhead::kKept) n->kept++;
         if (a == MadeAhead::kRefused) n->refused++;
         if (a == MadeAhead::kLost) n->lost = true;
     };
@@ -365,6 +396,10 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
                  (unsigned long long)process_memory_mb());
             break;
         }
+        if (saved && !pipestore_on()) {
+            logf("d3d12: the preparation: the pipeline store takes no more (RX_D3D12_PIPELINE_STORE_MB): the other %zu are made in play", items - i);
+            break;
+        }
         std::vector<JobRef> jobs;
         if (i < slow) {
             jobs.push_back(job_push([i, count] { count(warm_make(i)); }));
@@ -385,10 +420,10 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
         settle(kPipesFlight);
     }
     settle(0);
-    follow.pipelines = n->made;
-    logf("d3d12: the preparation: %u pipelines made for the game to take in %.0f s%s (%u refused by the driver, %zu not made in %.0f s); "
+    follow.pipelines = n->made, follow.pipelines_kept = n->kept;
+    logf("d3d12: the preparation: %u pipelines made %s in %.0f s%s, %u kept from before (%u refused by the driver, %zu not made in %.0f s); "
          "%llu MB in use",
-         n->made.load(), seconds_since(t0), stopped ? ", stopped" : "", n->refused.load(), late, kPipeMostS,
+         n->made.load(), saved ? "and kept on the disk" : "for the game to take", seconds_since(t0), stopped ? ", stopped" : "", n->kept.load(), n->refused.load(), late, kPipeMostS,
          (unsigned long long)process_memory_mb());
     return n->lost ? PrepareEnd::kLost : stopped ? PrepareEnd::kStopped : PrepareEnd::kDone;
 }

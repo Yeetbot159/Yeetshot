@@ -474,6 +474,7 @@ void prepare(const std::string& list) {
     const auto said_so = [&got](const char* what) {
         printf("%s: result %d, %u shaders, %u kept, %u left to play, %u pipelines, %u MB\n", what, got.result, got.shaders, got.shaders_kept,
                got.shaders_left, got.pipelines, got.memory_mb);
+        printf("  its pipelines: %u kept from before, %s\n", got.pipelines_kept, got.pipelines_saved ? "on the disk" : "in memory");
     };
     ask.version = 99, fn(&ask, &got), ask.version = LONGSHOT_PREPARE_VERSION;
     CHECK(got.result == LONGSHOT_PREPARE_NO_RENDERER);
@@ -484,9 +485,10 @@ void prepare(const std::string& list) {
     const uint32_t before = got.shaders;
     seen = {}, fn(&ask, &got), said_so("the first whole one");
     CHECK(got.result == LONGSHOT_PREPARE_DONE && before + got.shaders + got.shaders_kept == kShaders && got.shaders_left == 1);
-    CHECK(got.pipelines == kShaders && !seen.back && seen.both && seen.last.done == seen.last.total);
+    CHECK(got.pipelines + got.pipelines_kept == kShaders && !seen.back && seen.both && seen.last.done == seen.last.total);
     seen = {}, fn(&ask, &got), said_so("another");
     CHECK(got.result == LONGSHOT_PREPARE_DONE && !got.shaders && got.shaders_kept == kShaders && !got.pipelines);   // (all there: nothing made twice)
+    CHECK(got.pipelines_saved ? got.pipelines_kept == kShaders : !got.pipelines_kept);
 }
 
 // The controller, as host/nn_hid.c xinput_poll asks for it: the console's own XInput may not be there, the app's reader is
@@ -674,7 +676,8 @@ int main(int argc, char** argv) {
         NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
         std::lock_guard g(said_mu);
         bool taken = false;
-        for (const std::string& l : said) taken |= l.find("a slow pipeline was made ahead: the game waited 0.0 s") != std::string::npos;
+        for (const std::string& l : said)   // (from memory, or from the disk where the driver takes that)
+            taken |= l.find("a slow pipeline was made ahead: the game waited 0.0 s") != std::string::npos || l.find("the pipeline store: 1 pipelines loaded") != std::string::npos;
         if (!taken) out("FAILED: the game does not take the pipeline the preparation made"), failures++;
     }
     // twelve programs drawn into a new target, then into one of another format: the first of these waits for its pipeline, and the

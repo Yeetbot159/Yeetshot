@@ -3496,23 +3496,25 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
     const PipeKey key = pipe_key(d);
     std::vector<uint8_t> blob;
     bool refused = false;
-    if (pipestore_find(key, blob)) {
+    constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
+    const bool keeps = compute || pipestore_graphics();
+    if (keeps && pipestore_find(key, blob)) {
         Desc c = d;
         c.CachedPSO = {blob.data(), blob.size()};
+        const int64_t t0 = work_clock();
         const HRESULT hr = create(c);
-        if (SUCCEEDED(hr)) return *stored = true, hr;
+        if (SUCCEEDED(hr)) return *stored = true, pipestore_loaded(work_clock() - t0), hr;
         out.reset();
         refused = true;
         static std::atomic<int> told{0};
         if (told++ < 8)
             logf("d3d12: the pipeline store: the driver refused a blob (%#lx): the pipeline is made again", (unsigned long)hr);
     }
-    constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
     warm_begin(early_root.load(std::memory_order_acquire), root_graphics.get());
     if (warm_take(key, d.pRootSignature, out)) return *stored = compute, S_OK;   // (a graphics one is not a blob's, to be made again)
     const int64_t t0 = work_clock();
     const HRESULT hr = create(d);
-    if (SUCCEEDED(hr)) pipestore_add(key, out.get(), refused);
+    if (SUCCEEDED(hr) && keeps) pipestore_add(key, out.get(), refused);
     if (SUCCEEDED(hr)) warm_add(key, d, work_clock() - t0);
     return hr;
 }
@@ -3613,7 +3615,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
             pe->pso.reset();
-            if (there && !device_there())
+            if (there && !device_there() && !pipestore_lost())
                 pipeline_lost(pkey, ns, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
             static std::atomic<int> told{0};
             if (told++ < 40) {
@@ -3704,7 +3706,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         }
         if (FAILED(hr)) {
             pe->pso.reset();
-            if (there && !device_there()) pipeline_lost(key, ns, shaders_mark(d.CS.pShaderBytecode, d.CS.BytecodeLength));
+            if (there && !device_there() && !pipestore_lost()) pipeline_lost(key, ns, shaders_mark(d.CS.pShaderBytecode, d.CS.BytecodeLength));
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: dispatches: program %016llx (NVN stage %d): no pipeline (%#lx)", (unsigned long long)key, nvn_stage,
@@ -3763,6 +3765,20 @@ void pipelines_early(const Program& p) {
         start(p.compute_fragment);   // (longshot, compute rasteriser: the wrapped fragment's compute pipeline)
 }
 
+bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs) {
+    std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC> some;
+    for (const std::shared_ptr<const Program>& p : programs) {
+        if (!p->compute || p->stages.empty() || p->failed || program_endless(p->key) || program_hung(p->key)) continue;
+        const Stage& st = p->stages[0];
+        if (st.dxil.empty() || shaders_stopped(p->key, st.dxil.data(), st.dxil.size())) continue;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = root_compute.get();
+        d.CS = {st.dxil.data(), st.dxil.size()};
+        some.push_back(d);
+    }
+    return pipestore_trial(some);
+}
+
 size_t pipelines_slow() { return roots_ready() ? warm_open(root_compute.get(), root_graphics.get()) : 0; }
 
 JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made) {
@@ -3779,7 +3795,7 @@ JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const s
         const int64_t t0 = work_clock();
         const MadeAhead a = warm_make(pipe_key(d), d);
         const int64_t ns = work_clock() - t0;
-        if (a == MadeAhead::kLost && there) pipeline_lost(key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
+        if (a == MadeAhead::kLost && there && !pipestore_lost()) pipeline_lost(key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
         if (ns >= 1'000'000'000)
             logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
                  (unsigned long long)key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());

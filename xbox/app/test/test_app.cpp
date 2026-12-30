@@ -818,12 +818,16 @@ int main() {
         lx::PrepareProgress none;
         none.at({LONGSHOT_PREPARE_PIPELINES, 0, 0, 0, 0}, t);
         CHECK(none.fraction == 0 && none.left() == "working out the time left", "a step with nothing to do");
-        CHECK(lx::prepare_room(0) == 4ull << 30 && lx::prepare_room(2ull << 30) == 2ull << 30 && lx::prepare_room(9ull << 30) == 1ull << 30,
+        CHECK(lx::prepare_room(0) == 5ull << 30 && lx::prepare_room(2ull << 30) == 3ull << 30 && lx::prepare_room(9ull << 30) == 1ull << 30,
               "the storage it asks for, less what is there");
         LongshotPrepareGot g{};
         g.shaders = 1, g.pipelines = 40, g.shaders_kept = 12;
         CHECK(lx::prepare_said(g, false).find("1 shader and 40 pipelines made, 12 shaders were there from before. Press Play now") != std::string::npos, "what came of it");
-        g.result = LONGSHOT_PREPARE_STOPPED;
+        g.pipelines_saved = 1, g.pipelines_kept = 7;
+        CHECK(lx::prepare_said(g, false).find("12 shaders and 7 pipelines were there from before. All of it is kept, also when YeetShot closes") != std::string::npos, "pipelines on the disk");
+        g.memory_short = 1;
+        CHECK(lx::prepare_said(g, false).find("press Precompile again") != std::string::npos, "the rest of them");
+        g.memory_short = g.pipelines_saved = g.pipelines_kept = 0, g.result = LONGSHOT_PREPARE_STOPPED;
         CHECK(lx::prepare_said(g, true).find("storage is nearly full") != std::string::npos && lx::prepare_said(g, false).find("goes on from there") != std::string::npos,
               "stopped for the room, or by the player");
     }
@@ -895,7 +899,7 @@ int main() {
                   memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&
                   memory("RX_D3D12_HARD_LIMIT_MB") == "5024" &&
-                  memory("RX_D3D12_PIPELINE_STORE_MB") == "16" && memory("RX_D3D12_TARGET_POOL_MB") == "64" &&
+                  memory("RX_D3D12_PIPELINE_STORE") == "2" && memory("RX_D3D12_PIPELINE_STORE_MB") == "1024" && memory("RX_D3D12_TARGET_POOL_MB") == "64" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
                   memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" &&
                   memory("RX_D3D12_COMPUTE_WAIT") == "1" && memory("RX_D3D12_CRUMBS") == "1" && memory("RX_D3D12_SKIP_HUNG") == "1" &&

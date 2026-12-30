@@ -768,6 +768,20 @@ bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob);
 /// (any thread) pso's blob kept for the next runs, under key: once, unless again (the driver refused the blob kept, which this
 /// one replaces)
 void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again = false);
+/// (any thread) Whether it keeps what is made; whether graphics pipelines too (not with RX_D3D12_PIPELINE_STORE=2); whether it has key's
+bool pipestore_on();
+bool pipestore_graphics();
+bool pipestore_has(const PipeKey& key);
+/// (any thread) One was made from its blob in ns: said now and then, and with RX_D3D12_PIPELINE_STORE=2 many slow ones put the store off
+void pipestore_loaded(int64_t ns);
+/// (the launcher's Precompile, no job running; RX_D3D12_PIPELINE_STORE=2) Whether this driver takes the store, tried once with `some`
+/// and kept (d3d_storetrial.h). false: the device is gone, and the next start goes without the store
+bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& some);
+struct Program;
+/// (d3d_draw.cpp) pipestore_trial with these compute programs' first stages
+bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs);
+/// (any thread) The device is lost. true: the store was used on trial in this run, and is off from the next on: no program is blamed
+bool pipestore_lost();
 /// (d3d_draw.cpp) What makes a pipeline, the same in every run
 PipeKey pipe_key(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
 PipeKey pipe_key(const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);
@@ -777,7 +791,7 @@ void warm_begin(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
 /// (any thread) Their list opened, with nothing made: how many there are. 0 as well where the switch is off (warm_on)
 size_t warm_open(ID3D12RootSignature* compute, ID3D12RootSignature* graphics);
 bool warm_on();
-enum class MadeAhead { kMade, kHad, kRefused, kLost };   // (kHad: nothing to do; kLost: the device is gone)
+enum class MadeAhead { kMade, kHad, kKept, kRefused, kLost };   // (kHad: nothing to do; kKept: the store has it; kLost: the device is gone)
 /// (any thread, after warm_open) The i-th of them made here, for the game to take; or a compute pipeline of any program
 /// later: one of those that take longest (warm_last) is not made, and *later set
 MadeAhead warm_make(size_t i, bool* later = nullptr);
