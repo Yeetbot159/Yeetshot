@@ -272,6 +272,10 @@ impl build_compile::IrText for LiftTexts {
     fn text(&self, name: &str) -> Result<String> {
         self.0.text(name)
     }
+
+    fn compiled(&self) {
+        self.0.let_go();
+    }
 }
 
 /// The lift stage.

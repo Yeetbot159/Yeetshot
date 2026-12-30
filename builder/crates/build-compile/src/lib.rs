@@ -670,6 +670,9 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     }
 
     // ---- the links
+    if let Some(ir) = &o.ir_text {
+        ir.0.compiled();
+    }
     let t_link = Instant::now();
     let linked_before = link::linked_before(&l.out.join(UWP_GAME_DLL));
     let linked = links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?;

@@ -10,7 +10,6 @@ namespace longshot_xbox {
 
 struct DataFolder {
     std::filesystem::path folder;
-    std::uintmax_t bytes;   // (ROMFS size; zero for ExeFS)
     std::filesystem::path drive_root;
     std::string missing;   // (a ROMFS: the first of the files a Build and the game's start need that it has not; "": it is whole)
 };
@@ -26,6 +25,10 @@ FolderChoice choose_folders(const std::vector<DataFolder>& romfs, const std::vec
 // Find ROMFS/ExeFS folders whose parent is at most `depth` levels below each removable root.
 std::vector<DataFolder> find_romfs_folders(const std::vector<std::filesystem::path>& roots, int depth = 2);
 std::vector<DataFolder> find_exefs_folders(const std::vector<std::filesystem::path>& roots, int depth = 2);
+
+// What the folder's files take, each of them looked at: minutes for a ROMFS (186,000 files) on a USB drive, so only for Optimise
+// ROMFS. The search above did it for every ROMFS at every start, 560,000 files with a player's three (issue 35)
+std::uintmax_t folder_bytes(const std::filesystem::path& p);
 
 // The file Optimise ROMFS keeps in its copy until the copy is whole: a folder with it is not a game's ROMFS
 std::filesystem::path unfinished_mark(const std::filesystem::path& copy);

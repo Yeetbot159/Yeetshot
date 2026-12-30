@@ -341,6 +341,8 @@ fn direct_objects(args: &[String], objects: &[PathBuf]) -> Vec<PathBuf> {
 /// the objects is then all of them: the link names the module's exports as undefined and nothing else (issues 15, 21, 23).
 /// [`run`] waits ([`left_out_wait`]) and links again. A library left out so is seen by what is then undefined.
 ///
+/// The archive only names the objects at first ([`write_list`]), and holds them from the fourth try on ([`write_archive`]).
+///
 /// The archive comes first, so that no file read before it can be taken for it (a file known by an index another drive's file
 /// may share), and has a symbol table with a symbol of each object's own, which `own` ([`write_archive`]) asks for: every
 /// object is in the link even when lld does not take the archive whole.
@@ -436,6 +438,35 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
     };
     let whole = headers.len() as u64 == u64::from(sections) * 40;
     Ok((whole && headers.as_chunks::<40>().0.iter().all(|h| nothing(h))).then(String::new))
+}
+
+/// Tries of a link whose objects go to it by a list ([`write_list`]) before they go in one file ([`write_archive`]).
+const LIST_TRIES: usize = 3;
+
+/// Writes `objects` as an archive that only names them (`ar`'s thin format), relative to its own folder where they are under
+/// it: some KB, where [`write_archive`]'s copy is over 1 GB that a console writes to its USB drive just before the step that needs
+/// the most memory. A Series S whose drive was still taking that had no resources left for the linker, twice in a row, and
+/// then stopped answering (issue 35). The linker opens the objects one after another then, on one thread, and names one it
+/// cannot open ([`object_refused`]).
+fn write_list(archive: &Path, objects: &[PathBuf]) -> std::io::Result<()> {
+    let folder = archive.parent().unwrap_or(Path::new(""));
+    let (mut names, mut members) = (String::new(), String::new());
+    for o in objects {
+        let size = std::fs::metadata(o)?.len();
+        members += &format!("{:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", format!("/{}", names.len()), 0, 0, 0, 644);
+        names += &o.strip_prefix(folder).unwrap_or(o).to_string_lossy().replace('\\', "/");
+        names += "/\n";
+    }
+    if names.len() % 2 == 1 {
+        names.push('\n');
+    }
+    let head = format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "//", 0, 0, 0, 644, names.len());
+    std::fs::write(archive, format!("!<thin>\n{head}{names}{members}"))
+}
+
+/// Whether the linker could not read an object a list names ([`write_list`]): it says which and why, and ends.
+fn object_refused(said: &str) -> bool {
+    said.contains("of the archive")
 }
 
 /// Writes `objects` as an archive (`ar`'s format, GNU's long names), its symbol table naming one symbol of each object's
@@ -554,13 +585,18 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         let archive =
             last.as_ref().map_or_else(|| PathBuf::from(format!("{}.link{tries}.a", output.display())), |k| k.0.clone());
         let mut one_file = false;
+        let list = tries <= LIST_TRIES;
         let mut symbols = Vec::new();
         let mut command = match &direct {
             Some(args) => {
                 let mut args = args.clone();
                 let objects = direct_objects(&args, &link_inputs(cmd, output).0);
                 if is_ld_lld(&args[0]) && objects.len() > 1 {
-                    let mut made = last.map_or_else(|| write_archive(&archive, &objects), |k| Ok(k.1));
+                    let mut made = match last {
+                        Some(k) => Ok(k.1),
+                        None if list => write_list(&archive, &objects).map(|()| Vec::new()),
+                        None => write_archive(&archive, &objects),
+                    };
                     if made.is_err()
                         && let Some(last) = held.take()
                     {
@@ -615,17 +651,20 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         let this = Linked { ok: !failed, skipped: false, said: said.clone() };
         if one_file
             && failed
-            && this.input_left_out()
+            && (this.input_left_out() || list && object_refused(&this.said))
             && let Some(wait) = left_out_wait(tries, console)
         {
             log(&format!(
-                "  (the linker could not open a file, the system is short of memory or resources: linking again in {} s, try {})",
+                "  (the linker could not open a file, the system is short of memory or resources{}: linking again in {} s, try {})",
+                build_core::memory::free_mb().map_or(String::new(), |mb| format!(", {mb} MB free")),
                 wait.as_secs(),
                 tries + 1
             ));
             std::thread::sleep(wait);
             // (all the objects left out: this archive was not read, and is as good as another, minutes to a USB drive)
-            if this.objects_left_out() {
+            if list {
+                let _ = std::fs::remove_file(&archive);
+            } else if this.objects_left_out() {
                 kept = Some((archive, symbols));
             } else {
                 held = Some(archive);
@@ -1150,12 +1189,25 @@ mod tests {
         };
         let whole = bundled(&args, &objects, &archive, &own);
         let not_whole: Vec<String> = whole.iter().filter(|a| !a.contains("whole-archive")).cloned().collect();
-        for args in [&whole, &not_whole] {
+        // (and by a list of them, one outside its folder and one with a space in its name)
+        let far = crate::testdir("symtab-lld far").join("a far one.o");
+        std::fs::rename(objects.pop().unwrap(), &far).unwrap();
+        let list = d.join("list.a");
+        let named = [&objects[..], std::slice::from_ref(&far)].concat();
+        write_list(&list, &named).unwrap();
+        assert!(std::fs::metadata(&list).unwrap().len() < 1000);
+        let listed = bundled(&args, &named, &list, &[]);
+        for (args, last) in [(&whole, "alone.o"), (&not_whole, "alone.o"), (&listed, "a far one.o")] {
             let (ok, said) = link(args);
             assert!(ok, "{said}");
             let map = std::fs::read_to_string(&map).unwrap();
-            assert!(objects.iter().all(|o| map.contains(&*o.file_name().unwrap().to_string_lossy())), "{map}");
+            let there = |o: &PathBuf| map.contains(&*o.file_name().unwrap().to_string_lossy());
+            assert!(objects.iter().all(there) && map.contains(last), "{map}");
         }
+        // (one it cannot open: said by name, and the link is run again)
+        std::fs::remove_file(&far).unwrap();
+        let (ok, said) = link(&listed);
+        assert!(!ok && object_refused(&said) && said.contains("a far one.o"), "{said}");
     }
 
     #[cfg(windows)]

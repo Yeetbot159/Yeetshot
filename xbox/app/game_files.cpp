@@ -54,20 +54,9 @@ std::string romfs_missing(const fs::path& p) {
     return "System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs";
 }
 
-std::uintmax_t tree_bytes(const fs::path& p) {
-    std::error_code ec;
-    std::uintmax_t n = 0;
-    for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
-         it.increment(ec)) {
-        std::error_code e2;
-        if (it->is_regular_file(e2)) n += it->file_size(e2);
-    }
-    return n;
-}
-
 void scan(const fs::path& root, const fs::path& dir, int depth, Kind kind, std::vector<DataFolder>& out) {
     if (is_data_folder(dir, kind)) {
-        out.push_back({dir, kind == Kind::romfs ? tree_bytes(dir) : 0, root, kind == Kind::romfs ? romfs_missing(dir) : std::string()});
+        out.push_back({dir, root, kind == Kind::romfs ? romfs_missing(dir) : std::string()});
         return;
     }
     if (depth <= 0) return;
@@ -99,6 +88,17 @@ std::vector<DataFolder> find_folders(const std::vector<fs::path>& roots, int dep
 std::vector<DataFolder> find_romfs_folders(const std::vector<fs::path>& roots, int depth) { return find_folders(roots, depth, Kind::romfs); }
 
 std::vector<DataFolder> find_exefs_folders(const std::vector<fs::path>& roots, int depth) { return find_folders(roots, depth, Kind::exefs); }
+
+std::uintmax_t folder_bytes(const fs::path& p) {
+    std::error_code ec;
+    std::uintmax_t n = 0;
+    for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_regular_file(e2)) n += it->file_size(e2);
+    }
+    return n;
+}
 
 FolderChoice choose_folders(const std::vector<DataFolder>& romfs, const std::vector<DataFolder>& exefs, const fs::path& wanted_romfs,
                             const fs::path& wanted_exefs) {

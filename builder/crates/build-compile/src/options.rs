@@ -320,6 +320,8 @@ impl std::fmt::Debug for EarlyRenderer {
 pub trait IrText: Send + Sync {
     /// The text of the unit whose file would be `name` (`lifted_*.ll`).
     fn text(&self, name: &str) -> build_core::Result<String>;
+    /// The compile is done, the links come: what the texts are made from can go (the link needs the most memory of all).
+    fn compiled(&self) {}
 }
 
 /// An [`IrText`], shared.

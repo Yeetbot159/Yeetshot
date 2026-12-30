@@ -9,6 +9,15 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or 4.1.1 keeps the shaders your console has made.
 
+## YeetShot stuck while it scans the drive or updates the game (issue 35)
+A Series S player's 4.1.1 seemed frozen while it scanned the drive, and closed. The next time, the update stood still as it joined the game's 623
+files into one, and the whole console stopped answering.
+- **The scan is quick now.** At every start YeetShot looked at every file of every ROMFS folder, only to show its size: about 560,000
+  files with three folders. It does not any more, so the ROMFS row shows no size.
+- **Joining the game writes over 1 GB less.** YeetShot first copied all 623 files into one on your drive, right before the step that needs the
+  most memory. It now gives the linker a short list of them, and frees memory of its own first.
+- **If memory still runs short**, the build waits and tries again as before, and the log says how much was free.
+
 ## Missing textures, then a black picture (issue 34)
 A Series X player left Link's house after 17 minutes: the game slowed down, textures went missing, and then only the minimap and the hearts were
 left. YeetShot keeps count of its memory, so that the console does not close it. In that log the count stood at 5,021 MB for minutes, while

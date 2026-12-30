@@ -1081,11 +1081,11 @@ int main() {
     auto romfs = lx::find_romfs_folders({drive});
     bool oot = false, copy2 = false, half = false, installed_romfs = false, optimised_romfs = false;
     for (const auto& f : romfs) {
-        oot |= f.folder == drive / "OoT" / "romfs" && f.bytes == 1000;
-        copy2 |= f.folder == drive / "games" / "copy2" / "romfs" && f.bytes == 500;
-        half |= f.folder == drive / "half" / "romfs" && f.bytes == 1;
-        installed_romfs |= f.folder == drive / "Longshot" / "game" / "romfs" && f.bytes == 250;
-        optimised_romfs |= f.folder == drive / "Longshot" / "game" / "romfs-optimised" && f.bytes == 50;
+        oot |= f.folder == drive / "OoT" / "romfs" && lx::folder_bytes(f.folder) == 1000;
+        copy2 |= f.folder == drive / "games" / "copy2" / "romfs" && lx::folder_bytes(f.folder) == 500;
+        half |= f.folder == drive / "half" / "romfs" && lx::folder_bytes(f.folder) == 1;
+        installed_romfs |= f.folder == drive / "Longshot" / "game" / "romfs" && lx::folder_bytes(f.folder) == 250;
+        optimised_romfs |= f.folder == drive / "Longshot" / "game" / "romfs-optimised" && lx::folder_bytes(f.folder) == 50;
     }
     CHECK(romfs.size() == 5 && oot && copy2 && half && installed_romfs && optimised_romfs,
           "ROMFS folders include Longshot/game and its full romfs-optimised output, not an unfinished one nor the build work folder");
@@ -1153,20 +1153,20 @@ int main() {
     touch(depth_drive / "$RECYCLE.BIN" / "romfs" / "a.bin", 1);
     bool case_found = false, system_found = false;
     for (const auto& f : lx::find_romfs_folders({depth_drive})) {
-        case_found |= f.folder == depth_drive / "Case" / "ROMFS" && f.bytes == 2;
+        case_found |= f.folder == depth_drive / "Case" / "ROMFS" && lx::folder_bytes(f.folder) == 2;
         const std::wstring parent = f.folder.parent_path().filename().wstring();
         system_found |= parent == L"System Volume Information" || parent == L"$RECYCLE.BIN";
     }
     CHECK(case_found, "a ROMFS folder's name is matched whatever its case");
     CHECK(!system_found, "Windows' own folders on the drive are skipped");
-    // (an ExeFS folder needs its main file; its name's case does not matter and its size is not counted)
+    // (an ExeFS folder needs its main file; its name's case does not matter)
     touch(depth_drive / "good" / "exefs" / "main", 10);
     touch(depth_drive / "mixed" / "ExeFS" / "main", 11);
     touch(depth_drive / "nomain" / "exefs" / "other.bin", 12);
     const auto exefs_found = lx::find_exefs_folders({depth_drive});
     bool good = false, mixed = false, nomain = false;
     for (const auto& f : exefs_found) {
-        good |= f.folder == depth_drive / "good" / "exefs" && f.bytes == 0 && f.drive_root == depth_drive;
+        good |= f.folder == depth_drive / "good" / "exefs" && f.drive_root == depth_drive;
         mixed |= f.folder == depth_drive / "mixed" / "ExeFS";
         nomain |= f.folder == depth_drive / "nomain" / "exefs";
     }

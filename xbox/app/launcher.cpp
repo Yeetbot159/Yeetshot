@@ -534,7 +534,6 @@ void run_romfs_optimise() {
         no_romfs = S.romfs < 0 || S.romfs >= int(S.romfs_folders.size());
         if (!no_romfs) {
             romfs_folder = S.romfs_folders[S.romfs].folder;
-            romfs_bytes = S.romfs_folders[S.romfs].bytes;
             S.work = Work::optimise;
         }
     }
@@ -649,6 +648,8 @@ void run_romfs_optimise() {
     fs::path out = game / "romfs-optimised";
     std::error_code output_ec;
     for (int n = 2; fs::exists(out, output_ec); ++n) out = game / ("romfs-optimised-" + std::to_string(n));
+    S.note("Adding up the size of the ROMFS. On a USB drive that takes some minutes...");
+    romfs_bytes = lx::folder_bytes(romfs_folder);
     // (the earlier optimised copies are this launcher's own: on a drive that is short of room they make way for the new one)
     {
         std::error_code sp_ec;
@@ -2057,11 +2058,10 @@ private:
             std::string console = lx::model_name(S.model);
             if (S.memory_limit) console += "  |  " + mb(S.memory_limit);
             std::string mode = S.mode == lx::Mode::automatic ? std::string("Auto (") + p.name + ")" : p.name;
-            auto folder_text = [&](const std::vector<lx::DataFolder>& folders, int selected, bool has_size) {
+            auto folder_text = [&](const std::vector<lx::DataFolder>& folders, int selected) {
                 if (S.scanning) return std::string("Scanning USB storage...");
                 if (selected < 0 || selected >= int(folders.size())) return std::string("Not selected  -  A to rescan");
                 std::string value = narrow(folders[selected].folder.wstring());
-                if (has_size) value += "  |  " + mb(folders[selected].bytes);
                 if (!folders[selected].missing.empty()) value += ", incomplete";
                 if (folders.size() > 1) value += "  |  " + std::to_string(selected + 1) + "/" + std::to_string(folders.size());
                 return value;
@@ -2081,8 +2081,8 @@ private:
                 {"Console", console},
                 {"Mode", "<  " + mode + "  >"},
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
-                {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
-                {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
+                {"ROMFS folder", folder_text(S.romfs_folders, S.romfs)},
+                {"ExeFS folder", folder_text(S.exefs_folders, S.exefs)},
                 {"Build storage", std::string("<  ") + (S.tuning.build_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
                 {"Game language", std::string("<  ") + lx::language_name(S.tuning.game_language) + "  >"},
                 {"Overlay", std::string("<  ") + lx::overlay_name(S.tuning.overlay) + "  >"},

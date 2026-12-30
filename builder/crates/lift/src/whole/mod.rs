@@ -818,22 +818,21 @@ impl Session {
 /// build knows each unit's content key without its text.
 pub struct Texts {
     o: LiftOptions,
-    session: OnceLock<std::result::Result<Arc<Session>, String>>,
+    session: Mutex<Option<std::result::Result<Arc<Session>, String>>>,
     made: Mutex<BTreeMap<String, Listed>>,
+    /// What the session's switches did, kept when it goes ([`Texts::let_go`]).
+    notes: OnceLock<[Option<String>; 2]>,
 }
 
 impl Texts {
     /// The texts of the lift `o` asks for (`session`: the one it ran, if it did).
     pub fn new(o: LiftOptions, session: Option<Arc<Session>>) -> Texts {
-        let once = OnceLock::new();
-        if let Some(s) = session {
-            let _ = once.set(Ok(s));
-        }
-        Texts { o, session: once, made: Mutex::new(BTreeMap::new()) }
+        Texts { o, session: Mutex::new(session.map(Ok)), made: Mutex::new(BTreeMap::new()), notes: OnceLock::new() }
     }
 
     fn session(&self) -> Result<Arc<Session>> {
-        let s = self.session.get_or_init(|| {
+        let mut held = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        let s = held.get_or_insert_with(|| {
             let quiet = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
             let again = || -> Result<Session> {
                 let image =
@@ -867,12 +866,30 @@ impl Texts {
     /// What [`sem::nan_mid`] did in the units whose texts were made, for the build's log (None: it is off, or no unit
     /// was made).
     pub fn fp_nan_mid_note(&self) -> Option<String> {
-        self.session.get()?.as_ref().ok()?.fp_nan_mid_note()
+        self.note(0)
+    }
+
+    fn note(&self, i: usize) -> Option<String> {
+        self.notes.get().map_or_else(|| self.notes_now()[i].clone(), |n| n[i].clone())
+    }
+
+    fn notes_now(&self) -> [Option<String>; 2] {
+        match &*self.session.lock().unwrap_or_else(|p| p.into_inner()) {
+            Some(Ok(s)) => [s.fp_nan_mid_note(), s.fp_native_note()],
+            _ => [None, None],
+        }
+    }
+
+    /// The lifted game let go once the last text is made: some hundred MB, which a console's linker needs. A text asked for after
+    /// that lifts it again.
+    pub fn let_go(&self) {
+        let _ = self.notes.set(self.notes_now());
+        *self.session.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     /// What [`sem::native`] did in the units whose texts were made, for the build's log (None: it is off).
     pub fn fp_native_note(&self) -> Option<String> {
-        self.session.get()?.as_ref().ok()?.fp_native_note()
+        self.note(1)
     }
 
     /// `units.txt` with the units made since noted: their content keys, sizes and costs (nothing when none were made).
