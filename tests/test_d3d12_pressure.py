@@ -110,11 +110,11 @@ int main() {
         constexpr int64_t s = PipeWaits::kSecond;
         PipeWaits w;
         int64_t t = 1000 * s;
-        const auto frame = [&](int n) {
+        const auto frame = [&](int n, bool made = false) {
             const int64_t t0 = t;
             for (int i = 0; i < n; i++) {
                 const int most = w.next(20, t);
-                if (most > 0) t += most * s, w.waited(t);
+                if (most > 0) t += most * s, w.waited(t, made);
             }
             return (t - t0) / s;
         };
@@ -127,8 +127,10 @@ int main() {
         CHECK(w.next(20, t) == 10);
         t += 600 * s;
         CHECK(w.next(20, t) == 20 && w.next(0, t) == 0);
-        t += 8'500'000'000, w.waited(t);
+        t += 8'500'000'000, w.waited(t, false);
         CHECK(w.next(20, t) == 12);
+        t += 600 * s;
+        CHECK(frame(1) == 20 && frame(90, true) == 40);   // (they do get made, one a second: worth 60 s in all)
     }
     CHECK(pressure_count_ms(4324, 5024) < pressure_count_ms(2000, 5024) && pressure_count_ms(4324, 0) == 2000);
     for (int i = 0; i < 12; i++) job_push(work);

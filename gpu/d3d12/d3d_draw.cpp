@@ -3817,7 +3817,7 @@ bool pipe_wait(Pipe& pe) {
     }
     const Waiting why("the replay waits for the pipeline of program", pe.program);
     const bool made = job_wait_most(pe.job, seconds, pe.bytes <= kSmallPipe);
-    frames.waited(work_clock());
+    frames.waited(work_clock(), made);
     submit_waits.n++, submit_waits.ns += work_clock() - t0;
     work_add(kWorkWaitPipeline, work_clock() - t0);
     if (made) return true;

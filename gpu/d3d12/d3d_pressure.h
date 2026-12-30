@@ -81,8 +81,9 @@ inline bool pressure_blames(uint64_t used_mb, uint64_t limit_mb) { return pressu
 /// them stood still for 160 s in a Series S's log (https://github.com/yeetbot159/yeetshot/issues/31). Then a frame had 20 s, and one
 /// more for each after it, with no end, and the next frame another 20: near the limit nothing is made while one is stuck in the
 /// driver, so those seconds bought nothing (https://github.com/yeetbot159/yeetshot/issues/39: 60 s in one submit). Now the frames
-/// have `most` between them and half as much again a second at a time, and get a second back for every two that went by without a
-/// wait. One thread (replay_mu)
+/// have `most` between them and half as much again a second at a time, where a second that got its pipeline counts as a quarter: work
+/// the game does once and never again is worth a wait that gets somewhere. A second comes back for every two that went by without
+/// a wait. One thread (replay_mu)
 class PipeWaits {
 public:
     static constexpr int64_t kSecond = 1'000'000'000;
@@ -90,14 +91,17 @@ public:
     int next(int most, int64_t now) {
         if (most <= 0) return 0;
         spent_ = (std::max<int64_t>)(0, spent_ - (now - since_) / 2), since_ = now;
-        if (const int64_t left = most - spent_ / kSecond; left >= 1) return (int)left;
+        const int64_t left = most - spent_ / kSecond;
+        over_ = left < 1;
+        if (!over_) return (int)left;
         return spent_ < most * kSecond / 2 * 3 ? 1 : -1;
     }
-    /// It was waited for from the last next() until now
-    void waited(int64_t now) { spent_ += now - since_, since_ = now; }
+    /// It was waited for from the last next() until now (made: and it is there)
+    void waited(int64_t now, bool made) { spent_ += (now - since_) / (over_ && made ? 4 : 1), since_ = now; }
 
 private:
     int64_t spent_ = 0, since_ = 0;
+    bool over_ = false;   // (past `most`)
 };
 
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
