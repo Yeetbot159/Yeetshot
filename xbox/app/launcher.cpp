@@ -2338,6 +2338,7 @@ private:
             const uint64_t before = console_memory() >> 20;
             lx::present::set_launcher(nullptr);
             graphics_gone();
+            graphics_lost_ = false;   // (a device lost before goes with it: take_back makes the next)
             S.log("The menu's graphics are closed while the game runs: " + std::to_string(before) + " MB in use before, " +
                   std::to_string(console_memory() >> 20) + " MB after.");
             break;
@@ -2656,7 +2657,7 @@ private:
 
     void draw() {
         page_covered();
-        if (graphics_lost_ && !lx::present::game_shown()) graphics_again();
+        if (graphics_lost_ && !cover_.gone() && !lx::present::game_shown()) graphics_again();
         if (!ctx_ || lx::present::game_shown()) { Sleep(16); return; }   // (under the game's picture: nothing to draw)
         const float width_scale = width_ / 1920.0f, height_scale = height_ / 1080.0f;
         ui_ = width_scale < height_scale ? width_scale : height_scale;

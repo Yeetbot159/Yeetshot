@@ -22,7 +22,6 @@ the game took about 2.6 GB for itself in Kokiri Forest, and the renderer with th
 - **The log says more when YeetShot closes by itself.** Some crashes ended it before a word was written. More of them now leave a last line in
   `longshot_log.txt` or `launcher.log`: what went wrong, and how much memory was in use. If the console itself ends YeetShot, there is
   still no such line.
-
 - **The menu gives its memory back while you play.** YeetShot's menu and the game are one app, so the menu cannot close altogether. Its
   picture, fonts and graphics device now go a few seconds after the game's first picture, and come back when the menu is needed.
   `launcher.log` says how much memory was in use before and after.

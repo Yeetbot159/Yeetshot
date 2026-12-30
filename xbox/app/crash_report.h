@@ -55,7 +55,11 @@ inline CrashSaid what_crashed(const std::string& game_log, const std::string& la
         at = end + 1;
     }
     const auto has = [](const std::string& l, const char* s) { return l.find(s) != std::string::npos; };
-    const auto memory = [&](const std::string& l) { return has(l, "bad_alloc") || has(l, "out of memory") || has(l, "Out of memory"); };
+    // (the last three: host/mkw_glue.c's of an allocation or a page refused for good, the second also the renderer's)
+    const auto memory = [&](const std::string& l) {
+        return has(l, "bad_alloc") || has(l, "out of memory") || has(l, "Out of memory") || has(l, "no memory for the renderer") ||
+               has(l, "still refused after 5 s") || has(l, "refused for 5 s") || has(l, "failed (error 1455)");
+    };
     CrashSaid said;
     using Why = CrashSaid::Why;
     // (a driver that stopped is why what comes after it fails)

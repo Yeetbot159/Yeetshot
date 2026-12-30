@@ -178,7 +178,12 @@ int hos_commit(uint64_t addr, uint64_t size) {
 /* (closing: not NULL from a caller that stops the game once the notice is closed) */
 DWORD WINAPI hos_out_of_memory_box(LPVOID closing) {
     char text[640];
-#ifdef _WIN32
+#ifdef LONGSHOT_UWP
+    snprintf(text, sizeof text,
+             "The console has no memory left for YeetShot, so the game %s.\n\n"
+             "Precompile, in YeetShot's menu, makes the shaders before you play, when there is room for them. A lower output resolution on "
+             "its Graphics tab also uses less memory.", closing ? "has to close" : "may close");
+#elif defined(_WIN32)
     snprintf(text, sizeof text,
              "Windows has run out of memory (RAM plus the page file), so Longshot %s.\n\n"
              "Close other programs, and in Windows' System > About > Advanced system settings > Performance > Advanced > Virtual "

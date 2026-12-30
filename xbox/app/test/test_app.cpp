@@ -523,6 +523,11 @@ static void test_crash_report() {
     CHECK(why("[hos host] d3d12: program 1 not translated: std::bad_alloc\n").why == Why::memory, "issue 33: memory");
     CHECK(why("[hos host] d3d12: program 1 not translated: std::bad_alloc\n[hos Main] CRASH: exception 0xc0000005\n").why == Why::memory, "a crash right after memory was refused");
     CHECK(why("d3d12: FATAL: a C++ exception nothing could catch: std::bad_alloc: std::bad_alloc\r\n").why == Why::memory, "a last word about memory");
+    CHECK(why("[hos A] FATAL: the renderer's C++ allocations: refused for 5 s with 2100 MB of commit left\n").why == Why::memory &&
+              why("[hos A] mem: commit of 0x10000 bytes at 0x1 failed (error 1455)\n[hos A] CRASH: exception 0xc0000005\n").why == Why::memory,
+          "memory refused for good, as the host says it");
+    CHECK(why("[hos A] mem: x: 9 bytes of host memory at the commit limit allocated after 50 ms (1 so far)\n[hos A] CRASH: exception 0xc0000005\n").why == Why::error,
+          "memory that came after a wait is no reason");
     std::string far = "x not translated: std::bad_alloc\n";
     for (int i = 0; i < 100; ++i) far += "status\n";
     CHECK(why(far).why == Why::unknown, "memory refused long before says nothing of the end");
