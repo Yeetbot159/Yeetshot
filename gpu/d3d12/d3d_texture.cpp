@@ -2171,7 +2171,7 @@ bool flat_srv(ID3D12Resource* res, Target* rt, Tex* x, uint64_t writes, std::vec
         static int told;
         if (told++ < 16)
             logf("d3d12: a shader samples %s of a texture (DXGI format %d, %ux%u, %u levels) as a plain %s: through a copy of %llu KB",
-                 volume ? "the first slice" : "a later layer", (int)rd.Format, w, h, (unsigned)rd.MipLevels,
+                 volume ? "the first slice" : layer ? "a later layer" : "what it writes", (int)rd.Format, w, h, (unsigned)rd.MipLevels,
                  n > 1 ? "cube" : "2D one", (unsigned long long)takes >> 10);
         flats.push_back(std::move(made));
         f = flats.back().get();
@@ -2300,6 +2300,11 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
         if (flat_wanted(t, v, dim) && flat_srv(rt->res.get(), rt, nullptr, rt->writes, rt->flats, vf.view, map, v, dim, at)) return true;
         uint32_t level0, nlevels;   // (only the levels it samples: another may be drawn into meanwhile, the next of a chain)
         view_levels(rt->levels, v, &level0, &nlevels);
+        // (the level the draw writes: a copy of it, with room for one)
+        static const int feed_most = std::max(0, env_int("RX_D3D12_FEEDBACK_COPY", 0));
+        if (feed_most && dim == D3D12_SRV_DIMENSION_TEXTURE2D && t->d.target != NVN_TEXTURE_TARGET_3D && feeds_back(draw_colour, rt, level0) &&
+            flat_srv(rt->res.get(), rt, nullptr, rt->feed.of(rt->writes, targets_now, feed_most), rt->flats, vf.view, map, v, dim, at))
+            return draw_colour.copied = true;
         nvn_view narrow;   // (a colour target the draw draws into: the levels before the one it draws, colour_view)
         const nvn_view* sv = colour_view(rt, v, level0, &nlevels, &narrow);
         // (the level the draw tests depth against: bound read-only for it, bind_targets, in DEPTH_READ as well)

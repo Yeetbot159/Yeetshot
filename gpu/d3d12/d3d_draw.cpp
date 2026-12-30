@@ -311,6 +311,7 @@ enum BatchEnd { kEndOther, kEndTargets, kEndFull, kEndPayload, kBatchEnds };
 int64_t st_batches = 0, st_batched = 0, st_batch_ends[kBatchEnds]{}, st_alone_writes = 0, st_alone_states = 0;
 std::atomic<int64_t> st_pending{0};   // (left out while their program or pipeline was made)
 int64_t st_colour_feedback = 0;   // (draws that sample a colour target at the level they write into it: rings_line's window)
+int64_t st_colour_copied = 0;     // (those that sampled a copy of it: RX_D3D12_FEEDBACK_COPY)
 
 /// (replay_mu) The switches HOS_AB may flip within a run (host/hos_ab.c, asked through host->ab_value), read
 /// once a command list (flushes): RX_D3D12_WHOLE_CBUFS, RX_D3D12_SEND_EVERY, RX_D3D12_UPLOAD_VRAM, RX_D3D12_MIRRORS,
@@ -4317,7 +4318,7 @@ bool draw_targets(const Attachment color[8], const Attachment& depth, DrawTarget
 /// RENDER_TARGET
 void colour_note(const DrawTargets& g, const D3D12_BLEND_DESC& blend) {
     DrawColour& c = draw_colour;
-    c.n = g.nrt, c.written = c.unbound = c.feedback = 0;
+    c.n = g.nrt, c.written = c.unbound = c.feedback = 0, c.copied = false;
     for (UINT i = 0; i < g.nrt && i < 8; i++) {
         c.t[i] = g.ct[i], c.level[i] = g.ct_level[i];
         if (g.ct[i] && blend.RenderTarget[blend.IndependentBlendEnable ? i : 0].RenderTargetWriteMask) c.written |= (uint8_t)(1u << i);
@@ -4331,7 +4332,8 @@ void colour_note(const DrawTargets& g, const D3D12_BLEND_DESC& blend) {
 uint8_t colour_taken(uint64_t program, const DrawTargets& g) {
     DrawColour& c = draw_colour;
     const uint8_t unbound = c.unbound, feedback = c.feedback;
-    c.n = 0, c.unbound = c.feedback = 0;
+    st_colour_copied += c.copied;
+    c.n = 0, c.unbound = c.feedback = 0, c.copied = false;
     if (!feedback) return unbound;
     st_colour_feedback++;
     static std::unordered_set<uint64_t> named;
@@ -4770,6 +4772,11 @@ std::string rings_line() {
         snprintf(b, sizeof b, "; draws that sample a colour target where they write it %lld", (long long)st_colour_feedback);
         s += b;
         st_colour_feedback = 0;
+    }
+    if (st_colour_copied) {
+        snprintf(b, sizeof b, "; draws that sample a copy of the colour target they write %lld", (long long)st_colour_copied);
+        s += b;
+        st_colour_copied = 0;
     }
     snprintf(b, sizeof b, "; samplers made %llu in %llu tables (%zu distinct), border colours %zu (%zu of samplers that sample the "
              "border)", (unsigned long long)borders.made, (unsigned long long)borders.tables, borders.distinct.size(),

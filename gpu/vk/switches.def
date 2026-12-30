@@ -356,6 +356,7 @@ SW(RX_D3D12_FAKE_SHADER_MODEL, diag, int, "the GPU's", "Takes the GPU for one of
 SW(RX_D3D12_FAKE_WAVES, diag, int, "the GPU's", "Takes the GPU for one of this many lanes a wave.")
 SW(RX_D3D12_FALLBACK_DEPTH_HOLD, kill, bool, "on: a frame whose depth pass is still being made keeps the last one's", "=0 goes on without.")
 SW(RX_D3D12_FB_PAYLOAD_MB, tune, int, "16", "The MB the mesh fallback's payload buffer has at least (4 to 64).")
+SW(RX_D3D12_FEEDBACK_COPY, tune, int, "0", "A draw that samples the colour target it writes samples a copy, made anew for this many of them a present and target (32 in the console package; 0: none, what it reads is undefined).")
 SW(RX_D3D12_FORCE_PRIVATE_DEPTH, diag, bool, "off: for draws that write depth", "The compute rasteriser keeps a depth of its own for every draw.")
 SW(RX_D3D12_FRAGZ_NUDGE, hw, int, "by the GPU", "How far a fragment's depth is moved for the equal test (0: not).")
 SW(RX_D3D12_FRAMEGEN_STILL, diag, bool, "off", "=1 (a test) has frame generation make frames over a still scene of its own, with no game.")

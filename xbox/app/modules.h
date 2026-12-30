@@ -157,6 +157,9 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         // (the draws' pipelines made before play as well, where the driver takes the store for them: 2,184 were made in one session, 26
         //  minutes of its work, with what they draw missing until then, issue 41. The minutes a Precompile gives those play has not asked for)
         {"RX_D3D12_DRAWS_AHEAD", "30"},
+        // (a draw that reads the scene as it writes it, four a picture at rest, reads a copy: Direct3D leaves what it reads undefined, and a
+        //  player saw very bright spots, issue 41)
+        {"RX_D3D12_FEEDBACK_COPY", "32"},
         // (and one that is large all the same never gets to the driver, which stopped in one of 300 KB and took the picture with it.
         //  On 4.0.46 one of 211 KB was made in 16 s, and the driver stopped in one of 220. With their writes' search in a loop the
         //  culling's should be under 100, so that none should be left out)

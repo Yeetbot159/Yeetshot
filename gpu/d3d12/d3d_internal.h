@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "../vk/vk_api.h"
+#include "d3d_feed_copy.h"
 
 namespace d3d {
 
@@ -359,6 +360,7 @@ struct Target {
     bool ints_new = false;
     uint64_t ints_op = 0;                 // (ops_done as it was bound)
     uint64_t writes = 0;                  // (what draws, clears, stores, copies and uploads wrote it: FlatCopy::at)
+    FeedCopies feed;   // (texture_srv: which writes its copy for a draw that samples it as it writes it is of)
     std::vector<std::unique_ptr<FlatCopy>> flats;
 };
 DXGI_FORMAT dxgi_format(int nvn_format, bool* depth, bool* stencil);
@@ -408,6 +410,7 @@ struct DrawColour {
     Target* t[8]{};
     uint32_t level[8]{};
     uint8_t written = 0, unbound = 0, feedback = 0;
+    bool copied = false;   // (it samples a copy of one it writes: RX_D3D12_FEEDBACK_COPY)
 };
 extern DrawColour draw_colour;
 void target_state(Target* t, D3D12_RESOURCE_STATES to);   // transition barriers on the open list: all its levels
