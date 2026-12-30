@@ -216,12 +216,15 @@ private:
 State S;
 lx::LastRun g_last_run;   // (its file: Run)
 lx::LastWork g_last_work;
+lx::LastMinute g_last_minute;
 
 // A game that crashed: its report is saved, and the page shows the pop-up of it. now: it is still there, with no picture to come
 void crash_shown(const std::string& version, const std::string& status, bool now) {
     fs::path base, log;
+    uint64_t allowed = 0;
     {
         std::lock_guard lk(S.m);
+        allowed = S.memory_limit >> 20;
         const bool drive = S.romfs >= 0 && S.romfs < int(S.romfs_folders.size());
         if (drive) base = S.romfs_folders[S.romfs].drive_root.empty() ? S.romfs_folders[S.romfs].folder.root_path() : S.romfs_folders[S.romfs].drive_root;
         if (S.tuning.build_storage == "internal" || !drive) base = local_folder;   // (as play(): the game's log is by its work folder)
@@ -229,16 +232,19 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     }
     constexpr std::uintmax_t kGameLog = 256u << 10, kLauncherLog = 64u << 10;
     const std::string game = lx::last_lines(base / "Longshot" / "longshot_log.txt", kGameLog), launcher = lx::last_lines(log, kLauncherLog);
-    const lx::CrashSaid said = lx::what_crashed(game, launcher);
+    lx::CrashSaid said = lx::what_crashed(game, launcher);
+    const std::vector<lx::LastMinute::Sample> memory = g_last_minute.read();
+    if (!now) lx::judge_memory(said, memory, allowed);
     const std::time_t t = std::time(nullptr);
     std::tm at{};
     localtime_s(&at, &t);
     const std::string about = S.about();
-    fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher);
-    if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher);
+    fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher, memory);
+    if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher, memory);
     const std::string where = narrow(file.wstring());
     S.note("The game crashed (" + version + "). " + said.what + (where.empty() ? " The report could not be saved." : " The report: " + where));
     S.log("Its last status: " + status);
+    if (!memory.empty()) S.log("Its memory in the last seconds, to " + memory.back().time + ": " + lx::last_seconds(memory) + ".");
     std::lock_guard lk(S.m);
     S.crash = {true, now, said, status.rfind("status: ", 0) == 0 ? status.substr(8) : status, where};
 }
@@ -1273,6 +1279,11 @@ void watch_code(pel_module* m, uint64_t limit_mb) {
         }
         g_code_held = pel_demand_held(m);
         const uint64_t used = console_memory() >> 20;
+        SYSTEMTIME t{};
+        GetLocalTime(&t);
+        char clock[16];
+        snprintf(clock, sizeof clock, "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
+        g_last_minute.add({clock, used, own_memory() >> 20, g_code_held >> 20});
         if (const size_t look = lx::code_to_look_at(used, limit_mb, g_code_held >> 20)) given += pel_demand_trim(m, look);
         if (n % (60000 / lx::kCodeTrimEveryMs)) continue;
         S.log("status: " + std::to_string(used) + " MB in use, " + std::to_string(own_memory() >> 20) + " MB by the app's own count" +
@@ -1657,6 +1668,7 @@ void play() {
             version = S.version;
         }
         g_last_run.started(version);
+        g_last_minute.begin();
     }
     g_playing = true;
     // (the game's main thread: a PC's has 8 MB reserved by the build's link; more here, as reserving costs nothing)
@@ -1820,6 +1832,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         } catch (...) {}
         g_last_run.place(local_folder / "last_run.txt");
         g_last_work.place(local_folder / "last_work.txt");
+        g_last_minute.place(local_folder / "last_minute.txt");
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
         // (the renderer's default is the package's: a release built for the Direct3D 12 back end alone must not start on

@@ -2,11 +2,15 @@
 // writes nothing more: what is left is this small file with its last status line, and the next start says so.
 // Portable (no WinRT): xbox/app/test/test_app.cpp.
 #pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace longshot_xbox {
 
@@ -78,6 +82,68 @@ private:
     std::filesystem::path file_;
     std::string version_, status_;
     bool running_ = false;
+};
+
+// The app's memory through the game's last minute, twice a second, in a small file written over and over: the status line is up to a minute
+// old, and a game the console closed for its memory in between says nothing of it (issues 37 and 38). What is written is kept when the
+// app is ended, as the system holds it
+class LastMinute {
+public:
+    struct Sample {
+        std::string time;   // ("21:16:29")
+        uint64_t used_mb = 0, own_mb = 0, code_mb = 0;
+    };
+    static constexpr uint64_t kSlots = 120, kSlot = 64;
+    explicit LastMinute(std::filesystem::path file = {}) : path_(std::move(file)) {}
+    void place(const std::filesystem::path& file) {
+        std::lock_guard lk(m_);
+        path_ = file;
+    }
+    // A game starts: nothing of the one before is left
+    void begin() {
+        std::lock_guard lk(m_);
+        n_ = 0;
+        if (f_.is_open()) f_.close();
+        f_.clear();
+        if (!path_.empty()) f_.open(path_, std::ios::binary | std::ios::out | std::ios::trunc);
+    }
+    void add(const Sample& s) {
+        std::lock_guard lk(m_);
+        if (!f_.is_open()) return;
+        char line[kSlot + 1];
+        const int n = snprintf(line, sizeof line, "%llu %.8s %llu %llu %llu", static_cast<unsigned long long>(n_ + 1), s.time.c_str(),
+                               static_cast<unsigned long long>(s.used_mb), static_cast<unsigned long long>(s.own_mb),
+                               static_cast<unsigned long long>(s.code_mb));
+        if (n <= 0 || n >= int(kSlot)) return;
+        std::fill(line + n, line + kSlot - 1, ' ');
+        line[kSlot - 1] = '\n';
+        f_.seekp(std::streamoff(n_ % kSlots * kSlot));
+        f_.write(line, std::streamsize(kSlot));
+        f_.flush();
+        f_.clear();   // (a storage that is full: the next is tried all the same)
+        ++n_;
+    }
+    // What the file holds, the oldest first
+    std::vector<Sample> read() {
+        std::lock_guard lk(m_);
+        std::vector<std::pair<unsigned long long, Sample>> all;
+        std::ifstream f(path_, std::ios::binary);
+        for (std::string l; std::getline(f, l) && all.size() < kSlots;) {
+            unsigned long long n = 0, used = 0, own = 0, code = 0;
+            char time[9] = "";
+            if (sscanf(l.c_str(), "%llu %8s %llu %llu %llu", &n, time, &used, &own, &code) == 5) all.push_back({n, {time, used, own, code}});
+        }
+        std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<Sample> out;
+        for (auto& [n, s] : all) out.push_back(std::move(s));
+        return out;
+    }
+
+private:
+    std::mutex m_;
+    std::filesystem::path path_;
+    std::ofstream f_;
+    uint64_t n_ = 0;
 };
 
 // The launcher's own long work (Build, Optimise ROMFS, Precompile) that the app's end cut short. The console suspends a game the player leaves and

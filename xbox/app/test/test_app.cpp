@@ -524,6 +524,46 @@ static void test_page_cover() {
           "and at once when the game ended or the driver stopped");
 }
 
+// The memory of a game's last minute (last_run.h), as the next start finds it, and what it says of a silent end
+static void test_last_minute() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "longshot-test-last-minute.txt";
+    fs::remove(file);
+    { lx::LastMinute nowhere; nowhere.begin(), nowhere.add({"21:16:29", 1, 1, 1}); CHECK(nowhere.read().empty(), "no file: nothing, and no fault"); }
+    auto held = std::make_unique<lx::LastMinute>(file);   // (Windows removes no file that is open)
+    lx::LastMinute& w = *held;
+    w.add({"21:16:29", 1, 1, 1});
+    CHECK(w.read().empty(), "no game ran");
+    w.begin();
+    for (uint64_t i = 0; i < 300; ++i) {
+        char t[16];
+        snprintf(t, sizeof t, "21:%02u:%02u", unsigned(i / 120), unsigned(i / 2 % 60));
+        w.add({t, 4000 + i, 3900 + i, 128});
+    }
+    // (another reader while the file is still held: as after an app that was ended)
+    const auto all = lx::LastMinute(file).read();
+    CHECK(all.size() == 120 && all.front().used_mb == 4180 && all.back().used_mb == 4299 && all.back().time == "21:02:29" && all.back().own_mb == 4199 &&
+              all.back().code_mb == 128, "the last minute alone, in order");
+    CHECK(fs::file_size(file) == 120 * 64, "the file does not grow");
+    CHECK(lx::last_seconds(all) == "4281, 4283, 4285, 4287, 4289, 4291, 4293, 4295, 4297, 4299 MB" && lx::last_seconds({}).empty(), "the last ten seconds");
+    auto judged = [&](std::vector<lx::LastMinute::Sample> last, const std::string& log) {
+        lx::CrashSaid said = lx::what_crashed(log, "");
+        lx::judge_memory(said, last, 5120);
+        return said;
+    };
+    using Why = lx::CrashSaid::Why;
+    CHECK(judged(all, "").why == Why::unknown && judged({}, "").why == Why::unknown, "room to the end: the reason stays unknown");
+    const auto full = judged({{"a", 4700}, {"b", 5071}, {"c", 5060}}, "");
+    CHECK(full.why == Why::memory && full.line.find("5071 of 5120 MB") != std::string::npos && full.what.find("memory was full") != std::string::npos, "full at the end");
+    CHECK(judged({{"a", 5100}, {"b", 1}, {"c", 1}, {"d", 1}, {"e", 1}, {"f", 1}, {"g", 1}}, "").why == Why::unknown, "full earlier is no reason");
+    CHECK(judged({{"b", 5071}}, "[hos Main] CRASH: exception 0xc0000005\n").why == Why::error, "what the log says comes first");
+    w.begin();
+    CHECK(w.read().empty(), "the next game's starts empty");
+    lx::LastMinute().begin();
+    held.reset();
+    fs::remove(file);
+}
+
 // What a crash is said to be, and its report (crash_report.h)
 static void test_crash_report() {
     using Why = lx::CrashSaid::Why;
@@ -561,13 +601,13 @@ static void test_crash_report() {
     for (int i = 0; i < 12; ++i) {
         std::tm t{};
         t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 29, t.tm_hour = 23, t.tm_min = i, t.tm_sec = 5;
-        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "");
+        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "", {{"23:11:04", 5071, 5001, 128}});
     }
     CHECK(last.filename() == "crash_2026-12-29_23-11-05.txt" && fs::exists(last) && !fs::exists(dir / "crash_2026-12-29_23-01-05.txt") &&
               fs::exists(dir / "crash_2026-12-29_23-02-05.txt") && fs::exists(dir / "crash_notes.md"), "the newest ten stay, and no other file is touched");
     const std::string text = lx::last_lines(last, 100000);
     CHECK(text.find("graphics driver stopped") != std::string::npos && text.find("4100 MB in use") != std::string::npos && text.find("the game's lines") != std::string::npos &&
-              text.find("(there is none)") != std::string::npos, "it holds what happened and the logs' lines");
+              text.find("(there is none)") != std::string::npos && text.find("23:11:04  5071  5001  128\n") != std::string::npos, "it holds what happened, the memory and the logs' lines");
     CHECK(fs::exists(lx::save_crash_report(dir, std::tm{}, lost, "", "", "", "", "")), "a console with no date has its report too");
     { std::ofstream f(dir / "file"); f << 1; }
     CHECK(lx::save_crash_report(dir / "file" / "in", std::tm{}, lost, "", "", "", "", "").empty(), "a folder that cannot be made: said, not thrown");
@@ -1252,6 +1292,7 @@ int main() {
     test_page_marks();
     test_graphics_retry();
     test_page_cover();
+    test_last_minute();
     test_crash_report();
     test_save_backup();
     test_update();

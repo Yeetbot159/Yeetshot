@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "last_run.h"
+
 namespace longshot_xbox {
 
 struct CrashSaid {
@@ -99,10 +101,32 @@ inline CrashSaid what_crashed(const std::string& game_log, const std::string& la
     return said;
 }
 
+// Why a game that said nothing ended, when its memory says it: in its last three seconds it was within 64 MB of what the console
+// allows (allowed_mb, 0: not known)
+inline void judge_memory(CrashSaid& said, const std::vector<LastMinute::Sample>& last, uint64_t allowed_mb) {
+    if (said.why != CrashSaid::Why::unknown || !allowed_mb) return;
+    uint64_t most = 0;
+    for (size_t i = last.size(), n = 0; i-- > 0 && n < 6; n++) most = (std::max)(most, last[i].used_mb);
+    if (most + 64 < allowed_mb) return;
+    said.why = CrashSaid::Why::memory;
+    said.what = "The game's memory was full, and it stopped without a word: most likely the console closed it for that.";
+    said.advice = "Start the game again and load your last save. A lower output resolution on the Graphics tab leaves more memory free.";
+    said.line = std::to_string(most) + " of " + std::to_string(allowed_mb) + " MB were in use in its last seconds";
+}
+
+// "4640, 4655, 5071 MB": every other of the last ten seconds' samples, for the launcher's log
+inline std::string last_seconds(const std::vector<LastMinute::Sample>& last) {
+    std::string text;
+    const size_t from = last.size() > 20 ? last.size() - 20 : 0;
+    for (size_t i = from; i < last.size(); ++i)
+        if ((last.size() - 1 - i) % 2 == 0) text += (text.empty() ? "" : ", ") + std::to_string(last[i].used_mb);
+    return text.empty() ? text : text + " MB";
+}
+
 // The report, and the oldest of more than ten taken away. "" when it could not be written
 inline std::filesystem::path save_crash_report(const std::filesystem::path& folder, const std::tm& now, const CrashSaid& said, const std::string& about,
                                                const std::string& version, const std::string& status, const std::string& game_log,
-                                               const std::string& launcher_log) {
+                                               const std::string& launcher_log, const std::vector<LastMinute::Sample>& memory = {}) {
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(folder, ec);
@@ -115,8 +139,12 @@ inline std::filesystem::path save_crash_report(const std::filesystem::path& fold
         std::ofstream f(file, std::ios::binary | std::ios::trunc);
         f << "YeetShot crash report, written " << when << "\n\nWhat happened: " << said.what << "\n";
         if (!said.line.empty()) f << "The log says: " << said.line << "\n";
-        f << "The game ran with: " << version << "\nIts last status: " << status << "\nThis app: " << about
-          << "\n\n==== The game's log, its last lines (longshot_log.txt) ====\n" << (game_log.empty() ? "(there is none)\n" : game_log)
+        f << "The game ran with: " << version << "\nIts last status: " << status << "\nThis app: " << about << "\n";
+        if (!memory.empty()) {
+            f << "\n==== Its memory to the end, twice a second (MB in use, by the app's own count, the game's code in it) ====\n";
+            for (const LastMinute::Sample& s : memory) f << s.time << "  " << s.used_mb << "  " << s.own_mb << "  " << s.code_mb << "\n";
+        }
+        f << "\n==== The game's log, its last lines (longshot_log.txt) ====\n" << (game_log.empty() ? "(there is none)\n" : game_log)
           << "\n==== The launcher's log, its last lines (launcher.log) ====\n" << (launcher_log.empty() ? "(there is none)\n" : launcher_log);
         f.flush();
         if (!f) return {};

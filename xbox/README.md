@@ -311,7 +311,7 @@ Both are in the drive's `Longshot` folder; a report needs both, and `longshot_lo
 | `status: ... THE PICTURE STANDS STILL` (both) | 45 s with no new picture: whether the game or the renderer stopped; `longshot_log.txt` then has a line for each game thread |
 | `longshot_log.txt`: `mem: the game is told of ... MB free` | when the game starts or stops letting go of the areas it left, and why |
 | `launcher.log`: `The game crashed (...)` | at the next start: a crash, or the console ended it, and where its report is |
-| `crash_reports\crash_<date>_<time>.txt` | why, as far as the logs show, the last status, and the last lines of both logs (`xbox/app/crash_report.h`) |
+| `crash_reports\crash_<date>_<time>.txt` | why, as far as the logs show, the last status, the memory in use through the last minute, and the last lines of both logs (`xbox/app/crash_report.h`) |
 | `launcher.log`: `The menu's graphics are closed while the game runs` | the app's memory before and after (`xbox/app/page_cover.h`) |
 
 Presses read but none given: something in the game's side holds them back (the 4.0.39 bug of issue 15). None read: the console's side.

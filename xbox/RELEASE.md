@@ -22,6 +22,8 @@ A Series S played Kokiri Forest for 24 minutes, but two earlier runs ended: one 
 5,120 MB.
 - **At the limit YeetShot now also gives back the slow shader pipelines made ahead that the game has not used**, so there is room again
   before something fails. If the game wants one later, it is made then.
+- **A crash report now shows the memory in use through the last minute**, twice a second, and says it when the memory was full at the end. A game
+  that stopped without a word left nothing of that before.
 - When Precompile stops early, the log now says why: as many pipelines as fit beside the game are made, and the others during play.
 - When the game's build has to try its last step again, the build log says what the linker reported.
 
