@@ -2974,12 +2974,16 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
         if (!console_at || now - console_at > 5'000'000) console_at = now, console_count();
     }
     if (!memory.fits(bytes, limit)) {
-        static int64_t refused = 0;
-        if (++refused <= 16 || refused % 1000 == 0)
+        // (after the first ones a line every 5 s: some 1,400 of them were in a player's log, issue 34)
+        static int64_t refused = 0, said_at = 0;
+        const int64_t now = work_clock();
+        if (++refused <= 16 || now - said_at > 5'000'000'000) {
+            said_at = now;
             logf("d3d12: no room for %s of %.1f MB: %llu MB in use (%llu by the process's own count, %llu by the console's), the limit is "
                  "%llu now (RX_D3D12_HARD_LIMIT_MB); left out until there is (%lld so far)", what, (double)bytes / 1048576.0,
                  (unsigned long long)(memory.now() >> 20), (unsigned long long)(memory.of(MemoryCount::kOwn) >> 20),
                  (unsigned long long)(memory.of(MemoryCount::kConsole) >> 20), (unsigned long long)(limit >> 20), (long long)refused);
+        }
         return false;
     }
     memory.add(bytes);
