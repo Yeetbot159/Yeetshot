@@ -24,6 +24,8 @@ $triple = 'x86_64-pc-windows-gnullvm'
 $zstd = Join-Path $env:RUNNER_TEMP 'zstd'
 New-Item -ItemType Directory -Force $zstd | Out-Null
 Invoke-WebRequest 'https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-v1.5.7-win64.zip' -OutFile "$zstd\z.zip"
+$sha = (Get-FileHash "$zstd\z.zip" -Algorithm SHA256).Hash.ToLower()
+if ($sha -ne 'acb4e8111511749dc7a3ebedca9b04190e37a17afeb73f55d4425dbf0b90fad9') { throw "zstd's archive: sha256 $sha is not the pinned one" }
 Expand-Archive "$zstd\z.zip" -DestinationPath $zstd -Force
 $zstdExe = (Get-ChildItem $zstd -Recurse -Filter 'zstd.exe' | Select-Object -First 1).FullName
 if (-not $zstdExe) { throw 'no zstd.exe in the archive' }

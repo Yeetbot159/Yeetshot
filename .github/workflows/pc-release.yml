@@ -12,7 +12,7 @@ jobs:
   build-and-release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
       # (llvm-mingw for the builder's C crates, the CPM headers + DirectX-Headers for the D3D12 renderer, and FFmpeg 9.0.2
       # + dav1d for host/nn_video.c)
@@ -22,13 +22,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tools = "$env:RUNNER_TEMP\tools"
           New-Item -ItemType Directory -Force $tools | Out-Null
+          $fetch = '.\.github\actions\xbox-setup\fetch.ps1'   # (checks each file's SHA-256: tools.lock's)
           $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
           $cpm = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/cpm-linux-x64/v1.4.345-vulkan-sdk-1.4.341.0-v3.3.0/5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb-cpm.tar.zst"
           $ffmpeg = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-windows-x64/9.0.2-dav1d-1.5.4/d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092-ffmpeg.tar.zst"
-          Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
-          Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
-          Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst"
-          pip install zstandard
+          & $fetch $mingw "$tools\llvm-mingw.tar.zst" 3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab
+          & $fetch $cpm "$tools\cpm.tar.zst" 5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb
+          & $fetch $ffmpeg "$tools\ffmpeg.tar.zst" d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092
+          pip install --require-hashes --only-binary=:all: -r .github\actions\xbox-setup\requirements-pc.txt
+          if ($LASTEXITCODE) { throw "pip install failed ($LASTEXITCODE)" }
           $env:LONGSHOT_TOOLS = $tools
           python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; [zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,i),'rb'),open(os.path.join(d,o),'wb')) for i,o in [('llvm-mingw.tar.zst','llvm-mingw.tar'),('cpm.tar.zst','cpm.tar'),('ffmpeg.tar.zst','ffmpeg.tar')]]"
           if ($LASTEXITCODE) { throw "decompressing the tools failed ($LASTEXITCODE)" }
@@ -41,10 +43,12 @@ jobs:
           if ($LASTEXITCODE) { throw "FFmpeg did not unpack ($LASTEXITCODE)" }
           if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe" }
           if (-not (Test-Path "$tools\ffmpeg\lib\libavcodec.a")) { throw "no libavcodec.a under $tools\ffmpeg" }
-          # (Microsoft's DirectX-Headers, not in tools.lock)
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
-          if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
+          # (Microsoft's DirectX-Headers, not in tools.lock: this commit)
+          git init -q "$tools\directx-headers"
           git -C "$tools\directx-headers" sparse-checkout set include
+          git -C "$tools\directx-headers" fetch -q --depth 1 https://github.com/microsoft/DirectX-Headers.git 364a2f4446b845e2046b3121a5d315e9e4e12f78
+          if ($LASTEXITCODE) { throw "DirectX-Headers did not arrive ($LASTEXITCODE)" }
+          git -C "$tools\directx-headers" checkout -q FETCH_HEAD
           if ($LASTEXITCODE) { throw "DirectX-Headers did not check out its include folder ($LASTEXITCODE)" }
           "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
 
@@ -173,16 +177,22 @@ jobs:
           }
           [System.IO.File]::WriteAllText($sums, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
           $key = Join-Path $env:RUNNER_TEMP 'release.pem'
-          [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
-          & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
-          if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
-          # (base64-DER, no line breaks, no BOM: [Convert] is more reliable than openssl base64 on the runner)
-          $der = [System.IO.File]::ReadAllBytes("$env:RUNNER_TEMP\sums.sig.der")
-          [System.IO.File]::WriteAllText("$out\SHA256SUMS.sig", [Convert]::ToBase64String($der), [System.Text.UTF8Encoding]::new($false))
-          # (check the signature with the key's own public half before it is uploaded)
-          & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
-          $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
-          if ($v -notmatch 'Verified OK') { throw "the signature did not verify: $v" }
+          # (the key is on the disk only while it signs: the steps after this one never see it)
+          try {
+            [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+            & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
+            if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
+            # (base64-DER, no line breaks, no BOM: [Convert] is more reliable than openssl base64 on the runner)
+            $der = [System.IO.File]::ReadAllBytes("$env:RUNNER_TEMP\sums.sig.der")
+            [System.IO.File]::WriteAllText("$out\SHA256SUMS.sig", [Convert]::ToBase64String($der), [System.Text.UTF8Encoding]::new($false))
+            # (check the signature with the key's own public half before it is uploaded)
+            & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
+            $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
+            if ($v -notmatch 'Verified OK') { throw "the signature did not verify: $v" }
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path $key) { throw 'the signing key is still on the disk' }
           Write-Host "signed $sums ($($files.Count) files)"
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -201,7 +211,7 @@ jobs:
 
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65   # v2.6.2
         with:
           body_path: ${{ contains(github.ref_name, '-nightly-') && 'nightly-pc-notes.md' || 'docs/install-pc.md' }}
           prerelease: ${{ contains(github.ref_name, '-nightly-') }}

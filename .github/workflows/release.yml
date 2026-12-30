@@ -33,7 +33,7 @@ jobs:
       nightly: ${{ steps.look.outputs.nightly }}
       release: ${{ steps.look.outputs.release }}   # (the tag of the release this run makes; empty: none)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - id: look
         shell: bash
         run: |
@@ -98,7 +98,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
       # (first, so a broken launcher fails before the minutes the builds take; it needs only Visual Studio's cl)
       - name: Test the launcher's portable parts
@@ -223,7 +223,7 @@ jobs:
           CXX_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\clang++.exe
           AR_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\llvm-ar.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: part-${{ matrix.part }}
           path: release-parts/
@@ -235,7 +235,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
       # (the package version is the release notes' own; a tag that names another one stops here. A nightly's is between the last
       # release's and this one's, 4.0.45.<run> before 4.0.46.0, so that it installs over the one and the other over it: Windows
@@ -266,7 +266,7 @@ jobs:
 
       - uses: ./.github/actions/xbox-setup
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           pattern: part-*
           path: release-parts
@@ -312,23 +312,29 @@ jobs:
           # (the signed bytes are exactly the uploaded file's: no BOM, no trailing newline)
           [System.IO.File]::WriteAllText($sums, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
           $key = Join-Path $env:RUNNER_TEMP 'release.pem'
-          [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
-          & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
-          if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
-          # (base64-DER, no line breaks, no BOM: [Convert] is more reliable than openssl base64 on the runner)
-          $der = [System.IO.File]::ReadAllBytes("$env:RUNNER_TEMP\sums.sig.der")
-          [System.IO.File]::WriteAllText('xbox\out\SHA256SUMS.sig', [Convert]::ToBase64String($der), [System.Text.UTF8Encoding]::new($false))
-          # (check the signature with the key's own public half before it is uploaded)
-          & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
-          $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
-          if ($v -notmatch 'Verified OK') { throw "the signature did not verify: $v" }
+          # (the key is on the disk only while it signs: the steps after this one never see it)
+          try {
+            [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+            & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
+            if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
+            # (base64-DER, no line breaks, no BOM: [Convert] is more reliable than openssl base64 on the runner)
+            $der = [System.IO.File]::ReadAllBytes("$env:RUNNER_TEMP\sums.sig.der")
+            [System.IO.File]::WriteAllText('xbox\out\SHA256SUMS.sig', [Convert]::ToBase64String($der), [System.Text.UTF8Encoding]::new($false))
+            # (check the signature with the key's own public half before it is uploaded)
+            & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
+            $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
+            if ($v -notmatch 'Verified OK') { throw "the signature did not verify: $v" }
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path $key) { throw 'the signing key is still on the disk' }
           Write-Host "signed $sums ($($files.Count) files)"
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
 
       - name: Keep the test package
         if: needs.look.outputs.release == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: Longshot-xbox-test
           path: |
@@ -345,7 +351,7 @@ jobs:
 
       - name: Create the release
         if: needs.look.outputs.release != ''
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65   # v2.6.2
         with:
           # (a run started by hand has no tag: made here, at the commit that was built)
           tag_name: ${{ needs.look.outputs.release }}

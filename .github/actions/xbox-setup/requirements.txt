@@ -1,0 +1,5 @@
+# The Python packages of a release build, by the SHA-256 of their files (pip install --require-hashes): x64 Windows only.
+# numpy and texture2ddecoder go in the console's package too.
+zstandard==0.26.0 --hash=sha256:df8111f0f6c215fd9adc7dca90249d72a6e01d34b190f0ee0f49d04cdab23e8e
+numpy==2.6.0 --hash=sha256:5b527e3b2b601d6c9cd38ff18bdc06c8a78f22d79f2c691044d0e21302c57774
+texture2ddecoder==1.0.6 --hash=sha256:1bad8209d9dfbfc7daf13ea2e545236ea2bbc1e423b2992b6e7563909975a47b

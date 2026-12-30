@@ -6,13 +6,14 @@ runs:
   using: composite
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
       with:
         python-version: '3.14'
 
     - name: Fetch the build tools (llvm-mingw + the CPM headers) and DirectX-Headers
       shell: pwsh
       run: |
+        $fetch = '.\.github\actions\xbox-setup\fetch.ps1'   # (checks each file's SHA-256: tools.lock's)
         # (same archives tools.lock names; installed by "longshot-builder dev tools install" locally)
         $ErrorActionPreference = 'Stop'
         $tools = "$env:RUNNER_TEMP\tools"
@@ -22,11 +23,11 @@ runs:
         # (FFmpeg 9.0.2 + dav1d 1.5.4, static: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile
         # links the four libs from LONGSHOT_FFMPEG's prefix)
         $ffmpeg = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-windows-x64/9.0.2-dav1d-1.5.4/d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092-ffmpeg.tar.zst"
-        Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
-        Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
-        Invoke-WebRequest $ffmpeg -OutFile "$tools\ffmpeg.tar.zst" -MaximumRetryCount 6 -RetryIntervalSec 10
+        & $fetch $mingw "$tools\llvm-mingw.tar.zst" 3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab
+        & $fetch $cpm "$tools\cpm.tar.zst" 5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb
+        & $fetch $ffmpeg "$tools\ffmpeg.tar.zst" d321d7379d5c0675ade707d210da289f11204bdec8b86efefd0d2d24dde4a092
         # (numpy and texture2ddecoder (MIT) go in the package too: the console's texture downscaler imports them, build.ps1)
-        pip install zstandard numpy texture2ddecoder==1.0.6
+        pip install --require-hashes --only-binary=:all: -r .github\actions\xbox-setup\requirements.txt
         if ($LASTEXITCODE) { throw "pip install failed ($LASTEXITCODE)" }
         # (the folder reaches Python through the environment: written into a '-c' string, its backslashes are escapes
         # ('\t' a tab, '\a' a bell), so Python could not open the archives and neither tar nor the build ever had a
@@ -44,15 +45,16 @@ runs:
         tar -xf "$tools\ffmpeg.tar" -C "$tools\ffmpeg"
         if ($LASTEXITCODE) { throw "FFmpeg did not unpack ($LASTEXITCODE)" }
         if (-not (Test-Path "$tools\ffmpeg\lib\libavcodec.a")) { throw "no libavcodec.a under $tools\ffmpeg" }
-        # (Microsoft's DirectX-Headers, not in tools.lock)
+        # (Microsoft's DirectX-Headers, not in tools.lock: this commit)
+        git init -q "$tools\directx-headers"
+        git -C "$tools\directx-headers" sparse-checkout set include
         foreach ($try in 1..5) {   # (GitHub's servers turn a request away now and then)
-          if (Test-Path "$tools\directx-headers") { Remove-Item -Recurse -Force "$tools\directx-headers" }
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
+          git -C "$tools\directx-headers" fetch -q --depth 1 https://github.com/microsoft/DirectX-Headers.git 364a2f4446b845e2046b3121a5d315e9e4e12f78
           if (-not $LASTEXITCODE) { break }
           Start-Sleep -Seconds 10
         }
-        if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
-        git -C "$tools\directx-headers" sparse-checkout set include
+        if ($LASTEXITCODE) { throw "DirectX-Headers did not arrive ($LASTEXITCODE)" }
+        git -C "$tools\directx-headers" checkout -q FETCH_HEAD
         if ($LASTEXITCODE) { throw "DirectX-Headers did not check out its include folder ($LASTEXITCODE)" }
         if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe under $tools\llvm-mingw" }
         "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
