@@ -3,8 +3,9 @@
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
 
-An experimental build. **No player has confirmed on a console yet that the fix below ends the freezes.** It comes from a player's report, and
-was tested on a PC. If something goes wrong, the last section says what to send.
+An experimental build. **One player has run the fix below on a Series S, in a test build:** 112 minutes, and the picture went on where it had stopped
+for good before. Near the memory limit the game was still slow, 10 to 18 pictures a second for 12 minutes. The rest was tested on a PC only. If
+something goes wrong, the last section says what to send.
 Everything in [4.1.2](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.1.2) is in it. One of its fixes is confirmed on a Series S, with
 a test build: the game's code stays in memory. Kokiri Forest ran for 14 minutes without a crash, at 60 pictures a second from minute 11 to 13, with the Insert menu open.
 
@@ -49,11 +50,19 @@ game's 4,063 compute shaders, because the driver keeps none between starts and t
 
 No console has run this yet.
 
-## A build waits about three minutes less on a Series S (issues 38 and 39)
+## Loading an area takes up to 320 MB less on a Series S (issue 41)
+As an area loads, YeetShot looks whether two very large textures are still empty, so that it need not make them. That look used up their full size,
+288 and 32 MB, although the game had stored nothing there. The memory came back with the next picture, but during a load there is none. A Series S
+session ended at its memory limit seconds after another such look, at 64 MB.
+- **Memory the game has never used is no longer read.** Whether this prevents crashes while loading is not known until players have tried it.
+
+## A build waits less on a Series S (issues 38, 39 and 41)
 At the end of a build YeetShot joins the game's 623 files. Since 4.1.2 it gave the linker a list of them first, up to three times. On a Series S
 the system refused one file or another at every try, and the build waited over three minutes before it
 went on with one large file, which worked at its first or second try.
 - **The large file is used from the second try on.**
+- **If the system refuses that one too, YeetShot tries again every 20 seconds**, not after one, two and four minutes. One build waited seven minutes there,
+  and then joined the files in ten seconds.
 
 ## When the game crashes
 - **YeetShot tells you.** A pop-up says that the game crashed, why as far as the logs show, and what you can try.

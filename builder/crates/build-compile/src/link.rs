@@ -356,11 +356,18 @@ fn bundled(args: &[String], objects: &[PathBuf], archive: &Path, own: &[String])
 }
 
 /// How long to wait before a link whose linker left out a file ([`Linked::input_left_out`]) runs for the next time, after
-/// `tries` of them; `None`: it has had its last. The console is short of resources then, for as long as the game's files are
+/// `waited` in all; `None`: it has had its last. The console is short of resources then, for as long as the game's files are
 /// checked beside the link (639 s on a player's Series S), and three links in a row with no wait all failed (issue 23).
-fn left_out_wait(tries: usize, console: bool) -> Option<Duration> {
+/// `ready`: the objects are in one file already, which the next try takes as it is. Such a try is over in 3 s when it is refused,
+/// so it comes every 20 s: one Series S was refused three times 60, 120 and 240 s apart, and then linked in 10 s (issue 41).
+fn left_out_wait(waited: Duration, ready: bool, console: bool) -> Option<Duration> {
     let waits: &[u64] = if console { &[15, 60, 120, 240, 240] } else { &[1, 3] };
-    waits.get(tries.checked_sub(1)?).map(|&s| Duration::from_secs(s))
+    let mut all = 0;
+    let next = waits.iter().find(|&&s| {
+        all += s;
+        waited.as_secs() < all
+    })?;
+    Some(Duration::from_secs(if ready { (*next).min(20) } else { *next }))
 }
 
 /// A symbol that only this COFF object defines (`Ok(Some(name))`), or that it has nothing a link could miss (`Some("")`:
@@ -584,6 +591,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let mut held: Option<PathBuf> = None; // (the last try's archive: there while the next is made, so theirs differ)
     let mut kept: Option<(PathBuf, Vec<String>)> = None; // (the last try's archive with its symbols, for the next to use)
     let mut tries = 0;
+    let (mut waited, mut told) = (Duration::ZERO, String::new()); // (between the tries, and what the linker said of the last)
     let console = crate::pace::Pace::from_env().console();
     let limit = if console { CONSOLE_LINK_LIMIT } else { crate::compile::UNIT_LIMIT };
     let out = loop {
@@ -659,7 +667,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         if one_file
             && failed
             && (this.input_left_out() || list && object_refused(&this.said))
-            && let Some(wait) = left_out_wait(tries, console)
+            && let Some(wait) = left_out_wait(waited, !list && this.objects_left_out(), console)
         {
             log(&format!(
                 "  (the linker could not open a file, the system is short of memory or resources{}: linking again in {} s, try {})",
@@ -668,10 +676,14 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
                 tries + 1
             ));
             // (which file, and what the system said of it: none of the players' logs had it)
-            for line in first_lines(&this.said) {
-                log(&format!("    {line}"));
+            if this.said != told {
+                for line in first_lines(&this.said) {
+                    log(&format!("    {line}"));
+                }
+                told.clone_from(&this.said);
             }
             std::thread::sleep(wait);
+            waited += wait;
             // (all the objects left out: this archive was not read, and is as good as another, minutes to a USB drive)
             if list {
                 let _ = std::fs::remove_file(&archive);
@@ -997,12 +1009,28 @@ mod tests {
     /// Issue 23: three links in a row failed on a console short of resources for the 10 minutes the game's files are checked.
     #[test]
     fn a_link_that_left_a_file_out_waits_for_the_console() {
-        let waits = |console| (1..).map_while(move |t| left_out_wait(t, console)).collect::<Vec<_>>();
-        let all: Duration = waits(true).iter().sum();
-        assert!(waits(true).len() >= 4 && all >= Duration::from_secs(639), "{all:?}");
-        assert!(waits(true).is_sorted() && waits(true)[0] <= Duration::from_secs(30), "the first soon");
-        assert!(waits(false).iter().sum::<Duration>() < Duration::from_secs(10), "a PC has room");
-        assert_eq!(left_out_wait(0, true), None);
+        // (the first try has the objects by a list; from the second on they are in one file, or in none a try could use again)
+        let waits = |ready: bool, console| {
+            let mut all = Duration::ZERO;
+            std::iter::from_fn(|| {
+                let wait = left_out_wait(all, ready && !all.is_zero(), console)?;
+                all += wait;
+                Some(wait)
+            })
+            .collect::<Vec<_>>()
+        };
+        for ready in [false, true] {
+            let console = waits(ready, true);
+            let all: Duration = console.iter().sum();
+            assert!(console.len() >= 4 && all >= Duration::from_secs(639) && all < Duration::from_secs(900), "{all:?}");
+            assert!(console.is_sorted() && console[0] <= Duration::from_secs(30), "the first soon");
+            assert!(waits(ready, false).iter().sum::<Duration>() < Duration::from_secs(10), "a PC has room");
+        }
+        assert_eq!(waits(false, true), [15, 60, 120, 240, 240].map(Duration::from_secs));
+        assert!(
+            waits(true, true).iter().all(|w| *w <= Duration::from_secs(20)),
+            "issue 41: the file is there, a try costs little"
+        );
     }
 
     #[test]
