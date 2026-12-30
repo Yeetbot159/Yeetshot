@@ -10,7 +10,7 @@ rust-version.workspace = true
 serde.workspace = true
 tracing.workspace = true
 # (TLS: rustls with ring, the system's trusted certificates; no OpenSSL, no second TLS stack)
-rustls = { version = "=0.23.40", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "=0.8.3"
 # (WebSockets over the engine's own pinned TLS stream; its handshake only, no TLS of its own)
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
