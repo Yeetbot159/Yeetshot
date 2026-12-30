@@ -770,6 +770,84 @@ int main(int argc, char** argv) {
             else printf("FAILED: integers stored %s show %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
         }
     }
+    // a shader reads a 3D texture, and a later layer of an array, as a plain 2D texture, which D3D12 has no view for: it gets the first
+    // slice and that layer, and what is written there later too. First of render targets the game cleared, then of guest memory's
+    {
+        const uint32_t code[] = {0x00027919, 0, 0x00002100, 0x000fe200,               // S2R R2, SR_TID.X
+                                 0x00037919, 0, 0x00002200, 0x000fe200,               // S2R R3, SR_TID.Y
+                                 0x02047b66, 0x30800803, 0x049e01ff, 0x001fc200,      // TLD.LZ.2D R4, texture 0, [R2, R3]
+                                 0x02007b9b, 0x60804804, 0x00100f00, 0x000fe200,      // SUST.P.2D.RGBA image 0, [R2], R4
+                                 0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+        MadeUp m(15);
+        const uint32_t bytes = sizeof code, side = 16;
+        for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+        memcpy(m.control + 0x5c, &side, 4);
+        const uint64_t at = kPool + 0x3900000;
+        memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, code, sizeof code);
+        nvn_prog prog{};
+        prog.magic = 1, prog.nstage = 1, prog.serial = 3000;
+        prog.sd[0] = {at + 0x1000, at};
+        const nvn_tex image = texture(kPool + 0x100000, 16, 16, NVN_FORMAT_RGBA8, ++serial);
+        const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        nvn_view ints{};
+        ints.set_format = 1, ints.format = NVN_FORMAT_R32UI;
+        s.r->nvn_register_texture(500, &image, &ints);
+        const uint32_t first = 0xFF40C020, other = 0xFF102030, later = 0xFF205010;   // (as a float's bits: the texels are R32F)
+        int id = 501;
+        for (const bool volume : {true, false})
+            for (const bool memory : {false, true}) {
+                nvn_tex t{};
+                t.magic = 1, t.serial = ++serial, t.gpu = kPool + 0x3A00000 + (uint64_t)(id - 501) * 0x40000;
+                t.d.target = volume ? NVN_TEXTURE_TARGET_3D : NVN_TEXTURE_TARGET_2D_ARRAY, t.d.format = NVN_FORMAT_R32F;
+                t.d.width = t.d.height = 16, t.d.depth = 4, t.d.levels = 1;
+                t.d.swizzle_r = NVN_TEXTURE_SWIZZLE_R, t.d.swizzle_g = NVN_TEXTURE_SWIZZLE_G, t.d.swizzle_b = NVN_TEXTURE_SWIZZLE_B,
+                t.d.swizzle_a = NVN_TEXTURE_SWIZZLE_A;
+                nvn_tex_layout(&t.d, &t.L);
+                NEED(t.L.size <= 0x40000);
+                nvn_view layer{};
+                const int wanted = volume ? 0 : 2;
+                if (!volume) layer.set_layers = 1, layer.min_layer = uint16_t(wanted), layer.nlayers = 1;
+                s.r->nvn_register_texture(id, &t, &layer);
+                for (const uint32_t value : {first, later}) {
+                    Commands c;
+                    if (memory) {   // (all of it one value: how a volume's slices lie is the layout's own test)
+                        if (value == later) break;
+                        const uint64_t from = volume ? 0 : t.L.layer_size * 2, n = volume ? t.L.size : t.L.layer_size;
+                        for (uint64_t k = 0; k < t.L.size / 4; k++) memcpy(guest + t.gpu + k * 4, &other, 4);
+                        for (uint64_t k = 0; k < n / 4; k++) memcpy(guest + t.gpu + from + k * 4, &value, 4);
+                    } else {
+                        for (int k = 0; k < 4; k++) {
+                            nvn_p_set_rt rt{};
+                            rt.n = 1, rt.color[0] = &t, rt.has_cview[0] = 1;
+                            rt.cview[0].set_layers = 1, rt.cview[0].min_layer = uint16_t(k), rt.cview[0].nlayers = 1;
+                            c.add(NOP_SET_RT, rt);
+                            nvn_p_clear_color cc{0, 15, {0, 0, 0, 0}};
+                            memcpy(&cc.rgba[0], k == wanted ? &value : &other, 4);
+                            c.add(NOP_CLEAR_COLOR, cc);
+                        }
+                    }
+                    nvn_p_bind_handles x{}, i{};
+                    x.stage = i.stage = 5, x.n = i.n = 1, x.h[0] = uint32_t(id), i.h[0] = 500;
+                    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+                    c.add(NOP_BIND_TEX, x), c.add(NOP_BIND_IMG, i);
+                    c.add(NOP_DISPATCH, nvn_p_dispatch{1, 1, 1, 0});
+                    nvn_p_copy_tt to{};
+                    to.src = &image, to.dst = &shown, to.sr = {0, 0, 0, 16, 16, 1}, to.dr = {0, 0, 0, 1280, 720, 1};
+                    c.add(NOP_COPY_T2T, to);
+                    c.end();
+                    const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+                    s.r->nvn_submit_q(&handle, 1, 1);
+                    const int crop[4] = {0, 0, 1280, 720};
+                    s.r->nvn_present(&shown, crop);
+                    NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                    const char* what = volume ? "a 3D texture's first slice" : "an array's third layer";
+                    if (last_pixel[0] == value && last_pixel[1] == value)
+                        printf("%s read as 2D%s: %08x\n", what, memory ? ", of guest memory" : value == later ? ", written again" : "", value);
+                    else printf("FAILED: %s read as 2D%s shows %08x and %08x, not %08x\n", what, memory ? ", of guest memory" : "", last_pixel[0], last_pixel[1], value), failures++;
+                }
+                id++;
+            }
+    }
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {

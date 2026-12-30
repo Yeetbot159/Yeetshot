@@ -40,6 +40,12 @@ times, while two of its three workers had nothing to do.
   never made ahead, so what it draws was missing for the first minutes of every visit.
 - **Two are made at a time** instead of one while the menus and the opening play.
 
+## Textures that were read wrong
+A shader can read one slice of a 3D texture, one layer of a texture array or one cube of several as if it were a plain texture. The console's
+renderer had no way to do that: the slice was read as black, and any later layer or cube as the first one. A tester's log shows the
+game doing it with a 3D texture. All three are read correctly now. What it changes in the picture is not seen on a console yet.
+
+## The Great Deku Tree
 No log so far shows the Great Deku Tree itself failing: the Series S runs ended before it, in the forest, by the slowdown, the memory or this
 freeze. If you still cannot get to it, please send the logs.
 

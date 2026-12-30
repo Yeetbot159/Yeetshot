@@ -888,6 +888,7 @@ Target* target_for(const nvn_tex* t) {
 
 void target_rendered(Target* t) {
     if (!t) return;
+    t->writes++;
     // (a use as well: a target a queue kept bound across a present is drawn into with no new binding, target_for's stamp)
     t->used_present = t->written_present = targets_now;
     if (t->first_present >= 0) return;
@@ -1343,6 +1344,7 @@ struct Tex {
     uint64_t bytes = 0;        // (its VRAM)
     uint64_t used_frame = 0;   // (the presents counted when a draw, a copy or an upload last took it: textures_frame's age)
     SrvCache srvs;             // (its SRVs made so far)
+    std::vector<std::unique_ptr<FlatCopy>> flats;
     int32_t heap = -1;         // (placed: its heap in tex_heaps, its range `span` bytes at `at`, `align` aligned; -1: committed)
     uint64_t at = 0, span = 0, align = 0;
     uint64_t moved_at = 0;     // (the timeline's value of the list that copied it where it is, tex_move: let go once past it)
@@ -2067,7 +2069,7 @@ void target_refresh(Target* rt, const nvn_tex* t, const SampleFormat& tf) {
     if (rt->drawn || rt->depth || !storage_written_since(t->gpu, t->L.size, rt->upload_gen)) return;
     target_state(rt, D3D12_RESOURCE_STATE_COPY_DEST);
     if (upload_texels(rt->res.get(), t->gpu, t->d, t->L, tf, 1, res_layers(desc_of(rt->res.get()))))
-        rt->upload_gen = memory_generation();
+        rt->upload_gen = memory_generation(), rt->writes++;
     st_uploads++;
 }
 
@@ -2111,6 +2113,90 @@ void srv_memo_counts(int64_t out[2]) {
     out[0] = st_srv_memo, out[1] = st_srv_asked;
     st_srv_memo = st_srv_asked = 0;
 }
+
+namespace {
+/// Whether a shader's plain 2D or cube view of t starts at a later layer, or is of a 3D texture (FlatCopy)
+bool flat_wanted(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim) {
+    if (dim != D3D12_SRV_DIMENSION_TEXTURE2D && dim != D3D12_SRV_DIMENSION_TEXTURECUBE) return false;
+    return (v && v->set_layers && v->min_layer) || (t->d.target == NVN_TEXTURE_TARGET_3D && dim == D3D12_SRV_DIMENSION_TEXTURE2D);
+}
+
+/// (replay_mu) That view, through a copy of the layer or the first slice, made again when `writes` moved since the last one. res is rt's, or
+/// x's. false: none could be made
+bool flat_srv(ID3D12Resource* res, Target* rt, Tex* x, uint64_t writes, std::vector<std::unique_ptr<FlatCopy>>& flats, DXGI_FORMAT format,
+              UINT map, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    constexpr size_t kFlats = 8;
+    const D3D12_RESOURCE_DESC rd = desc_of(res);
+    const bool volume = rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    if ((!volume && rd.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) || rd.SampleDesc.Count > 1) return false;
+    const uint32_t layers = res_layers(rd), layer = volume ? 0 : std::min<uint32_t>(v && v->set_layers ? v->min_layer : 0, layers - 1);
+    const uint32_t w = (uint32_t)rd.Width, h = rd.Height, n = dim == D3D12_SRV_DIMENSION_TEXTURECUBE ? 6 : 1;
+    if (layer + n > layers) return false;
+    const bool bc = (rd.Format >= DXGI_FORMAT_BC1_TYPELESS && rd.Format <= DXGI_FORMAT_BC5_SNORM) ||
+                    (rd.Format >= DXGI_FORMAT_BC6H_TYPELESS && rd.Format <= DXGI_FORMAT_BC7_UNORM_SRGB);
+    FlatCopy* f = nullptr;
+    for (const auto& e : flats)
+        if (e->w == w && e->h == h && e->layer == layer && e->layers == n) f = e.get();   // (its format and levels are the texture's for good)
+    if (!f) {
+        static uint64_t no_room = ~0ull;   // (the present it was last refused at: not asked again in it)
+        if (flats.size() >= kFlats || no_room == targets_now) return false;
+        D3D12_RESOURCE_DESC fd = rd;
+        fd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, fd.DepthOrArraySize = (UINT16)n, fd.Alignment = 0;
+        fd.Flags = D3D12_RESOURCE_FLAG_NONE, fd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        const uint64_t takes = allocation_of(fd).SizeInBytes;
+        if (takes == ~0ull || !memory_room(takes, "a copy of one layer")) return no_room = targets_now, false;
+        auto made = std::make_unique<FlatCopy>();
+        made->w = w, made->h = h, made->layer = layer, made->layers = n;
+        D3D12_HEAP_PROPERTIES hp{};
+        hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &fd, made->state, nullptr, IID_PPV_ARGS(made->res.put())),
+                       "CreateCommittedResource (a copy of one layer)"))
+            return false;
+        name_object(made->res.get(), "a copy of layer %u, %ux%u", layer, w, h);
+        static int told;
+        if (told++ < 16)
+            logf("d3d12: a shader samples %s of a texture (DXGI format %d, %ux%u, %u levels) as a plain %s: through a copy of %llu KB",
+                 volume ? "the first slice" : "a later layer", (int)rd.Format, w, h, (unsigned)rd.MipLevels,
+                 n > 1 ? "cube" : "2D one", (unsigned long long)takes >> 10);
+        flats.push_back(std::move(made));
+        f = flats.back().get();
+    }
+    if (f->of != res || f->at != writes) {
+        ID3D12GraphicsCommandList* c = cmd();
+        if (!c) return false;
+        transition(f->res.get(), f->state, D3D12_RESOURCE_STATE_COPY_DEST);
+        const uint32_t levels = std::max<uint32_t>(1, rd.MipLevels);
+        for (uint32_t m = 0; m < levels; m++) {
+            // (the level's state as it was: the same op may have it bound)
+            const D3D12_RESOURCE_STATES was = rt ? rt->level_states[std::min<size_t>(m, rt->level_states.size() - 1)] : x->state;
+            if (rt) target_level_state(rt, m, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            else transition(res, x->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+            to.pResource = f->res.get(), to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            from.pResource = res, from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            const auto side = [&](uint32_t s) { return bc ? (std::max(1u, s >> m) + 3) & ~3u : std::max(1u, s >> m); };   // (whole blocks)
+            const D3D12_BOX slice{0, 0, 0, side(w), side(h), 1};
+            for (uint32_t k = 0; k < n; k++) {
+                to.SubresourceIndex = m + k * levels, from.SubresourceIndex = m + (layer + k) * levels;
+                c->CopyTextureRegion(&to, 0, 0, 0, &from, volume ? &slice : nullptr);
+            }
+            if (rt) target_level_state(rt, m, 1, was);
+        }
+        if (x) transition(res, x->state, kSampled);
+        list_copied();
+        f->of = res, f->at = writes;
+    }
+    transition(f->res.get(), f->state, kSampled);
+    nvn_view one{};
+    if (v) one = *v;
+    one.set_layers = 0;
+    if (volume) {   // (one level, as the Vulkan back end's)
+        one.base_level = one.set_levels ? one.base_level : 0;
+        one.set_levels = 1, one.nlevels = 1;
+    }
+    return make_srv(f->res.get(), format, map, &one, dim, at, &f->srvs);
+}
+}  // namespace
 
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,
                  uint32_t version) {
@@ -2196,6 +2282,7 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
             remember(rt, nullptr);
         }
         target_refresh(rt, t, tf);
+        if (flat_wanted(t, v, dim) && flat_srv(rt->res.get(), rt, nullptr, rt->writes, rt->flats, vf.view, map, v, dim, at)) return true;
         uint32_t level0, nlevels;   // (only the levels it samples: another may be drawn into meanwhile, the next of a chain)
         view_levels(rt->levels, v, &level0, &nlevels);
         nvn_view narrow;   // (a colour target the draw draws into: the levels before the one it draws, colour_view)
@@ -2234,6 +2321,9 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
     tex_used(x);
     if (!tex_refresh(x)) return false;
     transition(x->res.get(), x->state, kSampled);
+    if (flat_wanted(t, v, dim) &&
+        flat_srv(x->res.get(), nullptr, x, x->gpu_wrote + x->upload_gen * 0x9e3779b97f4a7c15ull, x->flats, vf.view, map, v, dim, at))
+        return true;
     if (make_srv(x->res.get(), vf.view, map, v, dim, at, &x->srvs)) return true;
     refused("its shape", t, dim);
     return false;
@@ -2325,7 +2415,7 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
             int_image_state(c, x->ints->ints.get(), x->ints->ints_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if (u.written) {
             x->ints_new = true, x->ints_op = ops_done;
-            x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now;
+            x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now, x->writes++;
         }
         D3D12_UNORDERED_ACCESS_VIEW_DESC id{};
         id.Format = DXGI_FORMAT_R32_UINT, id.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
@@ -2333,7 +2423,7 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
         return true;
     }
     target_level_state(x, level, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (its level only: a chain samples the one before)
-    if (u.written) x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now;
+    if (u.written) x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now, x->writes++;
     const D3D12_RESOURCE_DESC rd = desc_of(x->res.get());
     const uint32_t layers = res_layers(rd);
     const uint32_t first = std::min(layer0, layers - 1);
@@ -2465,6 +2555,7 @@ struct Held {
     void written() {
         if (target) {
             target->drawn = true, target->used = ++use_count, target->e5 = false, target->written_present = targets_now;
+            target->writes++;
         } else if (tex) {
             tex->gpu_wrote = ++use_count;
             tex->uploaded = true;   // (a copy of all of a new one: current with no upload, held_for's all)

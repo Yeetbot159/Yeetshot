@@ -311,6 +311,17 @@ struct SrvCache {
     std::vector<Entry> e;
     uint32_t next = 0;   // (the entry the next one made takes, once there are as many as are kept)
 };
+/// A 2D texture of one layer of an array, or of a 3D texture's first slice, for a shader that samples it as a plain 2D texture, or a
+/// cube of six later layers for one that samples it as a plain cube: D3D12 has no such view of any of them (the Vulkan back end makes one, gpu/vk/vk_texture.cpp). Its texels are copied when it is sampled
+/// after a write (d3d_texture.cpp flat_srv)
+struct FlatCopy {
+    Ref<ID3D12Resource> res;
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
+    uint32_t w = 0, h = 0, layer = 0, layers = 1;
+    const ID3D12Resource* of = nullptr;   // (what it was copied from, and at which of its writes)
+    uint64_t at = 0;
+    SrvCache srvs;
+};
 struct IntImage;   // (d3d_int_image.h)
 struct IntImageGone { void operator()(IntImage* x) const; };
 extern uint64_t ops_done;   // (replay_mu) the op stream's ops replayed: which one something was bound for
@@ -347,6 +358,8 @@ struct Target {
     std::unique_ptr<IntImage, IntImageGone> ints;
     bool ints_new = false;
     uint64_t ints_op = 0;                 // (ops_done as it was bound)
+    uint64_t writes = 0;                  // (what draws, clears, stores, copies and uploads wrote it: FlatCopy::at)
+    std::vector<std::unique_ptr<FlatCopy>> flats;
 };
 DXGI_FORMAT dxgi_format(int nvn_format, bool* depth, bool* stencil);
 Target* target_for(const nvn_tex* t);   // the render target for a texture, made (cleared to 0) on first use; null: none
