@@ -27,7 +27,7 @@ You need your own copy of the game. This repository and its releases hold **no g
 one**. Never commit, upload or share anything made from your game: builds, `romfs` and `exefs` folders, `.nup` files.
 
 > [!IMPORTANT]
-> **This is a test build, not a finished port.** Players have reached Kokiri Forest and the Great Deku Tree on real consoles,
+> **This is a test build, not a finished port.** Players have reached Kokiri Forest on real consoles,
 > and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
 
 **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
@@ -63,8 +63,8 @@ and no console report has come back yet.
 | Picture and sound | Works since 4.0.41 on a Series X and 4.0.43 on a Series S ([19](https://github.com/Yeetbot159/Yeetshot/issues/19), [21](https://github.com/Yeetbot159/Yeetshot/issues/21)) |
 | Controller | Works in a game built with 4.0.40 or newer |
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
-| Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles, and one on a Series X got inside the Great Deku Tree. On a Series S it could slow down to a picture in 10 seconds or run out of memory, and it stands still for a minute or more as the forest first loads. 4.1.2 changes all three, **not confirmed on a console yet** ([36](https://github.com/Yeetbot159/Yeetshot/issues/36), [38](https://github.com/Yeetbot159/Yeetshot/issues/38), [37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
-| Great Deku Tree | **Open.** The game can crash on the way there. One player on a Series X got inside ([31](https://github.com/Yeetbot159/Yeetshot/issues/31)) |
+| Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S it could slow down to a picture in 10 seconds or run out of memory, and it stands still for a minute or more as the forest first loads. 4.1.2 changes all three, **not confirmed on a console yet** ([36](https://github.com/Yeetbot159/Yeetshot/issues/36), [38](https://github.com/Yeetbot159/Yeetshot/issues/38), [37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
+| Great Deku Tree | **Open.** The game crashes on the way there, and nobody has got inside on a console yet ([31](https://github.com/Yeetbot159/Yeetshot/issues/31)) |
 | Lost Woods | **Open.** The game crashes when you go in. Full memory is the main suspect, not proven ([37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
 | The whole game, start to finish | Nobody has reported it |
 
