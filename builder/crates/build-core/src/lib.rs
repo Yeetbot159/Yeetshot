@@ -63,7 +63,7 @@ pub mod winusb;
 mod error;
 mod sys;
 
-pub use error::{Error, IoContext, NoCode, Result, disk_full, is_disk_full};
+pub use error::{Error, IoContext, NoCode, Result, disk_full, drive_fault, is_disk_full};
 
 /// An on/off switch's value, as the game reads one (`gpu/vk/compat/longshot_env.h`): `1`, `on`, `yes`, `true` on;
 /// empty, `0`, `off`, `no`, `false` off (any case, spaces around); `None` for any other word. The one parser of the

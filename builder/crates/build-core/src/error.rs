@@ -116,6 +116,20 @@ pub fn is_disk_full(e: &std::io::Error) -> bool {
     }
 }
 
+/// What a drive that could not read or write its own files said (`None`: another error). Nothing in the builder or the game
+/// files is wrong there, and the same file fails again until the drive is repaired.
+pub fn drive_fault(e: &std::io::Error) -> Option<&'static str> {
+    match e.raw_os_error()? {
+        // (Windows: ERROR_CRC, ERROR_IO_DEVICE, ERROR_FILE_CORRUPT, ERROR_DISK_CORRUPT)
+        23 if cfg!(windows) => Some("a read failed its data check"),
+        1117 if cfg!(windows) => Some("the drive reported an I/O error"),
+        1392 if cfg!(windows) => Some("the file or folder is corrupted and unreadable"),
+        1393 if cfg!(windows) => Some("the disk structure is corrupted and unreadable"),
+        5 if cfg!(unix) => Some("the drive reported an I/O error"), // (EIO)
+        _ => None,
+    }
+}
+
 /// A full drive said to the player (`disk_full`): where, and what to do.
 pub fn disk_full(path: &Path) -> Error {
     Error::player(

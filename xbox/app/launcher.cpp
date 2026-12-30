@@ -955,6 +955,7 @@ void run_or_measure_build() {
         // (a link that failed without the linker's own error, the objects not at fault, is retried once: the builder
         // keeps the lift and the objects and only links again)
         DWORD exit_code = 0;
+        bool drive_fault = false;   // (the builder's drive_error: the drive could not read its own files)
         for (int attempt = 1; attempt <= 2; ++attempt) {
             HANDLE r_pipe, w_pipe;
             SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
@@ -985,6 +986,7 @@ void run_or_measure_build() {
             }
 
             bool link_retry = false;
+            drive_fault = false;
             std::string line_buf;
             char buf[256];
             DWORD read_bytes = 0;
@@ -1007,6 +1009,7 @@ void run_or_measure_build() {
                                 if (attempt == 1 && text.find("not for its objects' sake") != std::string::npos) link_retry = true;
                             } else if (type == "error") {
                                 S.note("Error: " + lx::json_text(line_buf, "text"));
+                                drive_fault = lx::json_text(line_buf, "code") == "drive_error";
                             } else if (type == "warning") {
                                 S.note("Warning: " + lx::json_text(line_buf, "text"));
                             } else if (type == "done") {
@@ -1051,7 +1054,10 @@ void run_or_measure_build() {
             else
                 S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
             std::error_code ec;
-            if (fs::exists(lx::module_path(base), ec))
+            if (drive_fault)   // (Build again stops at the same file until the drive is repaired)
+                S.note("The drive has errors. Repair it on a PC first, then press Build again. A game you built before is still there, but it "
+                       "may be damaged too.");
+            else if (fs::exists(lx::module_path(base), ec))
                 S.note("The build did not finish, so the game is still the one built before: Play starts that one. Press Build "
                        "again: it goes on from what is compiled already.");
         } else {

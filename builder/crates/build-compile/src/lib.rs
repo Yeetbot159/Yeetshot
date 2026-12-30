@@ -994,6 +994,19 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
             ),
         );
     }
+    let damaged = store.damaged();
+    if let Some(first) = damaged.first() {
+        r.warn(
+            "drive_damaged",
+            format!(
+                "Your drive could not read or replace {} file(s) of what earlier builds kept (the first: {}). They were \
+                 compiled again, so this build goes on, but the drive has errors and other files on it may be damaged too. \
+                 Check it for errors before you build or play much more.",
+                damaged.len(),
+                first.display()
+            ),
+        );
+    }
     r.log(format!("compiled in {:.0}s, {} failed", compile::since(t_compile), still.len()));
     r.log(format!(
         "compiler time (summed across parallel jobs): host and game {:.1}s, renderer {:.1}s",

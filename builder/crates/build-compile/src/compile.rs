@@ -173,8 +173,15 @@ pub fn up_to_date(obj: &Path, key: &str) -> bool {
 }
 
 /// The object of `key` placed at the unit's object from the store, stamped.
+///
+/// One the drive cannot read is let go and is not there: the unit is compiled again.
 pub fn take(u: &Unit, key: &str, store: &Store) -> Result<bool> {
-    stamped(&u.object, Some(key), || store.fetch(key, &u.object))
+    let taken = stamped(&u.object, Some(key), || store.fetch(key, &u.object));
+    let taken = store.or_damaged(&store.object(key), taken)?;
+    if taken.is_none() {
+        store.forget(&[key.to_string()]);
+    }
+    Ok(taken.unwrap_or(false))
 }
 
 /// An object put at `obj` by `place` (whether it did), then stamped with `key` (`None`: left unstamped). The old stamp
@@ -439,9 +446,13 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
     let made = match headers {
         Some(headers) => {
             let k = key::object(base, &headers);
-            keys.store.put(&k, &tmp)?;
-            keys.store.add_entry(base, &Entry { key: k.clone(), headers })?;
-            Made::Compiled(k)
+            let kept =
+                keys.store.put(&k, &tmp).and_then(|()| keys.store.add_entry(base, &Entry { key: k.clone(), headers }));
+            // (the object is made and goes into the game all the same: only the next build makes it again)
+            match keys.store.or_damaged(&keys.store.object(&k), kept)? {
+                Some(()) => Made::Compiled(k),
+                None => Made::Unstored,
+            }
         }
         None => Made::Unstored,
     };

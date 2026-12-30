@@ -21,15 +21,21 @@
 //! go first while the cache is over its size. A build marks each object it uses (its time, [`Store::used`]), so one in
 //! use is never the oldest.
 
-use build_core::Result;
+use build_core::{Error, Result};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 /// The store.
 #[derive(Clone, Debug)]
 pub struct Store {
     root: PathBuf,
+    /// Each object is on the drive itself before it is one of the store's (an Xbox, [`Store::put`]).
+    flush: bool,
+    /// The files the drive could not read or replace ([`Store::damaged`]), shared by the store's copies.
+    damaged: Arc<Mutex<BTreeSet<PathBuf>>>,
 }
 
 /// The headers one compile of a base read, and the key they gave.
@@ -65,7 +71,8 @@ impl Store {
     /// The store of this layout under `root` (`<root>/v1`), which outlives the builder: a work folder's or a per-user
     /// folder, never the builder's install.
     pub fn open(root: &Path) -> Store {
-        Store::at(root.join(LAYOUT))
+        let console = crate::pace::Pace::from_env().console();
+        Store { flush: console, ..Store::at(root.join(LAYOUT)) }
     }
 
     /// The layouts under `root` older than this builder's [`LAYOUT`] removed (`v0`, any `v<n>` below this one, and the
@@ -89,7 +96,7 @@ impl Store {
 
     /// The store whose layout is at `root` itself (a prebuilt set, a test).
     pub fn at(root: impl Into<PathBuf>) -> Store {
-        Store { root: root.into() }
+        Store { root: root.into(), flush: false, damaged: Arc::default() }
     }
 
     /// Its folder.
@@ -134,11 +141,32 @@ impl Store {
         write_whole(&self.manifest(base), text.as_bytes())
     }
 
-    /// The object `file` (a compile's output) put in as `key`'s.
+    /// `r`, a store step for `file`; a drive's own fault is `None` and noted, never an error: the store only saves time, and
+    /// one file of it that a player's drive had damaged stopped each of their builds at the same place.
+    pub fn or_damaged<T>(&self, file: &Path, r: Result<T>) -> Result<Option<T>> {
+        match r {
+            Err(Error::Io { source, .. }) if build_core::drive_fault(&source).is_some() => {
+                self.damaged.lock().unwrap_or_else(|p| p.into_inner()).insert(file.to_path_buf());
+                Ok(None)
+            }
+            r => r.map(Some),
+        }
+    }
+
+    /// The files the drive could not read or replace so far.
+    pub fn damaged(&self) -> Vec<PathBuf> {
+        self.damaged.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect()
+    }
+
+    /// The object `file` (a compile's output) put in as `key`'s. On a console it is flushed first: one closed or switched off
+    /// in a build lost what the drive had not written yet, and left files that cannot be read or hold another's bytes.
     pub fn put(&self, key: &str, file: &Path) -> Result<()> {
         let to = self.object(key);
         if to.is_file() {
             return Ok(()); // (another build made it: the same bytes)
+        }
+        if self.flush {
+            fs::File::options().write(true).open(file).and_then(|f| f.sync_all()).map_err(|e| Error::io(file, e))?;
         }
         place(file, &to)
     }
@@ -242,6 +270,32 @@ mod tests {
         gone.sort();
         assert_eq!(gone, ["manifests", "objects", "v0"]);
         assert!(d.join("v1").is_dir() && d.join("v2").is_dir() && d.join("other").is_dir());
+    }
+
+    #[test]
+    fn a_damaged_file_costs_a_compile_and_never_the_build() {
+        let s = Store::at(crate::testdir("damaged"));
+        let fault = |code| Err::<(), _>(Error::io("/s/a.o", std::io::Error::from_raw_os_error(code)));
+        let codes: &[i32] = if cfg!(windows) { &[23, 1117, 1392, 1393] } else { &[5] };
+        for &code in codes {
+            assert_eq!(s.clone().or_damaged(Path::new("/s/a.o"), fault(code)).unwrap(), None, "{code}");
+        }
+        assert_eq!(s.damaged(), [PathBuf::from("/s/a.o")], "once, and known to every copy of the store");
+        // (a full drive, or no right to write there, still stops the build)
+        for code in if cfg!(windows) { [112, 3] } else { [28, 13] } {
+            assert!(s.or_damaged(Path::new("/s/b.o"), fault(code)).is_err(), "{code}");
+        }
+        assert_eq!(s.or_damaged(Path::new("/s/b.o"), Ok(7)).unwrap(), Some(7));
+        assert_eq!(s.damaged().len(), 1);
+    }
+
+    #[test]
+    fn an_object_flushed_first_is_stored_as_any() {
+        let d = crate::testdir("flushed");
+        let (s, o) = (Store { flush: true, ..Store::at(d.join("store")) }, d.join("a.o"));
+        fs::write(&o, b"obj").unwrap();
+        s.put("ab12", &o).unwrap();
+        assert_eq!(fs::read(s.object("ab12")).unwrap(), b"obj");
     }
 
     #[test]

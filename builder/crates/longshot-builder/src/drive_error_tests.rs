@@ -3,7 +3,7 @@
 //! A full drive is `disk_full`; any other error stays as it is. (The mapping as it is now: a change to which codes it
 //! takes updates this file.)
 
-use super::drive_error;
+use super::{drive_error, drive_repair};
 use build_core::Error;
 use std::path::PathBuf;
 
@@ -45,6 +45,13 @@ fn a_drive_fault_is_the_drive_s_with_its_repair() {
             )
         );
     }
+}
+
+#[test]
+fn an_xbox_player_is_sent_to_a_pc() {
+    let said = drive_repair("E:", true);
+    assert!(said.contains("connect the drive to a Windows PC") && said.contains("chkdsk X: /f"), "{said}");
+    assert!(!drive_repair("E:", false).contains("YeetShot"));
 }
 
 #[test]

@@ -482,21 +482,9 @@ fn drive_error(e: Error) -> Error {
     if build_core::is_disk_full(source) {
         return build_core::disk_full(path);
     }
-    let reason = match source.raw_os_error() {
-        // (Windows: ERROR_CRC, ERROR_IO_DEVICE, ERROR_FILE_CORRUPT, ERROR_DISK_CORRUPT)
-        Some(23) if cfg!(windows) => "a read failed its data check",
-        Some(1117) if cfg!(windows) => "the drive reported an I/O error",
-        Some(1392) if cfg!(windows) => "the file or folder is corrupted and unreadable",
-        Some(1393) if cfg!(windows) => "the disk structure is corrupted and unreadable",
-        Some(5) if cfg!(unix) => "the drive reported an I/O error", // (EIO)
-        _ => return e,
-    };
+    let Some(reason) = build_core::drive_fault(source) else { return e };
     let drive: String = path.to_string_lossy().chars().take(2).collect();
-    let fix = if cfg!(windows) && drive.ends_with(':') {
-        format!("open a terminal as administrator and run \"chkdsk {drive} /f\"")
-    } else {
-        "check the drive for errors".to_string()
-    };
+    let fix = drive_repair(&drive, std::env::var_os("LONGSHOT_CONSOLE").is_some_and(|v| !v.is_empty() && v != "0"));
     Error::player(
         "drive_error",
         format!(
@@ -506,6 +494,19 @@ fn drive_error(e: Error) -> Error {
             path.display()
         ),
     )
+}
+
+/// How the player repairs `drive` ("E:"). An Xbox has no terminal: the drive goes to a PC, where its letter may be another.
+fn drive_repair(drive: &str, console: bool) -> String {
+    if console {
+        "close YeetShot, connect the drive to a Windows PC, open a terminal there as administrator and run \"chkdsk X: /f\" \
+         with the letter the drive has on that PC"
+            .to_string()
+    } else if cfg!(windows) && drive.ends_with(':') {
+        format!("open a terminal as administrator and run \"chkdsk {drive} /f\"")
+    } else {
+        "check the drive for errors".to_string()
+    }
 }
 
 /// The error said: a player's as it is, the builder's own with where the log is. Its text.
