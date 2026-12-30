@@ -796,6 +796,9 @@ void present(const nvn_tex* t, const int crop[4]) {
         if (const int64_t at = work_clock(); number % 600 == 0 || at - why_at >= 10'000'000'000) {
             if (const std::string why = left_out_why(); !why.empty())
                 logf("d3d12: left out in the last %lld presents: %s", (long long)(number - why_present), why.c_str());
+            static int64_t variety_at = 0;   // (once a minute)
+            if (at - variety_at >= 60'000'000'000)
+                if (const std::string v = pipelines_variety(); !v.empty()) variety_at = at, logf("d3d12: the draws so far: %s", v.c_str());
             why_present = number, why_at = at;
         }
         if (number % 150 == 0) {   // (the video memory the process holds, against what the OS budgets it: over it, the OS pages)

@@ -38,6 +38,7 @@
 #include "d3d_unwritten.h"
 #include "d3d_upscale.h"
 #include "d3d_mesh_lists.h"
+#include "d3d_pipe_variety.h"
 #include "d3d_whys.h"
 #include "../vk/upscale_route.h"
 
@@ -3485,7 +3486,7 @@ void tell_needs(uint64_t key, uint64_t needs) {
 /// A pipeline made on a worker: from the pipeline store's blob of it when it has one (CachedPSO: the driver compiles nothing),
 /// as before when it has none or the driver refuses it, and then kept in the store. stored: whether the store's blob made it
 template <class Desc>
-HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored) {
+HRESULT pipeline_new(const Desc& d, const PipeKey& key, Ref<ID3D12PipelineState>& out, bool* stored) {
     const auto create = [&out](const Desc& c) {
         if constexpr (std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>)
             return dev.dev->CreateComputePipelineState(&c, IID_PPV_ARGS(out.put()));
@@ -3493,7 +3494,6 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
             return dev.dev->CreateGraphicsPipelineState(&c, IID_PPV_ARGS(out.put()));
     };
     *stored = false;
-    const PipeKey key = pipe_key(d);
     std::vector<uint8_t> blob;
     bool refused = false;
     constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
@@ -3517,6 +3517,56 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
     if (SUCCEEDED(hr) && keeps) pipestore_add(key, out.get(), !compute, refused);
     if (SUCCEEDED(hr)) warm_add(key, d, work_clock() - t0);
     return hr;
+}
+
+std::atomic<int64_t> st_pipes_same{0};   // pipelines another program had already
+/// pipeline_new, but for one made in this run with the same shaders and state for another program (two variants of one may
+/// differ in nothing the driver sees), which is taken: a compile less, and its memory. Not where the store's are made again (remake_later): what a
+/// Pipe holds goes there once another takes its place. Else it stays for the run, and so does the reference here. Any worker
+template <class Desc>
+HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored) {
+    if (pipestore_remakes()) return pipeline_new(d, pipe_key(d), out, stored);
+    static std::mutex mu;
+    static std::map<std::pair<uint64_t, uint64_t>, ID3D12PipelineState*> same;   // (mu)
+    const PipeKey key = pipe_key(d);
+    {
+        std::lock_guard<std::mutex> g(mu);
+        if (const auto it = same.find({key.a, key.b}); it != same.end()) {
+            *out.put() = it->second;
+            out->AddRef();
+            st_pipes_same.fetch_add(1, std::memory_order_relaxed);
+            return *stored = true, S_OK;
+        }
+    }
+    const HRESULT hr = pipeline_new(d, key, out, stored);
+    if (SUCCEEDED(hr) && out) {
+        std::lock_guard<std::mutex> g(mu);
+        if (same.emplace(std::pair{key.a, key.b}, out.get()).second) out->AddRef();
+    }
+    return hr;
+}
+
+PipeVariety pipe_variety;   // (replay_mu)
+PipeParts pipe_parts(const Fixed& fx, const InputLayout& il, const DXGI_FORMAT rtv[8], UINT nrt, DXGI_FORMAT dsv, int samples) {
+    PipeParts p{};
+    p[kPipeTargets] = hash_of(samples, hash_of(dsv, hash_of(nrt, hash_bytes(rtv, sizeof(DXGI_FORMAT) * 8, 1))));
+    for (UINT i = 0; i < il.n; i++) {
+        const D3D12_INPUT_ELEMENT_DESC& e = il.e[i];
+        const uint32_t w[6] = {e.SemanticIndex, (uint32_t)e.Format, e.InputSlot, e.AlignedByteOffset, (uint32_t)e.InputSlotClass,
+                               e.InstanceDataStepRate};
+        p[kPipeVertices] = hash_of(w, p[kPipeVertices]);
+    }
+    const Fixed plain;
+    p[kPipeBias] = hash_of(fx.raster.SlopeScaledDepthBias, hash_of(fx.raster.DepthBiasClamp, hash_of(fx.raster.DepthBias, 1)));
+    Fixed f = plain;
+    f.raster = fx.raster, f.strip_cut = fx.strip_cut, f.topology_type = fx.topology_type;
+    f.raster.DepthBias = 0, f.raster.DepthBiasClamp = f.raster.SlopeScaledDepthBias = 0.0f;
+    p[kPipeRaster] = fixed_key(f, 1);
+    f = plain, f.blend = fx.blend, f.sample_mask = fx.sample_mask;
+    p[kPipeBlend] = fixed_key(f, 1);
+    f = plain, f.depth = fx.depth;
+    p[kPipeDepth] = fixed_key(f, 1);
+    return p;
 }
 
 int64_t st_pipes_memo = 0, st_pipes_asked = 0;   // (replay_mu, RX_D3D12_MEMOS & 8: rings_line's window)
@@ -3571,6 +3621,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     key = hash_of(dsv, key);
     key = hash_of(samples, key);
     if (const auto it = pipelines.find(key); it != pipelines.end()) return it->second.get();
+    pipe_variety.made(hash_of(&sv, 1), pipe_parts(fx, il, rtv, nrt, dsv, samples));
     auto made = std::make_unique<Pipe>();
     Pipe* pe = made.get();
     pe->program = pkey;
@@ -8825,6 +8876,11 @@ void barrier() {
 }
 
 std::string left_out_why() { return left_whys.line(); }
+std::string pipelines_variety() {
+    std::string s = pipe_variety.line();
+    if (const int64_t same = st_pipes_same.load(std::memory_order_relaxed); same && !s.empty()) s += "; " + std::to_string(same) + " taken from another program";
+    return s;
+}
 
 void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64_t* other) {
     if (drawn) *drawn = st_drawn.load();

@@ -85,6 +85,9 @@ std::function<void()> draw_log_after();
 void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64_t* other);
 /// (the presents' line) those left out since the last call, by reason; empty: none
 std::string left_out_why();
+/// (replay_mu) How many pipelines the draws took so far, of how many programs, and why more than one each (d3d_pipe_variety.h); empty: no
+/// more than at the last call
+std::string pipelines_variety();
 /// (replay_mu: the FPS counter's Dev lines, d3d_menu_stubs.cpp, in the present) the passes so far (draws into other targets than the
 /// draw before's) and the mesh draws drawn, both routes
 void draw_counts(int64_t* passes, int64_t* mesh);
