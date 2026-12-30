@@ -22,6 +22,12 @@ in one piece of the game's work for over 60 seconds, and there was a way for tha
   shaders made ahead of time still held memory. Now some of those go first.
 - **The log says what a long stand-still waited for**: how many pipelines, for how long, and how much memory was in use.
 
+## A build waits about three minutes less on a Series S (issues 38 and 39)
+At the end of a build YeetShot joins the game's 623 files. Since 4.1.2 it gave the linker a list of them first, up to three times. On a Series S
+the system refused one file or another at every try, and the build waited over three minutes before it
+went on with one large file, which worked at its first or second try.
+- **The large file is used from the second try on.**
+
 ## When the game crashes
 - **YeetShot tells you.** A pop-up says that the game crashed, why as far as the logs show, and what you can try.
 - **It opens again by itself where the console allows it.** Otherwise the pop-up waits for the next time you open YeetShot.

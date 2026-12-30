@@ -341,7 +341,7 @@ fn direct_objects(args: &[String], objects: &[PathBuf]) -> Vec<PathBuf> {
 /// the objects is then all of them: the link names the module's exports as undefined and nothing else (issues 15, 21, 23).
 /// [`run`] waits ([`left_out_wait`]) and links again. A library left out so is seen by what is then undefined.
 ///
-/// The archive only names the objects at first ([`write_list`]), and holds them from the fourth try on ([`write_archive`]).
+/// The archive only names the objects at first ([`write_list`]), and holds them from the second try on ([`write_archive`]).
 ///
 /// The archive comes first, so that no file read before it can be taken for it (a file known by an index another drive's file
 /// may share), and has a symbol table with a symbol of each object's own, which `own` ([`write_archive`]) asks for: every
@@ -440,8 +440,10 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
     Ok((whole && headers.as_chunks::<40>().0.iter().all(|h| nothing(h))).then(String::new))
 }
 
-/// Tries of a link whose objects go to it by a list ([`write_list`]) before they go in one file ([`write_archive`]).
-const LIST_TRIES: usize = 3;
+/// Tries of a link whose objects go to it by a list ([`write_list`]) before they go in one file ([`write_archive`]). One: where the
+/// system refuses the linker one of the 623 objects it refuses it another at the next try. All nine such tries in the Series S logs
+/// that have them failed, over three minutes a build with their waits (issues 38 and 39).
+const LIST_TRIES: usize = 1;
 
 /// Writes `objects` as an archive that only names them (`ar`'s thin format), relative to its own folder where they are under
 /// it: some KB, where [`write_archive`]'s copy is over 1 GB that a console writes to its USB drive just before the step that needs
