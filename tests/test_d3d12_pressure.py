@@ -140,8 +140,17 @@ int main() {
     CHECK(m.now() == 4810 * MB);
     m.count(MemoryCount::kConsole, [&] { return 5000 * MB; });   // (the console counts the game's code too)
     CHECK(m.now() == 5000 * MB && !m.fits(25 * MB, limit) && m.fits(24 * MB, limit));
-    m.count(MemoryCount::kConsole, [&] { return 0; });   // (it does not say: as it was)
-    CHECK(m.now() == 5000 * MB);
+    // (it does not say any more: what is made since goes to the process's own count alone, which comes down again. It stood at the
+    // limit for good, issue 34)
+    m.count(MemoryCount::kConsole, [&] { return 0; });
+    CHECK(m.now() == 4810 * MB && m.of(MemoryCount::kConsole) == 0);
+    for (int i = 0; i < 100; i++) {
+        if (!m.fits(20 * MB, limit)) m.count(MemoryCount::kOwn, [&] { return 4300 * MB; });
+        CHECK(m.fits(20 * MB, limit));
+        m.add(20 * MB);
+        m.count(MemoryCount::kConsole, [&] { return 0; });
+    }
+    m.count(MemoryCount::kOwn, [&] { return 4810 * MB; });
     m.count(MemoryCount::kConsole, [&] { return 3000 * MB; });
     CHECK(m.now() == 4810 * MB);
     m.add(50 * MB);

@@ -558,7 +558,7 @@ bool ints_for(Target* t) {
         ints_pool.erase(ints_pool.begin() + (ptrdiff_t)i);
         return true;
     }
-    if (!memory_room(int_image_bytes((uint32_t)rd.Width, rd.Height, rd.Format), "a target's integer image")) return false;
+    if (!memory_room(int_image_bytes((uint32_t)rd.Width, rd.Height, rd.Format), "a target's integer image", true)) return false;
     std::unique_ptr<IntImage, IntImageGone> x(new IntImage);
     const HRESULT hr = int_image_make(dev.dev.get(), (uint32_t)rd.Width, rd.Height, rd.Format, *x);
     ints_bytes += x->bytes;
@@ -798,7 +798,7 @@ Target* target_for(const nvn_tex* t) {
     x->asked = rd;   // (a dead target's resource asked the same, pooled, takes the place of a new one: pool_take)
     const bool pooled = pool_take(rd, format, *x);
     if (!pooled)
-        if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target")) return nullptr;
+        if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target", true)) return nullptr;
     HRESULT hr = pooled ? S_OK : E_FAIL;
     if (!pooled && dev.caps.relaxed_casting && samples == 1 && (rd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) && castable_family(rd.Format)) {
         // (a list names every format the resource is viewed in, its own family's too: the debug layer refuses any other view)
@@ -2959,11 +2959,12 @@ int memory_level() { return hard_limit_level(); }
 uint64_t process_memory_mb() { return hard_limit_mb() ? memory.now() >> 20 : 0; }
 uint64_t memory_limit_mb() { return hard_limit_mb(); }
 
-bool memory_room(uint64_t bytes, const char* what) {
+bool memory_room(uint64_t bytes, const char* what, bool target) {
     uint64_t limit = hard_limit_mb() << 20;
     if (!limit) return true;
     if (dev.lost) return false;   // (nothing is made any more: 46,000 copies were tried and counted in a player's log, issue 29)
     if (!memory.fits(bytes + (kCompilerMb << 20), limit)) limit = pressure_limit_mb(hard_limit_mb(), jobs_running()) << 20;
+    if (!target && limit > 2 * (kTargetsMb << 20)) limit -= kTargetsMb << 20;   // (the render targets' part)
     hard_limit_level();   // (its thread counts from the first call on)
     if (!memory.fits(bytes, limit)) {
         pool_trim(0);   // (the resources kept for the next targets first)
@@ -2975,9 +2976,10 @@ bool memory_room(uint64_t bytes, const char* what) {
     if (!memory.fits(bytes, limit)) {
         static int64_t refused = 0;
         if (++refused <= 16 || refused % 1000 == 0)
-            logf("d3d12: no room for %s of %.1f MB: %llu MB in use, the limit is %llu now (RX_D3D12_HARD_LIMIT_MB); left out until there is "
-                 "(%lld so far)", what, (double)bytes / 1048576.0, (unsigned long long)(memory.now() >> 20),
-                 (unsigned long long)(limit >> 20), (long long)refused);
+            logf("d3d12: no room for %s of %.1f MB: %llu MB in use (%llu by the process's own count, %llu by the console's), the limit is "
+                 "%llu now (RX_D3D12_HARD_LIMIT_MB); left out until there is (%lld so far)", what, (double)bytes / 1048576.0,
+                 (unsigned long long)(memory.now() >> 20), (unsigned long long)(memory.of(MemoryCount::kOwn) >> 20),
+                 (unsigned long long)(memory.of(MemoryCount::kConsole) >> 20), (unsigned long long)(limit >> 20), (long long)refused);
         return false;
     }
     memory.add(bytes);

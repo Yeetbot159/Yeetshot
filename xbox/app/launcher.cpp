@@ -1194,9 +1194,42 @@ DWORD WINAPI game_thread(void* p) {
     return 0;
 }
 
-// (what the console counts of the app's memory: for the renderer, which keeps under the limit by it)
+// (the process's private memory, some microseconds; 0: not known)
+uint64_t own_memory() {
+    struct Counters {
+        DWORD cb, faults;
+        SIZE_T peak_working_set, working_set, peak_paged, paged, peak_nonpaged, nonpaged, pagefile, peak_pagefile, private_usage;
+    } c{};
+    using Ask = BOOL(WINAPI*)(HANDLE, Counters*, DWORD);
+    static const Ask ask = [] {
+        const HMODULE k = GetModuleHandleW(L"kernel32.dll");
+        return k ? reinterpret_cast<Ask>(reinterpret_cast<void*>(GetProcAddress(k, "K32GetProcessMemoryInfo"))) : nullptr;
+    }();
+    c.cb = sizeof c;
+    return ask && ask(GetCurrentProcess(), &c, sizeof c) ? c.private_usage : 0;
+}
+lx::ConsoleCount g_count;
+std::atomic<uint64_t> g_code_held{0};      // (the game's code in memory, which the console counts and own_memory() has not)
+std::atomic<uint64_t> g_count_failed{0};   // (how often the console did not say)
+std::atomic<int32_t> g_count_error{0};
+std::atomic<uint64_t> g_count_again{0};    // (when it is asked again after that: each try that fails takes long)
+
+// (what the console counts of the app's memory: for the renderer, which keeps under the limit by it. No line in the log here: the
+// last words ask it too, whatever the thread holds)
 uint64_t console_memory() {
-    try { return winrt::Windows::System::MemoryManager::AppMemoryUsage(); } catch (...) { return 0; }
+    const uint64_t now = GetTickCount64();
+    uint64_t says = 0;
+    if (now >= g_count_again) {
+        try {
+            says = winrt::Windows::System::MemoryManager::AppMemoryUsage();
+        } catch (const winrt::hresult_error& e) {
+            g_count_error = e.code();
+        } catch (...) {
+        }
+        if (!says) ++g_count_failed, g_count_again = now + 1000;
+    }
+    const uint64_t own = own_memory();
+    return g_count.count(says, own ? own + g_code_held : 0, now);
 }
 
 // The last line of an app that ends itself (d3d_ends.h), straight to launcher.log: the thread that ends may hold any lock, and there may
@@ -1236,9 +1269,13 @@ void watch_code(pel_module* m, uint64_t limit_mb) {
             if (told) return;
             continue;
         }
+        g_code_held = pel_demand_held(m);
         const uint64_t used = console_memory() >> 20;
         if (const size_t look = lx::code_to_look_at(used, limit_mb)) given += pel_demand_trim(m, look);
         if (n % (60000 / lx::kCodeTrimEveryMs)) continue;
+        S.log("status: " + std::to_string(used) + " MB in use, " + std::to_string(own_memory() >> 20) + " MB by the app's own count" +
+              (g_count_failed ? " (the console did not say " + std::to_string(g_count_failed) + " times, error " +
+                                    std::to_string(g_count_error) + ")" : std::string()) + ".");
         S.log("status: the game's code: " + std::to_string(pel_demand_held(m) >> 20) + " MB in memory, " +
               std::to_string(pel_demand_read(m) >> 20) + " MB read, " + std::to_string((given - last_given) >> 20) +
               " MB given back in the last minute.");

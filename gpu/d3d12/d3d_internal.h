@@ -575,7 +575,7 @@ uint64_t memory_limit_mb();
 int memory_level();
 /// (d3d_texture.cpp; replay_mu) Before something that large is made: whether it stays within RX_D3D12_HARD_LIMIT_MB, what the
 /// renderer only keeps in case let go first; counted as made when it does. what: for the log. Always, with no limit set
-bool memory_room(uint64_t bytes, const char* what);
+bool memory_room(uint64_t bytes, const char* what, bool target = false);
 /// (d3d_fog.cpp) The fog the game's settings ask for, at each present
 void fog_present();
 /// (d3d_draw.cpp) guest memory's page table: its entries (null: there is none); a raw view of `bytes` of buf from `offset`, at a

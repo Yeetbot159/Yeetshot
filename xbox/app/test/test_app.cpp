@@ -478,6 +478,16 @@ static void test_memory_limit() {
     CHECK(lx::code_to_look_at(2000, 5024) == 0 && lx::code_to_look_at(4100, 0) == 0, "with room the game's code stays in memory");
     const size_t some = lx::code_to_look_at(4300, 5024), more = lx::code_to_look_at(4600, 5024), all = lx::code_to_look_at(5058, 5024);
     CHECK(some && some < more && more < all && all * 64 * 2 * 5 >= 600 * 1024, "near the limit more of it goes: all 0.6 GB in some 5 s");
+    constexpr uint64_t MB = 1 << 20;
+    lx::ConsoleCount c;
+    CHECK(c.count(4700 * MB, 4600 * MB, 0) == 4700 * MB && c.count(5021 * MB, 4900 * MB, 100) == 5021 * MB, "the console's count is the one used");
+    CHECK(c.count(5021 * MB, 4890 * MB, 90000) == 5021 * MB, "the same one again too, while nothing changes");
+    CHECK(c.count(5021 * MB, 4300 * MB, 90100) == 4421 * MB, "but not one that stands still as the app's memory falls");
+    CHECK(c.count(5021 * MB, 4900 * MB, 90200) == 5021 * MB, "the app's own then, with what the console counted beside it");
+    CHECK(c.count(0, 4200 * MB, 90300) == 4321 * MB, "as when the console does not answer");
+    CHECK(c.count(4400 * MB, 4200 * MB, 90400) == 4400 * MB && c.count(0, 4250 * MB, 90500) == 4450 * MB, "until it answers again");
+    lx::ConsoleCount none;
+    CHECK(none.count(0, 0, 0) == 0 && none.count(0, 3000 * MB, 1) == 3000 * MB && none.count(3100 * MB, 0, 2) == 3100 * MB, "one of the two is enough");
 }
 
 // The launcher's page after the driver stopped: a device at once, then less and less often, in software from the third

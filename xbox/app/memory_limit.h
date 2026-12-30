@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 namespace longshot_xbox {
 
@@ -31,5 +32,35 @@ inline size_t code_to_look_at(uint64_t used_mb, uint64_t limit_mb) {
     if (used_mb + 250 < limit_mb) return 256;
     return 1024;
 }
+
+/// The app's memory as the console counts it, with a count of one's own where the console's fails or stands still. A Series X's log had
+/// 5,021 MB for minutes on end, in every one of a million counts, with 4,159 MB in the process: the renderer made nothing any more, and
+/// the picture went black (https://github.com/yeetbot159/yeetshot/issues/34). Any thread
+class ConsoleCount {
+public:
+    static constexpr uint64_t kStandsMs = 3000, kMovedBytes = 32ull << 20;
+    /// `says`: the console's answer, in bytes (0: none). `own`: the process's private memory and the game's code in memory (0: not
+    /// known). While the console's cannot be used: `own` and what the console last counted beside it
+    uint64_t count(uint64_t says, uint64_t own, uint64_t now_ms) {
+        std::lock_guard<std::mutex> one(m_);
+        if (says && (says != says_ || !own)) {
+            says_ = says, own_then_ = own, since_ = now_ms;
+            beside_ = own && says > own ? says - own : 0;
+            stands_ = false;
+            return says;
+        }
+        if (says && !stands_) {   // (the same answer again: it is one that stands still when the process's own memory changed since)
+            const uint64_t moved = own > own_then_ ? own - own_then_ : own_then_ - own;
+            if (moved < kMovedBytes || now_ms - since_ < kStandsMs) return says;
+            stands_ = true;
+        }
+        return own ? own + beside_ : says_;
+    }
+
+private:
+    std::mutex m_;
+    uint64_t says_ = 0, own_then_ = 0, beside_ = 0, since_ = 0;
+    bool stands_ = false;
+};
 
 }  // namespace longshot_xbox

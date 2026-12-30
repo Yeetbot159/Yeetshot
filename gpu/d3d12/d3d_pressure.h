@@ -39,6 +39,9 @@ inline int pressure_making(int level, bool asked, int making, int ahead, int slo
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
 /// ahead: they filled it to the last MB, and a large shader's 100 MB and more went past the 96 MB the limit keeps to the console's
 constexpr uint64_t kCompilerMb = 96;
+/// What textures and copies leave free for the render targets: a texture left out is a surface with none, a target left out is a black
+/// picture (https://github.com/yeetbot159/yeetshot/issues/34)
+constexpr uint64_t kTargetsMb = 32;
 inline uint64_t pressure_limit_mb(uint64_t limit_mb, int making) {
     return making > 0 && limit_mb > 2 * kCompilerMb ? limit_mb - kCompilerMb : limit_mb;
 }
@@ -80,21 +83,24 @@ inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {
 class MemoryCount {
 public:
     enum Of { kOwn, kConsole };
-    /// A count, in bytes, by ask() (0: it does not say, nothing changes). What was made before it is in it; what is made while it
-    /// runs may be or not, and stays added. One at a time: two that took back the same bytes would have made it less than none
+    /// A count, in bytes, by ask(). What was made before it is in it; what is made while it runs may be or not, and stays added. One at
+    /// a time: two that took back the same bytes would have made it less than none. 0: it does not say, and the other count alone
+    /// holds until it does. It stayed as it was, with all that was made since added and never taken back: 5,021 MB for as long as a
+    /// Series X's player went on, with 4,159 in use, so no target was made any more (https://github.com/yeetbot159/yeetshot/issues/34)
     template <class Ask>
     void count(Of i, Ask&& ask) {
         std::lock_guard<std::mutex> one(at_[i].counting);
         const uint64_t before = at_[i].made.load(std::memory_order_relaxed);
         const uint64_t bytes = ask();
-        if (!bytes) return;
         at_[i].bytes.store(bytes, std::memory_order_relaxed);
         at_[i].made.fetch_sub(before, std::memory_order_relaxed);
     }
     void add(uint64_t bytes) {
         for (Count& c : at_) c.made.fetch_add(bytes, std::memory_order_relaxed);
     }
-    uint64_t now() const { return (std::max)(sum(at_[kOwn]), sum(at_[kConsole])); }
+    uint64_t now() const { return (std::max)(of(kOwn), of(kConsole)); }
+    /// One count with what was made since; 0 when it does not say
+    uint64_t of(Of i) const { return sum(at_[i]); }
     /// Whether that many more stay within the limit (0: none is set)
     bool fits(uint64_t bytes, uint64_t limit) const { return !limit || now() + bytes <= limit; }
 
@@ -103,7 +109,10 @@ private:
         std::atomic<uint64_t> bytes{0}, made{0};
         std::mutex counting;
     } at_[2];
-    static uint64_t sum(const Count& c) { return c.bytes.load(std::memory_order_relaxed) + c.made.load(std::memory_order_relaxed); }
+    static uint64_t sum(const Count& c) {
+        const uint64_t bytes = c.bytes.load(std::memory_order_relaxed);
+        return bytes ? bytes + c.made.load(std::memory_order_relaxed) : 0;
+    }
 };
 
 /// The ranges of memory [lo, hi) no copy could be made of for want of room, each tried again after a while, not at the next draw
