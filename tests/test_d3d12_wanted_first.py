@@ -3,7 +3,7 @@
 A Series S near its memory limit made one pipeline at a time for minutes, the oldest first: those of rooms the player had left
 before those of the one they stood in, where 1.2 million draws were left out in one run.
 gpu/d3d12/d3d_jobs.cpp as it is, run here with one worker:
-- the most asked for goes first, then those no draw came to yet, then what was not asked for of late;
+- the most asked for goes first, a small one's asks counted eight times, then those no draw came to yet, then what was not asked for of late;
 - with nothing asked for the order is the queue's (the preparation), and a translation keeps its place;
 - one a thread waits for goes ahead of all, and near the memory limit the small one most asked for goes beside a large one.
 And in gpu/d3d12/d3d_draw.cpp each draw left out for a pipeline asks for it. No GPU, driver or game file:
@@ -111,6 +111,10 @@ int main() {
     push('n');
     ask(push('x'), 1), ask(push('y'), 40), ask(all[1], 1);
     NEED(came("ypxno"));
+
+    hold();   // (a small one before a large one missed as much, not before one missed far more)
+    ask(push('l'), 10), ask(push('s', true, true), 2), ask(push('m'), 20);
+    NEED(came("msl"));
 
     hold();   // (what follows a translation stays behind it)
     push('a'), ask(push('b'), 3), push('T', false), ask(push('c'), 50);

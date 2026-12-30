@@ -174,6 +174,9 @@ void run_apart(const JobRef& j) {
 }
 
 std::atomic<int64_t> newest_ask_ms{0};   // the last draw left out for want of any pipeline
+/// A small one's asks count so many times: a tester's 365 took 0.2 to 0.6 s when small and 1 to 5 s when not, with 98 waiting as a rule
+/// and 762 at most. The many small ones give the picture back sooner, and a large one that much is missing of still goes first
+constexpr uint64_t kSmallCounts = 8;
 constexpr int64_t kOfLateMs = 2000;      // (of the newest one's time, not of now: the picture stands still while a draw waits)
 
 /// (jobs_mu held) The queued job to make first, a small one alone if only_small: the queue's front, unless that is a pipeline nothing
@@ -191,7 +194,7 @@ std::deque<JobRef>::iterator job_wanted_most(bool only_small) {
         if (in_line) return it;
         // (1: asked for once and no more; 2: not yet; above: how often)
         const uint32_t asked = j.asked.load(std::memory_order_relaxed);
-        const uint64_t rank = !asked ? 2 : newest - j.asked_ms.load(std::memory_order_relaxed) > kOfLateMs ? 1 : 2ull + asked;
+        const uint64_t rank = !asked ? 2 : newest - j.asked_ms.load(std::memory_order_relaxed) > kOfLateMs ? 1 : 2 + asked * (j.small ? kSmallCounts : 1);
         if (rank > most) most = rank, best = it;   // (the oldest of those alike)
     }
     return best;
