@@ -4,7 +4,7 @@ A Series X's log: three culling programs of 104 to 183 KB held the three workers
 pipeline of a 2,536-byte program, queued behind them, and after 8 s what draws with it was left out.
 gpu/d3d12/d3d_jobs.cpp as it is, run here with its workers:
 - a small one waited for is made though no worker is free, and once; the thread that waits never makes it itself;
-- a large one waits for a worker, and so does a small one near the memory limit;
+- a large one waits for a worker, and so does a small one near the memory limit while several large ones are made;
 - the three workers go on after it, no more and no fewer of them.
 And in gpu/d3d12/d3d_draw.cpp the wait says which are small, of draws and of dispatches. No GPU, driver or game file:
 

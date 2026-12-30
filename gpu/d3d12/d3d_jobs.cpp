@@ -22,7 +22,7 @@
 // this build do not ask for it. So is the one longest in the compiler when the memory runs out (pressure_blames): the console may
 // close the app before the minute is over, and the next run came to the same program with nothing known of it (issue 32).
 //
-// A small pipeline the replay waits for gets a thread of its own when no worker is free within a second (run_apart): three large
+// A small pipeline the replay waits for gets a thread of its own when no worker is free within a quarter of a second (run_apart): three large
 // culling programs held the workers for 11 to 18 s, and the picture stood still 8 s for one of 2,536 bytes queued behind them.
 //
 // As many workers make something at a time as the console's memory limit leaves room for (d3d_pressure.h), one near it: three
@@ -174,7 +174,7 @@ std::deque<JobRef>::iterator job_next(int level, int slow) {
     // (the small ones do not hold a large one back while there is room: always one more of them, it would never begin)
     const int against = level >= 2 || queue.front()->small ? making : large;
     if (pressure_making(level, true, against, idle_running, slow) < pressure_workers(used, limit, slow, workers)) return queue.begin();
-    if (!pressure_small(level, used, limit, large + idle_running + slow, making_small)) return queue.end();
+    if (!pressure_small(level, used, limit, large + idle_running, making_small, slow)) return queue.end();
     return std::find_if(queue.begin(), queue.end(), [](const JobRef& j) { return j->small; });
 }
 
@@ -321,10 +321,16 @@ bool job_wait_most(const JobRef& j, int seconds, bool small) {
     if (seconds <= 0) return done_cv.wait(lk, done), true;
     // (once one never came back, the next are waited for a shorter time. In whole seconds: a console that stops the app stops
     // this thread too, and the time it was stopped is one of them at most)
+    const auto beside = [&] {
+        if (small && !apart && j->state.load(std::memory_order_relaxed) == 0 &&
+            pressure_apart(process_memory_mb(), memory_limit_mb(), making - making_small + idle_running))
+            run_apart(j);
+    };
+    if (small && done_cv.wait_for(lk, std::chrono::milliseconds(250), done)) return true;   // (a wait may be of one second alone)
+    beside();
     for (int s = gave_up ? std::min(seconds, kLaterWait) : seconds; s > 0; s--) {
         if (done_cv.wait_for(lk, std::chrono::seconds(1), done)) return true;
-        if (small && !apart && j->state.load(std::memory_order_relaxed) == 0 && pressure_apart(process_memory_mb(), memory_limit_mb()))
-            run_apart(j);
+        beside();
     }
     gave_up = true;
     return false;

@@ -6,15 +6,18 @@
 An experimental build. **No player has confirmed on a console yet that the fix below ends the freezes.** It comes from a player's report, and
 was tested on a PC. If something goes wrong, the last section says what to send.
 Everything in [4.1.2](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.1.2) is in it. One of its fixes is confirmed on a Series S, with
-a test build: the game's code stays in memory. Kokiri Forest ran for 14 minutes without a crash, at 60 pictures a second from minute 11 to 13.
+a test build: the game's code stays in memory. Kokiri Forest ran for 14 minutes without a crash, at 60 pictures a second from minute 11 to 13, with the Insert menu open.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
 
 ## The picture stood still for a minute (issue 39)
-In that same run the picture stopped after 13 minutes, and a minute later the console suspended YeetShot. The log does not say for sure why. The renderer was
-in one piece of the game's work for over 60 seconds, and there was a way for that to happen:
+In that same run the picture stopped after 13 minutes, and a minute later the console suspended YeetShot. The full log shows why. One new picture needed over
+a hundred new shaders. One of them was stuck in the console's graphics driver, and near the memory limit only one is made at a time. So the renderer
+waited for one after another that had not even begun:
+- **Small shaders no longer queue behind a stuck one.** 43 of the 53 shaders that run waited for in vain were small ones, which take little memory and time.
+  The one the picture waits for is now made beside the stuck one, and the others go on one at a time.
 - **The picture no longer waits for shaders without end.** It waited up to 20 seconds for a picture's shader pipelines, and then one more second for each
   further one, however many there were. The next picture had 20 seconds again. Now all these waits together stop after about 30 seconds, or 60
   while shaders do get finished, and the game goes on. What is not ready is missing for a while, and shows once it is made.

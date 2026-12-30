@@ -9,6 +9,8 @@ making a large shader, and its graphics driver stopped. The workers' own code, w
 - a wait for a job that never ends (a driver's compiler) ends after its seconds, the later ones sooner, and the jobs after it are
   still made; a wait raises the worker that runs its job, which goes back below the game's threads after it;
 - a wait with an end never makes its job on the thread that waits, not even the first one (the replay stood in the compiler);
+- near the limit a small pipeline the picture waits for is made beside the large one that has the only place, and one at a time go on
+  beside one that is stuck: a Series S's picture stood still for a minute, a second for each of those behind it (issue 39);
 - jobs that never end take no worker: with all three held, three others make the rest, and once the held ones end
   there are three again. Near the limit none begins beside one that takes long, until that one is known to never end (60 s). A program not done after a minute is told, and told again when it ends after all.
 No GPU, driver or game file:
@@ -104,6 +106,11 @@ int main() {
     CHECK(pressure_small(0, 4585, 5024, 0, 2) && pressure_small(0, 4585, 5024, 1, 0) && !pressure_small(0, 4585, 5024, 1, 1));
     CHECK(!pressure_small(1, 4700, 5024, 1, 0) && pressure_small(1, 4700, 5024, 0, 2) && !pressure_small(2, 4874, 5024, 0, 0));
     CHECK(pressure_small(0, 9000, 0, 9, 9));
+    // (beside nothing but one that is stuck: one small one, as long as it fits)
+    CHECK(pressure_small(1, 4860, 5024, 0, 0, 1) && !pressure_small(1, 4865, 5024, 0, 0, 1) && !pressure_small(2, 4874, 5024, 0, 0, 3));
+    CHECK(!pressure_small(1, 4700, 5024, 0, 1, 1) && !pressure_small(1, 4700, 5024, 1, 0, 1) && pressure_small(0, 4200, 5024, 1, 1, 1));
+    CHECK(pressure_apart(4936, 5024, 1) && pressure_apart(4960, 5024, 0) && !pressure_apart(4961, 5024, 1) && pressure_apart(9000, 0, 3));
+    CHECK(!pressure_apart(4600, 5024, 3) && pressure_apart(4400, 5024, 3));   // (three large ones may each take more yet)
     CHECK(pressure_limit_mb(5024, 0) == 5024 && pressure_limit_mb(5024, 1) == 4928 && pressure_limit_mb(0, 1) == 0);
     // (pipelines the driver does not get done, each waited for as long as it may be: 160 s for 17 of them once, then a second each)
     {
@@ -317,6 +324,29 @@ int main() {
     for (int i = 0; i < 30; i++) job_push(work);
     all(30);
     CHECK(most == 3 && endless == 300);
+    // (issue 39: a large one holds the one place there is near the limit, and the picture waits a second for each of the small ones)
+    release = false, holding = 0, held.clear();
+    hold(11);
+    level = 2, done = 0, most = 0;
+    std::vector<JobRef> small;
+    for (int i = 0; i < 6; i++) small.push_back(job_push(work, false, 0, true));
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(done == 0);
+    for (const JobRef& j : small) CHECK(job_wait_most(j, 1, true));
+    CHECK(done == 6 && most == 1);
+    const JobRef large = job_push(work);
+    CHECK(!job_wait_most(large, 1));   // (a large one is not)
+    level = 3;
+    small.push_back(job_push(work, false, 0, true));
+    CHECK(!job_wait_most(small.back(), 1, true));   // (and at the limit no small one either)
+    level = 1, done = 0;
+    for (int i = 0; i < 3; i++) jobs_tick();   // (it is stuck: those nobody waits for go on too, one at a time)
+    for (int i = 0; i < 6; i++) small.push_back(job_push(work, false, 0, true));
+    for (int t = 0; !job_done(small.back()) && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(job_done(small.back()) && most == 1 && !job_done(large));
+    level = 0, release = true;
+    for (const JobRef& j : held) job_wait(j);
+    job_wait(large);
     NoRoom no;
     const int64_t ms = 1'000'000;
     CHECK(!no.waits(100, 200, 0));

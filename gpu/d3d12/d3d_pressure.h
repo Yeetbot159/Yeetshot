@@ -42,9 +42,12 @@ constexpr size_t kSmallPipe = 32 * 1024;
 constexpr uint64_t kSmallMb = 64;
 /// Whether one more small pipeline is made beside the `large` and `small` ones: with room for all of what those may take yet, down to the
 /// last 150 MB. Each counted as a large one: a Series S made one or two at a time from 4,400 MB on, with 141 waiting, most of them
-/// small, and Kokiri Forest went at a picture in 10 s (https://github.com/yeetbot159/yeetshot/issues/36)
-inline bool pressure_small(int level, uint64_t used_mb, uint64_t limit_mb, int large, int small) {
+/// small, and Kokiri Forest went at a picture in 10 s (https://github.com/yeetbot159/yeetshot/issues/36). Beside nothing but `stuck`
+/// ones, which have most of their memory, one goes on all the same: nothing at all was made for 45 s each time a program took over a
+/// minute, five times in one run, with up to 305 waiting (https://github.com/yeetbot159/yeetshot/issues/39)
+inline bool pressure_small(int level, uint64_t used_mb, uint64_t limit_mb, int large, int small, int stuck = 0) {
     if (!limit_mb) return true;
+    if (large > 0 || small > 0) large += (std::max)(stuck, 0);
     return level < 2 && used_mb + 96 + kMakingMb * (uint64_t)(std::max)(large, 0) + kSmallMb * (uint64_t)((std::max)(small, 0) + 1) <= limit_mb;
 }
 
@@ -68,9 +71,13 @@ inline bool pressure_replaces(uint64_t used_mb, uint64_t limit_mb, int stuck, in
     return pressure_level(used_mb + kLargeMb * (uint64_t)((std::max)(stuck, 0) + free), limit_mb) < 1;
 }
 
-/// Whether a small pipeline the replay waits for is made beside the large ones that hold every worker (job_wait_most): with a large
-/// one's room left before the soft level, though a small one takes far less
-inline bool pressure_apart(uint64_t used_mb, uint64_t limit_mb) { return pressure_level(used_mb + kLargeMb, limit_mb) < 1; }
+/// Whether a small pipeline the replay waits for is made beside the large ones that hold every worker (job_wait_most), one at a time:
+/// while its own memory fits, and what the `large` ones that are not stuck may take yet, but for the one that may always run
+/// (pressure_workers). It took a large one's room below the soft level, 4,474 MB of a Series S's 5,024: 43 of the 53 pipelines
+/// a picture waited for in vain were small ones that had not begun (https://github.com/yeetbot159/yeetshot/issues/39)
+inline bool pressure_apart(uint64_t used_mb, uint64_t limit_mb, int large) {
+    return !limit_mb || used_mb + kSmallMb + kMakingMb * (uint64_t)(std::max)(large - 1, 0) <= limit_mb;
+}
 
 /// Whether a program stuck in the driver's compiler is written down for the next start (d3d_jobs.cpp, the one longest there): the
 /// memory is about to run out. One that never ends takes more the longer it runs, some 600 MB in a Series X's log, and the console
