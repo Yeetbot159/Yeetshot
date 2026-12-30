@@ -34,6 +34,8 @@ game's 4,063 compute shaders, because the driver keeps none between starts and t
 - **Missing objects and textures should come back sooner in places you have been to.** Most of what is missing waits for a pipeline of something drawn. A Series S made
   2,463 of those in one run, 31 minutes of work for its driver, and forgot them all when YeetShot closed. They cannot be made before you play, but if the
   console can save them, each is made only once.
+- **What you look at comes first.** Pipelines were made in the order they were first needed, so those of places you had left went before those of the
+  room you stood in. Now the one the picture misses most goes first.
 - **If the console cannot save them**, Precompile says that the graphics driver gave up. Open YeetShot again and press Precompile once more: it then
   works as before.
 - **One bad pipeline cannot stop it each time.** What was being made when YeetShot closed or the driver gave up is made last and alone the next

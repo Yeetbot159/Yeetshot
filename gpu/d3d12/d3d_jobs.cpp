@@ -9,6 +9,10 @@
 // here (the Vulkan back end's jobs_wait_for): what a dispatch that may be left out does. job_hurry moves a job no worker has
 // started ahead of the rest, as an urgent one: a dispatch's pipeline started early, behind the translations queued.
 //
+// Of the pipelines nothing waits for, the one the picture misses most goes first (job_asked: a draw was left out for want of it), not
+// the oldest: a Series S near its memory limit made one at a time for minutes, those of rooms long left before those of the one
+// the player stood in. What was not asked for of late goes last, and one no draw came to yet between them (job_wanted_most).
+//
 // The idle lane (job_push_idle): work nothing waits for, which a worker takes only when no job is queued, kIdleMost of them at
 // a time (one while the game asks for jobs), at the lowest priority: the graphics pipelines made again from their shaders after the pipeline store's blob made
 // them (docs/d3d12.md section 3.7), some of which the driver compiles for seconds.
@@ -47,6 +51,9 @@ struct Job {
     void* worker = nullptr;      // (jobs_mu) while a worker runs it: that thread's handle, for a wait to raise it
     uint64_t program = 0;        // whose pipeline it makes (0: not a pipeline's)
     bool small = false;          // a small pipeline's (kSmallPipe)
+    bool first = false;          // (jobs_mu) ahead of the rest whatever the others are asked for: urgent, or a thread waits for it
+    std::atomic<uint32_t> asked{0};    // the draws left out for want of it
+    std::atomic<int64_t> asked_ms{0};  // when the last of them was
     int seconds = 0;             // (jobs_mu) how long a worker has run it (jobs_tick)
     bool stuck = false;          // (jobs_mu) for too long: it counts no more as made now
     bool replaced = false;       // (jobs_mu) and another worker took its thread's place, which ends with the job
@@ -162,20 +169,46 @@ void run_apart(const JobRef& j) {
     running.pop_back();
     j->replaced = false;
     j->state.store(0, std::memory_order_relaxed);
+    j->first = true;
     queue.push_front(j);
+}
+
+std::atomic<int64_t> newest_ask_ms{0};   // the last draw left out for want of any pipeline
+constexpr int64_t kOfLateMs = 2000;      // (of the newest one's time, not of now: the picture stands still while a draw waits)
+
+/// (jobs_mu held) The queued job to make first, a small one alone if only_small: the queue's front, unless that is a pipeline nothing
+/// waits for; of those that lead the queue then, the one most draws were left out for, if any was of late. A translation keeps its
+/// place: they are not looked past
+std::deque<JobRef>::iterator job_wanted_most(bool only_small) {
+    const int64_t newest = newest_ask_ms.load(std::memory_order_relaxed);
+    auto best = queue.end();
+    uint64_t most = 0;
+    for (auto it = queue.begin(); it != queue.end(); ++it) {
+        const Job& j = **it;
+        const bool in_line = j.first || !j.program;   // (as it came)
+        if (in_line && best != queue.end()) break;
+        if (only_small && !j.small) continue;
+        if (in_line) return it;
+        // (1: asked for once and no more; 2: not yet; above: how often)
+        const uint32_t asked = j.asked.load(std::memory_order_relaxed);
+        const uint64_t rank = !asked ? 2 : newest - j.asked_ms.load(std::memory_order_relaxed) > kOfLateMs ? 1 : 2ull + asked;
+        if (rank > most) most = rank, best = it;   // (the oldest of those alike)
+    }
+    return best;
 }
 
 /// (jobs_mu held) The queued job this worker may make now, by the memory that is left: the first, or a small one behind it that has room
 /// where the first has none; the queue's end when there is none
 std::deque<JobRef>::iterator job_next(int level, int slow) {
     if (queue.empty()) return queue.end();
+    const auto next = job_wanted_most(false);
     const uint64_t used = process_memory_mb(), limit = memory_limit_mb();
     const int large = making - making_small;
     // (the small ones do not hold a large one back while there is room: always one more of them, it would never begin)
-    const int against = level >= 2 || queue.front()->small ? making : large;
-    if (pressure_making(level, true, against, idle_running, slow) < pressure_workers(used, limit, slow, workers)) return queue.begin();
+    const int against = level >= 2 || (*next)->small ? making : large;
+    if (pressure_making(level, true, against, idle_running, slow) < pressure_workers(used, limit, slow, workers)) return next;
     if (!pressure_small(level, used, limit, large + idle_running, making_small, slow)) return queue.end();
-    return std::find_if(queue.begin(), queue.end(), [](const JobRef& j) { return j->small; });
+    return job_wanted_most(true);
 }
 
 void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h, where the crash report has but its code)
@@ -271,6 +304,7 @@ JobRef job_push(std::function<void()> run, bool urgent, uint64_t program, bool s
         workers_start();
         asked_at = std::chrono::steady_clock::now();
         if (workers > 0) {
+            j->first = urgent;
             if (urgent) queue.push_front(j);   // (the next free worker's, ahead of the jobs queued before it)
             else queue.push_back(j);
             queued_cv.notify_one();
@@ -316,6 +350,7 @@ bool job_wait_most(const JobRef& j, int seconds, bool small) {
         return true;
     }
     if (!j->stuck) hurry_worker(*j);
+    j->first = true;
     if (const auto at = std::find(queue.begin(), queue.end(), j); at != queue.end() && at != queue.begin())
         queue.erase(at), queue.push_front(j);   // (the next free worker's: this thread does not make it)
     if (seconds <= 0) return done_cv.wait(lk, done), true;
@@ -350,10 +385,19 @@ void job_hurry(const JobRef& j) {
     if (job_done(j)) return;
     std::lock_guard<std::mutex> g(jobs_mu);
     if (j->state.load(std::memory_order_relaxed) != 0) return;   // (a worker or a wait has it)
+    j->first = true;
     const auto at = std::find(queue.begin(), queue.end(), j);
     if (at == queue.end() || at == queue.begin()) return;
     queue.erase(at);
     queue.push_front(j);   // (the next free worker's, as an urgent push)
+}
+
+void job_asked(const JobRef& j) {
+    if (job_done(j)) return;
+    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    j->asked_ms.store(ms, std::memory_order_relaxed);
+    j->asked.fetch_add(1, std::memory_order_relaxed);
+    newest_ask_ms.store(ms, std::memory_order_relaxed);
 }
 
 void jobs_tick() {

@@ -817,7 +817,7 @@ uint64_t roots_hash();
 /// started it (the Vulkan back end's jobs_wait). RX_D3D12_WORKERS=0: none, each job made where it is pushed
 struct Job;
 using JobRef = std::shared_ptr<Job>;
-/// Queued, oldest first; urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers. program: whose pipeline
+/// Queued, oldest first, but the pipelines nothing waits for by what the picture misses most (job_asked); urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers. program: whose pipeline
 /// it makes, for jobs_tick. small: a pipeline of kSmallPipe bytes at most, made beside the large ones near the memory's limit
 JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0, bool small = false);
 /// (d3d_stall.cpp, once a second) A worker whose job does not end (RX_D3D12_STUCK_S seconds; 0: never) is replaced by another
@@ -833,6 +833,7 @@ bool job_wait_most(const JobRef& j, int seconds, bool small = false);
 void* thread_handle();                    // (d3d_device.cpp) this thread's own handle, which other threads may use
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
+void job_asked(const JobRef& j);          // a draw is left out for want of what it makes: the most asked for goes first
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
 size_t jobs_waiting();                    // those no worker has started
 int jobs_running();                       // shaders and pipelines being made now, those past 60 s not counted

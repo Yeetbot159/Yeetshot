@@ -4344,10 +4344,10 @@ bool mesh_pipes_ready(const DrawTargets& g, const Program& p, Pipe& pipe, Pipe* 
     bool made = true;
     for (size_t k = 0; k < p.mesh_cs.size() && k < 2; k++)
         if (!compute_pipe_ready(*cpipe[k], fresh[k], wait_all)) made = false;
-    if (!made) return false;
-    if (pipe_made(pipe)) return true;
-    if (may_leave_out(g, p)) return false;
-    return pipe_wait(pipe);
+    if (made && (pipe_made(pipe) || (!may_leave_out(g, p) && pipe_wait(pipe)))) return true;
+    for (size_t k = 0; k < p.mesh_cs.size() && k < 2; k++) job_asked(cpipe[k]->job);   // (it takes all of them)
+    job_asked(pipe.job);
+    return false;
 }
 
 /// A mesh draw's part in its culled list, for the hold below (the Vulkan back end's fallback_role_of): Colour when it writes a
@@ -5355,7 +5355,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     }
     Pipe* pipe = graphics_pipeline(*p, fx, il, tg.rtv, tg.nrt, tg.dsv, tg.samples);
     if (!pipe_made(*pipe)) {
-        if (skippable() || !pipe_wait(*pipe)) return left_pending("its pipeline is being made");
+        if (skippable() || !pipe_wait(*pipe)) return job_asked(pipe->job), left_pending("its pipeline is being made");
     }
     ID3D12PipelineState* pso = pipe->pso.get();
     if (!pso) return left(st_no_pipeline, "no pipeline");
@@ -5465,7 +5465,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
             Pipe* sp = graphics_pipeline(*p, fx, il, tg.rtv, tg.nrt, tg.dsv, tg.samples, true);
             if (depth_read) sp = read_only_depth_pipe(*p, fx, il, tg, sp, true);
             if (!pipe_made(*sp)) {
-                if (skippable() || !pipe_wait(*sp)) return left_pending("its search's pipeline is being made");
+                if (skippable() || !pipe_wait(*sp)) return job_asked(sp->job), left_pending("its search's pipeline is being made");
             }
             if (!(pso = sp->pso.get())) return left(st_no_pipeline, "no pipeline");
             st_gp_searching++;
