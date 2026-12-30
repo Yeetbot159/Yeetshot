@@ -18,6 +18,8 @@ in one piece of the game's work for over 60 seconds, and there was a way for tha
 - **The picture no longer waits for shaders without end.** It waited up to 20 seconds for a picture's shader pipelines, and then one more second for each
   further one, however many there were. The next picture had 20 seconds again. Now all these waits together stop after about 30 seconds, or 60
   while shaders do get finished, and the game goes on. What is not ready is missing for a while, and shows once it is made.
+- **When memory is full, the picture comes before shaders that nothing uses yet.** In that log parts of the picture were refused 109 times, while
+  shaders made ahead of time still held memory. Now some of those go first.
 - **The log says what a long stand-still waited for**: how many pipelines, for how long, and how much memory was in use.
 
 ## When the game crashes

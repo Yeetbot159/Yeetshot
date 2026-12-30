@@ -53,6 +53,8 @@ need("pipe_key(d) == key" in block(store, "HRESULT record_make(const PipeKey& ke
 texture = (D3D / "d3d_texture.cpp").read_text(encoding="utf-8")
 watch = block(texture, "int hard_limit_level(uint64_t* out_priv_mb = nullptr)")
 need("warm_drop(false);" in watch, "none are let go when memory is short")
+room = block(texture, "bool memory_room(uint64_t bytes, const char* what, bool target)")
+need(re.search(r"target && i < 2 && !memory\.fits\(bytes, limit\) && warm_give\(\)", room), "a render target is refused while pipelines nothing draws with stay")
 need(">= 3) warm_drop(true);" in watch, "the slow ones are kept at the limit itself")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_WARM_COMPUTE", "1"}' in modules, "the console does not make them ahead")
@@ -125,6 +127,21 @@ int main() {
         Table t;
         for (int k = 0; k < 24; k++) t.begin_new(k, &lane), t.end(k, &things[k], false);
         std::atomic<int> freed[24]{};
+        // (a few of the slow ones at a time, for a render target)
+        {
+            WarmTable<int, std::hash<int>, const int*> w;
+            for (int i = 0; i < 7; i++) w.add(i);
+            for (int i = 0; i < 6; i++) {
+                NEED(w.begin(i, nullptr));
+                w.end(i, &things[i], i > 0);
+            }
+            size_t went = 0;
+            const auto count = [&](const int*) { went++; };
+            NEED(w.drop(count) == 1 && w.drop(count, true, 2) == 2 && w.drop(count, true, 2) == 2 && went == 5);
+            int left = 0;
+            for (int i = 0; i < 6; i++) left += w.take(i, none).has_value();
+            NEED(left == 1 && w.drop(count, true, 2) == 0);
+        }
         std::thread short_of([&] { t.drop([&](const int* p) { freed[p - things]++; }); });
         std::thread game([&] {
             for (int k = 23; k >= 0; k--) {

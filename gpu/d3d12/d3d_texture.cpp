@@ -3122,6 +3122,9 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
         const int64_t now = work_clock();
         if (!own_at || now - own_at > 250'000'000) own_at = now, own_count();   // (some 50 ms: not for each)
         if (!console_at || now - console_at > 5'000'000) console_at = now, console_count();
+        // (the picture before pipelines nothing draws with: 109 targets were refused in a Series S's log at 4,930 MB, where the slow ones
+        // made ahead went only at 5,024, https://github.com/yeetbot159/yeetshot/issues/39. A few at a time: some took minutes to make)
+        for (int i = 0; target && i < 2 && !memory.fits(bytes, limit) && warm_give(); i++) {}
     }
     if (!memory.fits(bytes, limit)) {
         // (after the first ones a line every 5 s: some 1,400 of them were in a player's log, issue 34)

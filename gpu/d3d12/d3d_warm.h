@@ -60,16 +60,18 @@ public:
         cv.notify_all();
     }
     /// Memory is short: those made ahead that the game has not asked for go, each to free(made), the slow ones only with `all`, at the
-    /// limit itself. It makes them itself when it does. How many went
+    /// limit itself, slow_most of them at most. It makes them itself when it does. How many went
     template <class Free>
-    size_t drop(Free&& free, bool all_of_them = false) {
+    size_t drop(Free&& free, bool all_of_them = false, size_t slow_most = SIZE_MAX) {
         if (!spares.load(std::memory_order_relaxed) && !(all_of_them && slows.load(std::memory_order_relaxed))) return 0;
         std::lock_guard<std::mutex> g(mu);
-        size_t n = 0;
-        for (auto& [k, e] : all)
-            if (e.spare == kQuick || (all_of_them && e.spare == kSlow)) free(e.made), e.made = Made{}, e.state = kTaken, e.spare = kNone, n++;
-        spares = 0;
-        if (all_of_them) slows = 0;
+        size_t n = 0, slow = 0;
+        for (auto& [k, e] : all) {
+            const bool is_slow = e.spare == kSlow;
+            if (e.spare == kNone || (is_slow && (!all_of_them || slow >= slow_most))) continue;
+            free(e.made), e.made = Made{}, e.state = kTaken, e.spare = kNone, n++, slow += is_slow;
+        }
+        spares = 0, slows -= slow;
         return n;
     }
     /// The game asks for k: what was made of it. One being made is waited for, hurry(its thread) first, not made a second time

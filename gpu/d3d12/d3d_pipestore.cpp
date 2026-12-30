@@ -449,6 +449,20 @@ bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12Pipeline
     return true;
 }
 
+bool warm_give() {
+    const auto let_go = [](ID3D12PipelineState* p) { p->Release(); };
+    size_t n = warm.drop(let_go);
+    const bool slow = !n;
+    if (slow) n = warm.drop(let_go, true, 8);
+    if (!n) return false;
+    const uint64_t mb = memory_recount_mb();
+    static std::atomic<int> told{0};
+    if (told++ < 32)
+        logf("d3d12: %zu %spipelines made ahead that no draw asked for yet are let go for a render target (%llu MB in use after it)", n,
+             slow ? "slow " : "", (unsigned long long)mb);
+    return true;
+}
+
 void warm_drop(bool slow_too) {
     if (const size_t n = warm.drop([](ID3D12PipelineState* p) { p->Release(); }, slow_too))
         logf("d3d12: %zu pipelines made ahead that no draw asked for yet are let go%s: memory is short (%llu MB in use after it)", n,
