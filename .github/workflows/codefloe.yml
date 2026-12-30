@@ -1,0 +1,55 @@
+name: Copy to CodeFloe
+
+# Keeps https://codefloe.com/Yeetbot159/Yeetshot the same as this repository: every branch and tag.
+# GitHub is the one that counts: what is pushed to CodeFloe directly is replaced. Nothing is deleted there.
+# Needs the secret CODEFLOE_TOKEN: a CodeFloe access token that may write to repositories.
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  # (the nightly's tag, moved by a workflow, starts no "push")
+  workflow_run:
+    workflows: ["Xbox Release"]
+    types: [completed]
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: codefloe
+
+jobs:
+  copy:
+    if: github.repository == 'Yeetbot159/Yeetshot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Push every branch and tag
+        shell: bash
+        env:
+          KEY: ${{ secrets.CODEFLOE_TOKEN }}
+          FROM: https://github.com/Yeetbot159/Yeetshot.git
+          TO: https://codefloe.com/Yeetbot159/Yeetshot.git
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::The secret CODEFLOE_TOKEN is not set, so nothing was copied to CodeFloe."
+            exit 0
+          fi
+          git clone -q --bare "$FROM" copy.git
+          cd copy.git
+          # (the token goes in by a helper, so that it is in no address and no log)
+          git config credential.helper '!f() { echo username=Yeetbot159; echo "password=$KEY"; }; f'
+          for try in 1 2 3; do
+            git push -q "$TO" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' && ok=yes && break
+            sleep $((try * 10))
+          done
+          [ "${ok:-}" = yes ] || { echo "::error::CodeFloe did not take the push. Is the token still valid?"; exit 1; }
+          # what is there now, against what was sent
+          git for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | sort > ../sent
+          git ls-remote "$TO" 'refs/heads/*' 'refs/tags/*' | grep -v '\^{}$' | tr '\t' ' ' | sort > ../there
+          missing=$(comm -23 ../sent ../there)
+          if [ -n "$missing" ]; then echo "::error::Not the same on CodeFloe:"; echo "$missing"; exit 1; fi
+          echo "CodeFloe has all $(wc -l < ../sent) branches and tags."
