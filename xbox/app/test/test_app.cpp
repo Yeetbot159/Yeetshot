@@ -755,6 +755,19 @@ int main() {
               "the bar follows the forecast and never goes back");
         b.line(R"({"v":1,"type":"build_progress","fraction":1.0,"seconds":0})", u);
         CHECK(b.fraction < 1, "not full before the build is done");
+        // (issue 41: the link waits for the console between its tries, and the player sees that it does)
+        lx::BuildProgress waits = b;
+        const std::string had = waits.words(u);
+        waits.line(R"x({"v":1,"type":"log","text":"  (the linker could not open a file, the system is short of memory or resources: linking again in 20 s, try 3)"})x", u);
+        waits.line(R"({"v":1,"type":"log","text":"    lld: error: could not open a file"})", u);
+        CHECK(waits.words(u + 5000).find("  |  the console refused a file: try 3 in 15 s") != std::string::npos &&
+                  waits.words(u + 21000).find("  |  try 3 is running") != std::string::npos && had.find("try") == std::string::npos,
+              "a link that waits for its next try is told from one that hangs");
+        lx::BuildProgress next = waits;
+        next.line(R"({"v":1,"type":"stage","stage":"finish","text":"Finishing"})", u + 30000);
+        CHECK(next.words(u + 30000).find("try") == std::string::npos, "no try once the next step begins");
+        waits.line(R"({"v":1,"type":"done","folder":"x","seconds":812.0})", u + 30000);
+        CHECK(waits.words(u + 30000).find("try") == std::string::npos, "no try once it is done");
         b.line("clang: error: not a line of JSON \"type\":", u);
         b.line(R"({"v":1,"type":"done","folder":"x","seconds":812.0})", u);
         CHECK(b.fraction == 1 && b.words(u) == "100.0%  |  2 of 3 files  |  12 min so far", "full when it is done");

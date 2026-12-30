@@ -94,6 +94,10 @@ struct BuildProgress {
             if (!forecast_ && number(s, "overall", v)) reach(v);   // (the shares of an usual build: until the forecast)
         } else if (type == "unit") {
             if (json_text(s, "result") != "failed") files_done++;
+        } else if (type == "stage") {
+            try_ = 0;   // (the link is over)
+        } else if (type == "log") {
+            again(json_text(s, "text"), now);
         } else if (type == "compile_plan") {
             if (number(s, "total", v) && v > 0 && v < 1e6) files = unsigned(v);
         } else if (type == "done") {
@@ -129,12 +133,18 @@ struct BuildProgress {
         if (!l.empty()) s += "  |  " + l;
         if (const unsigned quiet = unsigned(since(heard_, now) / 60); quiet >= kQuietMinutes && fraction < 1)
             s += "  |  no news for " + std::to_string(quiet) + " min";
+        // (the bar hardly moves meanwhile: a player took one of these waits for a hang and restarted the console, issue 41)
+        if (try_ && fraction < 1) {
+            const uint64_t to_go = next_at_ > now ? (next_at_ - now + 999) / 1000 : 0;
+            s += to_go ? "  |  the console refused a file: try " + std::to_string(try_) + " in " + std::to_string(to_go) + " s"
+                       : "  |  try " + std::to_string(try_) + " is running";
+        }
         return s;
     }
 
     /// The console suspended the app for `ms` (the player left it) and the build stood still: none of it is the build's time
     void paused(uint64_t ms) {
-        for (uint64_t* t : {&began_, &said_, &heard_})
+        for (uint64_t* t : {&began_, &said_, &heard_, &next_at_})
             if (*t) *t += ms;
     }
 
@@ -144,6 +154,17 @@ struct BuildProgress {
 private:
     bool forecast_ = false;
     uint64_t began_ = 0, said_ = 0, heard_ = 0;   // (ms: the first line read, the last that said how far, the last of any kind)
+
+    unsigned try_ = 0;        // (the link's next try, or the one that runs; 0: the first)
+    uint64_t next_at_ = 0;    // (when it begins)
+
+    /// A line of the builder's log: the link's wait for its next try (builder/crates/build-compile/src/link.rs, "linking again in 20 s, try 3")
+    void again(const std::string& text, uint64_t now) {
+        const size_t at = text.find("linking again in ");
+        unsigned s = 0, n = 0;
+        if (at != std::string::npos && std::sscanf(text.c_str() + at, "linking again in %u s, try %u", &s, &n) == 2 && s <= 3600)
+            try_ = n, next_at_ = now + s * 1000ull;
+    }
 
     static double since(uint64_t then, uint64_t now) { return then && now > then ? double(now - then) / 1000 : 0; }
 

@@ -76,6 +76,8 @@ went on with one large file, which worked at its first or second try.
 - **The large file is used from the second try on.**
 - **If the system refuses that one too, YeetShot tries again every 20 seconds**, not after one, two and four minutes. One build waited seven minutes there,
   and then joined the files in ten seconds.
+- **The screen now says when it waits**, how long until the next try, and which try it is. Until now the percentage just stood there, and it looked as if
+  the build had stopped.
 
 ## When the game crashes
 - **YeetShot tells you.** A pop-up says that the game crashed, why as far as the logs show, and what you can try.
