@@ -108,6 +108,7 @@ void stamp_page(uint64_t p, uint32_t g) {
 }
 
 std::atomic<uint64_t> st_pool_eager_commit{0};
+std::atomic<int64_t> held_asks{0}, held_ns{0};   // (how often the system was asked what guest memory is held: guest_held, and how long that took: the collection's line)
 
 }  // namespace
 
@@ -134,7 +135,9 @@ void memory_collect_written() {
     work_add(kWorkCollect, took, std::max<int64_t>(n, 0) << kPageShift);   // (the frame trace's collect_ms)
     found += std::max<int64_t>(n, 0);
     if (++calls % 600 == 0) {   // (what the collection costs a submit)
-        logf("d3d12: the CPU's writes collected: %.2f ms a submit, %.1f pages", ms / 600, found / 600.0);
+        logf("d3d12: the CPU's writes collected: %.2f ms a submit, %.1f pages; the system asked %.1f times what memory is held, %.3f ms",
+             ms / 600, found / 600.0, held_asks.exchange(0, std::memory_order_relaxed) / 600.0,
+             held_ns.exchange(0, std::memory_order_relaxed) / 600e6);
         ms = 0, found = 0;
     }
 }
@@ -307,7 +310,11 @@ bool copy_pools() { return copies_on.load(std::memory_order_relaxed); }
 /// (CopyPools::HeldAt) Guest memory from p on that is committed, or only reserved
 uint64_t guest_held(const uint8_t* p, uint64_t n, bool* held) {
     MEMORY_BASIC_INFORMATION mi{};
-    if (VirtualQuery(p, &mi, sizeof mi) != sizeof mi) return n;
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool told = VirtualQuery(p, &mi, sizeof mi) == sizeof mi;
+    held_asks.fetch_add(1, std::memory_order_relaxed);
+    held_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(), std::memory_order_relaxed);
+    if (!told) return n;
     *held = mi.State == MEM_COMMIT;
     return (uint64_t)(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize - p);
 }
@@ -1336,11 +1343,12 @@ void copy_pools_collected(uint32_t before) {
         for (const auto& [lo, o] : opened)
             if (o->split || o->copy_cpu) at.push_back(o);
     }
+    CopyPools::Pass pass;   // (the pools are in order of address, so one answer serves many runs)
     for (Opened* const o : at) {
         runs.clear();
         memory_written_runs(o->lo, o->hi - o->lo, before, &runs);
         for (const auto& [a, b] : runs) {
-            if (copy_pools()) copies().collected(a, b);
+            if (copy_pools()) copies().collected(a, b, &pass);
             if (!o->split) continue;
             // (only a run's end can lie outside every part: what it covers is asked for piece by piece)
             for (uint64_t p = a; p < b;) {

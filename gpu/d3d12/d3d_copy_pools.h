@@ -173,15 +173,22 @@ public:
         third(lo, hi);
     }
 
+    /// Guest memory one pass over the CPU's writes was told has memory behind it: held_at walks all that is alike from a page on
+    /// (Windows, page by page), and asked for every written run it was most of what a pass took. Only what is held is kept, and
+    /// for one pass: a page the game frees meanwhile is committed again by the read, as one freed just after the question is
+    struct Pass {
+        const uint8_t *from = nullptr, *to = nullptr;
+    };
+
     /// The CPU wrote pages of [lo, hi)
-    void collected(uint64_t lo, uint64_t hi) {
+    void collected(uint64_t lo, uint64_t hi, Pass* pass = nullptr) {
         const Front lk(*this);
         uint64_t known = 0;   // (guest pages before it, from the last asked about on, are as `held` says)
         bool held = true;
         const Run* of = nullptr;
         each(lo, hi, [&](Run& r, uint64_t p) {
             uint8_t *const g = r.g + (p - r.lo), *const c = r.c + (p - r.lo), *const b = r.base[(p - r.lo) / kPage].get();
-            if (&r != of || p >= known) of = &r, known = p + alike(g, std::min(hi, r.hi) - p, &held);
+            if (&r != of || p >= known) of = &r, known = p + alike(g, std::min(hi, r.hi) - p, &held, pass);
             if (held) {
                 if (b) copy_merge(g, c, b, kPage);
                 else std::memcpy(c, g, kPage);
@@ -370,10 +377,13 @@ private:
         each(lo, hi, [&](Run& r, uint64_t p) { merge(r, p); });
     }
     /// How many of the n bytes of guest memory at p, whole pages, have memory behind them or not as the first (held)
-    uint64_t alike(const uint8_t* p, uint64_t n, bool* held) const {
+    uint64_t alike(const uint8_t* p, uint64_t n, bool* held, Pass* pass = nullptr) const {
         *held = true;
         if (!held_at) return n;
-        return std::min(n, std::max(kPage, held_at(p, n, held) & ~(kPage - 1)));
+        if (pass && p >= pass->from && p < pass->to) return std::min(n, (uint64_t)(pass->to - p));
+        const uint64_t all = std::max(kPage, held_at(p, n, held) & ~(kPage - 1));
+        if (pass && *held) pass->from = p, pass->to = p + all;
+        return std::min(n, all);
     }
     /// What the GPU wrote into an older copy, into guest memory and the copy in its place
     void bring(Run& r) {

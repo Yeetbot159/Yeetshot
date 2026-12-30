@@ -9,6 +9,8 @@ copies of them the same. Compiles the header and plays the CPU and the GPU on pl
 - a large range written once goes back although presents came before the GPU ran its work;
 - guest pages with no memory behind them (never touched, or freed) are not touched, so none is committed for its copy: the copy
   reads zeros there, and what the GPU writes there still goes back; nor is guest memory looked at where the GPU wrote nothing;
+- the system is asked once a pass over the CPU's writes what a pool holds, not for every written run (issue 41: about 10 ms a
+  picture on a Series S), the next pass asks again, and memory that was not held is asked about each time;
 - a random run of all of it ends with both sides holding every last write. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_copy_pools.py [--cxx g++]
@@ -44,7 +46,9 @@ void hold(uint64_t from, uint64_t n, bool on) {
     for (uint64_t i = from; i < from + n; i++) has[i] = on;
     CHECK(!mprotect(W + from * P, n * P, on ? PROT_READ | PROT_WRITE : PROT_NONE));
 }
+int asks = 0;
 uint64_t held_at(const uint8_t* p, uint64_t n, bool* held) {
+    asks++;
     const uint64_t at = (uint64_t)(p - W) / P;
     uint64_t end = at;
     while (end < 512 && has[end] == has[at]) end++;
@@ -194,6 +198,35 @@ int main() {
         CHECK(d[0] == 9 && W[0] == 9);
         s.drop(d.data(), N), s.drop(c.data(), N);
         CHECK(s.base_bytes() == 0);
+        munmap(W, N);
+    }
+    {   // one answer serves a pass, as far as it goes, and no other
+        W = (uint8_t*)mmap(nullptr, N, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(W != MAP_FAILED);
+        hold(0, 512, true), hold(100, 100, false);
+        // (Windows answers for all that is alike, past the bytes asked about)
+        CopyPools s(64 << 20, [](const uint8_t* p, uint64_t, bool* held) { return held_at(p, N, held); });
+        std::vector<uint8_t> c(N);
+        s.add(LO, LO + N, W, c.data(), 1);
+        const auto run = [&](CopyPools::Pass* pass, uint64_t page, uint8_t x) {
+            memset(W + page * P, x, P), asks = 0;
+            s.collected(LO + page * P, LO + (page + 1) * P, pass);
+            CHECK(c[page * P] == x && c[(page + 1) * P - 1] == x);
+            return asks;
+        };
+        CopyPools::Pass one;
+        CHECK(run(&one, 3, 1) == 1 && run(&one, 9, 2) == 0 && run(&one, 99, 3) == 0);
+        asks = 0, s.collected(LO + 98 * P, LO + 102 * P, &one);   // (its last pages have no memory behind them)
+        CHECK(asks == 1 && c[99 * P] == 3 && c[101 * P] == 0);
+        asks = 0, s.collected(LO + 150 * P, LO + 151 * P, &one);
+        CHECK(asks == 1);
+        hold(150, 1, true);   // (the game takes it within the pass: seen)
+        CHECK(run(&one, 150, 4) == 1 && run(&one, 200, 5) == 1 && run(&one, 511, 6) == 0);
+        hold(9, 1, false);   // (and frees one: the next pass sees it)
+        CopyPools::Pass two;
+        asks = 0, s.collected(LO + 9 * P, LO + 10 * P, &two);
+        CHECK(asks == 1 && c[9 * P] == 0);
+        CHECK(run(nullptr, 3, 7) == 1 && run(nullptr, 4, 8) == 1);
         munmap(W, N);
     }
     {   // the draws' thread, the retirer and the game at once, each with words of its own: every last write on both sides
