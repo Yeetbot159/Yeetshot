@@ -32,7 +32,7 @@
 #include "d3d_settings.h"
 #include "d3d_framegen.h"
 #include "d3d_temporal.h"
-#include "d3d_pressure.h"   // (frame_wait_s, kSmallPipe)
+#include "d3d_pressure.h"   // (PipeWaits, kSmallPipe)
 #include "d3d_retry.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
@@ -3795,21 +3795,30 @@ Pipe* compute_pipeline(const Program& p, bool* fresh) { return stage_pipeline(p.
 bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 
 /// Waited for (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline. false: not made in
-/// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end; a frame's waits together, frame_wait_s), and what asks for it is left out until it is. The console's driver
+/// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end; the frames' waits together, PipeWaits), and what asks for it is left out until it is. The console's driver
 /// took over 2 s for some, and one run stood still for good while the first scene's were made (issue 29)
 bool pipe_wait(Pipe& pe) {
     if (job_done(pe.job)) return true;
     if (pe.late) return false;
     if (pipes_ahead()) translate_ahead();   // (what the frame asks for after it is made beside it, not each in its turn)
     static const int most = env_int("RX_D3D12_PIPE_WAIT_S", 0);
-    static int64_t frame = -1, waited = 0;   // (replay_mu: the frame's waits so far)
-    int64_t now = 0;
-    frame_info(&now, nullptr, nullptr, nullptr);
-    if (std::exchange(frame, now) != now) waited = 0;
-    const Waiting why("the replay waits for the pipeline of program", pe.program);
+    static PipeWaits frames;   // (replay_mu)
     const int64_t t0 = work_clock();
-    const bool made = job_wait_most(pe.job, frame_wait_s(most, waited), pe.bytes <= kSmallPipe);
-    waited += work_clock() - t0;
+    const int seconds = frames.next(most, t0);
+    if (seconds < 0) {   // (not late: waited for again once there is time for it)
+        submit_waits.gone++;
+        static int told = 0;
+        static int64_t told_at = 0;
+        if (told < 8 && t0 - std::exchange(told_at, t0) > 5 * PipeWaits::kSecond)
+            told++, logf("d3d12: the picture waited long enough for its pipelines (RX_D3D12_PIPE_WAIT_S): it goes on, and what needs program "
+                         "%016llx's, and others not made yet, is left out until they are; %zu are queued, %d being made", (unsigned long long)pe.program,
+                         jobs_waiting(), jobs_running());
+        return false;
+    }
+    const Waiting why("the replay waits for the pipeline of program", pe.program);
+    const bool made = job_wait_most(pe.job, seconds, pe.bytes <= kSmallPipe);
+    frames.waited(work_clock());
+    submit_waits.n++, submit_waits.ns += work_clock() - t0;
     work_add(kWorkWaitPipeline, work_clock() - t0);
     if (made) return true;
     pe.late = true;

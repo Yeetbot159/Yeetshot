@@ -105,11 +105,31 @@ int main() {
     CHECK(!pressure_small(1, 4700, 5024, 1, 0) && pressure_small(1, 4700, 5024, 0, 2) && !pressure_small(2, 4874, 5024, 0, 0));
     CHECK(pressure_small(0, 9000, 0, 9, 9));
     CHECK(pressure_limit_mb(5024, 0) == 5024 && pressure_limit_mb(5024, 1) == 4928 && pressure_limit_mb(0, 1) == 0);
-    // (a frame with 17 pipelines the driver does not get done, each waited for as long as it may be: 160 s before)
-    int64_t frame_waited = 0;
-    for (int i = 0; i < 17; i++) frame_waited += frame_wait_s(20, frame_waited) * 1'000'000'000ll;
-    CHECK(frame_waited == 36'000'000'000ll);
-    CHECK(frame_wait_s(20, 0) == 20 && frame_wait_s(20, 8'500'000'000) == 12 && frame_wait_s(20, INT64_MAX) == 1 && frame_wait_s(0, 5) == 0);
+    // (pipelines the driver does not get done, each waited for as long as it may be: 160 s for 17 of them once, then a second each)
+    {
+        constexpr int64_t s = PipeWaits::kSecond;
+        PipeWaits w;
+        int64_t t = 1000 * s;
+        const auto frame = [&](int n) {
+            const int64_t t0 = t;
+            for (int i = 0; i < n; i++) {
+                const int most = w.next(20, t);
+                if (most > 0) t += most * s, w.waited(t);
+            }
+            return (t - t0) / s;
+        };
+        CHECK(frame(60) == 30 && w.next(20, t) == -1);
+        t += s / 60;
+        CHECK(frame(60) <= 1);                            // (the next frame has no 20 s of its own)
+        t += 20 * s;
+        CHECK(w.next(20, t) == 1);                        // (20 s played, 10 back)
+        t += 20 * s;
+        CHECK(w.next(20, t) == 10);
+        t += 600 * s;
+        CHECK(w.next(20, t) == 20 && w.next(0, t) == 0);
+        t += 8'500'000'000, w.waited(t);
+        CHECK(w.next(20, t) == 12);
+    }
     CHECK(pressure_count_ms(4324, 5024) < pressure_count_ms(2000, 5024) && pressure_count_ms(4324, 0) == 2000);
     for (int i = 0; i < 12; i++) job_push(work);
     all(12);

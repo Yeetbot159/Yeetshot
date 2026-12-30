@@ -13,6 +13,7 @@
 namespace d3d {
 
 WaitTable waits;
+SubmitWaits submit_waits;
 
 namespace {
 
@@ -24,7 +25,10 @@ void watch() {
         Sleep(1000);
         waits.tick([](const char* what, uint64_t key, uint32_t s) {
             if (key) logf("d3d12: standing still: %u s now: %s %016llx", s, what, (unsigned long long)key);
-            else logf("d3d12: standing still: %u s now: %s", s, what);
+            else logf("d3d12: standing still: %u s now: %s (the last submit's replay waited %d times for pipelines, %.1f s, and %d draws and "
+                      "dispatches went on without; %zu jobs queued, %d being made, %llu MB in use)", s, what, submit_waits.n.load(),
+                      (double)submit_waits.ns.load() / 1e9, submit_waits.gone.load(), jobs_waiting(), jobs_running(),
+                      (unsigned long long)process_memory_mb());
         });
         jobs_tick();
         if (dev.lost || !dev.fence) continue;

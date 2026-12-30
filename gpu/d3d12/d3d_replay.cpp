@@ -1312,6 +1312,7 @@ void submit(const uint64_t* handles, int n, uint64_t queue) {
     }
     q.pending.push_back(std::move(p));
     const Waiting why("the replay of the game's submit");
+    submit_waits.begin();
     if (q.pending.size() == 1) run(q, false);   // (a queue stopped at a wait keeps its later submits behind it)
     if (parked_count > 0) settle();       // (this submit's signals may be what another queue waits for)
     work_report();

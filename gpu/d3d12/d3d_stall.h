@@ -86,6 +86,14 @@ struct Waiting {
     const int at;
 };
 
+/// What the submit being replayed waited for so far (the replay's thread writes it, the watching one says it when a submit takes long)
+struct SubmitWaits {
+    std::atomic<int> n{0}, gone{0};   // pipelines waited for, and draws and dispatches that went on without theirs
+    std::atomic<int64_t> ns{0};       // the first ones' time
+    void begin() { n = 0, gone = 0, ns = 0; }
+};
+extern SubmitWaits submit_waits;
+
 /// The watching thread, started once with the device
 void stall_start();
 

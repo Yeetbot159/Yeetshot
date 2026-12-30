@@ -77,12 +77,28 @@ inline bool pressure_apart(uint64_t used_mb, uint64_t limit_mb) { return pressur
 /// closes the app with no last word (https://github.com/yeetbot159/yeetshot/issues/32). One that is made after all is taken out again
 inline bool pressure_blames(uint64_t used_mb, uint64_t limit_mb) { return pressure_level(used_mb, limit_mb) >= 2; }
 
-/// How many seconds the replay waits for one pipeline (0: without end): `most` for all of a frame's together, `waited_ns` of it gone,
-/// then one second each. Each had its own 20 s, then 8 s: a frame with 17 of them stood still for 160 s in a Series S's log
-/// (https://github.com/yeetbot159/yeetshot/issues/31)
-inline int frame_wait_s(int most, int64_t waited_ns) {
-    return most <= 0 ? 0 : (std::max)(1, most - (int)(std::min<int64_t>)(waited_ns / 1'000'000'000, most));
-}
+/// How long the replay waits for the pipelines it needs, all of a stretch together. Each had its own 20 s, then 8 s: a frame with 17 of
+/// them stood still for 160 s in a Series S's log (https://github.com/yeetbot159/yeetshot/issues/31). Then a frame had 20 s, and one
+/// more for each after it, with no end, and the next frame another 20: near the limit nothing is made while one is stuck in the
+/// driver, so those seconds bought nothing (https://github.com/yeetbot159/yeetshot/issues/39: 60 s in one submit). Now the frames
+/// have `most` between them and half as much again a second at a time, and get a second back for every two that went by without a
+/// wait. One thread (replay_mu)
+class PipeWaits {
+public:
+    static constexpr int64_t kSecond = 1'000'000'000;
+    /// The seconds to wait for the next one: 0 without end (most 0), -1 not at all
+    int next(int most, int64_t now) {
+        if (most <= 0) return 0;
+        spent_ = (std::max<int64_t>)(0, spent_ - (now - since_) / 2), since_ = now;
+        if (const int64_t left = most - spent_ / kSecond; left >= 1) return (int)left;
+        return spent_ < most * kSecond / 2 * 3 ? 1 : -1;
+    }
+    /// It was waited for from the last next() until now
+    void waited(int64_t now) { spent_ += now - since_, since_ = now; }
+
+private:
+    int64_t spent_ = 0, since_ = 0;
+};
 
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {

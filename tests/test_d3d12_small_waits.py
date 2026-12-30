@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as d:
     need(r.returncode == 0 and "ok" in r.stdout, "the workers: " + r.stdout + r.stderr)
 
 draw = re.sub(r"//[^\n]*", "", (D3D / "d3d_draw.cpp").read_text(encoding="utf-8"))
-need(re.search(r"job_wait_most\(pe\.job, frame_wait_s\(most, waited\), pe\.bytes <= kSmallPipe\)", block(draw, "bool pipe_wait(Pipe& pe)")),
+need(re.search(r"job_wait_most\(pe\.job, seconds, pe\.bytes <= kSmallPipe\)", block(draw, "bool pipe_wait(Pipe& pe)")),
      "the wait does not say which pipelines are small")
 need("pe->bytes = d.VS.BytecodeLength + d.PS.BytecodeLength;" in draw, "a draw's pipeline has no size: a large one would pass as small")
 need("pe->bytes = st.dxil.size();" in draw, "a dispatch's pipeline has no size: a large one would pass as small")
