@@ -3497,8 +3497,8 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
     std::vector<uint8_t> blob;
     bool refused = false;
     constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
-    const bool keeps = compute || pipestore_graphics();
-    if (keeps && pipestore_find(key, blob)) {
+    const bool keeps = compute || pipestore_draws();
+    if (keeps && pipestore_find(key, blob, !compute)) {
         Desc c = d;
         c.CachedPSO = {blob.data(), blob.size()};
         const int64_t t0 = work_clock();
@@ -3514,7 +3514,7 @@ HRESULT make_pipeline(const Desc& d, Ref<ID3D12PipelineState>& out, bool* stored
     if (warm_take(key, d.pRootSignature, out)) return *stored = compute, S_OK;   // (a graphics one is not a blob's, to be made again)
     const int64_t t0 = work_clock();
     const HRESULT hr = create(d);
-    if (SUCCEEDED(hr) && keeps) pipestore_add(key, out.get(), refused);
+    if (SUCCEEDED(hr) && keeps) pipestore_add(key, out.get(), !compute, refused);
     if (SUCCEEDED(hr)) warm_add(key, d, work_clock() - t0);
     return hr;
 }
@@ -3612,7 +3612,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                      (unsigned long long)pkey, (double)ns / 1e6, pe->bytes, (size_t)d.VS.BytecodeLength, (size_t)d.PS.BytecodeLength,
                      reads_guest ? ", reads memory by address" : "");
         }
-        if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
+        if (stored && SUCCEEDED(hr) && pipestore_remakes()) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
             pe->pso.reset();
             if (there && !device_there())
@@ -3767,8 +3767,29 @@ void pipelines_early(const Program& p) {
 
 bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs) {
     std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC> some;
+    std::vector<D3D12_GRAPHICS_PIPELINE_STATE_DESC> draws;
     for (const std::shared_ptr<const Program>& p : programs) {
-        if (!p->compute || p->stages.empty() || p->failed || program_endless(p->key) || program_hung(p->key)) continue;
+        if (p->stages.empty() || p->failed || program_endless(p->key) || program_hung(p->key)) continue;
+        if (p->mesh && p->stages.size() == 2 && !p->stages[0].dxil.empty() && !p->stages[1].dxil.empty()) {
+            // (its vertex stage reads the mesh's records, no attribute: a draw's pipeline that needs nothing of the game's state)
+            const SharedCode &v = p->stages[0].dxil, &f = p->stages[1].dxil;
+            if (shaders_stopped(p->key, v.data(), v.size(), f.data(), f.size())) continue;
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+            d.pRootSignature = root_graphics.get();
+            d.VS = {v.data(), v.size()}, d.PS = {f.data(), f.size()};
+            for (D3D12_RENDER_TARGET_BLEND_DESC& r : d.BlendState.RenderTarget)
+                r = {FALSE, FALSE, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD,
+                     D3D12_LOGIC_OP_NOOP, D3D12_COLOR_WRITE_ENABLE_ALL};
+            d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            d.DepthStencilState.FrontFace = d.DepthStencilState.BackFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
+            d.SampleMask = ~0u;
+            d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID, d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE, d.RasterizerState.DepthClipEnable = TRUE;
+            d.PrimitiveTopologyType = p->mesh_prim == 4 ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE : p->mesh_prim == 1 ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE : D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+            d.NumRenderTargets = 1, d.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT, d.SampleDesc.Count = 1;
+            draws.push_back(d);
+            continue;
+        }
+        if (!p->compute) continue;
         const Stage& st = p->stages[0];
         if (st.dxil.empty() || shaders_stopped(p->key, st.dxil.data(), st.dxil.size())) continue;
         D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
@@ -3776,7 +3797,7 @@ bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs
         d.CS = {st.dxil.data(), st.dxil.size()};
         some.push_back(d);
     }
-    return pipestore_trial(some);
+    return pipestore_trial(some, draws);
 }
 
 size_t pipelines_slow() { return roots_ready() ? warm_open(root_compute.get(), root_graphics.get()) : 0; }

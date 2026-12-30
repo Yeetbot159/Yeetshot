@@ -764,21 +764,24 @@ struct PipeKey {
     bool operator==(const PipeKey& o) const { return a == o.a && b == o.b; }
 };
 /// (any thread) The driver's blob of the pipeline an earlier run made with key, into blob. false: the store has none (or is off)
-bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob);
+/// draw: a graphics pipeline's
+bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob, bool draw);
 /// (any thread) pso's blob kept for the next runs, under key: once, unless again (the driver refused the blob kept, which this
 /// one replaces)
-void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again = false);
-/// (any thread) Whether it keeps what is made; whether graphics pipelines too (not with RX_D3D12_PIPELINE_STORE=2); whether it has key's
+void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool draw, bool again = false);
+/// (any thread) Whether it keeps what is made; whether graphics pipelines too (on trial: RX_D3D12_PIPELINE_STORE=2);
+/// whether those are made again from their shaders later (Intel's draw faster so; the console's memory has no room for a second); whether it has key's
 bool pipestore_on();
-bool pipestore_graphics();
+bool pipestore_draws();
+bool pipestore_remakes();
 bool pipestore_has(const PipeKey& key);
 /// (any thread) One was made from its blob in ns: said now and then, and with RX_D3D12_PIPELINE_STORE=2 many slow ones put the store off
 void pipestore_loaded(int64_t ns);
-/// (the launcher's Precompile, no job running; RX_D3D12_PIPELINE_STORE=2) Whether this driver takes the store, tried once with `some`
+/// (the launcher's Precompile, no job running; RX_D3D12_PIPELINE_STORE=2) Whether this driver takes the store, tried once with these
 /// and kept (d3d_storetrial.h). false: the device is gone, and the next start goes without the store
-bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& some);
+bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& compute, const std::vector<D3D12_GRAPHICS_PIPELINE_STATE_DESC>& draws);
 struct Program;
-/// (d3d_draw.cpp) pipestore_trial with these compute programs' first stages
+/// (d3d_draw.cpp) pipestore_trial with these compute programs' first stages, and the draws of these mesh programs' records
 bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs);
 /// (any thread) The device is lost: counted against the store when it was used on trial in this run
 void pipestore_lost();

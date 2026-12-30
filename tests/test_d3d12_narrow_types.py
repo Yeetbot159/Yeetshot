@@ -47,7 +47,7 @@ need("caps.fp16" in stamp[:stamp.index("\n}\n")], "programs translated for a dev
 store = text("d3d_pipestore.cpp")
 opened = store[store.index("file_tried = true;"):]
 need('dev.name.rfind("SraKmd", 0) == 0 ? 0 : 1' in store[store.index("int store_mode()"):store.index("file_tried = true;")] and
-     opened.index("if (!store_mode()) return") < opened.index("(trial_state(), !trial.on())") < opened.index("cache_file("),
+     opened.index("if (!store_mode()) return") < opened.index("(trials_read(), !trial.on())") < opened.index("cache_file("),
      "the pipeline store opens on the console's driver, which was not found to take it")
 
 draw = text("d3d_draw.cpp")

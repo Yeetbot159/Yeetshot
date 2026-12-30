@@ -301,7 +301,9 @@ constexpr uint64_t kTried[] = {0x7984161db3e053b5ull, 0x5b9ba94d1c822e80ull, 0x8
                                0x3de6d86ec7e6720eull, 0x4247f1b4c3ce6cf3ull};
 constexpr uint64_t kPipesMostMb = 500;       // (what they may add to the memory in use: the game needs the rest)
 
-/// The pipeline store tried, once: with those of kTried the list has, or its first compute programs'. false: the device is gone
+constexpr size_t kTriedDraws = 8;
+/// The pipeline store tried, once: with those of kTried the list has, or its first compute programs', and with the draws of the
+/// first mesh programs. false: the device is gone
 bool store_tried(const std::vector<PreparedProgram>& programs) {
     std::vector<std::shared_ptr<const Program>> some;
     for (const bool known : {true, false}) {
@@ -314,6 +316,16 @@ bool store_tried(const std::vector<PreparedProgram>& programs) {
             }
         }
         if (!some.empty()) break;
+    }
+    size_t draws = 0, looked = 0;
+    for (const PreparedProgram& p : programs) {
+        if (p.compute) continue;
+        if (draws >= kTriedDraws || ++looked > 100) break;
+        for (std::unique_ptr<Program>& kept : progcache_peek(p.key))
+            if (kept->mesh && kept->stages.size() == 2) {
+                some.push_back(std::move(kept)), draws++;
+                break;
+            }
     }
     return pipelines_trial(some);
 }

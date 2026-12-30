@@ -9,8 +9,8 @@
 // RX_D3D12_NO_PIPELINE_STORE=1: off, as it is with RX_D3D12_DEBUG (a debug run makes each pipeline itself: GPU-based validation
 // patches pipelines' shaders, and a blob of a patched one is no other run's).
 // Off on the Xbox's driver, which lost the device with it (file_open); RX_D3D12_PIPELINE_STORE=1: on there too. =2, the console
-// package's: for compute pipelines alone, once the launcher's Precompile tried it and the driver took it (pipestore_trial,
-// d3d_storetrial.h), and off for good from the third device lost with it on.
+// package's: once the launcher's Precompile tried it and the driver took it (pipestore_trial, d3d_storetrial.h), compute pipelines
+// and those of draws each for themselves, and off for good from the third device lost with it on.
 // RX_D3D12_PIPELINE_STORE_MB: how large the file may grow (4096 MB); past it nothing more is added.
 //
 // Where the store is off, RX_D3D12_WARM_COMPUTE=1 (the Xbox's) keeps the shaders and the state, not the driver's blobs, of the
@@ -25,7 +25,9 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "d3d_cachefile.h"   // (cache_file, cache_lock: the game folder's cache/, one Longshot at a time)
@@ -156,10 +158,10 @@ std::mutex store_mu;      // the file's: the workers find and add
 PipeFile file;            // (store_mu)
 bool file_tried = false;  // (store_mu)
 bool told_full = false;   // (store_mu)
-StoreTrial trial;         // (store_mu)
-bool trial_read = false;  // (store_mu)
+StoreTrial trial, trial_draws;   // (store_mu) the compute pipelines' and the draws'
+bool trial_read = false;         // (store_mu)
 StoreLoads loads;         // (store_mu)
-std::atomic<bool> store_used{false};   // (this run has given the driver a blob, or asked it for one, on trial)
+std::atomic<bool> store_used{false}, store_used_draws{false};   // (this run gave the driver a blob, or asked it for one, on trial)
 
 /// RX_D3D12_PIPELINE_STORE: 1 on, 2 on trial, 0 off
 int store_mode() {
@@ -176,10 +178,11 @@ uint64_t store_stamp() {
     return h ? h : 1;
 }
 
-/// (store_mu held) What this driver's trial said
-StoreTrial::State trial_state() {
-    if (!trial_read) trial_read = true, trial.open(cache_file("longshot_d3d12_store_trial.bin"), store_stamp());
-    return trial.state();
+/// (store_mu held) What this driver's trials said, read once
+void trials_read() {
+    if (std::exchange(trial_read, true)) return;
+    trial.open(cache_file("longshot_d3d12_store_trial.bin"), store_stamp());
+    trial_draws.open(cache_file("longshot_d3d12_store_trial_draws.bin"), store_stamp());
 }
 
 /// (store_mu held) The file opened at the first pipeline made, once
@@ -190,9 +193,9 @@ void file_open() {
     // (the Xbox's driver: the device was lost, "driver internal error", right after the first pipelines were made with the store
     // open, in every such run, and in none where the store's file did not open. RX_D3D12_PIPELINE_STORE=1 tries it there)
     if (!store_mode()) return logf("d3d12: the pipeline store is off (RX_D3D12_PIPELINE_STORE=1: on)");
-    if (store_mode() == 2 && (trial_state(), !trial.on()))
+    if (store_mode() == 2 && (trials_read(), !trial.on()))
         return logf("d3d12: the pipeline store is off: %s (RX_D3D12_PIPELINE_STORE=2)",
-                    trial_state() == StoreTrial::kOff ? "this console's driver did not take it" : "Precompile has not tried it yet");
+                    trial.state() == StoreTrial::kOff ? "this console's driver did not take it" : "Precompile has not tried it yet");
     if (debug_level() > 0) return logf("d3d12: the pipeline store is off while RX_D3D12_DEBUG is set");
     const int mb = std::max(env_int("RX_D3D12_PIPELINE_STORE_MB", 4096), 1);
     // (on trial another translator's file starts again: its shaders are asked for no more, and would keep the room from the new ones)
@@ -220,11 +223,11 @@ void add_blob(const PipeKey& key, ID3DBlob* blob, bool again) {
 
 }  // namespace
 
-bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob) {
+bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob, bool draw) {
     std::lock_guard<std::mutex> lk(store_mu);
     file_open();
     if (!file.find(key, blob)) return false;
-    if (store_mode() == 2) store_used = true;
+    if (store_mode() == 2) (draw ? store_used_draws : store_used) = true;
     return true;
 }
 
@@ -234,7 +237,14 @@ bool pipestore_on() {
     return file.f && !file.full;
 }
 
-bool pipestore_graphics() { return store_mode() != 2; }
+bool pipestore_draws() {
+    if (store_mode() != 2) return true;
+    std::lock_guard<std::mutex> lk(store_mu);
+    trials_read();
+    return trial.on() && trial_draws.on();
+}
+
+bool pipestore_remakes() { return store_mode() != 2; }
 
 bool pipestore_has(const PipeKey& key) {
     std::lock_guard<std::mutex> lk(store_mu);
@@ -255,76 +265,111 @@ void pipestore_loaded(int64_t ns) {
 }
 
 void pipestore_lost() {
-    if (!store_used.exchange(false)) return;   // (once a run)
+    const bool compute = store_used.exchange(false), draws = store_used_draws.exchange(false);   // (once a run)
+    if (!compute && !draws) return;
     std::lock_guard<std::mutex> lk(store_mu);
-    if (trial.state() == StoreTrial::kOff) return;
-    if (trial.on() && pressure_blames(process_memory_mb(), memory_limit_mb())) return;   // (the memory ran out: that explains it)
-    trial.lost();
-    logf("d3d12: device lost: made pipelines were kept on disk in this run (RX_D3D12_PIPELINE_STORE): %s",
-         trial.on() ? "they are the next time too, but not after the third such loss" : "this driver may not take that, so it is off from the next start on");
+    StoreTrial& of = draws ? trial_draws : trial;   // (the draws' go first: the compute ones may be without fault)
+    if (of.state() == StoreTrial::kOff) return;
+    if (of.on() && pressure_blames(process_memory_mb(), memory_limit_mb())) return;   // (the memory ran out: that explains it)
+    of.lost();
+    logf("d3d12: device lost: made %s pipelines were kept on disk in this run (RX_D3D12_PIPELINE_STORE): %s", draws ? "draw" : "compute",
+         of.on() ? "they are the next time too, but not after the third such loss" : "this driver may not take that, so it is off from the next start on");
     if (host && host->log_flush) host->log_flush();
 }
 
-void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again) {
+void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool draw, bool again) {
     {
         std::lock_guard<std::mutex> lk(store_mu);
         file_open();
         if (!pso || !file.f || file.full || (!again && file.index.count(key))) return;   // (no blob asked of the driver)
     }
     Ref<ID3DBlob> blob;
-    if (store_mode() == 2) store_used = true;
+    if (store_mode() == 2) (draw ? store_used_draws : store_used) = true;
     if (FAILED(pso->GetCachedBlob(blob.put())) || !blob) return;
     std::lock_guard<std::mutex> lk(store_mu);
     add_blob(key, blob.get(), again);
 }
 
-/// What came of d made, its blob taken, and made again from that: the times add up in made and loaded. false: the driver refused
-static bool trial_one(const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t* made, int64_t* loaded, size_t* bytes) {
+namespace {
+
+enum class Tried { kWell, kNotMade, kRefused };
+/// d made, its blob taken, and made again from that: the times add up in made and loaded. kNotMade: the driver wants no such pipeline at all
+template <class Desc>
+Tried trial_one(const Desc& d, int64_t* made, int64_t* loaded, size_t* bytes) {
+    const auto create = [](const Desc& c, Ref<ID3D12PipelineState>& out, int64_t* ns) {
+        const int64_t t0 = work_clock();
+        HRESULT hr;
+        if constexpr (std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>) hr = dev.dev->CreateComputePipelineState(&c, IID_PPV_ARGS(out.put()));
+        else hr = dev.dev->CreateGraphicsPipelineState(&c, IID_PPV_ARGS(out.put()));
+        if (FAILED(hr) || !out) return false;
+        *ns += work_clock() - t0;
+        return true;
+    };
     Ref<ID3DBlob> blob;
     {
         Ref<ID3D12PipelineState> pso;
-        const int64_t t0 = work_clock();
-        if (FAILED(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(pso.put()))) || !pso) return false;
-        *made += work_clock() - t0;
-        if (FAILED(pso->GetCachedBlob(blob.put())) || !blob || !blob->GetBufferSize() || !device_there()) return false;
+        if (!create(d, pso, made)) return Tried::kNotMade;
+        if (FAILED(pso->GetCachedBlob(blob.put())) || !blob || !blob->GetBufferSize() || !device_there()) return Tried::kRefused;
     }
-    const std::vector<uint8_t> kept((const uint8_t*)blob->GetBufferPointer(), (const uint8_t*)blob->GetBufferPointer() + blob->GetBufferSize());
-    D3D12_COMPUTE_PIPELINE_STATE_DESC c = d;
+    const uint8_t* const at = (const uint8_t*)blob->GetBufferPointer();
+    const std::vector<uint8_t> kept(at, at + blob->GetBufferSize());
+    Desc c = d;
     c.CachedPSO = {kept.data(), kept.size()};
     Ref<ID3D12PipelineState> pso;
-    const int64_t t0 = work_clock();
-    if (FAILED(dev.dev->CreateComputePipelineState(&c, IID_PPV_ARGS(pso.put()))) || !pso) return false;
-    *loaded += work_clock() - t0, *bytes += kept.size();
-    return device_there();
+    if (!create(c, pso, loaded)) return Tried::kRefused;
+    *bytes += kept.size();
+    return device_there() ? Tried::kWell : Tried::kRefused;
 }
 
-bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& some) {
-    if (store_mode() != 2 || some.empty() || debug_level() > 0) return device_there();
+/// The store tried with `some`, unless what came of that is known (of: the trial of their kind; used: set while it goes on)
+template <class Desc>
+void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const std::vector<Desc>& some) {
     {
         std::lock_guard<std::mutex> lk(store_mu);
-        if (trial_state() != StoreTrial::kUntried) return device_there();
-        if (!trial.set(StoreTrial::kTrying)) return logf("d3d12: the pipeline store is not tried: nothing can be written"), true;
+        trials_read();
+        if (some.empty() || of.state() != StoreTrial::kUntried) return;
+        if (!of.set(StoreTrial::kTrying)) return logf("d3d12: the pipeline store is not tried: nothing can be written");
     }
-    logf("d3d12: the pipeline store: %zu pipelines are made, kept and loaded, to see whether this driver takes it", some.size());
+    logf("d3d12: the pipeline store: %zu %s pipelines are made, kept and loaded, to see whether this driver takes it", some.size(), kind);
     if (host && host->log_flush) host->log_flush();
-    store_used = true;
+    used = true;
     int64_t made = 0, loaded = 0;
     size_t bytes = 0, n = 0;
     bool ok = true;
-    for (const D3D12_COMPUTE_PIPELINE_STATE_DESC& d : some)
-        if (!(ok = trial_one(d, &made, &loaded, &bytes))) break;
-        else n++;
+    for (const Desc& d : some) {
+        const Tried came = trial_one(d, &made, &loaded, &bytes);
+        n += came == Tried::kWell;
+        if (!(ok = came != Tried::kRefused && device_there())) break;
+    }
     for (int i = 0; i < 20 && ok; i++) Sleep(100), ok = device_there();   // (the console's driver said so right after)
-    if (!device_there()) return pipestore_lost(), false;
-    const bool works = ok && store_worth(made, loaded);
+    if (!device_there()) return pipestore_lost();
+    used = false;
     std::lock_guard<std::mutex> lk(store_mu);
     file_tried = false;   // (asked again with what the trial said)
-    store_used = false;
-    const bool kept = trial.set(works ? StoreTrial::kWorks : StoreTrial::kOff);
-    logf("d3d12: the pipeline store: %zu of %zu made in %.0f ms, loaded in %.0f ms, %.1f KB each: %s", n, some.size(), (double)made / 1e6,
-         (double)loaded / 1e6, n ? (double)bytes / 1024.0 / (double)n : 0.0,
+    if (ok && !n) {
+        of.set(StoreTrial::kUntried);
+        return logf("d3d12: the pipeline store: not one of the %s pipelines could be made at all: it is not known yet", kind);
+    }
+    const bool works = ok && store_worth(made, loaded);
+    const bool kept = of.set(works ? StoreTrial::kWorks : StoreTrial::kOff);
+    logf("d3d12: the pipeline store: %zu of %zu %s pipelines made in %.0f ms, loaded in %.0f ms, %.1f KB each: %s", n, some.size(), kind,
+         (double)made / 1e6, (double)loaded / 1e6, n ? (double)bytes / 1024.0 / (double)n : 0.0,
          !works ? ok ? "no faster, so it stays off" : "the driver refused one, so it stays off" : kept ? "it is on" : "it is on for this run");
-    return true;
+}
+
+}  // namespace
+
+bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& compute, const std::vector<D3D12_GRAPHICS_PIPELINE_STATE_DESC>& draws) {
+    if (store_mode() != 2 || debug_level() > 0) return device_there();
+    trial_kind(trial, store_used, "compute", compute);
+    if (!device_there()) return false;
+    {
+        std::lock_guard<std::mutex> lk(store_mu);
+        trials_read();
+        if (!trial.on()) return true;
+    }
+    trial_kind(trial_draws, store_used_draws, "draw", draws);
+    return device_there();
 }
 
 namespace {
@@ -488,7 +533,8 @@ MadeAhead warm_make(size_t i, bool* later) {
     const int64_t ns = work_clock() - t0;
     const bool ok = SUCCEEDED(hr) && pso;
     const uint32_t magic = record_magic(record);
-    if (ok && ((magic != kGraphics && magic != kGraphicsLast) || pipestore_graphics())) pipestore_add(key, pso.get());
+    const bool draw = magic == kGraphics || magic == kGraphicsLast;
+    if (ok && (!draw || pipestore_draws())) pipestore_add(key, pso.get(), draw);
     const bool held = ok && !pipestore_has(key);   // (one that is kept on the disk takes no memory until the game asks for it)
     if (held) pso->AddRef();
     warm.end(key, held ? pso.get() : nullptr, warm_slow(ns));
@@ -510,7 +556,7 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC&
     const int64_t t0 = work_clock();
     const bool ok = SUCCEEDED(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(pso.put()))) && pso;
     const int64_t ns = work_clock() - t0;
-    if (ok) warm_add(key, d, ns), pipestore_add(key, pso.get());
+    if (ok) warm_add(key, d, ns), pipestore_add(key, pso.get(), false);
     const bool held = ok && !pipestore_has(key);
     if (held) pso->AddRef();
     warm.end(key, held ? pso.get() : nullptr, warm_slow(ns));

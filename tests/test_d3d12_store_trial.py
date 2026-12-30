@@ -7,7 +7,7 @@ gpu/d3d12/d3d_storetrial.h, run here with its file:
 - a device lost in the trial puts the store off, one lost later only the third time: thousands of shaders are made with it;
 - a store whose loads are no faster than making is not worth it, and five slow loads in a later run put it off.
 And in the source: the console package has it on trial, the trial comes before Precompile's pipelines, what the device went or the
-app ended in is made last and alone, only compute pipelines are kept, and one that is on the disk is not held in memory. No GPU, driver or game file:
+app ended in is made last and alone, the draws' pipelines have a trial of their own, and one that is on the disk is not held in memory. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_store_trial.py [--cxx g++]
 """
@@ -39,14 +39,18 @@ def source(name):
 
 
 store, draw = source("d3d_pipestore.cpp"), source("d3d_draw.cpp")
-trial = block(store, "bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& some)")
+trial = block(store, "void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const std::vector<Desc>& some)")
 need(trial.index("StoreTrial::kTrying") < trial.index("trial_one("), "an end in the trial leaves no word, and each start tries again")
-need("(trial_state(), !trial.on())" in block(store, "void file_open()"), "the store is on where its trial did not end well")
+need("(trials_read(), !trial.on())" in block(store, "void file_open()"), "the store is on where its trial did not end well")
 for fn in ("MadeAhead warm_make(size_t i, bool* later)", "MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d)"):
     need("const bool held = ok && !pipestore_has(key);" in block(store, fn), f"{fn}: what is on the disk is held in memory too")
 need("pipestore_lost();" in block(source("d3d_device.cpp"), "bool device_ok(HRESULT hr, const char* what)"), "a device lost in play leaves the store on")
-need("const bool keeps = compute || pipestore_graphics();" in draw and "keeps && pipestore_find(" in draw and "keeps) pipestore_add(" in draw,
-     "graphics pipelines are kept on trial, which tried none")
+need("const bool keeps = compute || pipestore_draws();" in draw and "keeps && pipestore_find(" in draw and "keeps) pipestore_add(" in draw,
+     "graphics pipelines are kept where their own trial did not end well")
+need("return trial.on() && trial_draws.on();" in block(store, "bool pipestore_draws()"), "the compute pipelines' trial speaks for the draws'")
+need("pipestore_remakes()) remake_later(" in draw, "a draw's pipeline is held twice on the console")
+lost = block(store, "void pipestore_lost()")
+need("draws ? trial_draws : trial" in lost, "a device lost with draws' pipelines puts the compute ones off")
 pipes = block(source("d3d_prepare.cpp"), "PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow)")
 need(pipes.index("store_tried(programs)") < pipes.index("pipestore_on()") < pipes.index("pipeline_ahead("), "pipelines are made before the trial")
 need(pipes.index("store_tried(programs)") < pipes.index("journal.open(") and pipes.index("journal.begin(key)") < pipes.index("pipeline_ahead(") and "i >= alone) settle(0)" in pipes,
