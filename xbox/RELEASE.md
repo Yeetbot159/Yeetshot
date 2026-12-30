@@ -36,6 +36,8 @@ game's 4,063 compute shaders, because the driver keeps none between starts and t
   console can save them, each is made only once.
 - **What you look at comes first.** Pipelines were made in the order they were first needed, so those of places you had left went before those of the
   room you stood in. Now the one the picture misses most goes first.
+- **Old shadow maps and other finished pictures are freed sooner.** A Series S held up to 174 MB of maps that a newer one had replaced and up to
+  165 MB of maps the game had finished with. That memory now goes to what is missing. Maps the game may still use stay.
 - **If the console cannot save them**, Precompile says that the graphics driver gave up. Open YeetShot again and press Precompile once more: it then
   works as before.
 - **One bad pipeline cannot stop it each time.** What was being made when YeetShot closed or the driver gave up is made last and alone the next

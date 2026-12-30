@@ -19,6 +19,7 @@
 #include "d3d_int_image.h"
 #include "d3d_code.h"
 #include "d3d_pressure.h"
+#include "d3d_target_age.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
@@ -506,7 +507,7 @@ void dump_note(const Target* t) {
 // kPoolPresents presents at most, the oldest let go first past the most
 namespace {
 D3D12_RESOURCE_ALLOCATION_INFO allocation_of(const D3D12_RESOURCE_DESC& rd);   // (with the sampled textures')
-constexpr uint64_t kPoolPresents = 60;   // (as kSameStartUnused: a shape a few presents apart is taken again)
+constexpr uint64_t kPoolPresents = 60;   // (as replaced_unused on a PC: a shape a few presents apart is taken again)
 struct Pooled {
     D3D12_RESOURCE_DESC asked{};
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -2844,11 +2845,7 @@ int64_t st_dead = 0, st_dead_bytes = 0;   // (replay_mu) the dead render targets
 // shape at its start, a shadow map's of another size or the scene's at another resolution, and takes it again a few presents
 // later. Let go after one present, the market's walk made one 128 x 128 depth target 2,161 times, every 8 presents. The Vulkan
 // back end keeps those until past its budget, then 60 presents unused: vk_texture.cpp's eviction, RX_VK_EVICT_MIN_UNUSED)
-constexpr uint64_t kSameStartUnused = 60;
-static uint64_t same_start_unused() {
-    static const uint64_t n = env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 8 : kSameStartUnused;
-    return n;
-}
+// Here: replaced_unused (d3d_target_age.h), fewer on the console
 
 /// (replay_mu) A render target gone: its views given back and its resource pooled for the next target of its shape, or let go
 /// (the GPU is past its last use)
@@ -2882,13 +2879,15 @@ void target_free(Target* y) {
 /// last use holds nothing any more. One of one level and layer goes once the GPU is past the frame that last took it and no queue
 /// has it bound: drawn over from other starts, an eighth of it or more between them (their parts added up, an overlap once),
 /// once a present went by without it (gpu/vk/target_overlap.h, the Vulkan back end's rule, gpu/vk/dead_targets.h); drawn over
-/// from its own start, once 60 went by without it (kSameStartUnused). Kept, the market's camera turning added 1 GB of them in
+/// from its own start, once 60 went by without it, 8 or 4 on the console (replaced_unused). Kept, the market's camera turning added 1 GB of them in
 /// 5 s, past what the driver allows: it paged, 4 fps. RX_D3D12_KEEP_TARGETS=1: all kept, as before
 void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
     static const bool keep = env_on("RX_D3D12_KEEP_TARGETS");
     if (keep || dump_dir() || targets.empty()) return;
     static std::vector<Target*> all, dead;
     all.clear(), dead.clear();
+    static const bool budget = env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0;
+    const uint64_t kept_for = replaced_unused(budget, memory_limit_mb(), memory_level());
     uint64_t widest = 0;
     for (const auto& [addr, at] : targets)
         for (const auto& x : at) all.push_back(x.get()), widest = std::max(widest, x->size);
@@ -2901,7 +2900,7 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
         const uint64_t lo = y->gpu, hi = y->gpu + y->size;
         auto j = std::lower_bound(all.begin(), all.end(), lo > widest ? lo - widest : 0,
                                   [](const Target* a, uint64_t v) { return a->gpu < v; });
-        const bool long_unused = now - y->used_present >= same_start_unused();
+        const bool long_unused = now - y->used_present >= kept_for;
         mkwvk::target_overlap::ShiftedOver shifted{lo, hi, y->used_present};   // (fed in start order, as it takes them)
         bool over = false;
         for (; j != all.end() && (*j)->gpu < hi && !over; ++j) {
@@ -3420,14 +3419,25 @@ void targets_pressure(int64_t present) {
     uint64_t idle_bytes = 0, finalized = 0, finalized_bytes = 0;
     const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const uint64_t stale_idle_presents = hlevel >= 3 ? 120 : (hlevel == 2 ? 180 : (hlevel == 1 ? 300 : (cap_mb > 0 ? 600 : 0)));
+    const uint64_t soft = released_soft(hlevel);   // (the console, some 400 MB before its limit: these alone, however much video memory there is)
+    static std::vector<Target*> gone;
+    gone.clear();
     for (const auto& [addr, at] : targets)
         for (const auto& x : at) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
             const bool fin_idle = released_idle(x->released_present, x->used_present, now);
+            if (soft && fin_idle && now >= (uint64_t)x->released_present + soft && !target_bound(x.get())) {
+                gone.push_back(x.get());
+                continue;
+            }
             const bool unfin_stale = stale_idle_presents && x->used_present + stale_idle_presents <= now;
             if ((fin_idle || unfin_stale) && !target_bound(x.get()))
                 idle.push_back(x.get()), idle_bytes += x->bytes;
         }
+    for (Target* y : gone) {
+        st_released_gone++, st_released_gone_bytes += (int64_t)y->bytes;
+        target_free(y);
+    }
     uint64_t over = 0;
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
     if (known && local.CurrentUsage > eff_budget / 10 * 9) over = local.CurrentUsage - eff_budget / 100 * 85;
@@ -3449,7 +3459,7 @@ void targets_pressure(int64_t present) {
              (unsigned long long)n, (unsigned long long)(freed >> 20));
     if (now % 600 == 0 && (finalized || st_released_gone))
         logf("d3d12: render targets of textures the game finalized: %llu held unused since (%llu MB), %zu of them %llu presents "
-             "or more (%llu MB); %lld let go while VRAM was short (%lld MB)",
+             "or more (%llu MB); %lld let go while memory was short (%lld MB)",
              (unsigned long long)finalized, (unsigned long long)(finalized_bytes >> 20), idle.size(),
              (unsigned long long)kReleasedIdle, (unsigned long long)(idle_bytes >> 20), (long long)st_released_gone,
              (long long)(st_released_gone_bytes >> 20));
