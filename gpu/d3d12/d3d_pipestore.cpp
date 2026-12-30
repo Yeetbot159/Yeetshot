@@ -12,7 +12,7 @@
 // RX_D3D12_PIPELINE_STORE_MB: how large the file may grow (4096 MB); past it nothing more is added.
 //
 // Where the store is off, RX_D3D12_WARM_COMPUTE=1 (the Xbox's) keeps the shaders and the state, not the driver's blobs, of the
-// pipelines that took a second or more: longshot_d3d12_slow_compute.bin, the same layout of file. The next run makes those again
+// pipelines that took a quarter of a second or more: longshot_d3d12_slow_compute.bin, the same layout of file. The next run makes those again
 // on the idle lane from its first pipeline on, one at a time, while the menus and the movies play. A Series S took 16 to 23 s for each of a
 // few culling programs, at every start, as Kokiri Forest came in and the picture stood still (issue 30). The game gets the one
 // made, or waits for the one being made (d3d_warm.h). Good for one translator too: with another its shaders are others. The launcher's
@@ -217,8 +217,7 @@ void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool again) {
 
 namespace {
 
-constexpr size_t kWarmMost = 96;                // (pipelines kept to make ahead)
-constexpr int64_t kWarmBytes = 24ll << 20;      // (their file)
+constexpr int64_t kWarmBytes = 48ll << 20;      // (their file)
 std::mutex slow_mu;                             // the file's: the workers add
 PipeFile slow_file;                             // (slow_mu)
 WarmTable<PipeKey, KeyHash, ID3D12PipelineState*> warm;   // (each made held by a reference of its own, until warm_drop)
@@ -338,10 +337,11 @@ MadeAhead warm_make(size_t i) {
     }
     if (!device_there() || !warm.begin(key, thread_handle())) return MadeAhead::kHad;
     Ref<ID3D12PipelineState> pso;
+    const int64_t t0 = work_clock();
     const HRESULT hr = record_make(key, record, pso);
     const bool ok = SUCCEEDED(hr) && pso;
     if (ok) pso->AddRef();
-    warm.end(key, ok ? pso.get() : nullptr, true);
+    warm.end(key, ok ? pso.get() : nullptr, warm_slow(work_clock() - t0));
     if (device_there()) return ok ? MadeAhead::kMade : MadeAhead::kRefused;
     {   // (whatever it was that stopped the driver: the next start does as one without the file)
         std::lock_guard<std::mutex> g(slow_mu);
@@ -360,7 +360,7 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC&
     const bool ok = SUCCEEDED(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(pso.put()))) && pso;
     const int64_t ns = work_clock() - t0;
     if (ok) pso->AddRef(), warm_add(key, d, ns);
-    warm.end(key, ok ? pso.get() : nullptr, ns >= 1'000'000'000);
+    warm.end(key, ok ? pso.get() : nullptr, warm_slow(ns));
     return ok ? MadeAhead::kMade : device_there() ? MadeAhead::kRefused : MadeAhead::kLost;
 }
 
@@ -421,22 +421,22 @@ void warm_drop() {
 }
 
 namespace {
-void warm_keep(const PipeKey& key, const uint8_t* record, size_t n) {
+void warm_keep(const PipeKey& key, const uint8_t* record, size_t n, int64_t ns) {
     std::lock_guard<std::mutex> g(slow_mu);
-    if (!slow_file.f || slow_file.index.size() >= kWarmMost) return;
+    if (!slow_file.f || !warm_place(slow_file.index.size(), ns)) return;
     if (!slow_file.add(key, record, n)) logf("d3d12: a slow pipeline's shader was not written: none are kept from here on");
 }
 }  // namespace
 
 void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns) {
     if (!worth_warming(ns) || !d.pRootSignature || warm_root.load(std::memory_order_acquire) != d.pRootSignature) return;
-    warm_keep(key, (const uint8_t*)d.CS.pShaderBytecode, d.CS.BytecodeLength);
+    warm_keep(key, (const uint8_t*)d.CS.pShaderBytecode, d.CS.BytecodeLength, ns);
 }
 
 void warm_add(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, int64_t ns) {
     if (!worth_warming(ns) || !d.pRootSignature || warm_root_graphics.load(std::memory_order_acquire) != d.pRootSignature) return;
     const std::vector<uint8_t> record = graphics_record(d);
-    if (!record.empty()) warm_keep(key, record.data(), record.size());
+    if (!record.empty()) warm_keep(key, record.data(), record.size(), ns);
 }
 
 }  // namespace d3d

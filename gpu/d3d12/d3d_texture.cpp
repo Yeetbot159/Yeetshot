@@ -2957,6 +2957,12 @@ bool memory_there(size_t bytes, int ms) {
 
 int memory_level() { return hard_limit_level(); }
 uint64_t process_memory_mb() { return hard_limit_mb() ? memory.now() >> 20 : 0; }
+uint64_t memory_recount_mb() {
+    if (!hard_limit_mb()) return 0;
+    heaps_give_back();
+    own_count(), console_count();
+    return process_memory_mb();
+}
 uint64_t memory_limit_mb() { return hard_limit_mb(); }
 
 bool memory_room(uint64_t bytes, const char* what, bool target) {

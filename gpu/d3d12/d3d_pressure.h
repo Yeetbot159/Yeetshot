@@ -36,6 +36,18 @@ inline int pressure_making(int level, bool asked, int making, int ahead, int slo
     return making + (level >= 2 || !asked ? ahead : 0) + (level >= 1 ? slow : 0);
 }
 
+/// (bytes of DXIL) A pipeline this small takes a tenth of a large one's memory and time: the slowest compute one in the players' logs took
+/// 1.5 s. It does not wait behind the large ones
+constexpr size_t kSmallPipe = 32 * 1024;
+constexpr uint64_t kSmallMb = 64;
+/// Whether one more small pipeline is made beside the `large` and `small` ones: with room for all of what those may take yet, down to the
+/// last 150 MB. Each counted as a large one: a Series S made one or two at a time from 4,400 MB on, with 141 waiting, most of them
+/// small, and Kokiri Forest went at a picture in 10 s (https://github.com/yeetbot159/yeetshot/issues/36)
+inline bool pressure_small(int level, uint64_t used_mb, uint64_t limit_mb, int large, int small) {
+    if (!limit_mb) return true;
+    return level < 2 && used_mb + 96 + kMakingMb * (uint64_t)(std::max)(large, 0) + kSmallMb * (uint64_t)((std::max)(small, 0) + 1) <= limit_mb;
+}
+
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
 /// ahead: they filled it to the last MB, and a large shader's 100 MB and more went past the 96 MB the limit keeps to the console's
 constexpr uint64_t kCompilerMb = 96;

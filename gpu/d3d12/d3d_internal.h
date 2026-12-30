@@ -569,6 +569,8 @@ bool system_memory_use(uint64_t* used, uint64_t* budget);
 bool video_memory_use(uint64_t* used, uint64_t* budget);
 /// (d3d_texture.cpp) the process's memory as RX_D3D12_HARD_LIMIT_MB's thread last counted it, MB; 0 with no limit set: not counted
 uint64_t process_memory_mb();
+/// (d3d_texture.cpp; any thread) As that, counted now (some 50 ms), with the heaps' free memory given back first
+uint64_t memory_recount_mb();
 /// (d3d_texture.cpp) RX_D3D12_HARD_LIMIT_MB, 0 with none
 uint64_t memory_limit_mb();
 /// (d3d_texture.cpp; any thread) how near the process is to RX_D3D12_HARD_LIMIT_MB, 0 to 3 (d3d_pressure.h pressure_level)
@@ -777,8 +779,8 @@ uint64_t roots_hash();
 struct Job;
 using JobRef = std::shared_ptr<Job>;
 /// Queued, oldest first; urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers. program: whose pipeline
-/// it makes, for jobs_tick
-JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0);
+/// it makes, for jobs_tick. small: a pipeline of kSmallPipe bytes at most, made beside the large ones near the memory's limit
+JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0, bool small = false);
 /// (d3d_stall.cpp, once a second) A worker whose job does not end (RX_D3D12_STUCK_S seconds; 0: never) is replaced by another
 void jobs_tick();
 /// The idle lane: run on a worker when no job is queued, two at a time at most, at the lowest priority; nothing waits for it.

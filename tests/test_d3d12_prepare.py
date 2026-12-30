@@ -42,6 +42,8 @@ need(api.index("prepare_list(") < api.index("job_workers_set(0)") < api.index("p
      "the driver's pipelines are made on more workers than in the game: each may take hundreds of MB")
 pipes = block(source("d3d_prepare.cpp"), "PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow)")
 need("memory_level() > 0" in pipes and "kPipesMostMb" in pipes, "the pipelines take the memory the game needs")
+need(re.search(r"if \(over\(process_memory_mb\(\)\)\) settle\(0\);.*?if \(over\(process_memory_mb\(\)\) && over\(memory_recount_mb\(\)\)\)", pipes, re.S),
+     "the memory the driver takes while it makes one counts as the pipelines': it stops after the first seven (issue 36)")
 need("n->lost" in pipes, "it goes on without a device")
 
 TEST = r'''

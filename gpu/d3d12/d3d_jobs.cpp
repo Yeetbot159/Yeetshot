@@ -26,7 +26,8 @@
 // culling programs held the workers for 11 to 18 s, and the picture stood still 8 s for one of 2,536 bytes queued behind them.
 //
 // As many workers make something at a time as the console's memory limit leaves room for (d3d_pressure.h), one near it: three
-// large shaders at once took the hundreds of MB that were left.
+// large shaders at once took the hundreds of MB that were left. A small pipeline takes far less, and goes beside them, ahead of a large
+// one that has to wait (pressure_small).
 #include "d3d_crumbs.h"
 #include "d3d_internal.h"
 #include "d3d_pressure.h"
@@ -45,6 +46,7 @@ struct Job {
     std::atomic<int> state{0};   // 0 queued, 1 running, 2 done (release: what it made is there)
     void* worker = nullptr;      // (jobs_mu) while a worker runs it: that thread's handle, for a wait to raise it
     uint64_t program = 0;        // whose pipeline it makes (0: not a pipeline's)
+    bool small = false;          // a small pipeline's (kSmallPipe)
     int seconds = 0;             // (jobs_mu) how long a worker has run it (jobs_tick)
     bool stuck = false;          // (jobs_mu) for too long: it counts no more as made now
     bool replaced = false;       // (jobs_mu) and another worker took its thread's place, which ends with the job
@@ -62,6 +64,7 @@ int leaving = 0;                     // (jobs_mu) those that end as they are fre
 std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not started, oldest first
 int idle_running = 0;                     // (jobs_mu)
 int making = 0;                           // (jobs_mu) the workers making a job's
+int making_small = 0;                     // (jobs_mu) those of them making a small pipeline
 bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's ended without its job
 std::vector<JobRef> running;              // (jobs_mu) the jobs workers run
 int replaced = 0;                         // (jobs_mu) the workers started in place of one that is stuck, at once
@@ -74,6 +77,12 @@ constexpr int kIdleMost = 2;              // (the idle lane's work running at on
 /// (jobs_mu) The stuck jobs that may end yet: those past kEndless hold nothing back
 int slow_jobs() {
     return !stuck ? 0 : (int)std::count_if(running.begin(), running.end(), [](const JobRef& j) { return j->stuck && j->seconds < kEndless; });
+}
+
+/// (jobs_mu held) j counts as one being made (n: 1) or no more (-1)
+void count_made(const Job& j, int n) {
+    making += n;
+    if (j.small) making_small += n;
 }
 
 void run_here(Job& j) {
@@ -89,7 +98,7 @@ void run_here(Job& j) {
 
 /// (jobs_mu held) j is this thread's to run, no longer queued
 void job_begins(const JobRef& j, void* self) {
-    making++;
+    count_made(*j, 1);
     j->state.store(1, std::memory_order_relaxed);
     j->worker = self;
     running.push_back(j);
@@ -102,7 +111,7 @@ bool job_ended(const JobRef& j) {
         std::lock_guard<std::mutex> g(jobs_mu);
         running.erase(std::find(running.begin(), running.end(), j));
         if (j->stuck) stuck--;
-        else making--;
+        else count_made(*j, -1);
         if (j->replaced) ends = true, replaced--;
     }
     if (j->program && (j->seconds >= kEndless || j->blamed)) endless_drop(j->program);   // (it did end)
@@ -141,11 +150,24 @@ void run_apart(const JobRef& j) {
         queued_cv.notify_all();   // (it counted as one being made)
     });
     if (started) return;
-    apart = false, making--, replaced--;   // (the next free worker's, as before)
+    apart = false, count_made(*j, -1), replaced--;   // (the next free worker's, as before)
     running.pop_back();
     j->replaced = false;
     j->state.store(0, std::memory_order_relaxed);
     queue.push_front(j);
+}
+
+/// (jobs_mu held) The queued job this worker may make now, by the memory that is left: the first, or a small one behind it that has room
+/// where the first has none; the queue's end when there is none
+std::deque<JobRef>::iterator job_next(int level, int slow) {
+    if (queue.empty()) return queue.end();
+    const uint64_t used = process_memory_mb(), limit = memory_limit_mb();
+    const int large = making - making_small;
+    // (the small ones do not hold a large one back while there is room: always one more of them, it would never begin)
+    const int against = level >= 2 || queue.front()->small ? making : large;
+    if (pressure_making(level, true, against, idle_running, slow) < pressure_workers(used, limit, slow, workers)) return queue.begin();
+    if (!pressure_small(level, used, limit, large + idle_running + slow, making_small)) return queue.end();
+    return std::find_if(queue.begin(), queue.end(), [](const JobRef& j) { return j->small; });
 }
 
 void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h, where the crash report has but its code)
@@ -168,19 +190,20 @@ void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h,
                 // (a job does not count the idle lane's: near the limit it waited for the one pipeline made ahead, up to 23 s)
                 const int level = memory_level();
                 const int slow = slow_jobs();
-                if (pressure_making(level, !queue.empty(), making, idle_running, slow) <
-                    pressure_workers(process_memory_mb(), memory_limit_mb(), slow, workers))
+                if (const auto at = job_next(level, slow); at != queue.end()) {
+                    j = std::move(*at);
+                    queue.erase(at);
+                    job_begins(j, self);
                     break;
+                }
+                if (queue.empty() && pressure_making(level, false, making, idle_running, slow) <
+                                         pressure_workers(process_memory_mb(), memory_limit_mb(), slow, workers)) {
+                    low = std::move(idle.front());
+                    idle.pop_front();
+                    idle_running++;
+                    break;
+                }
                 queued_cv.wait_for(lk, std::chrono::milliseconds(100));   // (until the one ends, or there is room again)
-            }
-            if (!queue.empty()) {
-                j = std::move(queue.front());
-                queue.pop_front();
-                job_begins(j, self);
-            } else {
-                low = std::move(idle.front());
-                idle.pop_front();
-                idle_running++;
             }
         }
         if (j) {
@@ -226,10 +249,11 @@ void workers_start() {
 
 }  // namespace
 
-JobRef job_push(std::function<void()> run, bool urgent, uint64_t program) {
+JobRef job_push(std::function<void()> run, bool urgent, uint64_t program, bool small) {
     auto j = std::make_shared<Job>();
     j->run = std::move(run);
     j->program = program;
+    j->small = small;
     {
         std::lock_guard<std::mutex> g(jobs_mu);
         workers_start();
@@ -329,7 +353,7 @@ void jobs_tick() {
             j->seconds++;
             if (j->seconds == most) {
                 j->stuck = true;
-                stuck++, making--;
+                stuck++, count_made(*j, -1);
                 if (j->worker) SetThreadPriority(j->worker, THREAD_PRIORITY_LOWEST);
                 told.push_back({j->program, j->seconds, Told::late});
             }

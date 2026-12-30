@@ -51,7 +51,7 @@ int memory_level();
 uint64_t process_memory_mb();
 uint64_t memory_limit_mb();
 int jobs_running();
-JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0);
+JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0, bool small = false);
 void jobs_tick();
 void job_push_idle(std::function<void()> run);
 void job_wait(const JobRef& j);
@@ -100,6 +100,10 @@ int main() {
     CHECK(!pressure_replaces(4700, 5024, 1, 2, 0) && pressure_replaces(5024, 5024, 3, 0, 0));
     CHECK(pressure_replaces(4100, 5024, 1, 2, 0) && !pressure_replaces(4300, 5024, 1, 2, 0));   // (room for all three's memory yet?)
     CHECK(pressure_making(1, true, 0, 1, 1) == 1 && pressure_making(0, false, 1, 1, 1) == 2 && pressure_making(2, true, 0, 1, 1) == 2);
+    // (a Series S at 4,585 MB, 141 waiting: small ones go on, one beside a large one; none in the last 150 MB)
+    CHECK(pressure_small(0, 4585, 5024, 0, 2) && pressure_small(0, 4585, 5024, 1, 0) && !pressure_small(0, 4585, 5024, 1, 1));
+    CHECK(!pressure_small(1, 4700, 5024, 1, 0) && pressure_small(1, 4700, 5024, 0, 2) && !pressure_small(2, 4874, 5024, 0, 0));
+    CHECK(pressure_small(0, 9000, 0, 9, 9));
     CHECK(pressure_limit_mb(5024, 0) == 5024 && pressure_limit_mb(5024, 1) == 4928 && pressure_limit_mb(0, 1) == 0);
     // (a frame with 17 pipelines the driver does not get done, each waited for as long as it may be: 160 s before)
     int64_t frame_waited = 0;
@@ -121,6 +125,18 @@ int main() {
     level = 0;
     all(40);
     CHECK(most == 3);
+    level = 1, most = 0, done = 0;   // (small pipelines there: three at a time, a large one of them all the same)
+    std::atomic<int> larges{0}, larges_most{0};
+    for (int i = 0; i < 24; i++) {
+        if (i % 6) job_push(work, false, 0, true);
+        else job_push([&] { const int n = ++larges; if (n > larges_most) larges_most = n; work(); larges--; });
+    }
+    all(24);
+    CHECK(most > 1 && most <= 3 && larges_most == 1);
+    level = 2, most = 0, done = 0;   // (and with 150 MB left one, whatever its size)
+    for (int i = 0; i < 6; i++) job_push(work, false, 0, true);
+    all(6);
+    CHECK(most == 1);
     level = 3;
     const JobRef waited = job_push(work);   // (the thread that waits makes it itself)
     job_wait(waited);

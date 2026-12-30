@@ -138,7 +138,8 @@ int main() {
         for (int k = 0; k < 24; k++) NEED(made[k] == 1);
     }
     constexpr int64_t S = 1'000'000'000;
-    NEED(!worth_warming(S - 1) && worth_warming(S) && worth_warming(72 * S) && !worth_warming(90 * S));
+    NEED(!worth_warming(S / 4 - 1) && worth_warming(S / 4) && !warm_slow(S - 1) && warm_slow(S) && worth_warming(72 * S) && !worth_warming(90 * S));
+    NEED(warm_place(0, S / 4) && !warm_place(kWarmMost * 3 / 4, S / 4) && warm_place(kWarmMost * 3 / 4, S) && !warm_place(kWarmMost, S));
     puts("ok");
 }
 '''
@@ -184,7 +185,7 @@ void logf(const char*, ...) {}
 void endless_add(uint64_t, const char*) {}
 void endless_drop(uint64_t) {}
 bool job_done(const JobRef&);
-JobRef job_push(std::function<void()>, bool urgent = false, uint64_t program = 0);
+JobRef job_push(std::function<void()>, bool urgent = false, uint64_t program = 0, bool small = false);
 bool job_wait_for(const JobRef&, int);
 }
 JOBS_CPP

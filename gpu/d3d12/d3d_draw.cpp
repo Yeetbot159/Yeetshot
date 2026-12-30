@@ -32,7 +32,7 @@
 #include "d3d_settings.h"
 #include "d3d_framegen.h"
 #include "d3d_temporal.h"
-#include "d3d_pressure.h"   // (frame_wait_s)
+#include "d3d_pressure.h"   // (frame_wait_s, kSmallPipe)
 #include "d3d_retry.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
@@ -3624,7 +3624,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                 debug_messages();
             }
         }
-    }, false, pkey);
+    }, false, pkey, pe->bytes <= kSmallPipe);
     pipelines.emplace(key, std::move(made));
     return pe;
 }
@@ -3708,7 +3708,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                 debug_messages();
             }
         }
-    }, urgent, key);
+    }, urgent, key, pe->bytes <= kSmallPipe);
     return made;
 }
 
@@ -3779,7 +3779,7 @@ JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const s
             logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
                  (unsigned long long)key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());
         made(a);
-    }, false, key);
+    }, false, key, st.dxil.size() <= kSmallPipe);
 }
 
 namespace {
@@ -3788,9 +3788,6 @@ namespace {
 Pipe* compute_pipeline(const Program& p, bool* fresh) { return stage_pipeline(p.stages[0], p.key, true, fresh); }
 
 bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
-
-/// (bytes of DXIL) A pipeline this small does not wait behind the large ones: the slowest compute one in the players' logs took 1.5 s
-constexpr size_t kSmallPipe = 32 * 1024;
 
 /// Waited for (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline. false: not made in
 /// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end; a frame's waits together, frame_wait_s), and what asks for it is left out until it is. The console's driver

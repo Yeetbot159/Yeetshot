@@ -9,6 +9,15 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or 4.1.1 keeps the shaders your console has made.
 
+## Kokiri Forest loads, but at a picture in some seconds (issue 36)
+On a tester's Series S the forest was drawn without a crash, but the picture stood still for 90 seconds and hardly moved after it: the console's
+graphics driver still had to make what the picture is drawn with, and it was 141 behind.
+- **Precompile stopped far too early.** It made 7 of 4,063 and left the rest to the game, because it counted memory the driver
+  only borrows while it works. It goes on now until they really hold 500 MB. It takes longer, at each start of YeetShot.
+- **YeetShot remembers more of what was slow**: what took a quarter of a second, not only a whole one. So play a new area once, close
+  YeetShot, press Precompile and play again: the second visit should be much smoother.
+- **Small ones no longer wait behind large ones** when memory gets short.
+
 ## YeetShot stuck while it scans the drive or updates the game (issue 35)
 A Series S player's 4.1.1 seemed frozen while it scanned the drive, and closed. The next time, the update stood still as it joined the game's 623
 files into one, and the whole console stopped answering.

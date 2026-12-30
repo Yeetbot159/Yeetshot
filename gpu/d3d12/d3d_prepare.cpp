@@ -354,7 +354,12 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
         }
     };
     for (size_t i = 0; i < items && !stopped && !n->lost; i++) {
-        if (memory_level() > 0 || process_memory_mb() > from_mb + kPipesMostMb) {
+        // (what the driver takes only while it makes one is not what the pipelines hold: with the first, largest ones in it, it was over
+        // from the seventh on, at every start, and 4,056 were left to the game, issue 36. So those are ended, and it is counted again)
+        const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + kPipesMostMb; };
+        if (over(process_memory_mb())) settle(0);
+        if (stopped || n->lost) break;
+        if (over(process_memory_mb()) && over(memory_recount_mb())) {
             follow.memory_short = true;
             logf("d3d12: the preparation: %zu pipelines are left to play: %llu MB in use, and the game needs the rest", items - i,
                  (unsigned long long)process_memory_mb());
