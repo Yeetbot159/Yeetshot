@@ -771,10 +771,11 @@ bool pipestore_find(const PipeKey& key, std::vector<uint8_t>& blob, bool draw);
 void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool draw, bool again = false);
 /// (any thread) Whether it keeps what is made; whether graphics pipelines too (on trial: RX_D3D12_PIPELINE_STORE=2);
 /// whether those are made again from their shaders later (Intel's draw faster so; the console's memory has no room for a second); whether it has key's
+/// for the game to read (draw: as above; the file may hold draws' from before their trial was lost)
 bool pipestore_on();
 bool pipestore_draws();
 bool pipestore_remakes();
-bool pipestore_has(const PipeKey& key);
+bool pipestore_has(const PipeKey& key, bool draw);
 /// (any thread) One was made from its blob in ns: said now and then, and with RX_D3D12_PIPELINE_STORE=2 many slow ones put the store off
 void pipestore_loaded(int64_t ns);
 /// (the launcher's Precompile, no job running; RX_D3D12_PIPELINE_STORE=2) Whether this driver takes the store, tried once with these

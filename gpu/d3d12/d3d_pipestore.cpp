@@ -246,7 +246,8 @@ bool pipestore_draws() {
 
 bool pipestore_remakes() { return store_mode() != 2; }
 
-bool pipestore_has(const PipeKey& key) {
+bool pipestore_has(const PipeKey& key, bool draw) {
+    if (draw && !pipestore_draws()) return false;   // (in the file from before they were put off: the game does not read it)
     std::lock_guard<std::mutex> lk(store_mu);
     file_open();
     return file.f && file.index.count(key) > 0;
@@ -519,23 +520,24 @@ void warm_next() {
 
 MadeAhead warm_make(size_t i, bool* later) {
     const PipeKey key = warm_keys[i];
-    if (pipestore_has(key)) return MadeAhead::kKept;   // (made from its blob when the game asks)
+    if (pipestore_has(key, true)) return MadeAhead::kKept;   // (made from its blob when the game asks, whichever kind it is)
     std::vector<uint8_t> record;
     {
         std::lock_guard<std::mutex> g(slow_mu);
         if (!slow_file.find(key, record)) return MadeAhead::kHad;
     }
-    if (later && record_magic(record) == kGraphicsLast) return *later = true, MadeAhead::kHad;
+    const uint32_t magic = record_magic(record);
+    const bool draw = magic == kGraphics || magic == kGraphicsLast;
+    if (pipestore_has(key, draw)) return MadeAhead::kKept;
+    if (later && magic == kGraphicsLast) return *later = true, MadeAhead::kHad;
     if (!device_there() || !warm.begin(key, thread_handle())) return MadeAhead::kHad;
     Ref<ID3D12PipelineState> pso;
     const int64_t t0 = work_clock();
     const HRESULT hr = record_make(key, record, pso);
     const int64_t ns = work_clock() - t0;
     const bool ok = SUCCEEDED(hr) && pso;
-    const uint32_t magic = record_magic(record);
-    const bool draw = magic == kGraphics || magic == kGraphicsLast;
     if (ok && (!draw || pipestore_draws())) pipestore_add(key, pso.get(), draw);
-    const bool held = ok && !pipestore_has(key);   // (one that is kept on the disk takes no memory until the game asks for it)
+    const bool held = ok && !pipestore_has(key, draw);   // (one that is kept on the disk takes no memory until the game asks for it)
     if (held) pso->AddRef();
     warm.end(key, held ? pso.get() : nullptr, warm_slow(ns));
     if (device_there()) return ok ? MadeAhead::kMade : MadeAhead::kRefused;
@@ -550,14 +552,14 @@ MadeAhead warm_make(size_t i, bool* later) {
 
 MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d) {
     if (!d.pRootSignature || warm_root.load(std::memory_order_acquire) != d.pRootSignature) return MadeAhead::kHad;
-    if (pipestore_has(key)) return MadeAhead::kKept;
+    if (pipestore_has(key, false)) return MadeAhead::kKept;
     if (!device_there() || !warm.begin_new(key, thread_handle())) return MadeAhead::kHad;
     Ref<ID3D12PipelineState> pso;
     const int64_t t0 = work_clock();
     const bool ok = SUCCEEDED(dev.dev->CreateComputePipelineState(&d, IID_PPV_ARGS(pso.put()))) && pso;
     const int64_t ns = work_clock() - t0;
     if (ok) warm_add(key, d, ns), pipestore_add(key, pso.get(), false);
-    const bool held = ok && !pipestore_has(key);
+    const bool held = ok && !pipestore_has(key, false);
     if (held) pso->AddRef();
     warm.end(key, held ? pso.get() : nullptr, warm_slow(ns));
     return ok ? MadeAhead::kMade : device_there() ? MadeAhead::kRefused : MadeAhead::kLost;

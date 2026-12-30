@@ -42,8 +42,9 @@ store, draw = source("d3d_pipestore.cpp"), source("d3d_draw.cpp")
 trial = block(store, "void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const std::vector<Desc>& some)")
 need(trial.index("StoreTrial::kTrying") < trial.index("trial_one("), "an end in the trial leaves no word, and each start tries again")
 need("(trials_read(), !trial.on())" in block(store, "void file_open()"), "the store is on where its trial did not end well")
-for fn in ("MadeAhead warm_make(size_t i, bool* later)", "MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d)"):
-    need("const bool held = ok && !pipestore_has(key);" in block(store, fn), f"{fn}: what is on the disk is held in memory too")
+for fn, kind in (("MadeAhead warm_make(size_t i, bool* later)", "draw"),
+                 ("MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d)", "false")):
+    need(f"const bool held = ok && !pipestore_has(key, {kind});" in block(store, fn), f"{fn}: what is on the disk is held in memory too")
 need("pipestore_lost();" in block(source("d3d_device.cpp"), "bool device_ok(HRESULT hr, const char* what)"), "a device lost in play leaves the store on")
 need("const bool keeps = compute || pipestore_draws();" in draw and "keeps && pipestore_find(" in draw and "keeps) pipestore_add(" in draw,
      "graphics pipelines are kept where their own trial did not end well")

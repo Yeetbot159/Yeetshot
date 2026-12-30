@@ -3498,6 +3498,9 @@ HRESULT pipeline_new(const Desc& d, const PipeKey& key, Ref<ID3D12PipelineState>
     bool refused = false;
     constexpr bool compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
     const bool keeps = compute || pipestore_draws();
+    warm_begin(early_root.load(std::memory_order_acquire), root_graphics.get());
+    // (before the store: one that Precompile still has in the driver is waited for, and may be on the disk then, handed to nobody)
+    if (warm_take(key, d.pRootSignature, out)) return *stored = compute, S_OK;   // (a graphics one is not a blob's, to be made again)
     if (keeps && pipestore_find(key, blob, !compute)) {
         Desc c = d;
         c.CachedPSO = {blob.data(), blob.size()};
@@ -3510,8 +3513,6 @@ HRESULT pipeline_new(const Desc& d, const PipeKey& key, Ref<ID3D12PipelineState>
         if (told++ < 8)
             logf("d3d12: the pipeline store: the driver refused a blob (%#lx): the pipeline is made again", (unsigned long)hr);
     }
-    warm_begin(early_root.load(std::memory_order_acquire), root_graphics.get());
-    if (warm_take(key, d.pRootSignature, out)) return *stored = compute, S_OK;   // (a graphics one is not a blob's, to be made again)
     const int64_t t0 = work_clock();
     const HRESULT hr = create(d);
     if (SUCCEEDED(hr) && keeps) pipestore_add(key, out.get(), !compute, refused);
