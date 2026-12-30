@@ -219,6 +219,9 @@ lx::LastWork g_last_work;
 lx::LastMinute g_last_minute;
 std::atomic<uint64_t> g_window_round{0};   // (when the window's thread last went round)
 
+// (what the graphics processor did last: the renderer writes it as the game runs, and reads it at its next start)
+fs::path gpu_diary() { return lx::shader_cache_folder(local_folder) / "d3d12_gpu_last.txt"; }
+
 // A game that crashed: its report is saved, and the page shows the pop-up of it. now: it is still there, with no picture to come
 // copy_mb: what the console's copy of it took of the app's own storage, or 0
 void crash_shown(const std::string& version, const std::string& status, bool now, uint64_t copy_mb = 0) {
@@ -240,7 +243,7 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     const std::time_t t = std::time(nullptr);
     std::tm at{};
     localtime_s(&at, &t);
-    const std::string about = S.about(), gpu = lx::last_lines(lx::shader_cache_folder(local_folder) / "d3d12_gpu_last.txt", 4096);
+    const std::string about = S.about(), gpu = lx::last_lines(gpu_diary(), 4096);
     fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
     if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
     const std::string where = narrow(file.wstring());
@@ -459,12 +462,11 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
     // (now, not at the app's start: launcher.log is on the drive the scan found)
     if (!g_playing) {
         // (the drive with the game's log not there yet: the scan that finds it says it)
-        if (romfs >= 0)
-            if (const lx::LastRun::Before run = g_last_run.before(); run.crashed || run.paused) {
-                const std::vector<lx::LastMinute::Sample> memory = g_last_minute.read();
-                const uint64_t copy = lx::console_copy_mb(run.free_mb, own_free_mb(), memory.empty() ? lx::status_mb(run.status) : memory.back().used_mb);
-                if (run.crashed || copy) crash_shown(run.version, run.status, false, copy);
-            }
+        if (romfs >= 0) {
+            const lx::LastRun::Before run = g_last_run.before();
+            const lx::RunEnd end = lx::run_end(run, own_free_mb(), g_last_minute.read(), gpu_diary());
+            if (end.crashed) crash_shown(run.version, run.status, false, end.copy_mb);
+        }
         if (const std::string work = g_last_work.before(); !work.empty()) S.note(work);
     }
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)

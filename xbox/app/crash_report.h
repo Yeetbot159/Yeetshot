@@ -142,6 +142,22 @@ inline std::string gb_text(uint64_t mb) {
     return b;
 }
 
+struct RunEnd {
+    bool crashed = false;
+    uint64_t copy_mb = 0;   // (what the console's copy of it took of the app's own storage, or 0)
+};
+// How the run before ended. Where the player closed it, gpu_diary goes (gpu/d3d12/d3d_crumbs.h's GpuDiary): a game in the background may
+// get no graphics processor for a while, and the next start took the program that stood still then for one that hangs, and left it out
+inline RunEnd run_end(const LastRun::Before& run, uint64_t free_now_mb, const std::vector<LastMinute::Sample>& memory, const std::filesystem::path& gpu_diary) {
+    RunEnd end;
+    if (!run.crashed && !run.paused) return end;
+    end.copy_mb = console_copy_mb(run.free_mb, free_now_mb, memory.empty() ? status_mb(run.status) : memory.back().used_mb);
+    end.crashed = run.crashed || end.copy_mb;
+    std::error_code ec;
+    if (!end.crashed) std::filesystem::remove(gpu_diary, ec);
+    return end;
+}
+
 // A game that said nothing, and that the console kept a copy of
 inline void judge_copy(CrashSaid& said, uint64_t copy_mb) {
     if (said.why != CrashSaid::Why::unknown || !copy_mb) return;

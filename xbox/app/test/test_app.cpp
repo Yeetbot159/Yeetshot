@@ -24,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -1045,6 +1046,19 @@ int main() {
         CHECK(!paused.crashed && paused.paused && paused.free_mb == 18739 && paused.version == "v4.1.1.140" && lx::status_mb(paused.status) == 4680,
               "but what it had is kept, for the storage to say more");
         CHECK(!lx::LastRun(file).before().paused, "once too");
+        {   // (what the graphics processor did last speaks against a program at the next start: only after a crash)
+            const fs::path diary = dir / "d3d12_gpu_last.txt";
+            const std::vector<lx::LastMinute::Sample> memory{{"10:28:47", 4700, 4600, 130}};
+            const auto left = [&](const lx::LastRun::Before& run, uint64_t free_now) {
+                std::ofstream(diary) << "still 24";
+                const lx::RunEnd end = lx::run_end(run, free_now, memory, diary);
+                return std::tuple(end.crashed, end.copy_mb, fs::exists(diary));
+            };
+            CHECK(left(paused, 18739) == std::tuple(false, 0u, false), "the player closed it: a program that stood still then is not left out");
+            CHECK(left(paused, 14039) == std::tuple(true, 4700u, true), "the console closed it, and kept a copy: the report and the next start read it");
+            CHECK(left({true, "v", "status"}, 18739) == std::tuple(true, 0u, true), "it crashed: so too");
+            CHECK(left({}, 18739) == std::tuple(false, 0u, true), "no run before: nothing to judge");
+        }
         {
             lx::LastRun run(file);
             run.started("v");
