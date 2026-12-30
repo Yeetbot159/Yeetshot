@@ -1261,8 +1261,9 @@ void watch_code(pel_module* m, uint64_t limit_mb) {
     for (int n = 1; g_playing; ++n) {
         Sleep(lx::kCodeTrimEveryMs);
         if (!told)   // (the game loads the renderer)
-            if (HMODULE r = GetModuleHandleW(L"longshot_d3d12.dll"))
-                if (auto asks = (void (*)(uint64_t (*)()))(void*)GetProcAddress(r, "longshot_d3d12_memory_asks")) {
+            // (loaded by YeetShot itself: Windows knows of no such module, and the renderer never heard the console's count, issue 37)
+            if (void* r = lx::modules::loaded("longshot_d3d12.dll"))
+                if (auto asks = (void (*)(uint64_t (*)()))lx::modules::proc_address(r, "longshot_d3d12_memory_asks")) {
                     asks(console_memory);
                     told = true;
                 }
@@ -1272,7 +1273,7 @@ void watch_code(pel_module* m, uint64_t limit_mb) {
         }
         g_code_held = pel_demand_held(m);
         const uint64_t used = console_memory() >> 20;
-        if (const size_t look = lx::code_to_look_at(used, limit_mb)) given += pel_demand_trim(m, look);
+        if (const size_t look = lx::code_to_look_at(used, limit_mb, g_code_held >> 20)) given += pel_demand_trim(m, look);
         if (n % (60000 / lx::kCodeTrimEveryMs)) continue;
         S.log("status: " + std::to_string(used) + " MB in use, " + std::to_string(own_memory() >> 20) + " MB by the app's own count" +
               (g_count_failed ? " (the console did not say " + std::to_string(g_count_failed) + " times, error " +

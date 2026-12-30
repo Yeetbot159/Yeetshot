@@ -509,6 +509,11 @@ pel_module* load(const std::wstring& path, char* err, size_t errlen) {
 }
 
 void* load_library(const char* name) { return my_LoadLibraryA(name); }
+void* loaded(const char* name) {
+    std::lock_guard lk(g_mu);
+    Mapped* m = mapped_named(base_name(name));
+    return m ? pel_base(m->m) : nullptr;
+}
 void* proc_address(void* module, const char* name) { return (void*)my_GetProcAddress((HMODULE)module, name); }
 
 std::string where(const char* name) {

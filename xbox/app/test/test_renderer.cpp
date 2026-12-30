@@ -408,6 +408,10 @@ DWORD WINAPI display_main(void* p) {   // (host/uwp/display_uwp.c's thread: host
     auto init = m ? reinterpret_cast<mkwvk_init_fn>(lx::modules::proc_address(m, "mkwvk_init")) : nullptr;
     s->r = init ? init(&host) : nullptr;
     s->up = s->r && s->r->version == MKWVK_API_VERSION && s->r->start(&window);
+    // (the launcher finds the renderer the game loaded, to give it the console's memory count: Windows' own list has it not)
+    if (!m || lx::modules::loaded("longshot_d3d12.dll") != m || lx::modules::loaded("no_such.dll") || GetModuleHandleW(L"longshot_d3d12.dll") ||
+        !lx::modules::proc_address(m, "longshot_d3d12_memory_asks"))
+        printf("FAIL: the renderer the game loaded is not found\n"), s->up = false;
     SetEvent(s->done);
     return 0;
 }

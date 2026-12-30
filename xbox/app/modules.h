@@ -179,6 +179,8 @@ pel_module* load(const std::wstring& path, char* err, size_t errlen);
 
 // What a module's LoadLibraryA and GetProcAddress do; the app's own calls into these modules go through them too
 void* load_library(const char* name);
+/// One of these modules that is loaded, for proc_address; null: it is not. Windows' own GetModuleHandle knows none of them
+void* loaded(const char* name);
 void* proc_address(void* module, const char* name);
 
 // What a name given to LoadLibrary opens here, for the log and the test: "pel <path>", "virtual", "system", "package"

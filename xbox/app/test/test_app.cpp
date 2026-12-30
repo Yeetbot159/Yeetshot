@@ -475,9 +475,12 @@ static void test_memory_limit() {
           "nor is there ever none, with a console that does not say or a row that is no number");
     CHECK(lx::limit_to_keep(5024, 0) == 5024 && lx::limit_to_keep(5024, 13312) == 5024, "and is the row's own where that is less or not known");
     CHECK(lx::room_for_game(5024) == 4096 && lx::room_for_game(4600) == 3672, "a lower limit has the game let go of areas sooner");
-    CHECK(lx::code_to_look_at(2000, 5024) == 0 && lx::code_to_look_at(4100, 0) == 0, "with room the game's code stays in memory");
-    const size_t some = lx::code_to_look_at(4300, 5024), more = lx::code_to_look_at(4600, 5024), all = lx::code_to_look_at(5058, 5024);
+    CHECK(lx::code_to_look_at(2000, 5024, 600) == 0 && lx::code_to_look_at(4100, 0, 600) == 0, "with room the game's code stays in memory");
+    const size_t some = lx::code_to_look_at(4300, 5024, 600), more = lx::code_to_look_at(4600, 5024, 600), all = lx::code_to_look_at(5058, 5024, 600);
     CHECK(some && some < more && more < all && all * 64 * 2 * 5 >= 600 * 1024, "near the limit more of it goes: all 0.6 GB in some 5 s");
+    for (const uint64_t used : {4378, 4531, 4748, 4848, 4868}) CHECK(!lx::code_to_look_at(used, 5024, 187), "what the game runs in play stays");
+    CHECK(!lx::code_to_look_at(5100, 5024, 128) && lx::code_to_look_at(5100, 5024, 129) && lx::code_to_look_at(4600, 5024, 257),
+          "never all of it, and what is more than that still goes");
     constexpr uint64_t MB = 1 << 20;
     lx::ConsoleCount c;
     CHECK(c.count(4700 * MB, 4600 * MB, 0) == 4700 * MB && c.count(5021 * MB, 4900 * MB, 100) == 5021 * MB, "the console's count is the one used");

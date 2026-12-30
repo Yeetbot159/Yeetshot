@@ -9,6 +9,14 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or 4.1.1 keeps the shaders your console has made.
 
+## The game slowed down to a picture in 10 seconds (issue 36)
+On a Series S the game ran Kokiri Forest at about 30 pictures a second, then fell to almost none and never came back. Near the memory limit
+YeetShot put away the parts of the game's code that had not run for some seconds. But the slower the game ran, the more of its code
+looked unused, until it read 700 MB a minute back from the USB drive and did little else.
+- **The code the game needs stays in memory now**, 128 to 256 MB of it. Only what is over that is put away.
+- Near the limit, textures no longer in the picture make a little more room for it.
+- **The renderer hears the console's own memory count** when you press Play without Precompile before it too.
+
 ## Kokiri Forest loads, but at a picture in some seconds (issue 36)
 On a tester's Series S the forest was drawn without a crash, but the picture stood still for 90 seconds and hardly moved after it: the console's
 graphics driver still had to make what the picture is drawn with, and it was 141 behind.

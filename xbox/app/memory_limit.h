@@ -24,12 +24,20 @@ inline int room_for_game(int limit_mb) { return std::clamp(limit_mb - 928, 1024,
 /// module's code against the app's memory, where a PC counts none of it
 constexpr int kCodeTrimEveryMs = 500;
 
-/// How many pieces of 64 KB of code to look at now, with used_mb of the limit in use. With room none: code read again comes from the
-/// USB drive, some ms a piece, on the thread that runs it. Nearer the limit more, up to all of the game's code within some 5 s
-inline size_t code_to_look_at(uint64_t used_mb, uint64_t limit_mb) {
-    if (!limit_mb || used_mb + 800 < limit_mb) return 0;
+/// How much of the game's code stays in memory whatever is used of it, with used_mb of the limit in use. It runs 100 to 190 MB of it in
+/// play. With no such floor what did not run for some 5 s went, and the slower the game, the more that was: a Series S's had 15 to 35 MB
+/// left, read 700 MB a minute back from its USB drive, and made a picture in 10 s where it had made 28 a second, with the renderer idle
+/// (https://github.com/yeetbot159/yeetshot/issues/36)
+inline uint64_t code_to_keep_mb(uint64_t used_mb, uint64_t limit_mb) {
+    return used_mb + 250 < limit_mb ? 256 : used_mb + 100 < limit_mb ? 192 : 128;
+}
+
+/// How many pieces of 64 KB of code to look at now, with held_mb of it in memory. With room none: code read again comes from the
+/// USB drive, some ms a piece, on the thread that runs it. Nearer the limit more, up to all that is in memory within some seconds
+inline size_t code_to_look_at(uint64_t used_mb, uint64_t limit_mb, uint64_t held_mb) {
+    if (!limit_mb || used_mb + 800 < limit_mb || held_mb <= code_to_keep_mb(used_mb, limit_mb)) return 0;
     if (used_mb + 500 < limit_mb) return 64;
-    if (used_mb + 250 < limit_mb) return 256;
+    if (used_mb + 100 < limit_mb) return 256;
     return 1024;
 }
 
