@@ -310,6 +310,19 @@ int main() {
     NEED(!second);                                              // (near the limit the lane's own are one at a time too)
     go = true;
     NEED(until([&] { return second.load(); }));
+    // While the game asks for pipelines the lane takes one worker, not two: the others are the game's as its next ones come
+    level = 0, go = false;
+    std::atomic<int> ahead{0};
+    for (int i = 0; i < 2; i++) job_push_idle([&] { ahead++; until([&] { return go.load(); }); });
+    NEED(until([&] { return ahead == 1; }));
+    for (int i = 0; i < 5; i++) {
+        NEED(job_wait_for(job_push([] {}), 4000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));   // (the queue empty between them, as in a scene's load)
+    }
+    NEED(ahead == 1);
+    for (int i = 0; i < 2 && ahead < 2; i++) until([&] { return ahead == 2; });
+    NEED(ahead == 2);                                           // (nothing asked for in a while: both)
+    go = true;
     puts("ok");
     fflush(stdout);
     std::_Exit(0);

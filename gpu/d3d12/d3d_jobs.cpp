@@ -10,7 +10,7 @@
 // started ahead of the rest, as an urgent one: a dispatch's pipeline started early, behind the translations queued.
 //
 // The idle lane (job_push_idle): work nothing waits for, which a worker takes only when no job is queued, kIdleMost of them at
-// a time, at the lowest priority: the graphics pipelines made again from their shaders after the pipeline store's blob made
+// a time (one while the game asks for jobs), at the lowest priority: the graphics pipelines made again from their shaders after the pipeline store's blob made
 // them (docs/d3d12.md section 3.7), some of which the driver compiles for seconds.
 //
 // job_wait_most waits so many seconds at most: a driver's compiler that never comes back takes one draw, not the picture. It never
@@ -73,6 +73,14 @@ bool apart = false;                       // (jobs_mu) a small job has a thread 
 constexpr int kEndless = 60;              // (seconds: a program's pipeline not made by then is not asked for again)
 constexpr int kLaterWait = 8;             // (seconds a wait lasts once one ended without its job: the console's large ones take 4 to 6)
 constexpr int kIdleMost = 2;              // (the idle lane's work running at once: the other workers stay free for jobs)
+constexpr std::chrono::seconds kIdleAlone{5};
+std::chrono::steady_clock::time_point asked_at{};   // (jobs_mu) the last job pushed
+
+/// (jobs_mu) How much of the idle lane's work may run at once now: one while jobs are made, and until none was asked for in kIdleAlone.
+/// A scene's load leaves the queue empty for a moment again and again, and two that take up to 30 s left it one worker of three
+int idle_most() {
+    return making || !queue.empty() || std::chrono::steady_clock::now() - asked_at < kIdleAlone ? 1 : kIdleMost;
+}
 
 /// (jobs_mu) The stuck jobs that may end yet: those past kEndless hold nothing back
 int slow_jobs() {
@@ -181,7 +189,11 @@ void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h,
         {
             std::unique_lock<std::mutex> lk(jobs_mu);
             for (;;) {
-                queued_cv.wait(lk, [] { return leaving > 0 || !queue.empty() || (!idle.empty() && idle_running < kIdleMost); });
+                const auto wanted = [] { return leaving > 0 || !queue.empty() || (!idle.empty() && idle_running < idle_most()); };
+                while (!wanted()) {
+                    if (idle.empty() || idle_running >= kIdleMost) queued_cv.wait(lk);
+                    else queued_cv.wait_for(lk, std::chrono::milliseconds(500));   // (time alone lets the second begin: idle_most)
+                }
                 if (leaving > 0) {
                     leaving--;
                     queued_cv.notify_one();   // (what woke this one may have been a job)
@@ -257,6 +269,7 @@ JobRef job_push(std::function<void()> run, bool urgent, uint64_t program, bool s
     {
         std::lock_guard<std::mutex> g(jobs_mu);
         workers_start();
+        asked_at = std::chrono::steady_clock::now();
         if (workers > 0) {
             if (urgent) queue.push_front(j);   // (the next free worker's, ahead of the jobs queued before it)
             else queue.push_back(j);
