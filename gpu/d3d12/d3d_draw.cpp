@@ -3615,7 +3615,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (stored && SUCCEEDED(hr)) remake_later(pe, d, pkey);   // (Intel's GPUs draw faster with one made from its shaders)
         if (FAILED(hr)) {
             pe->pso.reset();
-            if (there && !device_there() && !pipestore_lost())
+            if (there && !device_there())
                 pipeline_lost(pkey, ns, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
             static std::atomic<int> told{0};
             if (told++ < 40) {
@@ -3706,7 +3706,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         }
         if (FAILED(hr)) {
             pe->pso.reset();
-            if (there && !device_there() && !pipestore_lost()) pipeline_lost(key, ns, shaders_mark(d.CS.pShaderBytecode, d.CS.BytecodeLength));
+            if (there && !device_there()) pipeline_lost(key, ns, shaders_mark(d.CS.pShaderBytecode, d.CS.BytecodeLength));
             static std::atomic<int> told{0};
             if (told++ < 40) {
                 logf("d3d12: dispatches: program %016llx (NVN stage %d): no pipeline (%#lx)", (unsigned long long)key, nvn_stage,
@@ -3795,7 +3795,7 @@ JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const s
         const int64_t t0 = work_clock();
         const MadeAhead a = warm_make(pipe_key(d), d);
         const int64_t ns = work_clock() - t0;
-        if (a == MadeAhead::kLost && there && !pipestore_lost()) pipeline_lost(key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
+        if (a == MadeAhead::kLost && there) pipeline_lost(key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
         if (ns >= 1'000'000'000)
             logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
                  (unsigned long long)key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());

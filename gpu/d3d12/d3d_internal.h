@@ -780,8 +780,8 @@ bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& some)
 struct Program;
 /// (d3d_draw.cpp) pipestore_trial with these compute programs' first stages
 bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs);
-/// (any thread) The device is lost. true: the store was used on trial in this run, and is off from the next on: no program is blamed
-bool pipestore_lost();
+/// (any thread) The device is lost: counted against the store when it was used on trial in this run
+void pipestore_lost();
 /// (d3d_draw.cpp) What makes a pipeline, the same in every run
 PipeKey pipe_key(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
 PipeKey pipe_key(const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);

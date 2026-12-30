@@ -1,12 +1,13 @@
-"""Direct3D 12: the console's driver gets the pipeline store only after a trial it lived through, and loses it at the first lost device.
+"""Direct3D 12: the console's driver gets the pipeline store only after a trial it lived through, and loses it at the third lost device.
 
 With the store on the Xbox's driver lost the device in every early run, so Precompile could hold some 240 of 4,063 pipelines, in memory.
 gpu/d3d12/d3d_storetrial.h, run here with its file:
 - a trial that went well is remembered, one the app ended in counts as failed, another driver's or a damaged file says nothing;
 - where nothing can be written nothing is tried;
+- a device lost in the trial puts the store off, one lost later only the third time: thousands of shaders are made with it;
 - a store whose loads are no faster than making is not worth it, and five slow loads in a later run put it off.
-And in the source: the console package has it on trial, the trial comes before Precompile's pipelines, a lost device puts the store off
-before a program is blamed, only compute pipelines are kept, and one that is on the disk is not held in memory. No GPU, driver or game file:
+And in the source: the console package has it on trial, the trial comes before Precompile's pipelines, what the device went or the
+app ended in is made last and alone, only compute pipelines are kept, and one that is on the disk is not held in memory. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_store_trial.py [--cxx g++]
 """
@@ -40,16 +41,18 @@ def source(name):
 store, draw = source("d3d_pipestore.cpp"), source("d3d_draw.cpp")
 trial = block(store, "bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& some)")
 need(trial.index("StoreTrial::kTrying") < trial.index("trial_one("), "an end in the trial leaves no word, and each start tries again")
-need("trial_state() != StoreTrial::kWorks" in block(store, "void file_open()"), "the store is on where its trial did not end well")
+need("(trial_state(), !trial.on())" in block(store, "void file_open()"), "the store is on where its trial did not end well")
 for fn in ("MadeAhead warm_make(size_t i, bool* later)", "MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d)"):
     need("const bool held = ok && !pipestore_has(key);" in block(store, fn), f"{fn}: what is on the disk is held in memory too")
-need(len(re.findall(r"!pipestore_lost\(\)\)\s*pipeline_lost\(", draw)) == len(re.findall(r"\bpipeline_lost\(", draw)) == 3,
-     "a program is left out for a device lost with the store on trial")
-need("pipestore_lost()" in block(source("d3d_device.cpp"), "bool device_ok(HRESULT hr, const char* what)"), "a device lost in play leaves the store on")
+need("pipestore_lost();" in block(source("d3d_device.cpp"), "bool device_ok(HRESULT hr, const char* what)"), "a device lost in play leaves the store on")
 need("const bool keeps = compute || pipestore_graphics();" in draw and "keeps && pipestore_find(" in draw and "keeps) pipestore_add(" in draw,
      "graphics pipelines are kept on trial, which tried none")
 pipes = block(source("d3d_prepare.cpp"), "PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow)")
 need(pipes.index("store_tried(programs)") < pipes.index("pipestore_on()") < pipes.index("pipeline_ahead("), "pipelines are made before the trial")
+need(pipes.index("store_tried(programs)") < pipes.index("journal.open(") and pipes.index("journal.begin(key)") < pipes.index("pipeline_ahead(") and "i >= alone) settle(0)" in pipes,
+     "a pipeline the app ends in ends every Precompile")
+need(re.search(r"if \(n->lost\) return;.*?journal\.done\(key\)", pipes, re.S), "what the device went in is not remembered")
+need("translator_stamp()" in block(store, "void file_open()"), "pipelines of shaders an update changed keep the room for good")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_PIPELINE_STORE", "2"}' in modules, "the console has the store without its trial, or not at all")
 
@@ -65,6 +68,20 @@ int main(int, char** argv) {
     { StoreTrial t; NEED(t.open(at, 2) == StoreTrial::kUntried && t.set(StoreTrial::kTrying) && t.set(StoreTrial::kWorks)); }
     { StoreTrial t; NEED(t.open(at, 2) == StoreTrial::kWorks && t.set(StoreTrial::kOff)); }
     { StoreTrial t; NEED(t.open(at, 2) == StoreTrial::kOff && t.state() == StoreTrial::kOff); }
+    {
+        StoreTrial t;
+        NEED(t.open(at, 3) == StoreTrial::kUntried && !t.on() && t.set(StoreTrial::kTrying) && !t.on());
+        t.lost();
+        NEED(t.state() == StoreTrial::kOff && !t.on() && t.set(StoreTrial::kWorks));
+    }
+    for (int i = 0; i < 3; i++) {
+        StoreTrial t;
+        t.open(at, 3);
+        NEED(t.on());
+        t.lost();
+        NEED(t.on() == (i < 2));
+    }
+    { StoreTrial t; NEED(t.open(at, 3) == StoreTrial::kOff); }
     for (const char* bad : {"", "short", "twenty-four bytes of junk"}) {
         FILE* f = fopen(argv[1], "wb");
         fputs(bad, f), fclose(f);
@@ -88,4 +105,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", f"-I{D3D}", str(src), "-o", str(exe)], check=True)
     r = subprocess.run([str(exe), str(Path(d) / "trial.bin")], capture_output=True, text=True, timeout=60)
     need(r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr)
-print("PASS: the pipeline store is tried once on the console's driver, and goes at the first lost device")
+print("PASS: the pipeline store is tried once on the console's driver, and goes at the third lost device")

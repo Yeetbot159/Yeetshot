@@ -329,17 +329,32 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     // (what earlier runs waited for, then the known slowest, then every other compute program: a dispatch waits for its pipeline, a
     // draw is left out meanwhile. The other mesh programs, thousands and most of them quick, come last and only where the disk keeps
     // what is made: in memory they would not fit)
-    std::vector<const PreparedProgram*> order;
+    // What the driver was making as the app ended, or the device went, is made last and alone, and after two such ends left to play
+    PrepareJournal journal;
+    journal.open(cache_file("longshot_d3d12_prepare_pipes.bin"), translator_stamp());
+    size_t skipped = 0;
+    std::vector<const PreparedProgram*> order, again;
+    const auto put = [&](const PreparedProgram& p) {
+        const int ends = journal.ends(p.key);
+        if (ends >= PrepareJournal::kSkip) return void(skipped++);
+        (ends ? again : order).push_back(&p);
+    };
     for (const uint64_t k : kSlowest)
         for (const PreparedProgram& p : programs)
-            if (p.key == k) order.push_back(&p);
+            if (p.key == k) put(p);
     const size_t known = order.size();
     for (const PreparedProgram& p : programs)
-        if (p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) order.push_back(&p);
+        if (p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) put(p);
     const size_t compute = order.size();
     if (saved)
         for (const PreparedProgram& p : programs)
-            if (!p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) order.push_back(&p);
+            if (!p.compute && std::find(std::begin(kSlowest), std::end(kSlowest), p.key) == std::end(kSlowest)) put(p);
+    const size_t alone = slow + order.size();
+    if (skipped || !again.empty())
+        logf("d3d12: the preparation: %zu programs whose pipelines the app ended in are made last, one at a time, and %zu after two such ends left to play",
+             again.size(), skipped);
+    const size_t others = order.size() - compute;
+    order.insert(order.end(), again.begin(), again.end());
     PrepareStep step{1, 0, (uint32_t)(slow + order.size()), 0, 0};
     // (the slow ones' share of the work: their time is not their size's. A pipeline of the rest takes a tenth of a second)
     constexpr uint64_t kSlowWork = 400'000;
@@ -348,7 +363,7 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     for (size_t i = 0; i < items; i++) step.work_total += work(i);
     logf("d3d12: the preparation: %zu slow pipelines of earlier runs, %zu of the known slowest and %zu more compute programs' and %zu mesh "
          "programs' are made %s; %llu MB in use",
-         slow, known, compute - known, order.size() - compute, saved ? "and kept on the disk" : "for the game to take",
+         slow, known, compute - known, others, saved ? "and kept on the disk" : "for the game to take",
          (unsigned long long)process_memory_mb());
     const uint64_t from_mb = process_memory_mb();
     struct Counted {   // (the workers': one left behind counts later than this function lives)
@@ -365,20 +380,25 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     struct InFlight {
         JobRef job;
         Clock::time_point since;
-        uint64_t work;
+        uint64_t work, key;   // (key: its program's, 0 for a slow one of earlier runs)
     };
     std::vector<InFlight> flight;
     size_t late = 0;
     bool stopped = false;
     const auto settle = [&](size_t most) {
         while (!stopped && !n->lost) {
+            std::vector<uint64_t> ended;
             std::erase_if(flight, [&](const InFlight& f) {
                 const bool done = job_done(f.job);
                 if (!done && seconds_since(f.since) < kPipeMostS) return false;
                 if (!done) late++;
                 step.done++, step.work_done += f.work;
+                if (f.key && !n->lost) ended.push_back(f.key);
                 return true;
             });
+            if (n->lost) return;   // (what was in the driver's hands stays in the journal)
+            for (const uint64_t key : ended)
+                if (std::none_of(flight.begin(), flight.end(), [&](const InFlight& f) { return f.key == key; })) journal.done(key);
             stopped = follow.at(step);
             if (flight.size() <= most) return;
             (void)job_wait_for(flight.front().job, 50);
@@ -388,7 +408,7 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
         // (what the driver takes only while it makes one is not what the pipelines hold: with the first, largest ones in it, it was over
         // from the seventh on, at every start, and 4,056 were left to the game, issue 36. So those are ended, and it is counted again)
         const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + kPipesMostMb; };
-        if (over(process_memory_mb())) settle(0);
+        if (over(process_memory_mb()) || i >= alone) settle(0);
         if (stopped || n->lost) break;
         if (over(process_memory_mb()) && over(memory_recount_mb())) {
             follow.memory_short = true;
@@ -400,11 +420,13 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
             logf("d3d12: the preparation: the pipeline store takes no more (RX_D3D12_PIPELINE_STORE_MB): the other %zu are made in play", items - i);
             break;
         }
+        const uint64_t key = i < slow ? 0 : order[i - slow]->key;
         std::vector<JobRef> jobs;
-        if (i < slow) {
+        if (!key) {
             jobs.push_back(job_push([i, count] { count(warm_make(i)); }));
         } else {
-            for (std::unique_ptr<Program>& kept : progcache_peek(order[i - slow]->key)) {
+            journal.begin(key);
+            for (std::unique_ptr<Program>& kept : progcache_peek(key)) {
                 const std::shared_ptr<const Program> p = std::move(kept);
                 for (const std::vector<Stage>* stages : {p->compute ? &p->stages : &p->mesh_cs})
                     for (const Stage& st : *stages)
@@ -412,14 +434,18 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
             }
         }
         if (jobs.empty()) {
+            if (key) journal.done(key);
             step.done++, step.work_done += work(i);
             continue;
         }
         step.total += (uint32_t)jobs.size() - 1;
-        for (size_t k = 0; k < jobs.size(); k++) flight.push_back({std::move(jobs[k]), Clock::now(), k ? 0 : work(i)});
+        for (size_t k = 0; k < jobs.size(); k++) flight.push_back({std::move(jobs[k]), Clock::now(), k ? 0 : work(i), key});
         settle(kPipesFlight);
     }
     settle(0);
+    if (n->lost) pipestore_lost();
+    else
+        for (const InFlight& f : flight) journal.done(f.key);   // (stopped by the player: the app does not end in them)
     follow.pipelines = n->made, follow.pipelines_kept = n->kept;
     logf("d3d12: the preparation: %u pipelines made %s in %.0f s%s, %u kept from before (%u refused by the driver, %zu not made in %.0f s); "
          "%llu MB in use",

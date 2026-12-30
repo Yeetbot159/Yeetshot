@@ -33,6 +33,8 @@ game's 4,063 compute shaders, because the driver keeps none between starts and t
   go on later.
 - **If the console cannot save them**, Precompile says that the graphics driver gave up. Open YeetShot again and press Precompile once more: it then
   works as before.
+- **One bad pipeline cannot stop it each time.** What was being made when YeetShot closed or the driver gave up is made last and alone the next
+  time. After a second time it is left for play.
 - **It also stopped too early.** The three or four slowest pipelines were still being made after two minutes, and their memory counted as
   if it were full. Precompile now waits for them.
 

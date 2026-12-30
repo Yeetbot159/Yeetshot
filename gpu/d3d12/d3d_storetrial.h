@@ -11,7 +11,7 @@ namespace d3d {
 
 class StoreTrial {
 public:
-    enum State : uint32_t { kUntried = 0, kTrying = 1, kWorks = 2, kOff = 3 };
+    enum State : uint32_t { kUntried = 0, kTrying = 1, kWorks = 2, kOff = 3, kLostOnce = 4, kLostTwice = 5 };   // (kLost*: on still)
 
     /// What the file at `path` says of the driver `stamp` names. A trial the app ended in is one that failed; another driver's says nothing
     State open(const std::string& path, uint64_t stamp) {
@@ -20,11 +20,15 @@ public:
         if (FILE* f = fopen(path.c_str(), "rb")) {
             const bool whole = fread(&k, sizeof k, 1, f) == 1;
             fclose(f);
-            if (whole && k.magic == kMagic && k.stamp == stamp && k.state <= kOff) now = k.state == kTrying ? kOff : (State)k.state;
+            if (whole && k.magic == kMagic && k.stamp == stamp && k.state <= kLostTwice) now = k.state == kTrying ? kOff : (State)k.state;
         }
         return now;
     }
     State state() const { return now; }
+    bool on() const { return now == kWorks || now == kLostOnce || now == kLostTwice; }
+    /// The device is lost in a run that used the store. In the trial that is the store's doing. Later any shader may have done it, as
+    /// thousands of them are made: the third puts it off
+    void lost() { set(now == kWorks ? kLostOnce : now == kLostOnce ? kLostTwice : kOff); }
     /// Kept on the disk before it returns. false: it could not be, and then nothing is tried: an end in it would leave no word
     bool set(State s) {
         now = s;
