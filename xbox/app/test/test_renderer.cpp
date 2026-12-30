@@ -795,15 +795,16 @@ int main(int argc, char** argv) {
         const uint32_t first = 0xFF40C020, other = 0xFF102030, later = 0xFF205010;   // (as a float's bits: the texels are R32F)
         int id = 501;
         for (const bool volume : {true, false})
-            for (const bool memory : {false, true}) {
+            for (const int way : {0, 1, 2}) {   // (each layer cleared as a target, or as a region of the texture; or guest memory)
+                const bool memory = way == 2;
                 nvn_tex t{};
-                t.magic = 1, t.serial = ++serial, t.gpu = kPool + 0x3A00000 + (uint64_t)(id - 501) * 0x40000;
+                t.magic = 1, t.serial = ++serial, t.gpu = kPool + 0x3A00000 + (uint64_t)(id - 501) * 0x20000;
                 t.d.target = volume ? NVN_TEXTURE_TARGET_3D : NVN_TEXTURE_TARGET_2D_ARRAY, t.d.format = NVN_FORMAT_R32F;
                 t.d.width = t.d.height = 16, t.d.depth = 4, t.d.levels = 1;
                 t.d.swizzle_r = NVN_TEXTURE_SWIZZLE_R, t.d.swizzle_g = NVN_TEXTURE_SWIZZLE_G, t.d.swizzle_b = NVN_TEXTURE_SWIZZLE_B,
                 t.d.swizzle_a = NVN_TEXTURE_SWIZZLE_A;
                 nvn_tex_layout(&t.d, &t.L);
-                NEED(t.L.size <= 0x40000);
+                NEED(t.L.size <= 0x20000);
                 nvn_view layer{};
                 const int wanted = volume ? 0 : 2;
                 if (!volume) layer.set_layers = 1, layer.min_layer = uint16_t(wanted), layer.nlayers = 1;
@@ -815,6 +816,13 @@ int main(int argc, char** argv) {
                         const uint64_t from = volume ? 0 : t.L.layer_size * 2, n = volume ? t.L.size : t.L.layer_size;
                         for (uint64_t k = 0; k < t.L.size / 4; k++) memcpy(guest + t.gpu + k * 4, &other, 4);
                         for (uint64_t k = 0; k < n / 4; k++) memcpy(guest + t.gpu + from + k * 4, &value, 4);
+                    } else if (way == 1) {   // (the one wanted first: a clear of another leaves it alone)
+                        for (int k = 0; k < 4; k++) {
+                            nvn_p_clear_tex ct{};
+                            ct.tex = &t, ct.mask = 15, ct.r = {0, 0, (wanted + k) % 4, 16, 16, 1};
+                            memcpy(&ct.c.f[0], k ? &other : &value, 4);
+                            c.add(NOP_CLEAR_TEX, ct);
+                        }
                     } else {
                         for (int k = 0; k < 4; k++) {
                             nvn_p_set_rt rt{};
@@ -842,8 +850,8 @@ int main(int argc, char** argv) {
                     NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
                     const char* what = volume ? "a 3D texture's first slice" : "an array's third layer";
                     if (last_pixel[0] == value && last_pixel[1] == value)
-                        printf("%s read as 2D%s: %08x\n", what, memory ? ", of guest memory" : value == later ? ", written again" : "", value);
-                    else printf("FAILED: %s read as 2D%s shows %08x and %08x, not %08x\n", what, memory ? ", of guest memory" : "", last_pixel[0], last_pixel[1], value), failures++;
+                        printf("%s read as 2D%s: %08x\n", what, memory ? ", of guest memory" : way ? ", its region cleared" : value == later ? ", written again" : "", value);
+                    else printf("FAILED: %s read as 2D%s shows %08x and %08x, not %08x\n", what, memory ? ", of guest memory" : way ? ", its region cleared" : "", last_pixel[0], last_pixel[1], value), failures++;
                 }
                 id++;
             }

@@ -243,21 +243,8 @@ void clear_ds(Queue& q, const nvn_p_clear_ds& c) {
     if (flags & D3D12_CLEAR_FLAG_DEPTH) compute_depth_clear(t, q.depth.level, std::clamp(c.depth, 0.0f, 1.0f));
 }
 void clear_tex(const nvn_p_clear_tex& c) {   // (not gated by the render condition: the Vulkan back end's either)
-    Target* t = target_for(c.tex);
-    if (!t || t->depth) return;
-    if ((c.mask & 15) != 15) {
-        masked_clears++;
-        return;
-    }
-    const Attachment a = target_view(t, c.has_view ? &c.view : nullptr);
-    if (!a.t) return;
-    float rgba[4];
-    for (int i = 0; i < 4; i++) rgba[i] = c.is_uint ? (float)c.c.u[i] : c.c.f[i];
-    const D3D12_RECT rect{c.r.xoffset, c.r.yoffset, c.r.xoffset + c.r.width, c.r.yoffset + c.r.height};
-    target_level_state(t, a.level, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    t->e5 = false;
-    target_rendered(t);
-    if (ID3D12GraphicsCommandList* l = cmd()) l->ClearRenderTargetView(a.view, rgba, 1, &rect);
+    if ((c.mask & 15) != 15) masked_clears++;   // (cleared whole, as the Vulkan back end's)
+    clear_texture(c);
 }
 
 uint64_t bind_clock = 0;   // (replay_mu) bind_gen's values: one clock for every queue's state (d3d_draw.cpp driver_bank)

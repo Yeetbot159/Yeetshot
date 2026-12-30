@@ -45,6 +45,9 @@ A shader can read one slice of a 3D texture, one layer of a texture array or one
 renderer had no way to do that: the slice was read as black, and any later layer or cube as the first one. A tester's log shows the
 game doing it with a 3D texture. All three are read correctly now. What it changes in the picture is not seen on a console yet.
 
+When the game cleared one slice or layer of a texture, all of them were cleared, and a clear of a depth texture did nothing. Only what the
+game names is cleared now.
+
 ## The Great Deku Tree
 No log so far shows the Great Deku Tree itself failing: the Series S runs ended before it, in the forest, by the slowdown, the memory or this
 freeze. If you still cannot get to it, please send the logs.

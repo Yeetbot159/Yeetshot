@@ -374,6 +374,8 @@ struct Attachment {
     uint32_t level = 0;                        // the level it draws into
     uint32_t first_layer = 0, layers = 0;      // its array slices
 };
+/// (replay_mu) The game's clear of a texture's region: of the layers or slices it names alone (gpu/vk/vk_xfer.cpp clear_tex)
+void clear_texture(const nvn_p_clear_tex& c);
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
 /// is drawn), some of its layers, or another level; its own, the whole first level, for none. Each other view is made once
 Attachment target_view(Target* t, const nvn_view* v);

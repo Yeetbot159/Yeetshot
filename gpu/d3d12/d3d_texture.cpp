@@ -2538,6 +2538,14 @@ bool writes_all(const nvn_tex* t, const Side& s) {
     return std::max(1u, t->d.levels) == 1 && std::max(1u, t->L.layers) == 1 && !s.vol && !s.x && !s.y && s.w == s.lw && s.h == s.lh;
 }
 
+/// (clear_texture) The region's layers, or a volume's slices, of its level, as a view of the target
+nvn_view cleared_view(const nvn_p_clear_tex& c, const Side& s) {
+    nvn_view v = c.has_view ? c.view : nvn_view{};
+    v.set_levels = 1, v.base_level = (uint8_t)s.level, v.nlevels = 1;
+    v.set_layers = 1, v.min_layer = (uint16_t)(s.vol ? s.z : s.layer), v.nlayers = (uint16_t)(s.vol ? s.d : s.layers);
+    return v;
+}
+
 /// The resource that holds a texture's texels for a copy: the render target at its address of its size and format family, else
 /// its texture of its own, made and brought up to date with guest memory (unless the copy writes all of it)
 struct Held {
@@ -2727,6 +2735,31 @@ void copy_b2t(const nvn_p_copy_bt& p, int64_t stride) {
 
 void copy_t2b(const nvn_p_copy_bt& p) {   // (M3: the GPU's texels into guest memory once the GPU wrote them)
     skipped(6, "a texture-to-buffer copy (not made yet)", p.tex);
+}
+
+void clear_texture(const nvn_p_clear_tex& c) {
+    Target* t = target_for(c.tex);
+    Side s;
+    if (!t || !side_of(c.tex, c.has_view ? &c.view : nullptr, c.r, s) || !side_held(s, desc_of(t->res.get()))) return;
+    const nvn_view v = cleared_view(c, s);
+    const Attachment a = target_view(t, &v);
+    if (!a.t) return;
+    if (a.view.ptr == t->view.ptr && (a.level != 0 || a.first_layer != 0 || a.layers != target_slices(t->d))) return;   // (no room for its view)
+    const D3D12_RECT rect{(LONG)s.x, (LONG)s.y, (LONG)(s.x + s.w), (LONG)(s.y + s.h)};
+    target_level_state(t, a.level, 1, t->depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET);
+    t->e5 = false;
+    target_rendered(t);
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return;
+    if (t->depth) {
+        const float depth = std::clamp(c.c.f[0], 0.0f, 1.0f);
+        l->ClearDepthStencilView(a.view, D3D12_CLEAR_FLAG_DEPTH, depth, 0, 1, &rect);
+        if (!s.x && !s.y && s.w == s.lw && s.h == s.lh && a.layers == target_slices(t->d)) compute_depth_clear(t, a.level, depth);
+        return;
+    }
+    float rgba[4];
+    for (int i = 0; i < 4; i++) rgba[i] = c.is_uint ? (float)c.c.u[i] : c.c.f[i];
+    l->ClearRenderTargetView(a.view, rgba, 1, &rect);
 }
 
 void copy_t2t(const nvn_p_copy_tt& p) {
