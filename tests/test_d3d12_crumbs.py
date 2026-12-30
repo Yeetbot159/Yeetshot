@@ -8,6 +8,8 @@ gpu/d3d12/d3d_crumbs.h decides from the two numbers the GPU writes:
 - a pipeline is blamed when the driver went with it after a while, and the GPU had nothing left to do;
 - a pipeline that is only slow is tried in a second run before it is left out, and forgiven once it is made;
 - one pipeline is blamed for a lost device, the first that came back, and none is called endless once the device is gone;
+- a run that ended with no word and no lost device is told by what the GPU did last: an operation it stood in for a second is left out,
+  one it was only in is not, and the programs it ran for the first time are named with how far it came with them;
 - the file holds one build's programs: another build's are passed over, and so is a line that is none.
 And the recorder numbers every draw and dispatch, the renderer's own passes are not taken for the program they run in the middle
 of, and the console has both switches on. No GPU, driver or game file:
@@ -72,6 +74,15 @@ need(make.index("compute_too_large(") < make.index("job_push("), "a compute shad
 crumbs = source("d3d_crumbs.cpp")
 known = block(crumbs, "bool program_endless(uint64_t key)")
 need("known.holds(key)" in known and "read_keys(getenv(\"RX_D3D12_LEAVE_OUT\"))" in crumbs, "RX_D3D12_LEAVE_OUT leaves nothing out")
+make = block(crumbs, "void crumbs_make(bool lost_last)")
+need(re.search(r"if \(before\.key && hung\.add\(before\.key\)\) write_programs\(kHungFile, hung\)", make) and "before.stuck()" in make,
+     "a program the GPU stood in as the game ended with no word is not left out")
+need(make.index("if (!skip_hung) return;") < make.index("hung.add(before.key)"), "RX_D3D12_SKIP_HUNG=0 still leaves it out")
+keep = block(crumbs, "void crumbs_keep()")
+need(keep.rindex("lock_guard") < keep.index("fopen(") and "fflush(f)" in keep and re.search(r"\n    \}\n    if \(!f && ", keep),
+     "the replay waits for the diary's file, or what is written stays in the process")
+need("crumbs_keep()" in source("d3d_stall.cpp") and '"d3d12_gpu_last.txt"' in crumbs and
+     '"d3d12_gpu_last.txt"' in (ROOT / "xbox" / "app" / "launcher.cpp").read_text(encoding="utf-8"), "nothing keeps or reads the GPU's diary")
 need("pipeline_blamed(killers.size())" in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders)"),
      "every pipeline being made as the device went is left out, not only the one that took it")
 need("if (!device_there()) return;" in block(crumbs, "void endless_add(uint64_t key, const char* how)"),
@@ -139,6 +150,31 @@ int main() {
         SlowPrograms updated;
         updated.read(first.text(b), other);
         NEED(updated.add(7) == Say::again);
+    }
+    {   // (what the next start reads of a run that ended with no word)
+        GpuDiary d;
+        NEED(!d.look(0, 0));
+        d.used(0, "a pass", 1), d.used(5, "a dispatch", 0);              // (the renderer's own; one with no number)
+        d.used(0x11, "a dispatch", 2), d.used(0x11, "a dispatch", 3), d.used(0x22, "a mesh draw", 4), d.used(0x11, "a dispatch", 5);
+        d.used(0x33, "a dispatch", 6);
+        NEED(d.look(4, 3) && d.stood() == 0);
+        std::string t = d.text("v4", "10:28:47", 0x22, "a mesh draw of program 22", 6);
+        NEED(t.rfind("build v4\nat 10:28:47\nstill 0\n", 0) == 0 && t.find("began 4 done 3 recorded 6\nin a mesh draw of program 22\n") != std::string::npos);
+        NEED(t.find("first a dispatch of program 0000000000000011: operation 2, finished\n") != std::string::npos);   // (once, its first)
+        NEED(t.find("program 0000000000000022: operation 4, begun and not finished\n") != std::string::npos);
+        NEED(t.find("program 0000000000000033: operation 6, not begun\n") != std::string::npos);
+        NEED(t.find("operation 3") == std::string::npos && t.find("operation 5") == std::string::npos && t.find("a pass") == std::string::npos);
+        NEED(!GpuDiary::read(t, "v4").stuck());                          // (it was only in it)
+        for (int i = 1; i <= GpuDiary::kStuck; i++) NEED(d.look(4, 3) && d.stood() == i);
+        t = d.text("v4", "10:28:48", 0x22, "x", 6) + "\n\n\n";
+        NEED(GpuDiary::read(t, "v4").stuck() && GpuDiary::read(t, "v4").key == 0x22);
+        NEED(!GpuDiary::read(t, "v5").stuck() && !GpuDiary::read("", "v4").stuck() && !GpuDiary::read("build v4\nat x\n", "v4").stuck());
+        NEED(d.look(4, 4) && d.stood() == 0 && !d.look(4, 4));           // (done with it; idle: nothing to write)
+        for (int i = 0; i < 700; i++) d.look(5, 4);
+        NEED(!d.look(5, 4));                                             // (a minute of it is enough)
+        for (uint64_t k = 0; k < 40; k++) d.used(0x1000 + k, "a dispatch", 10 + (uint32_t)k);
+        t = d.text(std::string(60, 'b'), "10:28:49", 0x1027, std::string(300, 'i'), 60);
+        NEED(t.find("program 0000000000001027") != std::string::npos && t.find("program 000000000000101f") == std::string::npos && t.size() < GpuDiary::kBytes);
     }
     HungPrograms h;
     const std::string b = HungPrograms::build_word("v4.0.46 (source 12)");

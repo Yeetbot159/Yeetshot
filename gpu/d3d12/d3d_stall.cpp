@@ -53,7 +53,13 @@ void watch() {
 
 void stall_start() {
     static std::atomic<bool> started{false};
-    if (!started.exchange(true)) std::thread(watch).detach();
+    if (started.exchange(true)) return;
+    std::thread(watch).detach();
+    if (crumbs_on)
+        std::thread([] {   // (not the watch's: a file that hangs holds up nothing)
+            thread_named(L"GPU diary");
+            for (;; Sleep(100)) crumbs_keep();
+        }).detach();
 }
 
 }  // namespace d3d

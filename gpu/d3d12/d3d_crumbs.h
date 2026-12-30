@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 struct ID3D12GraphicsCommandList;
@@ -81,6 +82,75 @@ private:
     std::vector<Crumb> v;
     uint32_t last = 0, loose = 0;
     bool round = false;   // (past 2^32 once)
+};
+
+/// What the GPU did last, kept in a small file through the run: the console may end the game with no lost device and no word (the Lost
+/// Woods on a Series X and on a Series S, both seconds after the pipeline of 6977fe01e8c8b426 was made: issues 37 and 40). The next start
+/// reads where it stood, and which programs it had run for the first time
+class GpuDiary {
+public:
+    static constexpr size_t kNew = 8, kBytes = 1536;
+    static constexpr int kStuck = 10;   // (looks in a row at one operation, ten a second: no dispatch of the game's takes a second)
+
+    /// An operation of this program's is recorded, `seq` its number
+    void used(uint64_t key, const char* what, uint32_t seq) {
+        if (!key || !seq || key == last_key) return;
+        last_key = key;
+        if (!all.insert(key).second) return;
+        fresh[n_fresh++ % kNew] = {key, what, seq};
+    }
+    /// The GPU's two numbers now. true when there is something to write: it moved, or stands in an operation (told for a minute)
+    bool look(uint32_t now_began, uint32_t now_done) {
+        const bool moved = now_began != began || now_done != done;
+        still = moved || began == done ? 0 : still + 1;
+        began = now_began, done = now_done;
+        return moved || (still && still <= 600);
+    }
+    int stood() const { return still; }
+    /// in: what it is in ("" for nothing, or not known), key: its program when there is no doubt
+    std::string text(const std::string& build, const char* clock, uint64_t key, const std::string& in, uint32_t newest) const {
+        char b[320];
+        snprintf(b, sizeof b, "build %s\nat %s\nstill %d\nkey %016llx\nbegan %u done %u recorded %u\n", build.c_str(), clock, still,
+                 (unsigned long long)key, began, done, newest);
+        std::string t = b;
+        if (!in.empty()) t += "in " + in + "\n";
+        for (size_t i = n_fresh > kNew ? n_fresh - kNew : 0; i < n_fresh; i++) {   // (oldest first)
+            const New& f = fresh[i % kNew];
+            snprintf(b, sizeof b, "first %s of program %016llx: operation %u, %s\n", f.what, (unsigned long long)f.key, f.seq,
+                     after(f.seq, began) ? "not begun" : after(f.seq, done) ? "begun and not finished" : "finished");
+            t += b;
+        }
+        return t;
+    }
+
+    struct Before {
+        int still = 0;       // (0: it went on to the end, or another build's)
+        uint64_t key = 0;
+        bool stuck() const { return still >= kStuck; }
+    };
+    static Before read(const std::string& text, const std::string& build) {
+        Before r;
+        if (text.rfind("build " + build + "\n", 0) != 0) return r;
+        unsigned long long key = 0;
+        const size_t s = text.find("\nstill "), k = text.find("\nkey ");
+        if (s == std::string::npos || k == std::string::npos) return r;
+        if (sscanf(text.c_str() + s, " still %d", &r.still) != 1 || sscanf(text.c_str() + k, " key %llx", &key) != 1) return {};
+        r.key = key;
+        return r;
+    }
+
+private:
+    static bool after(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
+    struct New {
+        uint64_t key = 0;
+        const char* what = "";
+        uint32_t seq = 0;
+    } fresh[kNew];
+    size_t n_fresh = 0;
+    std::unordered_set<uint64_t> all;
+    uint64_t last_key = 0;
+    uint32_t began = 0, done = 0;
+    int still = 0;
 };
 
 /// Whether the driver stopped in making a pipeline: the device was there as it began, is gone as it failed, `ns` later, and the GPU
@@ -216,6 +286,8 @@ void crumb_args(ID3D12GraphicsCommandList* l, ID3D12Resource* src, uint64_t off,
 void crumbs_report();
 /// (d3d_stall.cpp: the GPU stands still, the device is not lost) What it is in, into the log
 void crumbs_tell();
+/// (a thread of its own, ten times a second) What the GPU does now, into its file (GpuDiary)
+void crumbs_keep();
 /// (replay_mu) This program hung the GPU in an earlier run of this build: it is left out
 bool program_hung(uint64_t key);
 /// (any thread) The driver's compiler did not finish this program's pipeline in an earlier run of this build, or in this one: it is

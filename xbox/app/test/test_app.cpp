@@ -620,7 +620,8 @@ static void test_crash_report() {
     for (int i = 0; i < 12; ++i) {
         std::tm t{};
         t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 29, t.tm_hour = 23, t.tm_min = i, t.tm_sec = 5;
-        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "", {{"23:10:43", 5060, 4990, 128}, {"23:11:04", 5071, 5001, 128, 21040, 37, 1167}});
+        last = lx::save_crash_report(dir, t, lost, "YeetShot v4.1.1.0, Xbox Series S", "v4.1.1.0", "4100 MB in use", "the game's lines\n", "", {{"23:10:43", 5060, 4990, 128}, {"23:11:04", 5071, 5001, 128, 21040, 37, 1167}},
+                                     "in a dispatch of program 6977fe01e8c8b426\n\n\n\n");
     }
     CHECK(last.filename() == "crash_2026-12-29_23-11-05.txt" && fs::exists(last) && !fs::exists(dir / "crash_2026-12-29_23-01-05.txt") &&
               fs::exists(dir / "crash_2026-12-29_23-02-05.txt") && fs::exists(dir / "crash_notes.md"), "the newest ten stay, and no other file is touched");
@@ -628,7 +629,8 @@ static void test_crash_report() {
     CHECK(text.find("graphics driver stopped") != std::string::npos && text.find("4100 MB in use") != std::string::npos && text.find("the game's lines") != std::string::npos &&
               text.find("(there is none)") != std::string::npos && text.find("23:11:04  5071  5001  128  21040\n") != std::string::npos &&
               text.find("Nothing ran for 21 s, from 23:10:43 to 23:11:04\n") != std::string::npos &&
-              text.find("37 times, the last with error 1167\n") != std::string::npos, "it holds what happened, the memory and the logs' lines");
+              text.find("37 times, the last with error 1167\n") != std::string::npos &&
+              text.find("graphics processor did last ====\nin a dispatch of program 6977fe01e8c8b426\n\n====") != std::string::npos, "it holds what happened, the memory and the logs' lines");
     CHECK(fs::exists(lx::save_crash_report(dir, std::tm{}, lost, "", "", "", "", "")), "a console with no date has its report too");
     { std::ofstream f(dir / "file"); f << 1; }
     CHECK(lx::save_crash_report(dir / "file" / "in", std::tm{}, lost, "", "", "", "", "").empty(), "a folder that cannot be made: said, not thrown");

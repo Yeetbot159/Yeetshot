@@ -181,7 +181,8 @@ inline std::string last_seconds(const std::vector<LastMinute::Sample>& last) {
 // The report, and the oldest of more than ten taken away. "" when it could not be written
 inline std::filesystem::path save_crash_report(const std::filesystem::path& folder, const std::tm& now, const CrashSaid& said, const std::string& about,
                                                const std::string& version, const std::string& status, const std::string& game_log,
-                                               const std::string& launcher_log, const std::vector<LastMinute::Sample>& memory = {}) {
+                                               const std::string& launcher_log, const std::vector<LastMinute::Sample>& memory = {},
+                                               const std::string& gpu = {}) {
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(folder, ec);
@@ -202,6 +203,8 @@ inline std::filesystem::path save_crash_report(const std::filesystem::path& fold
             f << "\n==== Its memory to the end, twice a second (MB in use, by the app's own count, the game's code in it; ms since the window answered) ====\n";
             for (const LastMinute::Sample& s : memory) f << s.time << "  " << s.used_mb << "  " << s.own_mb << "  " << s.code_mb << "  " << s.window_ms << "\n";
         }
+        // (gpu/d3d12/d3d_crumbs.h's GpuDiary)
+        if (!gpu.empty()) f << "\n==== What the graphics processor did last ====\n" << gpu.substr(0, gpu.find("\n\n")) << "\n";
         f << "\n==== The game's log, its last lines (longshot_log.txt) ====\n" << (game_log.empty() ? "(there is none)\n" : game_log)
           << "\n==== The launcher's log, its last lines (launcher.log) ====\n" << (launcher_log.empty() ? "(there is none)\n" : launcher_log);
         f.flush();

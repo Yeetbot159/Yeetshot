@@ -37,6 +37,9 @@ went on with one large file, which worked at its first or second try.
 - **It now sees the crashes it missed.** In issue 40 the console closed the game twice and YeetShot said nothing, because it looked as if the player
   had closed it. Each time about 4.5 GB of the console's own storage was gone afterwards, as much as the game's memory: most likely a copy the
   console keeps of a game that crashes. YeetShot now looks for that. **Why the console closed those games is not known yet**; the new report shows more.
+- **The report names what the graphics processor did last.** On a Series X and on a Series S the game ended the same way at the Lost Woods, seconds
+  after the same large shader became ready. That is a suspicion, not proof, so the shader still runs. If the processor stood in one shader for a second
+  as the game ended, the next start leaves that one out.
 - **YeetShot warns you when the console's own storage gets short.** Your saves are there too, and each such crash can take about 5 GB.
 - **A crash report is saved** in the drive's `Longshot\crash_reports` folder: one text file with the last lines of both logs. The newest ten are
   kept. YeetShot sends it nowhere.

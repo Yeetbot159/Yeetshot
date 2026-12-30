@@ -18,11 +18,13 @@ namespace {
 const char* const kHungFile = "d3d12_hung_programs.txt";
 const char* const kEndlessFile = "d3d12_endless_programs.txt";
 const char* const kSlowFile = "d3d12_slow_programs.txt";
+const char* const kDiaryFile = "d3d12_gpu_last.txt";   // (xbox/app/launcher.cpp reads it for a crash's report)
 const char* const kStoppedFile = "d3d12_stopped_shaders.txt";   // (by the driver, not the build: shaders_mark)
 constexpr uint64_t kBytes = 64 << 10, kArgsAt = 4096, kArgsBytes = 256 * 24;   // (d3d_draw.cpp's ring of indirect arguments)
 
 std::mutex mu;   // (the ring: the replay writes it, whichever thread finds the device lost reads it)
 CrumbRing ring;
+GpuDiary diary;
 Ref<ID3D12Resource> buf;                    // (a readback buffer: [0] the operation begun last, [1] the last done)
 const volatile uint32_t* seen = nullptr;    // (its memory, mapped for good)
 uint32_t kept_began = 0, kept_done = 0;     // (mu) as they were read last: the memory may go with the device
@@ -132,14 +134,21 @@ void crumbs_make(bool lost_last) {
     name_object(buf.get(), "the breadcrumbs");
     memset(p, 0, (size_t)kBytes);
     seen = static_cast<const volatile uint32_t*>(p);
-    draws_marked = mode >= 2 || lost_last;
+    const std::string build = HungPrograms::build_word(mkwvk_version());
+    const GpuDiary::Before before = GpuDiary::read(read_file(cache_file(kDiaryFile)), build);
+    draws_marked = mode >= 2 || lost_last || before.stuck();
     ring = CrumbRing(draws_marked ? 32768 : 8192);   // (what is recorded ahead of a GPU that has stopped: 1.5 or 0.4 MB)
     crumbs_on = true;
     skip_hung = env_int("RX_D3D12_SKIP_HUNG", 0) > 0;
     logf("d3d12: breadcrumbs of our own: the GPU says which %s it is in (RX_D3D12_CRUMBS)%s",
          draws_marked ? "draw or dispatch" : "dispatch", lost_last ? "; the last run lost its device" : "");
     if (!skip_hung) return;
-    hung.read(read_file(cache_file(kHungFile)), HungPrograms::build_word(mkwvk_version()));
+    hung.read(read_file(cache_file(kHungFile)), build);
+    if (before.stuck()) {
+        logf("d3d12: the run before ended with the GPU standing in one operation%s, and no lost device said so",
+             before.key ? "" : ", or in a draw before it that has no number");
+        if (before.key && hung.add(before.key)) write_programs(kHungFile, hung);
+    }
     if (hung.size())
         logf("d3d12: %zu programs hung the GPU in earlier runs and are left out: something may be missing from the picture (%s; "
              "RX_D3D12_SKIP_HUNG=0 runs them)", hung.size(), kHungFile);
@@ -153,6 +162,7 @@ uint32_t crumb_put(CrumbOp op, uint32_t a, uint32_t b, uint32_t c, int32_t args)
     k.n[0] = a, k.n[1] = b, k.n[2] = c;
     std::lock_guard<std::mutex> g(mu);
     const uint32_t seq = ring.put(k);
+    diary.used(k.key, k.what, seq);
     if ((seq & 63) == 0) look();
     return seq;
 }
@@ -233,6 +243,37 @@ void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders) {
     // (as the memory ran out the driver may have stopped in any: each build tries that one again)
     if (endless().on && !pressure_blames(process_memory_mb(), memory_limit_mb()) && endless().stopped.add(shaders))
         write_programs(kStoppedFile, endless().stopped, endless().driver);
+}
+
+void crumbs_keep() {
+    static FILE* f = nullptr;   // (held for the run: nothing closes it, the system has what is flushed)
+    static bool failed = false;
+    if (!crumbs_on || failed) return;
+    std::string t;
+    {
+        std::lock_guard<std::mutex> g(mu);
+        look();
+        if (!ring.newest() || !diary.look(kept_began, kept_done)) return;
+        const CrumbRing::Stopped s = ring.stopped(kept_began, kept_done);
+        std::string in;
+        if (!s.in.empty()) {
+            in = said(s.in.front());
+            if (s.loose) in += ", or one of " + std::to_string(s.loose) + " draws before it";
+        }
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        char clock[16];
+        snprintf(clock, sizeof clock, "%02u:%02u:%02u", now.wHour % 24u, now.wMinute % 60u, now.wSecond % 60u);
+        t = diary.text(HungPrograms::build_word(mkwvk_version()), clock, s.culprit() ? s.culprit()->key : 0, in, ring.newest());
+    }
+    if (!f && !(f = fopen(cache_file(kDiaryFile).c_str(), "wb"))) {
+        failed = true;
+        return;
+    }
+    t.resize(GpuDiary::kBytes, '\n');   // (written over and over: nothing of a longer one stays)
+    rewind(f);
+    fwrite(t.data(), 1, t.size(), f);
+    fflush(f);
 }
 
 void crumbs_tell() {

@@ -240,9 +240,9 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     const std::time_t t = std::time(nullptr);
     std::tm at{};
     localtime_s(&at, &t);
-    const std::string about = S.about();
-    fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher, memory);
-    if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher, memory);
+    const std::string about = S.about(), gpu = lx::last_lines(lx::shader_cache_folder(local_folder) / "d3d12_gpu_last.txt", 4096);
+    fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
+    if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
     const std::string where = narrow(file.wstring());
     S.note("The game crashed (" + version + "). " + said.what + (where.empty() ? " The report could not be saved." : " The report: " + where));
     S.log("Its last status: " + status);
