@@ -361,7 +361,7 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
         if (stopped || n->lost) break;
         if (over(process_memory_mb()) && over(memory_recount_mb())) {
             follow.memory_short = true;
-            logf("d3d12: the preparation: %zu pipelines are left to play: %llu MB in use, and the game needs the rest", items - i,
+            logf("d3d12: the preparation: as many pipelines as fit beside the game are made, and the other %zu are made in play: %llu MB in use", items - i,
                  (unsigned long long)process_memory_mb());
             break;
         }

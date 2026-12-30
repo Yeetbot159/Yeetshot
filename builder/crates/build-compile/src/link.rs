@@ -464,6 +464,11 @@ fn write_list(archive: &Path, objects: &[PathBuf]) -> std::io::Result<()> {
     std::fs::write(archive, format!("!<thin>\n{head}{names}{members}"))
 }
 
+/// The first two lines the linker said, cut to a log line's length.
+fn first_lines(said: &str) -> impl Iterator<Item = String> + '_ {
+    said.lines().map(str::trim).filter(|l| !l.is_empty()).take(2).map(|l| l.chars().take(300).collect())
+}
+
 /// Whether the linker could not read an object a list names ([`write_list`]): it says which and why, and ends.
 fn object_refused(said: &str) -> bool {
     said.contains("of the archive")
@@ -660,6 +665,10 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
                 wait.as_secs(),
                 tries + 1
             ));
+            // (which file, and what the system said of it: none of the players' logs had it)
+            for line in first_lines(&this.said) {
+                log(&format!("    {line}"));
+            }
             std::thread::sleep(wait);
             // (all the objects left out: this archive was not read, and is as good as another, minutes to a USB drive)
             if list {
@@ -969,6 +978,8 @@ mod tests {
     #[test]
     fn a_link_without_its_objects_is_not_the_objects_fault() {
         let linked = |said: &str| Linked { ok: false, skipped: false, said: said.into() };
+        assert_eq!(first_lines("\n  a\nb\nc\n").collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(first_lines(&"é".repeat(900)).next().map(|l| l.chars().count()), Some(300));
         let exports = "ld.lld: error: <root>: undefined symbol: longshot_uwp_set_platform\r\n\
                        ld.lld: error: <root>: undefined symbol: longshot_uwp_main\r\n";
         assert!(linked(exports).input_left_out() && linked(exports).objects_left_out());

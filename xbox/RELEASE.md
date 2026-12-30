@@ -17,6 +17,14 @@ looked unused, until it read 700 MB a minute back from the USB drive and did lit
 - Near the limit, textures no longer in the picture make a little more room for it.
 - **The renderer hears the console's own memory count** when you press Play without Precompile before it too.
 
+## Two crashes near the memory limit (issue 38)
+A Series S played Kokiri Forest for 24 minutes, but two earlier runs ended: one with no word, and one in the graphics driver, at 5,067 of
+5,120 MB.
+- **At the limit YeetShot now also gives back the slow shader pipelines made ahead that the game has not used**, so there is room again
+  before something fails. If the game wants one later, it is made then.
+- When Precompile stops early, the log now says why: as many pipelines as fit beside the game are made, and the others during play.
+- When the game's build has to try its last step again, the build log says what the linker reported.
+
 ## Kokiri Forest loads, but at a picture in some seconds (issue 36)
 On a tester's Series S the forest was drawn without a crash, but the picture stood still for 90 seconds and hardly moved after it: the console's
 graphics driver still had to make what the picture is drawn with, and it was 141 behind.

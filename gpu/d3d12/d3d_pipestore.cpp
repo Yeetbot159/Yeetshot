@@ -415,9 +415,10 @@ bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12Pipeline
     return true;
 }
 
-void warm_drop() {
-    if (const size_t n = warm.drop([](ID3D12PipelineState* p) { p->Release(); }))
-        logf("d3d12: %zu pipelines made ahead that no draw asked for yet are let go: memory is short", n);
+void warm_drop(bool slow_too) {
+    if (const size_t n = warm.drop([](ID3D12PipelineState* p) { p->Release(); }, slow_too))
+        logf("d3d12: %zu pipelines made ahead that no draw asked for yet are let go%s: memory is short (%llu MB in use after it)", n,
+             slow_too ? ", the slow ones too" : "", (unsigned long long)memory_recount_mb());
 }
 
 namespace {

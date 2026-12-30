@@ -51,21 +51,22 @@ public:
             std::lock_guard<std::mutex> g(mu);
             Entry& e = all[k];
             e.state = kMade, e.made = made, e.thread = nullptr;
-            e.spare = made && !slow;
-            spares += e.spare;
+            e.spare = !made ? kNone : slow ? kSlow : kQuick;
+            (e.spare == kSlow ? slows : spares) += e.spare != kNone;
         }
         cv.notify_all();
     }
-    /// Memory is short: those made ahead that the game has not asked for go, but for the slow ones, each to free(made). It makes them
-    /// itself when it does. How many went
+    /// Memory is short: those made ahead that the game has not asked for go, each to free(made), the slow ones only with `all`, at the
+    /// limit itself. It makes them itself when it does. How many went
     template <class Free>
-    size_t drop(Free&& free) {
-        if (!spares.load(std::memory_order_relaxed)) return 0;
+    size_t drop(Free&& free, bool all_of_them = false) {
+        if (!spares.load(std::memory_order_relaxed) && !(all_of_them && slows.load(std::memory_order_relaxed))) return 0;
         std::lock_guard<std::mutex> g(mu);
         size_t n = 0;
         for (auto& [k, e] : all)
-            if (e.spare) free(e.made), e.made = Made{}, e.state = kTaken, e.spare = false, n++;
+            if (e.spare == kQuick || (all_of_them && e.spare == kSlow)) free(e.made), e.made = Made{}, e.state = kTaken, e.spare = kNone, n++;
         spares = 0;
+        if (all_of_them) slows = 0;
         return n;
     }
     /// The game asks for k: what was made of it. One being made is waited for, hurry(its thread) first, not made a second time
@@ -84,19 +85,20 @@ public:
             cv.wait(lk, [&] { return e.state == kMade; });
         }
         if (!e.made) return std::nullopt;
-        if (e.spare) e.spare = false, spares--;
+        if (e.spare != kNone) (e.spare == kSlow ? slows : spares)--, e.spare = kNone;
         return e.made;
     }
 
 private:
     enum State { kWaiting, kMaking, kMade, kTaken };
+    enum Spare : uint8_t { kNone, kQuick, kSlow };   // (made, and not asked for yet)
     struct Entry {
         State state = kWaiting;
         void* thread = nullptr;
         Made made{};
-        bool spare = false;   // (made, not slow, and not asked for yet)
+        Spare spare = kNone;
     };
-    std::atomic<size_t> spares{0};
+    std::atomic<size_t> spares{0}, slows{0};   // (how many are kQuick, kSlow)
     std::mutex mu;
     std::condition_variable cv;
     std::unordered_map<Key, Entry, Hash> all;

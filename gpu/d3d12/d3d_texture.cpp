@@ -2910,8 +2910,11 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                 }
                 told_mb = std::min(told_mb, mb + 100);   // (come down since: the next rise is said again)
                 const int64_t now = work_clock();
+                // (at the limit itself the slow ones no draw asked for too, hundreds of MB of them: the next allocation may fail, and
+                // the console's driver gave up in one, https://github.com/yeetbot159/yeetshot/issues/38)
+                if (pressure_level(mb, hard_limit_mb()) >= 3) warm_drop(true);
                 if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
-                    warm_drop();
+                    warm_drop(false);
                     heaps_give_back();
                     gave_at = now;
                     if (!said)

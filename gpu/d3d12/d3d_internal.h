@@ -764,8 +764,8 @@ MadeAhead warm_make(size_t i);
 MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);
 /// (a worker) The pipeline made ahead for key, waited for while it is being made. false: none, the caller makes it
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);
-/// (any thread) Memory is short: those the game has not asked for go, the slow ones stay
-void warm_drop();
+/// (any thread) Memory is short: those the game has not asked for go, the slow ones only when told to
+void warm_drop(bool slow_too);
 /// (a worker) d's pipeline took ns to make: what makes it kept for the next run when that was long
 void warm_add(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d, int64_t ns);
 void warm_add(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, int64_t ns);

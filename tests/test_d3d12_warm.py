@@ -6,7 +6,8 @@ gpu/d3d12/d3d_warm.h, run here with threads:
 - one the game asks for before its turn is the game's to make, and the idle lane passes it over;
 - one the driver refused is the game's to make; what is not on the list costs nothing;
 - only what took one second to a minute and a half is worth it;
-- when memory is short, those the game has not asked for go, but for the slow ones, and it makes them itself then.
+- when memory is short, those the game has not asked for go, but for the slow ones, and it makes them itself then;
+- at the limit itself the slow ones go too (issue 38: the console's driver gave up in an allocation at 5,067 of 5,120 MB).
 - near the memory limit the game's own are not held up behind the one being made (d3d_jobs.cpp as it is, with its workers).
 And where it is used: the console alone has it on, a shader kept is good for one driver and one translator, only the game's root
 signature counts, and a lost device clears the list. No GPU, driver or game file:
@@ -50,7 +51,9 @@ for fn in ("bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID
 need("pipe_key(d) == key" in block(store, "HRESULT record_make(const PipeKey& key, const std::vector<uint8_t>& r, Ref<ID3D12PipelineState>& out)"),
      "a graphics pipeline made from a record is not checked to be the one it is taken for")
 texture = (D3D / "d3d_texture.cpp").read_text(encoding="utf-8")
-need("warm_drop();" in block(texture, "int hard_limit_level(uint64_t* out_priv_mb = nullptr)"), "none are let go when memory is short")
+watch = block(texture, "int hard_limit_level(uint64_t* out_priv_mb = nullptr)")
+need("warm_drop(false);" in watch, "none are let go when memory is short")
+need(">= 3) warm_drop(true);" in watch, "the slow ones are kept at the limit itself")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_WARM_COMPUTE", "1"}' in modules, "the console does not make them ahead")
 
@@ -106,6 +109,17 @@ int main() {
         NEED(t.take(1, none) == &things[1] && t.take(2, none) == &things[2] && !t.take(5, none) && !t.begin_new(6, &lane));
         t.end(4, &things[4], false);
         NEED(t.drop(let_go) == 1 && gone[2] == &things[4]);
+    }
+    {   // (at the limit itself: 1 is slow and the game has it, 2 slow, 3 quick, 4 slow and refused)
+        Table t;
+        for (int k = 1; k <= 4; k++) NEED(t.begin_new(k, &lane));
+        t.end(1, &things[1], true), t.end(2, &things[2], true), t.end(3, &things[3], false), t.end(4, nullptr, true);
+        NEED(t.take(1, none) == &things[1]);
+        std::vector<const int*> gone;
+        const auto let_go = [&](const int* p) { gone.push_back(p); };
+        NEED(t.drop(let_go) == 1 && gone[0] == &things[3]);
+        NEED(t.drop(let_go, true) == 1 && gone[1] == &things[2] && !t.drop(let_go, true) && !t.take(2, none));
+        NEED(t.take(1, none) == &things[1]);
     }
     for (int round = 0; round < 300; round++) {   // (taken or let go, never both: what the game holds is not freed)
         Table t;
