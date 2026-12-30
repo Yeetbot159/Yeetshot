@@ -382,7 +382,7 @@ WarmTable<PipeKey, KeyHash, ID3D12PipelineState*> warm;   // (each made held by 
 std::atomic<ID3D12RootSignature*> warm_root{nullptr}, warm_root_graphics{nullptr};   // what they are made with; null: off
 std::vector<PipeKey> warm_keys;                 // (set once: warm_open)
 std::mutex warm_lane_mu;                        // the idle lane's, two of them side by side:
-size_t warm_at = 0, warm_made = 0;              // (warm_lane_mu) the next of warm_keys, and those made
+size_t warm_at = 0, warm_made = 0, warm_had = 0;   // (warm_lane_mu) the next of warm_keys, those made, and those there already
 std::vector<size_t> warm_after;                 // (warm_lane_mu) those that take longest, made once the others are begun
 int warm_lanes = 0;                             // (warm_lane_mu)
 int64_t warm_t0 = 0;                            // (set once: warm_begin)
@@ -496,8 +496,8 @@ void warm_next() {
                 i = warm_after.back(), warm_after.pop_back(), last = true;
             } else {
                 if (--warm_lanes == 0)
-                    logf("d3d12: %zu of %zu slow pipelines were made ahead, in %.1f s", warm_made, warm_keys.size(),
-                         (double)(work_clock() - warm_t0) / 1e9);
+                    logf("d3d12: %zu of %zu slow pipelines were made ahead, in %.1f s; %zu were there already (Precompile's, or on the disk)",
+                         warm_made, warm_keys.size(), (double)(work_clock() - warm_t0) / 1e9, warm_had);
                 return;
             }
         }
@@ -505,6 +505,7 @@ void warm_next() {
         const MadeAhead made = warm_make(i, last ? nullptr : &later);
         std::lock_guard<std::mutex> g(warm_lane_mu);
         if (later) warm_after.push_back(i);
+        warm_had += !later && (made == MadeAhead::kHad || made == MadeAhead::kKept);
         if (made == MadeAhead::kHad || made == MadeAhead::kKept) continue;
         if (made == MadeAhead::kLost) {
             warm_at = warm_keys.size(), warm_after.clear(), warm_lanes--;

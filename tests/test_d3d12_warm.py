@@ -198,7 +198,7 @@ LANES = r'''
 enum class MadeAhead { kMade, kHad, kKept, kRefused, kLost };
 std::mutex warm_lane_mu;
 std::vector<int> warm_keys;
-size_t warm_at = 0, warm_made = 0;
+size_t warm_at = 0, warm_made = 0, warm_had = 0;
 std::vector<size_t> warm_after;
 int warm_lanes = 0, level = 0, ends = 0;
 int64_t warm_t0 = 0;
@@ -223,7 +223,7 @@ MadeAhead warm_make(size_t i, bool* later) {
 }
 @NEXT@
 void lanes() {
-    warm_at = warm_made = 0, warm_after.clear(), warm_lanes = 2, ends = 0;
+    warm_at = warm_made = warm_had = 0, warm_after.clear(), warm_lanes = 2, ends = 0;
     for (auto& m : made) m = 0;
     const auto lane = [] {
         for (;;) {
@@ -247,7 +247,7 @@ int main() {
     for (int round = 0; round < 500; round++) {
         lanes();
         for (int i = 0; i < N; i++) NEED(made[i] == (longest(i) || i % 7 != 3 ? (i % 7 == 3 ? 0 : 1) : 0));
-        NEED(ends == 1 && warm_made > 25);
+        NEED(ends == 1 && warm_made > 25 && warm_made + warm_had == N);
     }
     lost_at = 9, lanes();
     NEED(warm_made < 25);
