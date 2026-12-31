@@ -7,6 +7,8 @@
 // maps' bias, the upscalers' LOD bias, its RX_VK_ switches) is not a function of the state: the draw's, not here.
 #include "d3d_pipeline.h"
 
+#include "d3d_depth_bias.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -172,6 +174,14 @@ float finite_or_0(float x) { return std::isfinite(x) ? x : 0.0f; }   // (D3D12 r
 
 // ---- the fixed-function state (build_graphics, dynamic_state)
 
+int depth_bias_bits = 0;
+void bias_shared(D3D12_RASTERIZER_DESC& r) {
+    if (!depth_bias_bits) return;
+    if (r.DepthBias > -(1 << 24) && r.DepthBias < 1 << 24) r.DepthBias = (INT)bias_rounded((float)r.DepthBias, depth_bias_bits);   // (exact as floats)
+    r.DepthBiasClamp = bias_rounded(r.DepthBiasClamp, depth_bias_bits);
+    r.SlopeScaledDepthBias = bias_rounded(r.SlopeScaledDepthBias, depth_bias_bits);
+}
+
 void fixed_state(const State& s, int nvn_prim, int index_type, const DXGI_FORMAT rtv[8], DXGI_FORMAT dsv, int samples,
                  Fixed* out) {
     Fixed f;
@@ -252,6 +262,7 @@ void fixed_state(const State& s, int nvn_prim, int index_type, const DXGI_FORMAT
         r.DepthBias = (INT)std::lround(std::clamp(finite_or_0(s.poly_offset[1]), -2.0e9f, 2.0e9f));
         r.DepthBiasClamp = finite_or_0(s.poly_offset[2]);
         r.SlopeScaledDepthBias = finite_or_0(s.poly_offset[0]);
+        bias_shared(r);
     }
     r.DepthClipEnable = !s.depth_clamp;   // (unclipped, depth is clamped to the viewport's range: Vulkan's depth clamp)
     r.MultisampleEnable = samples > 1;    // (lines on a multisampled target as quadrilaterals; triangles do not read it)

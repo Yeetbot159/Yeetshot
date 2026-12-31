@@ -17,6 +17,10 @@ struct Fixed {
     D3D12_PRIMITIVE_TOPOLOGY_TYPE topology_type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     D3D12_INDEX_BUFFER_STRIP_CUT_VALUE strip_cut = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 };
+/// (RX_D3D12_BIAS_BITS, roots_ready) The significant bits of a depth bias a pipeline is made with (d3d_depth_bias.h); 0: all
+extern int depth_bias_bits;
+/// r's depth bias rounded so: what is made ahead and what a draw asks for alike
+void bias_shared(D3D12_RASTERIZER_DESC& r);
 /// rtv: the colour targets' formats (DXGI_FORMAT_UNKNOWN: none at that index); dsv: the depth target's (UNKNOWN: none);
 /// samples: the targets' sample count (1 when not multisampled); nvn_prim: the NVN primitive the pipeline draws (after the
 /// draw's conversions below); index_type: the draw's NVN index type (0 u8, 1 u16, 2 u32), -1 when not indexed

@@ -92,9 +92,14 @@ need("slow" not in block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns, u
 lost = block(crumbs, "void pipeline_lost(uint64_t key, int64_t ns, uint64_t shaders)")
 need(re.search(r"!pressure_blames\(.*stopped\.add\(shaders\)", lost), "a shader is kept out of every build for a driver that stopped as the memory ran out")
 need('"driver:" + dev.driver' in crumbs and "endless().driver)" in lost, "the shaders a driver stopped in are not known by that driver")
-for make in ("std::unique_ptr<Pipe> compute_pipe_make(", "Pipe* graphics_pipeline_keyed(", "JobRef pipeline_ahead("):
+need("shaders_stopped(" in block(draw, "static bool stage_makes(const Program& p, const Stage& st) {"), "Precompile's compute stages are made without asking")
+for make, asks, gives in (("std::unique_ptr<Pipe> compute_pipe_make(", "shaders_stopped(", "job_push("),
+                          ("Pipe* graphics_pipeline_keyed(", "shaders_stopped(", "job_push("),
+                          ("JobRef pipeline_ahead(", "stage_makes(", "job_push("),
+                          ("MadeAhead stage_ahead(", "stage_makes(", "warm_make("),
+                          ("MadeAhead draw_ahead(", "shaders_stopped(", "warm_make(")):
     part = draw[draw.index(make):]
-    need(part.index("shaders_stopped(") < part.index("job_push("), make + ") gives the driver a shader it stopped in, in another build")
+    need(part.index(asks) < part.index(gives), make + ") gives the driver a shader it stopped in, in another build")
 
 TEST = r'''
 #include "d3d_crumbs.h"

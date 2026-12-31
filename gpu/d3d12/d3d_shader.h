@@ -126,6 +126,8 @@ bool roots_ready();
 /// worker for the game to take. null: left out, as the game's own would be
 size_t pipelines_slow();
 JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made);
+/// (a worker) The same, made here
+MadeAhead stage_ahead(const Program& p, const Stage& st);
 
 /// The program variant for the bound state, translated now if it is new (null: none bound, or it does not translate).
 /// color_types: the render targets' Shader::AttributeType (Float, SignedInt, UnsignedInt), for the fragment outputs. failed: null

@@ -640,6 +640,7 @@ ID3D12RootSignature* make_root(bool compute) {
 
 bool roots_ready() {
     if (early_root.load(std::memory_order_acquire)) return true;
+    depth_bias_bits = env_int("RX_D3D12_BIAS_BITS", 0);
     root_graphics.p = make_root(false);
     root_compute.p = make_root(true);
     if (!root_graphics || !root_compute) return false;
@@ -3858,26 +3859,32 @@ bool pipelines_trial(const std::vector<std::shared_ptr<const Program>>& programs
 
 size_t pipelines_slow() { return roots_ready() ? warm_open(root_compute.get(), root_graphics.get()) : 0; }
 
-JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made) {
+static bool stage_makes(const Program& p, const Stage& st) {
     static const int most_kb = env_int("RX_D3D12_COMPUTE_MOST_KB", 0);
-    if (st.dxil.empty() || p->failed || program_endless(p->key) || program_hung(p->key) || compute_too_large(st.dxil.size(), most_kb) ||
-        shaders_stopped(p->key, st.dxil.data(), st.dxil.size()))
-        return nullptr;
+    return !(st.dxil.empty() || p.failed || program_endless(p.key) || program_hung(p.key) || compute_too_large(st.dxil.size(), most_kb) ||
+             shaders_stopped(p.key, st.dxil.data(), st.dxil.size()));
+}
+
+MadeAhead stage_ahead(const Program& p, const Stage& st) {
+    if (!stage_makes(p, st)) return MadeAhead::kHad;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+    d.pRootSignature = root_compute.get();
+    d.CS = {st.dxil.data(), st.dxil.size()};
+    const bool there = device_there();
+    const int64_t t0 = work_clock();
+    const MadeAhead a = warm_make(pipe_key(d), d);
+    const int64_t ns = work_clock() - t0;
+    if (a == MadeAhead::kLost && there) pipeline_lost(p.key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
+    if (ns >= 1'000'000'000)
+        logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
+             (unsigned long long)p.key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());
+    return a;
+}
+
+JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made) {
+    if (!stage_makes(*p, st)) return nullptr;
     const uint64_t key = p->key;
-    return job_push([p = std::move(p), &st, key, made] {
-        D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
-        d.pRootSignature = root_compute.get();
-        d.CS = {st.dxil.data(), st.dxil.size()};
-        const bool there = device_there();
-        const int64_t t0 = work_clock();
-        const MadeAhead a = warm_make(pipe_key(d), d);
-        const int64_t ns = work_clock() - t0;
-        if (a == MadeAhead::kLost && there) pipeline_lost(key, ns, shaders_mark(st.dxil.data(), st.dxil.size()));
-        if (ns >= 1'000'000'000)
-            logf("d3d12: program %016llx's NVN stage %d pipeline (compute) took %.1f s to make ahead, %zu bytes of DXIL",
-                 (unsigned long long)key, st.nvn_stage, (double)ns / 1e9, st.dxil.size());
-        made(a);
-    }, false, key, st.dxil.size() <= kSmallPipe);
+    return job_push([p = std::move(p), &st, made] { made(stage_ahead(*p, st)); }, false, key, st.dxil.size() <= kSmallPipe);
 }
 
 namespace {
@@ -5088,12 +5095,13 @@ MadeAhead draw_ahead(const Program& p, const std::vector<Stage>& stages, D3D12_G
     d.VS = {stages[0].dxil.data(), stages[0].dxil.size()};
     if (stages.size() > 1) d.PS = {stages[1].dxil.data(), stages[1].dxil.size()};
     if (!d.pRootSignature || shaders_stopped(p.key, d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength)) return MadeAhead::kHad;
-    *key = pipe_key(d);
     const Waiting why("the driver makes, for Precompile, the pipeline of program", p.key);
     const bool there = device_there();
     const int64_t t0 = work_clock();
     (void)memory_there(kPipelineBytes, 5000);
-    const MadeAhead a = pipestore_make(*key, d);
+    bias_shared(d.RasterizerState);   // (one noted by an earlier version, too)
+    *key = pipe_key(d);
+    const MadeAhead a = pipestore_on() && pipestore_draws() ? pipestore_make(*key, d) : warm_make(*key, d);
     if (a == MadeAhead::kLost && there)
         pipeline_lost(p.key, work_clock() - t0, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
     return a;

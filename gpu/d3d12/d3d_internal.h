@@ -819,6 +819,8 @@ bool warm_on();
 /// later: one of those that take longest (warm_last) is not made, and *later set
 MadeAhead warm_make(size_t i, bool* later = nullptr);
 MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& d);
+/// (a worker, Precompile) A draw's pipeline, held for the game: where the disk keeps none (pipestore_make)
+MadeAhead warm_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
 /// (a worker) The pipeline made ahead for key, waited for while it is being made. false: none, the caller makes it
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);
 /// (any thread) Memory is short: those the game has not asked for go, the slow ones only when told to

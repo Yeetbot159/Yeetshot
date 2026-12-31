@@ -983,7 +983,7 @@ int main() {
                   memory("RX_D3D12_HARD_LIMIT_MB") == "5024" &&
                   memory("RX_D3D12_PIPELINE_STORE") == "2" && memory("RX_D3D12_PIPELINE_STORE_MB") == "1024" && memory("RX_D3D12_TARGET_POOL_MB") == "64" &&
                   memory("RX_D3D12_BOUNCE_HOMES") == "0" && memory("RX_D3D12_BOUNCE_CAP_MB") == "2" &&
-                  memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" &&
+                  memory("RX_D3D12_LIVE_BOUNCE").empty() && memory("RX_D3D12_WORKERS") == "3" && memory("RX_D3D12_BIAS_BITS") == "5" && memory("RX_D3D12_DRAWS_AHEAD") == "30" &&
                   memory("RX_D3D12_COMPUTE_WAIT") == "1" && memory("RX_D3D12_CRUMBS") == "1" && memory("RX_D3D12_SKIP_HUNG") == "1" &&
                   memory("RX_D3D12_LEAVE_OUT") == "78ccf14779ec3efb,abccf81b45c5eb50" &&
                   memory("RX_D3D12_PIPE_WAIT_S") == "20" && memory("RX_D3D12_STALL_S") == "20" && memory("RX_D3D12_PIPES_AHEAD") == "1" &&

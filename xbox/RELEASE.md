@@ -67,6 +67,15 @@ Since 4.2.0 Precompile tests whether your console can save its pipelines. A firs
 YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds them in memory
 until YeetShot closes. On that Series X all 4,076 for the game's compute shaders took 14 minutes. Whether other consoles can save them is not known yet.
 
+## Precompile left out most of what the game draws with (issues 41, 42 and 45)
+On a console that cannot save pipelines, Precompile made only those of the compute shaders. Everything the game draws with was made while you played, again
+after every start: one Series X made 3,527 in one session. Things are missing from the picture until theirs is made, and the game can stutter meanwhile.
+- **Precompile now makes those too**, as many as fit in memory. It makes the ones your console asked for in earlier sessions. So play once, and the places
+  you have been to are ready after the next Precompile. A place you have not seen is still made as you get there.
+- **Fewer are needed.** About half of those 3,527 differed only in a tiny depth offset. Offsets within 3 % of each other now share one.
+- **The compute shaders use six threads instead of three**, once the largest are through. That should shorten the 14 minutes.
+- None of this has been timed on a console yet. The log's lines with `the preparation:` say how many were made and how long it took.
+
 ## Memory: a question to your console (issue 44)
 On a Series S the game fills all the memory it may have. Textures then stay away and shaders are made one at a time. About 550 MB of the game's memory is there
 twice, as the console refuses the way YeetShot asks to share it with the graphics processor.

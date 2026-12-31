@@ -43,9 +43,11 @@ int prepare(const LongshotPrepareAsk& ask, PrepareFollow& follow) {
     std::vector<PreparedProgram> programs;
     if (ask.workers > 0) job_workers_set(ask.workers);
     PrepareEnd end = prepare_list(ask.list ? ask.list : "", follow, programs);
-    job_workers_set(0);   // (the driver's compiler takes hundreds of MB for one: as many at once as in the game)
+    job_workers_set(0);   // (the driver's compiler takes hundreds of MB for a large one: as many at once as in the game, and more after those)
+    follow.workers = ask.workers;
     if (end == PrepareEnd::kDone) end = prepare_pipelines(programs, follow);
     if (end == PrepareEnd::kDone && device_there()) end = prepare_draws(ask.list ? ask.list : "", follow);
+    job_workers_set(0);
     if (!device_there() || end == PrepareEnd::kLost) return LONGSHOT_PREPARE_LOST;
     return end == PrepareEnd::kDone      ? LONGSHOT_PREPARE_DONE
            : end == PrepareEnd::kStopped ? LONGSHOT_PREPARE_STOPPED

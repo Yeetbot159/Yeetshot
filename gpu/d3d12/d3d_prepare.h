@@ -42,6 +42,7 @@ struct PrepareFollow {
     std::function<bool(const PrepareStep&)> at;   // (the preparing thread, often; true: stop)
     size_t made = 0, kept = 0, left = 0;          // the shaders translated now, kept from before, left to play
     size_t pipelines = 0, pipelines_kept = 0;     // (made now, on the disk from before)
+    int workers = 0;                              // (the threads for pipelines that are not the driver's slowest; 0: as many as in the game)
     bool saved = false;                           // (the pipelines stay on the disk: d3d_pipestore.cpp)
     bool memory_short = false;                    // (more pipelines would have taken the game's memory)
 };
@@ -56,14 +57,15 @@ struct PreparedProgram {
 /// that starts in this process
 PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made);
 PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow);
-/// (d3d_drawlist.cpp) After those, and only where the disk keeps them: the draws' pipelines play asked for, then those that the players'
-/// lists beside the shader list name
+/// (d3d_drawlist.cpp) After those, the draws' pipelines play asked for, held for the game as the others where the disk keeps none; where
+/// it does, those that the players' lists beside the shader list name as well
 PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow);
 constexpr size_t kPipesFlight = 6;           // (more than the workers: one the driver sticks in does not hold the rest)
 // (one not made by then is waited for no more. The largest take a Series S 107 to 163 s: at 120 the three or four of them still being
 // made held hundreds of MB, which counted as the pipelines', and it stopped after 237 of 4,063)
 constexpr double kPipeMostS = 240;
 constexpr uint64_t kPipesMostMb = 500;       // (what they may add to the memory in use: the game needs the rest)
+constexpr uint64_t kDrawsHeldMb = 250;       // (the draws' ones, where they are held in memory: beside some 250 of the compute programs')
 
 /// (api_start, the swapchain made) RX_D3D12_PREPARE=1: the preparation started on a thread of its own, the game going on
 void prepare_start();

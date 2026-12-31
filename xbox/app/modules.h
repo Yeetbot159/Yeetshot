@@ -157,6 +157,9 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         // (the draws' pipelines made before play as well, where the driver takes the store for them: 2,184 were made in one session, 26
         //  minutes of its work, with what they draw missing until then, issue 41. The minutes a Precompile gives those play has not asked for)
         {"RX_D3D12_DRAWS_AHEAD", "30"},
+        // (half of the 3,527 pipelines a Series X made in one session differed from another in the depth bias alone, issue 42: one within 3 %
+        //  of another shares its pipeline)
+        {"RX_D3D12_BIAS_BITS", "5"},
         // (a draw that reads the scene as it writes it, four a picture at rest, reads a copy: Direct3D leaves what it reads undefined, and a
         //  player saw very bright spots, issue 41)
         {"RX_D3D12_FEEDBACK_COPY", "32"},

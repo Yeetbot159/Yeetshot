@@ -581,6 +581,19 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC&
     return ok ? MadeAhead::kMade : device_there() ? MadeAhead::kRefused : MadeAhead::kLost;
 }
 
+MadeAhead warm_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
+    if (!d.pRootSignature || warm_root_graphics.load(std::memory_order_acquire) != d.pRootSignature) return MadeAhead::kHad;
+    if (!device_there()) return MadeAhead::kLost;
+    if (!warm.begin_new(key, thread_handle())) return MadeAhead::kHad;
+    Ref<ID3D12PipelineState> pso;
+    const int64_t t0 = work_clock();
+    const bool ok = SUCCEEDED(dev.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(pso.put()))) && pso;
+    const int64_t ns = work_clock() - t0;
+    if (ok) warm_add(key, d, ns), pso->AddRef();
+    warm.end(key, ok ? pso.get() : nullptr, warm_slow(ns));
+    return ok ? MadeAhead::kMade : device_there() ? MadeAhead::kRefused : MadeAhead::kLost;
+}
+
 size_t warm_open(ID3D12RootSignature* compute, ID3D12RootSignature* graphics) {
     static const bool on = env_int("RX_D3D12_WARM_COMPUTE", 0) > 0 && debug_level() <= 0;
     static std::mutex once;

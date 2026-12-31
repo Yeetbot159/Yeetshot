@@ -415,6 +415,8 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
         // (what the driver takes only while it makes one is not what the pipelines hold: with the first, largest ones in it, it was over
         // from the seventh on, at every start, and 4,056 were left to the game, issue 36. So those are ended, and it is counted again)
         const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + kPipesMostMb; };
+        // (the known large ones are through: a Series X made the rest three at a time in 13 minutes, at every start)
+        if (i == slow + known && follow.workers > 0) settle(0), job_workers_set(follow.workers);
         if (over(process_memory_mb()) || i >= alone) settle(0);
         if (stopped || n->lost) break;
         if (over(process_memory_mb()) && over(memory_recount_mb())) {
@@ -453,6 +455,7 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     if (n->lost) pipestore_lost();
     else
         for (const InFlight& f : flight) journal.done(f.key);   // (stopped by the player: the app does not end in them)
+    if (follow.workers > 0) job_workers_set(0);
     follow.pipelines = n->made, follow.pipelines_kept = n->kept;
     logf("d3d12: the preparation: %u pipelines made %s in %.0f s%s, %u kept from before (%u refused by the driver, %zu not made in %.0f s); "
          "%llu MB in use",

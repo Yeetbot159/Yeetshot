@@ -1,6 +1,7 @@
-// (longshot) The draws' pipelines made before play (docs/d3d12.md section 3.9): Precompile's last step, where the driver takes the pipeline
-// store for them. A Series S made 2,184 in one session, 26 minutes of its driver's work, and what they draw was missing until
-// then (issue 41). First those play asked for, in any run and with any build: each is noted by its program and its state
+// (longshot) The draws' pipelines made before play (docs/d3d12.md section 3.9): Precompile's last step. Where the driver takes the pipeline
+// store they are kept on the disk. Where it does not, as on every console that tried, those play asked for are held for the game that starts
+// in this process, and none is guessed. A Series S made 2,184 in one session, 26 minutes of its driver's work, and what they draw was
+// missing until then (issue 41). First those play asked for, in any run and with any build: each is noted by its program and its state
 // (longshot_d3d12_draws.bin), and an update that changes the shaders costs only the time to make them again, not their being missed in
 // play. Then the draws of the lists players sent for Vulkan, with what those do not say taken from the draws noted (d3d_drawstates.h),
 // where that gives enough of what play did ask for; for RX_D3D12_DRAWS_AHEAD minutes at a time, the next Precompile going on from there.
@@ -146,8 +147,9 @@ struct Making {
     std::vector<Item> items;
     std::atomic<uint32_t> made{0}, kept{0}, refused{0};
     std::atomic<bool> lost{false};
+    bool held = false;   // (in memory, for the game: nothing goes to the disk)
     std::mutex mu;
-    DrawsMade done;   // (mu)
+    DrawsMade done;      // (mu)
 };
 
 /// The guesses for the players' lists added to w.items after the `played` ones there. told: as heads_of's
@@ -242,7 +244,14 @@ void item_make(const std::shared_ptr<Making>& w, const Item& item, const std::ve
         if (a == MadeAhead::kKept) w->kept++;
         if (a == MadeAhead::kRefused) w->refused++, key = {};
         if (a != MadeAhead::kHad) keys.push_back({key.a, key.b});
+        if (w->held)   // (a mesh draw's: its records come of compute stages, made with it as the game waits for all of them)
+            for (const Stage& st : p->mesh_cs) {
+                const MadeAhead s = stage_ahead(*p, st);
+                if (s == MadeAhead::kLost) return void(w->lost = true);
+                if (s == MadeAhead::kMade) w->made++;
+            }
     }
+    if (w->held) return;
     std::lock_guard<std::mutex> g(w->mu);
     w->done.add(item.name, keys);
 }
@@ -284,9 +293,8 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     using Clock = std::chrono::steady_clock;
     const auto seconds_since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
     if (!draws_minutes() || follow.memory_short) return PrepareEnd::kDone;
-    if (!pipestore_on() || !pipestore_draws())
-        return logf("d3d12: the preparation: the draws' pipelines are made in play: this driver's are not kept on the disk"), PrepareEnd::kDone;
     const auto w = std::make_shared<Making>();
+    const bool held = w->held = !pipestore_on() || !pipestore_draws();
     {
         std::lock_guard<std::mutex> g(notes_mu);
         if (notes_read(true)) w->play = notes.states();
@@ -294,18 +302,19 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     }
     PrepareStep step{2, 0, 0, 0, 0};
     if (follow.at(step)) return PrepareEnd::kStopped;
-    (void)w->done.open(cache_file("longshot_d3d12_draws_made.bin"), translator_stamp());
+    if (!held) (void)w->done.open(cache_file("longshot_d3d12_draws_made.bin"), translator_stamp());
     for (const DrawState& s : w->play) {
         Item it;
         it.name = draw_hash(&s, sizeof s), it.program = s.program, it.play = &s;
-        if (w->done.done(it.name, [](const DrawsMade::Key& k) { return pipestore_has({k.a, k.b}, true); })) w->kept++;
+        if (!held && w->done.done(it.name, [](const DrawsMade::Key& k) { return pipestore_has({k.a, k.b}, true); })) w->kept++;
         else w->items.push_back(it);
     }
     size_t played = w->items.size();
     logf("d3d12: the preparation: %zu pipelines of draws were noted in play, %zu of them are to be made", w->play.size(), played);
     bool stopped = false;
     w->listed.reserve((size_t)draws_minutes() * 200);   // (the items point into it)
-    guesses_add(list, *w, [&] { return stopped = stopped || follow.at(step); });
+    if (!held) guesses_add(list, *w, [&] { return stopped = stopped || follow.at(step); });
+    if (follow.workers > 0) job_workers_set(follow.workers);
     // (what the app ended in is made last and alone, and after two such ends left to play: prepare_pipelines')
     PrepareJournal journal;
     journal.open(cache_file("longshot_d3d12_prepare_draws.bin"), translator_stamp());
@@ -346,7 +355,7 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     const auto t0 = Clock::now();
     auto guessing = t0;
     const uint64_t from_mb = process_memory_mb();
-    const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + kPipesMostMb; };
+    const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + (held ? kDrawsHeldMb : kPipesMostMb); };
     size_t without = 0;
     for (size_t i = 0; i < order.size() && !stopped && !w->lost; i++) {
         if (over(process_memory_mb()) || i >= alone) settle(0);
@@ -359,7 +368,7 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
         const Item& item = order[i];
         if (i == played) guessing = Clock::now();
         // (a guess is not worth the room of what play will ask for)
-        if (!pipestore_on() || (item.listed && (seconds_since(guessing) > draws_minutes() * 60.0 || !pipestore_roomy()))) {
+        if (!held && (!pipestore_on() || (item.listed && (seconds_since(guessing) > draws_minutes() * 60.0 || !pipestore_roomy())))) {
             logf("d3d12: the preparation: the other %zu draws' pipelines are left to the next Precompile, or to play: %s", order.size() - i,
                  !pipestore_on() ? "the pipeline store is full" : pipestore_roomy() ? "the time for them is over" : "the pipeline store keeps its last quarter for play");
             break;
@@ -378,10 +387,11 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     if (w->lost) pipestore_lost();
     else
         for (const InFlight& f : flight) journal.done(f.name);   // (stopped by the player: the app does not end in them)
+    if (follow.workers > 0) job_workers_set(0);
     follow.pipelines += w->made, follow.pipelines_kept += w->kept;
-    logf("d3d12: the preparation: %u pipelines of draws made and kept on the disk in %.0f s%s, %u kept from before (%u refused by the driver, %zu whose shaders are not made "
+    logf("d3d12: the preparation: %u pipelines of draws made %s in %.0f s%s, %u kept from before (%u refused by the driver, %zu whose shaders are not made "
          "yet); %llu MB in use",
-         w->made.load(), seconds_since(t0), stopped ? ", stopped" : "", w->kept.load(), w->refused.load(), without, (unsigned long long)process_memory_mb());
+         w->made.load(), held ? "for the game to take" : "and kept on the disk", seconds_since(t0), stopped ? ", stopped" : "", w->kept.load(), w->refused.load(), without, (unsigned long long)process_memory_mb());
     if (w->lost) return PrepareEnd::kLost;
     if (stopped) return PrepareEnd::kStopped;
     step.done = step.total, step.work_done = step.work_total;
