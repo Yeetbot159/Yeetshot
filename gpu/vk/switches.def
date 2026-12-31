@@ -335,6 +335,7 @@ SW(RX_D3D12_DEBUG, diag, int, "0", "=1 the debug layer; =2 with GPU-based valida
 SW(RX_D3D12_DENY_WRAP_KEYS, diag, string, "none", "The programs (keys, hex) the fragment wrap never takes.")
 SW(RX_D3D12_DEPTH_EPS, diag, float, "0.0001", "How near two depths are the same in the compute rasteriser's equal test.")
 SW(RX_D3D12_DEPTH_EXCLUDE, diag, string, "none", "The programs (keys, hex) whose depth the compute rasteriser does not resolve.")
+SW(RX_D3D12_DEPTH_FAR, kill, bool, "on: a shadow map with no picture reads as the farthest depth", "=0 reads 0, the nearest: its light goes dark.")
 SW(RX_D3D12_DEPTH_KEY, diag, string, "every one", "The one program (key, hex) whose depth it resolves.")
 SW(RX_D3D12_DEPTH_KEYS, diag, string, "every one", "The programs (keys, hex) whose depth it resolves.")
 SW(RX_D3D12_DEPTH_ONE_TRI, diag, bool, "off", "The compute rasteriser draws one triangle a dispatch for depth-tested draws.")

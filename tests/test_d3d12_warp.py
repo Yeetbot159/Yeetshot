@@ -217,6 +217,47 @@ int main(int c, char** v) {
         CHECK(((uint32_t*)ring_cpu)[i] == (x ^ 0xFFFF));
     }
 
+    // the farthest depth, which a shadow map with no picture reads as (d3d_texture.cpp): 1 in each layer, viewed in each shape
+    D3D12_DESCRIPTOR_HEAP_DESC rh{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
+    ID3D12DescriptorHeap* rtvs;
+    OK(d->CreateDescriptorHeap(&rh, IID_PPV_ARGS(&rtvs)));
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
+    rtvs->GetCPUDescriptorHandleForHeapStart(&rtv);
+    ID3D12Resource* far_one = nullptr;
+    OK(far_texture(d, rtv, &far_one));
+    for (const D3D12_SRV_DIMENSION dim : {D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2DARRAY, D3D12_SRV_DIMENSION_TEXTURECUBE,
+                                          D3D12_SRV_DIMENSION_TEXTURECUBEARRAY}) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC s{};
+        s.Format = DXGI_FORMAT_R32_FLOAT, s.ViewDimension = dim, s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        s.Texture2D.MipLevels = 1;   // (each shape's MipLevels is its second word)
+        if (dim == D3D12_SRV_DIMENSION_TEXTURE2DARRAY) s.Texture2DArray.ArraySize = 6;
+        if (dim == D3D12_SRV_DIMENSION_TEXTURECUBEARRAY) s.TextureCubeArray.NumCubes = 1;
+        d->CreateShaderResourceView(far_one, &s, cpu);
+        OK(d->GetDeviceRemovedReason());
+    }
+    OK(l->Reset(alloc, nullptr));
+    const float ones[4] = {1, 1, 1, 1};
+    l->ClearRenderTargetView(rtv, ones, 0, nullptr);
+    D3D12_RESOURCE_BARRIER rb{};
+    rb.Transition = {far_one, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    l->ResourceBarrier(1, &rb);
+    memset(to_cpu, 0, 65536);
+    for (UINT i = 0; i < 6; i++) {
+        D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+        src.pResource = far_one, src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = i;
+        dst.pResource = to, dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint = {i * 512ull, {DXGI_FORMAT_R32_FLOAT, 1, 1, 1, 256}};
+        l->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    }
+    OK(l->Close());
+    queue->ExecuteCommandLists(1, lists);
+    OK(queue->Signal(fence, 2));
+    OK(fence->SetEventOnCompletion(2, done));
+    CHECK(WaitForSingleObject(done, 60000) == WAIT_OBJECT_0);
+    OK(d->GetDeviceRemovedReason());
+    for (UINT i = 0; i < 6; i++) CHECK(*(float*)(to_cpu + i * 512) == 1.0f);
+    puts("the farthest depth: 1 in all six layers");
+
     // the picture's swapchain, resized with the flags it was made with
     DXGI_SWAP_CHAIN_DESC1 sd{};
     sd.Width = 1280, sd.Height = 720, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc.Count = 1, sd.BufferCount = 3;
@@ -225,8 +266,8 @@ int main(int c, char** v) {
     IDXGISwapChain1* swap;
     OK(factory->CreateSwapChainForComposition(queue, &sd, nullptr, &swap));
     OK(swap->Present(0, 0));
-    OK(queue->Signal(fence, 2));
-    OK(fence->SetEventOnCompletion(2, done));
+    OK(queue->Signal(fence, 3));
+    OK(fence->SetEventOnCompletion(3, done));
     CHECK(WaitForSingleObject(done, 60000) == WAIT_OBJECT_0);
     OK(swap->ResizeBuffers(3, 1920, 1080, DXGI_FORMAT_R10G10B10A2_UNORM, swap_flags(false)));
     OK(swap->Present(0, 0));
@@ -261,7 +302,8 @@ constants = [line(shader, s) for s in ("constexpr uint32_t kPushSpace", "enum Re
 constants += [line(draw, s) for s in ("constexpr uint32_t kRuntimeWords", "constexpr UINT kTables")]
 cut = [block(draw, "ID3D12RootSignature* make_root(bool compute) {"), block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {"),
        block(memory, "HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {"),
-       block(present, "UINT swap_flags(bool proxy) {")]
+       block(present, "UINT swap_flags(bool proxy) {"),
+       block(read("d3d_texture.cpp"), "HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource** out) {")]
 share = read("d3d_share_trial.cpp")
 cut.append(share[share.index("namespace d3d {") + len("namespace d3d {"):share.rindex("}  // namespace d3d")])
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

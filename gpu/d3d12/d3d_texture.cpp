@@ -20,6 +20,7 @@
 #include "d3d_code.h"
 #include "d3d_pressure.h"
 #include "d3d_target_age.h"
+#include "d3d_depth_far.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
@@ -691,6 +692,15 @@ bool target_level_is(const Target* t, uint32_t level, D3D12_RESOURCE_STATES s) {
     return t->level_states[std::min<size_t>(level, t->level_states.size() - 1)] == s;
 }
 
+namespace {
+DepthFar depth_far;   // (replay_mu)
+/// The depth target at this address is not there (any more): what was found for a texture there is looked for again
+void depth_lost(uint64_t gpu) {
+    if (depth_far.lost(gpu, memory_generation())) found_gen++;
+}
+}  // namespace
+void depth_cleared(float depth) { depth_far.cleared(depth); }
+
 Target* target_for(const nvn_tex* t) {
     if (!t || !t->gpu || !t->d.width || !t->d.height) return nullptr;
     if (const auto it = targets.find(t->gpu); it != targets.end())
@@ -800,7 +810,10 @@ Target* target_for(const nvn_tex* t) {
     x->asked = rd;   // (a dead target's resource asked the same, pooled, takes the place of a new one: pool_take)
     const bool pooled = pool_take(rd, format, *x);
     if (!pooled)
-        if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target", true)) return nullptr;
+        if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target", true)) {
+            if (depth) depth_lost(t->gpu);
+            return nullptr;
+        }
     HRESULT hr = pooled ? S_OK : E_FAIL;
     if (!pooled && dev.caps.relaxed_casting && samples == 1 && (rd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) && castable_family(rd.Format)) {
         // (a list names every format the resource is viewed in, its own family's too: the debug layer refuses any other view)
@@ -881,6 +894,7 @@ Target* target_for(const nvn_tex* t) {
     x->upload_gen = memory_generation();   // (what the CPU writes into it from here on is taken while no draw wrote it)
     // (in the map and counted once it is made: one that could not be leaves no address with none, and no bytes counted)
     n_targets++, target_bytes += x->bytes;
+    depth_far.made(t->gpu);
     auto& at = targets[t->gpu];
     at.push_back(std::move(x));
     found_gen++;
@@ -2211,6 +2225,64 @@ bool flat_srv(ID3D12Resource* res, Target* rt, Tex* x, uint64_t writes, std::vec
     }
     return make_srv(f->res.get(), format, map, &one, dim, at, &f->srvs);
 }
+
+/// The farthest depth as a texture: one texel in each of six layers, which every shape a depth map is sampled in fits; its RTV at `view`
+HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource** out) {
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = 1, rd.Height = 1, rd.DepthOrArraySize = 6, rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_R32_FLOAT;
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE cv{};
+    cv.Format = rd.Format;
+    for (float& c : cv.Color) c = 1.0f;
+    const HRESULT hr = d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, IID_PPV_ARGS(out));
+    if (FAILED(hr)) return hr;
+    D3D12_RENDER_TARGET_VIEW_DESC v{};
+    v.Format = rd.Format;
+    v.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+    v.Texture2DArray.ArraySize = 6;
+    d->CreateRenderTargetView(*out, &v, view);
+    return S_OK;
+}
+
+// doc: docs/d3d12.md#813-a-depth-texture-with-no-picture
+/// (texture_srv) The view of a depth texture whose picture is not there: the farthest depth (d3d_depth_far.h). false: not a depth
+/// texture's depth, or the game's farthest is not known to be 1
+bool depth_far_srv(const nvn_tex* t, DXGI_FORMAT view, UINT map, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    static const bool on = env_int("RX_D3D12_DEPTH_FAR", 1) != 0;
+    if (!on || !depth_far.one()) return false;
+    bool depth = false, stencil = false;
+    dxgi_format(t->d.format, &depth, &stencil);
+    if (!depth || !(view == DXGI_FORMAT_R32_FLOAT || view == DXGI_FORMAT_R16_UNORM || view == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
+                    view == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS))
+        return false;
+    static Ref<ID3D12Resource> res;
+    static D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    static SrvCache srvs;
+    static bool tried = false;
+    if (!tried) {
+        ID3D12GraphicsCommandList* c = cmd();
+        if (!c) return false;
+        tried = true;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        if (rtv_heap.alloc(&rtv) && device_ok(far_texture(dev.dev.get(), rtv, res.put()), "CreateCommittedResource (the farthest depth)")) {
+            const float far_depth[4] = {1, 1, 1, 1};
+            c->ClearRenderTargetView(rtv, far_depth, 0, nullptr);
+        }
+    }
+    if (!res) return false;
+    transition(res.get(), state, kSampled);
+    if (!make_srv(res.get(), DXGI_FORMAT_R32_FLOAT, map, nullptr, dim, at, &srvs)) return false;
+    static uint64_t n = 0;
+    if (++n <= 8 || n % 20000 == 0)
+        logf("d3d12: a depth texture (NVN format %#x, %ux%u at %#llx) has no picture: it reads as the farthest depth, not the nearest "
+             "(RX_D3D12_DEPTH_FAR; %llu so far)", t->d.format, t->d.width, t->d.height, (unsigned long long)t->gpu, (unsigned long long)n);
+    return true;
+}
 }  // namespace
 
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,
@@ -2329,11 +2401,16 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
             const auto had = sampled.find(key);
             const bool copied_since = had != sampled.end() && had->second && had->second->gpu_wrote > newest->used;
             if (!copied_since && !storage_written_since(t->gpu, t->L.size, newest->upload_gen)) {
+                if (depth_far_srv(t, vf.view, map, dim, at)) return true;
                 refused("render targets of another shape or format there", t, dim);
                 return false;
             }
         }
         auto& slot = sampled[key];
+        uint32_t since = 0;   // (its depth target went: its storage has none of what was drawn, and reads as zero)
+        if (alone && depth_far.missing(t->gpu, &since) && !(slot && slot->gpu_wrote) && !storage_written_since(t->gpu, t->L.size, since) &&
+            depth_far_srv(t, vf.view, map, dim, at))
+            return true;
         x = slot ? slot.get() : tex_make(t, tf, slot);
         if (x && alone) *found = {key, x, nullptr, found_gen}, remember(nullptr, x);
     }
@@ -2774,7 +2851,7 @@ void clear_texture(const nvn_p_clear_tex& c) {
     if (t->depth) {
         const float depth = std::clamp(c.c.f[0], 0.0f, 1.0f);
         l->ClearDepthStencilView(a.view, D3D12_CLEAR_FLAG_DEPTH, depth, 0, 1, &rect);
-        if (!s.x && !s.y && s.w == s.lw && s.h == s.lh && a.layers == target_slices(t->d)) compute_depth_clear(t, a.level, depth);
+        if (!s.x && !s.y && s.w == s.lw && s.h == s.lh && a.layers == target_slices(t->d)) compute_depth_clear(t, a.level, depth), depth_cleared(depth);
         return;
     }
     float rgba[4];
@@ -2887,9 +2964,13 @@ void target_free(Target* y) {
     found_gen++;
     const auto it = targets.find(y->gpu);
     if (it == targets.end()) return;
+    const uint64_t gpu = y->gpu;   // (y ends with its place)
+    const bool pictured = y->depth && y->first_present >= 0;
     auto& at = it->second;
     at.erase(std::remove_if(at.begin(), at.end(), [y](const std::unique_ptr<Target>& x) { return x.get() == y; }), at.end());
-    if (at.empty()) targets.erase(it);
+    if (!at.empty()) return;
+    targets.erase(it);
+    if (pictured) depth_lost(gpu);
 }
 
 // doc: docs/d3d12.md#84-dead-render-targets

@@ -378,6 +378,8 @@ struct Attachment {
 };
 /// (replay_mu) The game's clear of a texture's region: of the layers or slices it names alone (gpu/vk/vk_xfer.cpp clear_tex)
 void clear_texture(const nvn_p_clear_tex& c);
+/// (replay_mu) The game cleared a whole depth target to this: what a missing one is read as (d3d_depth_far.h)
+void depth_cleared(float depth);
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
 /// is drawn), some of its layers, or another level; its own, the whole first level, for none. Each other view is made once
 Attachment target_view(Target* t, const nvn_view* v);
