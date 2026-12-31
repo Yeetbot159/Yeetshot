@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace d3d {
@@ -23,6 +24,14 @@ public:
             if (whole && k.magic == kMagic && k.stamp == stamp && k.state <= kLostTwice) now = k.state == kTrying ? kOff : (State)k.state;
         }
         return now;
+    }
+    /// Whether a trial's file, its first n bytes, says that the store is on, whichever driver it is of: for the launcher, which has no
+    /// device yet (xbox/app/prepare_progress.h)
+    static bool says_on(const void* bytes, size_t n) {
+        Kept k{};
+        if (n < sizeof k) return false;
+        memcpy(&k, bytes, sizeof k);
+        return k.magic == kMagic && (k.state == kWorks || k.state == kLostOnce || k.state == kLostTwice);
     }
     State state() const { return now; }
     bool on() const { return now == kWorks || now == kLostOnce || now == kLostTwice; }

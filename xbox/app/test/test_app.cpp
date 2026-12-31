@@ -862,6 +862,26 @@ int main() {
         g.memory_short = g.pipelines_saved = g.pipelines_kept = 0, g.result = LONGSHOT_PREPARE_STOPPED;
         CHECK(lx::prepare_said(g, true).find("storage is nearly full") != std::string::npos && lx::prepare_said(g, false).find("goes on from there") != std::string::npos,
               "stopped for the room, or by the player");
+
+        const fs::path cache = fs::temp_directory_path() / "longshot_test_kept";
+        fs::remove_all(cache);
+        fs::create_directories(cache);
+        const auto store = [&](size_t bytes) { std::ofstream(cache / "longshot_d3d12_pipelines.bin", std::ios::binary) << std::string(bytes, 'x'); };
+        const std::string trial_at = (cache / "longshot_d3d12_store_trial.bin").string();
+        d3d::StoreTrial trial;
+        store(100000);
+        CHECK(!lx::pipelines_kept(cache), "no trial yet: Play asks for Precompile");
+        trial.open(trial_at, 7);
+        trial.set(d3d::StoreTrial::kWorks);
+        CHECK(lx::pipelines_kept(cache), "the console keeps them: Play starts at once");
+        store(16);
+        CHECK(!lx::pipelines_kept(cache), "a store with nothing in it");
+        store(100000);
+        trial.lost();
+        CHECK(lx::pipelines_kept(cache), "on still after one loss");
+        trial.set(d3d::StoreTrial::kOff);
+        CHECK(!lx::pipelines_kept(cache), "a console that cannot (issue 42), whatever its file holds");
+        fs::remove_all(cache);
     }
     CHECK(lx::python_noise("Failed to find real location of S:\\Program Files\\WindowsApps\\Longshot\\python\\python.exe") &&
               !lx::python_noise("Traceback (most recent call last):"),

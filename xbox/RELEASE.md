@@ -37,6 +37,11 @@ Since 4.2.0 Precompile tests whether your console can save its pipelines. A firs
 YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds them in memory
 until YeetShot closes. On that Series X all 4,076 for the game's compute shaders took 14 minutes. Whether other consoles can save them is not known yet.
 
+## Play reminds you of Precompile (issue 43)
+After a crash a player pressed Play without Precompile. The Deku Tree was very dark, and some of its textures came in minutes later.
+- **Play now says once that nothing is precompiled since YeetShot opened.** Press Precompile first, or Play again to play without it. A console that has saved
+  its pipelines is not asked.
+
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
 `longshot_log_previous.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with

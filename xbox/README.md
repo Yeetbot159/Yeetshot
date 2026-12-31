@@ -50,7 +50,7 @@ with the controller (D-pad, A):
 | Optimise ROMFS | Makes a smaller copy of the selected ROMFS (`Longshot\game\romfs-optimised`) for the console's 5 GB, then selects it. A copy that was not finished is not offered, and the next run removes it |
 | Build | Compiles from the selected folders on-console into the chosen Build storage; estimates the build when its tools are unavailable |
 | Precompile | Makes the game's shaders and pipelines before you play, with a bar and the time left ([how](../docs/d3d12.md#39-the-preparation)). The shaders stay in the app's `LocalState\cache` (up to about 3 GB) until an update changes them. The first time it tests whether your console can keep pipelines too (up to 1 GB more). If it can, it makes all it knows of once, and the ones made while you play are kept too. Press it again after you have played: it then also makes those of things like the ones you saw, for up to 30 minutes at a time. If not, it makes as many as fit in memory, and they last only until YeetShot closes, so press Play right after: the page says which. A twice stops it. D3D12 only |
-| Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS |
+| Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS. Pressed before Precompile, on a console that keeps no pipelines, it asks once whether to go on without it |
 
 The bar at the bottom of the screen shows how far the long waits are: the optimiser's steps, with the files or GB done, the
 build's files, and after Play the time until the game's first picture.

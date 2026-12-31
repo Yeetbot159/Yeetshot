@@ -167,7 +167,7 @@ struct State {
     } crash;
     HANDLE builder = nullptr;   // (the build's process while it runs, and whether the player had it stopped)
     bool stopping = false;
-    lx::Twice stop_asked, room_asked;
+    lx::Twice stop_asked, room_asked, play_asked;
     lx::Game game = lx::Game::none;   // (the one in the chosen storage, and the version that built it: draw() looks)
     std::string built;
     lx::LauncherLog file;
@@ -1613,6 +1613,15 @@ void play() {
     if (!game_place(Work::play, at)) return;
     Working working;
     if (!module_there(at)) return;
+    if (g_prepared_with.empty() && !lx::pipelines_kept(lx::shader_cache_folder(local_folder))) {
+        bool go;
+        {
+            std::lock_guard lk(S.m);
+            go = lx::modules::renderer_for_package(S.renderer, g_has_vulkan, g_has_d3d12) != lx::modules::Renderer::d3d12 ||
+                 S.play_asked.press(GetTickCount64(), 60000);
+        }
+        if (!go) return S.note(lx::kPlayUnprepared);
+    }
     const auto& [romfs_folder, drive, base, module, model, memory_limit, expected_memory_limit] = at;
     keep_saves(drive);
     S.note("Loading " + narrow(module.wstring()) + "...");

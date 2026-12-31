@@ -6,9 +6,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "../../gpu/d3d12/d3d_prepare_api.h"
+#include "../../gpu/d3d12/d3d_storetrial.h"
 #include "build_progress.h"
 
 namespace longshot_xbox {
@@ -78,6 +81,22 @@ inline uint64_t prepare_room(uint64_t kept) {
 }
 /// Free storage under which it stops: a full drive would take the saves' room
 constexpr uint64_t kPrepareLeastRoom = 768ull << 20;
+
+/// Whether the pipelines of an earlier Precompile are on the disk for the next Play: the renderer's store is on, by its trial's file in
+/// `cache` (d3d_storetrial.h), and has some (a file with none is its head alone)
+inline bool pipelines_kept(const std::filesystem::path& cache) {
+    char said[16]{};
+    std::ifstream trial(cache / "longshot_d3d12_store_trial.bin", std::ios::binary);
+    trial.read(said, sizeof said);
+    std::error_code ec;
+    const uint64_t store = std::filesystem::file_size(cache / "longshot_d3d12_pipelines.bin", ec);
+    return !ec && store > 4096 && d3d::StoreTrial::says_on(said, size_t(trial.gcount()));
+}
+/// What Play says the first time it is pressed with nothing precompiled: after each start of the app, a crash's too, on a console that
+/// cannot save pipelines (issue 43: a player forgot it, and an area was dark until its pipelines were made)
+constexpr char kPlayUnprepared[] =
+    "Precompile was not run since YeetShot opened, and your console has no pipelines saved. The picture can be dark or have parts missing until "
+    "they are made. Press Precompile first, or press Play again to play without it.";
 
 /// What came of it, for the page. gb: free storage it stopped at, for no_room
 inline std::string prepare_said(const LongshotPrepareGot& g, bool no_room) {
