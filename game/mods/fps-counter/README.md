@@ -31,6 +31,10 @@ The renderer's old rows, with their keys, all kept in `longshot_options.ini`:
 - `fps_counter_load` (toggle; off; Debug tab, after the size): three lines under the counter at every level but Off, `CPU 45%  GPU 88%`,
   `RAM 4.6 / 5.0 GB`, `VRAM 2.1 / 4.4 GB`, for a console, where the CPU and the GPU share one memory. Built to cost next to nothing: three
   short texts, read with the counter's and drawn only when one changed, no history, no graph; what the system does not tell is left out.
+- `benchmark` (choice: Off, 30 seconds, 1 minute, 3 minutes; never kept; Debug tab, after the load's): a run. It starts 3 seconds after the
+  menu is shut (`src/benchmark.tsx`), counts every frame the renderer presents (`stats.history(since, true)`, `src/tally.ts`), and shows the
+  average frame rate, the 1% low over the whole run, the longest frame and the frames of 100 ms or more, beside the last result. The log
+  has them in three lines that begin with `benchmark:`, with a frame's time by its parts. Opening the menu stops it.
 - On the FPS counter details page: `version_and_hardware_at_every_level` (off), the Dev lines `vram_line` ...
   `write-backs_line`, `cpu_and_gpu_lines` and `render_lines` (all on).
 
@@ -44,7 +48,8 @@ No keys.
 - `longshot/stats`' `system()`, under **`stats.system`** (medium: the hardware's names identify the PC, so the mod holds
   no way off it): the footer's version, CPU, GPU and driver.
 - `longshot/ui`, a HUD root, under **`ui.hud`**: the counter.
-- `longshot/settings`, `longshot/time`.
+- `longshot/storage`, under **`storage`**: the benchmark's last result.
+- `longshot/settings`, `longshot/time`, `longshot/log`.
 
 ## Sites and hooks
 
