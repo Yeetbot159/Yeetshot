@@ -13,11 +13,10 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-import zstandard as zstd
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bntx_downscale
+import zstandard as zstd   # (the console's is in this folder)
 
 
 def one(path):

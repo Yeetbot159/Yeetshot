@@ -11,8 +11,6 @@ import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 
-import zstandard as zstd
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.normpath(os.path.join(HERE, "..", "model-optimise"))
 sys.path.insert(0, HERE)
@@ -20,6 +18,7 @@ sys.path.insert(0, MODEL_DIR)
 
 import bfres_model
 import optimise_model
+import zstandard as zstd   # (the console's is in this folder)
 from compress_extra_assets import parse_index, read_entry
 from hookymod.sarc import SarcArchive
 from hookymod.zs import ZstdDicts, dict_name_id, frame_info

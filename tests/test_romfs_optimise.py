@@ -320,7 +320,12 @@ with tempfile.TemporaryDirectory() as tmp:
     from hookymod.sarc import SarcArchive  # noqa: E402
     from hookymod.zs import ZstdDicts  # noqa: E402
     samples = [bntx([chain, other]) + bytes([i]) * 64 for i in range(40)]
-    words = zstandard.train_dictionary(2048, samples, dict_id=1).as_bytes()
+    if hasattr(zstandard, "train_dictionary"):
+        words = zstandard.train_dictionary(2048, samples).as_bytes()
+    else:   # (the console's Python: scripts/romfs-optimise/zstandard.py over its own compression.zstd)
+        import compression.zstd  # noqa: E402
+        words = compression.zstd.train_dict(samples, 2048).dict_content
+    words = words[:4] + struct.pack("<I", 1) + words[8:]   # (its number, after the magic)
     pack = SarcArchive.parse(sarc({"zs.zsdic": words}))
     known = ZstdDicts()
     check(known.add("zs.zsdic", words), "the made-up dictionary is one")

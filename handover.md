@@ -7,7 +7,7 @@ from the game.
 ## Where things stand (2026-12-31, 21:00 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.182 (`8b9fa135`), with the waits at the memory limit (the sign), the
-  picture check, the Recommended button and the fix for issue 48; 4.3.0.184 is started next, with the texture tool's fix and the rest of the review
+  picture check, the Recommended button and the fix for issue 48; 4.3.0.185 is started next, with the texture tool's fix and the rest of the review
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Issue 49 was answered. Nobody waits for an answer.
@@ -17,8 +17,8 @@ from the game.
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
-| Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.184 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
-| Optimised copies made before 4.3.0.184 can hold wrong textures | Fixed in the tool (`bntx_mipdrop2.py`); a copy stays as it was made. Whether it explains the green cubes, the water or the white screen is **not** known: which of the game's files hold several textures can't be checked without the game | Ask testers with wrong textures for `optimised` in the ROMFS line of their log, and to make the copy again from the original, then Build |
+| Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.185 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
+| Optimised copies made before 4.3.0.185 can hold wrong textures | Fixed in the tool (`bntx_mipdrop2.py`); a copy stays as it was made. Whether it explains the green cubes, the water or the white screen is **not** known: which of the game's files hold several textures can't be checked without the game | Ask testers with wrong textures for `optimised` in the ROMFS line of their log, and to make the copy again from the original, then Build |
 | Series S: the game's memory is there twice (550 MB) | Settled: a file mapping and its address are both refused (`0x80070057`). It can't be shared that way | Copy less: only the parts in use of every large pool, not only of those with no room. A Series X's `shared memory:` lines |
 | Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; the console held it still for 5 s to save a dump | The tester runs `xbox/tools/crash_dump.py` on the dump and pastes what it prints |
@@ -37,6 +37,8 @@ from the game.
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
   `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
   `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++). `test_pipeline_tour` can fail in the full run and passes alone.
+- **The ROMFS scripts run on the console's Python 3.14**, whose `zstandard` is `scripts/romfs-optimise/zstandard.py`, a small part of the real one. Before a nightly:
+  `uv venv -p 3.14 v && uv pip install -p v/bin/python numpy texture2ddecoder && LONGSHOT_NEED_DECODER=1 v/bin/python -I -B tests/test_romfs_optimise.py`.
 - **Rust:** `CARGO_INCREMENTAL=0 cargo test -p <crate>`; `rustfmt --edition 2024 --config-path . <files>`.
 - **The launcher's test:** `g++ -std=c++20 xbox/app/test/test_app.cpp xbox/app/profiles.cpp xbox/app/game_files.cpp xbox/app/settings.cpp -pthread`.
 - **Mods:** `target/release/longshot-builder mod test game/mods/fps-counter` (or `game/mods/menu`).
@@ -64,7 +66,8 @@ from the game.
 - Found further: `host/nvn_native.c`, `rx_backend.c`, `nvdrv.c` and `nn_video.c` had allocations nobody checked, some made in every picture (the written pages'
   list, a recording's entry, **a new texture's copy**, which a sign's text could need), and `mf_av1.c` and `prompts.c` one each at a movie's and the game's start. They wait now like the rest, and `test_host_alloc_wait` refuses a new
   one. The pipeline store said "another Longshot uses" its own file after a second trial (`d3d_pipestore.cpp`).
-- Nightly run 183 failed: the new texture test needed Pillow, which the build machine has not. It runs without it now; run 184 is the one to look for.
+- Nightly runs 183 and 184 failed at the new texture test, which used Pillow and a function of `zstandard` that the console's Python has not. It uses neither now;
+  run 185 is the one to look for. `rbake_pass.py` and `compress_all_models.py` asked for `zstandard` before they knew their own folder, where the console's is.
 - Tests: `test_romfs_optimise`, `test_codefloe_releases`, `test_doc_links` and `test_loader_headers` (the last three are new), and the launcher's. Each fix was broken on
   purpose and caught, but for `set_renderer` and the pipeline store's line, which have no test. Not run on a console.
 - The sign: looked for what breaks when text is drawn with the memory full. The testers' logs show the console refusing memory for 150 to 300 ms at a time (error
