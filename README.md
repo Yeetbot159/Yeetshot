@@ -29,8 +29,8 @@ You need your own copy of the game. This repository and its releases hold **no g
 one**. Never commit, upload or share anything made from your game: builds, `romfs` and `exefs` folders, `.nup` files.
 
 > [!IMPORTANT]
-> **This is a test build, not a finished port.** Players have explored Kokiri Forest and been inside the
-> Great Deku Tree on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
+> **This is a test build, not a finished port.** Players have explored Kokiri Forest, been inside the
+> Great Deku Tree and reached Hyrule Field on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
 
 **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 [docs.yeetshot.com](https://docs.yeetshot.com).** The downloads are this repository's
@@ -69,6 +69,7 @@ and no console report has come back yet.
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
 | Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one run lasted 112 minutes without a crash, mostly at about 37 pictures a second, and at 10 to 18 once the memory was nearly full. **Full memory is the main problem now**: textures stay away, the game gets slow, and it can close ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [44](https://github.com/Yeetbot159/Yeetshot/issues/44), [45](https://github.com/Yeetbot159/Yeetshot/issues/45)) |
 | Great Deku Tree | **Works, roughly.** Players have been inside on both consoles, and on a Series S one finished it. It can be very dark until its textures arrive, and on a Series X a later build crashed while loading it ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [42](https://github.com/Yeetbot159/Yeetshot/issues/42), [43](https://github.com/Yeetbot159/Yeetshot/issues/43)) |
+| Hyrule Field | **Reached once.** A player got out of the forest to it on a Series S. How well it runs there is not reported yet |
 | Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Both times it ended seconds after the same large shader was due to be ready. That is a suspicion, not proof ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
 | The whole game, start to finish | Nobody has reported it |
 
