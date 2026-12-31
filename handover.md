@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 21:00 UTC)
+## Where things stand (2026-12-31, 21:30 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.182 (`8b9fa135`), with the waits at the memory limit (the sign), the
-  picture check, the Recommended button and the fix for issue 48; 4.3.0.185 is started next, with the texture tool's fix and the rest of the review
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.185** (`97fb7d53`), its files checked, with the
+  texture tool's fix, the rest of the review and the waits at the memory limit (the sign); before it 4.3.0.182 (183 and 184 failed at a test)
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Issue 49 was answered. Nobody waits for an answer.
@@ -61,13 +61,17 @@ from the game.
   - `compress_extra_assets.py` never loaded the game's dictionaries (a method that does not exist); it now does, or stops and says so. `rbake_pass.py`: one
     damaged file no longer stops the rest, written beside the file first.
   - Rumble OFF on Vulkan too (`settings.cpp` `skipped_threads`). Save copies: never more than are to stay (`save_backup.h`). PE loader: the section table has to
-    lie in the headers (`headers_hold`). CodeFloe: the old release goes only once the new one is whole; the next release run is the first with it. A dead docs link.
+    lie in the headers (`headers_hold`). A dead docs link.
   - The review's suspicion about `configure_modules` was right in one case: another renderer chosen after a Play that failed was not taken (`set_renderer`).
+- **CodeFloe had no nightly for some minutes, by a fix of today:** the new copy was made first, the old one deleted, then the new one given its tag. CodeFloe refuses
+  that (500): a deleted release's tag keeps its entry. Now a release that is there stays, and its files are changed once the new ones are all uploaded
+  (`scripts/ci/codefloe_releases.py`). `test_codefloe_releases` behaves as the real one did and breaks the copy off after every request. A change of files
+  in place has not run on the real CodeFloe yet: look at the run of "Copy to CodeFloe" after the next nightly.
 - Found further: `host/nvn_native.c`, `rx_backend.c`, `nvdrv.c` and `nn_video.c` had allocations nobody checked, some made in every picture (the written pages'
   list, a recording's entry, **a new texture's copy**, which a sign's text could need), and `mf_av1.c` and `prompts.c` one each at a movie's and the game's start. They wait now like the rest, and `test_host_alloc_wait` refuses a new
   one. The pipeline store said "another Longshot uses" its own file after a second trial (`d3d_pipestore.cpp`).
 - Nightly runs 183 and 184 failed at the new texture test, which used Pillow and a function of `zstandard` that the console's Python has not. It uses neither now;
-  run 185 is the one to look for. `rbake_pass.py` and `compress_all_models.py` asked for `zstandard` before they knew their own folder, where the console's is.
+  run 185 is out. `rbake_pass.py` and `compress_all_models.py` asked for `zstandard` before they knew their own folder, where the console's is.
 - Tests: `test_romfs_optimise`, `test_codefloe_releases`, `test_doc_links` and `test_loader_headers` (the last three are new), and the launcher's. Each fix was broken on
   purpose and caught, but for `set_renderer` and the pipeline store's line, which have no test. Not run on a console.
 - The sign: looked for what breaks when text is drawn with the memory full. The testers' logs show the console refusing memory for 150 to 300 ms at a time (error

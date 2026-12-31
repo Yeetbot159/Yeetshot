@@ -11,7 +11,8 @@ GITHUB = f"https://api.github.com/repos/{REPO}"
 CODEFLOE = f"https://codefloe.com/api/v1/repos/{REPO}"
 MARK = "<!-- copied-from-github "
 STABLE = 3   # (stable releases kept on CodeFloe, about 250 MB each)
-NEXT = "-being-copied"   # (behind the tag of a copy that is not whole)
+NEW = "new-"   # (before the name of a file whose release still has the old ones)
+LEFT = "-being-copied"   # (behind the tag of the drafts one version of this script left)
 KEYS = pathlib.Path(__file__).resolve().parents[1] / "release_keys.json"
 
 
@@ -79,16 +80,37 @@ def copy(release, old, token):
         check(folder)
         note = (f"A copy of [this release on GitHub]({release['html_url']}), made by itself. GitHub is where YeetShot's downloads "
                 "come from: if the two differ, take GitHub's.\n\n")
-        # (a draft under a name of its own until every file is there: nobody sees half a release, and the copy that is there stays
-        #  until then. CodeFloe takes no second release of a tag)
-        fields = {"tag_name": release["tag_name"] + NEXT, "name": release["name"] or release["tag_name"], "draft": True,
-                  "prerelease": release["prerelease"], "body": note + (release["body"] or "") + "\n\n" + mark(release)}
-        new = call(f"{CODEFLOE}/releases", token, "POST", fields)
-        for f in sorted(folder.iterdir()):
-            upload(f"{CODEFLOE}/releases/{new['id']}/assets?name={f.name}", f, token)
-        if old:
+        fields = {"name": release["name"] or release["tag_name"], "prerelease": release["prerelease"],
+                  "body": note + (release["body"] or "") + "\n\n" + mark(release)}
+        files = sorted(folder.iterdir())
+        if old and old["draft"]:   # (left by a run that failed: nobody has seen it)
             call(f"{CODEFLOE}/releases/{old['id']}", token, "DELETE")
-        call(f"{CODEFLOE}/releases/{new['id']}", token, "PATCH", {"tag_name": release["tag_name"], "draft": False})
+            old = None
+        if not old:
+            # (a draft until every file is there, so that nobody sees half a release)
+            new = call(f"{CODEFLOE}/releases", token, "POST", {"tag_name": release["tag_name"], "draft": True, **fields})
+            for f in files:
+                upload(f"{CODEFLOE}/releases/{new['id']}/assets?name={f.name}", f, token)
+            call(f"{CODEFLOE}/releases/{new['id']}", token, "PATCH", {"draft": False})
+            return
+        # The release that is there stays, and its files are changed once the new ones are all there. It is never deleted for a new
+        # one: that would have to take its tag, which CodeFloe refuses (500: a deleted release's tag keeps its entry)
+        at = f"{CODEFLOE}/releases/{old['id']}"
+        had = []
+        for a in old["assets"]:
+            if a["name"].startswith(NEW):   # (left by a run that failed)
+                call(f"{at}/assets/{a['id']}", token, "DELETE")
+            else:
+                had.append(a)
+        for f in files:
+            upload(f"{at}/assets?name={NEW}{f.name}", f, token)
+        came = next(r for r in call(f"{CODEFLOE}/releases?limit=50", token) if r["id"] == old["id"])["assets"]
+        for a in had:
+            call(f"{at}/assets/{a['id']}", token, "DELETE")
+        for a in came:
+            if a["name"].startswith(NEW):
+                call(f"{at}/assets/{a['id']}", token, "PATCH", {"name": a["name"].removeprefix(NEW)})
+        call(at, token, "PATCH", fields)   # (its mark last: until then the next run does all this again)
 
 
 def main():
@@ -105,7 +127,7 @@ def main():
     for r in there:
         if MARK not in (r.get("body") or ""):
             continue
-        if r["draft"] and r["tag_name"].endswith(NEXT):   # (left by a run that failed)
+        if r["draft"] and r["tag_name"].endswith(LEFT):
             call(f"{CODEFLOE}/releases/{r['id']}", token, "DELETE")
             print(r["tag_name"], "removed: that copy was not whole")
         else:
