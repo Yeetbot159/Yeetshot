@@ -341,7 +341,8 @@ fn direct_objects(args: &[String], objects: &[PathBuf]) -> Vec<PathBuf> {
 /// the objects is then all of them: the link names the module's exports as undefined and nothing else (issues 15, 21, 23).
 /// [`run`] waits ([`left_out_wait`]) and links again. A library left out so is seen by what is then undefined.
 ///
-/// The archive only names the objects at first ([`write_list`]), and holds them from the second try on ([`write_archive`]).
+/// On a PC the archive only names the objects at first ([`write_list`]), and holds them from the second try on
+/// ([`write_archive`]). On a console it holds them from the start ([`list_tries`]).
 ///
 /// The archive comes first, so that no file read before it can be taken for it (a file known by an index another drive's file
 /// may share), and has a symbol table with a symbol of each object's own, which `own` ([`write_archive`]) asks for: every
@@ -449,8 +450,11 @@ fn own_symbol(object: &Path) -> std::io::Result<Option<String>> {
 
 /// Tries of a link whose objects go to it by a list ([`write_list`]) before they go in one file ([`write_archive`]). One: where the
 /// system refuses the linker one of the 623 objects it refuses it another at the next try. All nine such tries in the Series S logs
-/// that have them failed, over three minutes a build with their waits (issues 38 and 39).
-const LIST_TRIES: usize = 1;
+/// that have them failed, over three minutes a build with their waits (issues 38 and 39). None on a console: the one try has
+/// failed in every log since, on a Series X too, and the player took what it said for the end of the build (issues 41 and 43).
+fn list_tries(console: bool) -> usize {
+    usize::from(!console)
+}
 
 /// Writes `objects` as an archive that only names them (`ar`'s thin format), relative to its own folder where they are under
 /// it: some KB, where [`write_archive`]'s copy is over 1 GB that a console writes to its USB drive just before the step that needs
@@ -485,8 +489,9 @@ fn object_refused(said: &str) -> bool {
 
 /// Writes `objects` as an archive (`ar`'s format, GNU's long names), its symbol table naming one symbol of each object's
 /// own ([`own_symbol`]), and gives those; when an object has none, no table and none of them. The objects are copied
-/// through a small buffer, never held in memory: a console's build has 5 GB for everything.
-fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<Vec<String>> {
+/// through a small buffer, never held in memory: a console's build has 5 GB for everything. `said`: how many bytes of how many
+/// are copied, after each object; the two alike, before the wait for the drive to have them all.
+fn write_archive(archive: &Path, objects: &[PathBuf], said: &mut dyn FnMut(u64, u64)) -> std::io::Result<Vec<String>> {
     use std::io::Write;
     let header = |name: &str, size: u64| format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 644);
     let mut names = String::new();
@@ -538,6 +543,8 @@ fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<Vec<Str
     }
     w.write_all(header("//", names.len() as u64).as_bytes())?;
     w.write_all(names.as_bytes())?;
+    let all = objects.iter().map(|o| std::fs::metadata(o).map(|m| m.len())).sum::<std::io::Result<u64>>()?;
+    let mut done = 0;
     for (o, at) in objects.iter().zip(at) {
         let mut f = std::fs::File::open(o)?;
         let size = f.metadata()?.len();
@@ -549,6 +556,8 @@ fn write_archive(archive: &Path, objects: &[PathBuf]) -> std::io::Result<Vec<Str
         if size % 2 == 1 {
             w.write_all(b"\n")?;
         }
+        done += size;
+        said(done, all);
     }
     w.flush()?;
     // (over 1 GB not on the drive yet is memory the console lacks when the linker starts; a drive that can't say so is no fault)
@@ -594,13 +603,24 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let (mut waited, mut told) = (Duration::ZERO, String::new()); // (between the tries, and what the linker said of the last)
     let console = crate::pace::Pace::from_env().console();
     let limit = if console { CONSOLE_LINK_LIMIT } else { crate::compile::UNIT_LIMIT };
+    // (over 1 GB from a USB drive to itself takes minutes, and a player restarted the console in it three times: issue 43. The
+    // app shows these lines: xbox/app/build_progress.h)
+    let mut told_at = std::time::Instant::now();
+    let mut copied = |done: u64, all: u64| {
+        if done == all {
+            log("  (the game's files are in one: the drive writes the last of it)");
+        } else if told_at.elapsed() >= Duration::from_secs(5) {
+            told_at = std::time::Instant::now();
+            log(&format!("  (the game's files into one for the linker: {} of {} MB)", done >> 20, all >> 20));
+        }
+    };
     let out = loop {
         tries += 1;
         let last = kept.take();
         let archive =
             last.as_ref().map_or_else(|| PathBuf::from(format!("{}.link{tries}.a", output.display())), |k| k.0.clone());
         let mut one_file = false;
-        let list = tries <= LIST_TRIES;
+        let list = tries <= list_tries(console);
         let mut symbols = Vec::new();
         let mut command = match &direct {
             Some(args) => {
@@ -610,7 +630,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
                     let mut made = match last {
                         Some(k) => Ok(k.1),
                         None if list => write_list(&archive, &objects).map(|()| Vec::new()),
-                        None => write_archive(&archive, &objects),
+                        None => write_archive(&archive, &objects, &mut copied),
                     };
                     if made.is_err()
                         && let Some(last) = held.take()
@@ -618,7 +638,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
                         // (no room for two)
                         let _ = std::fs::remove_file(&archive);
                         let _ = std::fs::remove_file(&last);
-                        made = write_archive(&archive, &objects);
+                        made = write_archive(&archive, &objects, &mut copied);
                     }
                     let own = match made {
                         Ok(own) => own,
@@ -646,6 +666,9 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
         };
         if let Some(last) = held.take() {
             let _ = std::fs::remove_file(last);
+        }
+        if console && one_file {
+            log("  (the linker runs)");
         }
         let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
         command
@@ -1006,6 +1029,12 @@ mod tests {
         assert!(!linked("").input_left_out());
     }
 
+    /// Issue 43: on a console every try with the objects by a list failed, and what it said looked like the end of the build.
+    #[test]
+    fn a_console_links_from_one_file_at_once() {
+        assert_eq!((list_tries(true), list_tries(false)), (0, 1));
+    }
+
     /// Issue 23: three links in a row failed on a console short of resources for the 10 minutes the game's files are checked.
     #[test]
     fn a_link_that_left_a_file_out_waits_for_the_console() {
@@ -1054,7 +1083,7 @@ mod tests {
             std::fs::write(o, bytes).unwrap();
         }
         let archive = d.join("x.a");
-        write_archive(&archive, &objects).unwrap();
+        write_archive(&archive, &objects, &mut |_, _| {}).unwrap();
         let bytes = std::fs::read(&archive).unwrap();
         let mut members = Vec::new();
         let mut i = 8;
@@ -1186,13 +1215,19 @@ mod tests {
             std::fs::write(o, bytes).unwrap();
         }
         let archive = d.join("x.a");
-        assert_eq!(write_archive(&archive, &objects).unwrap(), ["own_name_of_one", "two"]);
+        let mut said = Vec::new();
+        assert_eq!(
+            write_archive(&archive, &objects, &mut |done, all| said.push((done, all))).unwrap(),
+            ["own_name_of_one", "two"]
+        );
+        let all = objects.iter().map(|o| std::fs::metadata(o).unwrap().len()).sum::<u64>();
+        assert!(said.len() == objects.len() && said.is_sorted() && said.last() == Some(&(all, all)), "{said:?}");
         let found = archive_symbols(&std::fs::read(&archive).unwrap());
         assert_eq!(found, [("own_name_of_one", "/0"), ("two", "/7")].map(|(s, m)| (s.to_string(), m.to_string())));
         // (an object with something in it and no name of its own: no table at all, so the link says so as before,
         // rather than a game without it)
         std::fs::write(&objects[1], coff(&[(".ctors", 8, 0)], &[("local", 1, 3)])).unwrap();
-        assert!(write_archive(&archive, &objects).unwrap().is_empty());
+        assert!(write_archive(&archive, &objects, &mut |_, _| {}).unwrap().is_empty());
         assert_eq!(archive_symbols(&std::fs::read(&archive).unwrap()), []);
     }
 
@@ -1218,7 +1253,7 @@ mod tests {
             objects.push(o);
         }
         let archive = d.join("x.a");
-        let own = write_archive(&archive, &objects).unwrap();
+        let own = write_archive(&archive, &objects, &mut |_, _| {}).unwrap();
         let word = |p: &Path| p.display().to_string();
         let (dll, map) = (d.join("x.dll"), d.join("x.map"));
         let args =

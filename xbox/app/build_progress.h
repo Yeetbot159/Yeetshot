@@ -95,9 +95,9 @@ struct BuildProgress {
         } else if (type == "unit") {
             if (json_text(s, "result") != "failed") files_done++;
         } else if (type == "stage") {
-            try_ = 0;   // (the link is over)
+            try_ = 0, step_.clear();   // (the link is over)
         } else if (type == "log") {
-            again(json_text(s, "text"), now);
+            again(json_text(s, "text"), now), step(json_text(s, "text"));
         } else if (type == "compile_plan") {
             if (number(s, "total", v) && v > 0 && v < 1e6) files = unsigned(v);
         } else if (type == "done") {
@@ -137,7 +137,9 @@ struct BuildProgress {
         if (try_ && fraction < 1) {
             const uint64_t to_go = next_at_ > now ? (next_at_ - now + 999) / 1000 : 0;
             s += to_go ? "  |  the console refused a file: try " + std::to_string(try_) + " in " + std::to_string(to_go) + " s"
-                       : "  |  try " + std::to_string(try_) + " is running";
+                       : "  |  " + (step_.empty() ? "try " + std::to_string(try_) + " is running" : step_ + " (try " + std::to_string(try_) + ")");
+        } else if (!step_.empty() && fraction < 1) {
+            s += "  |  " + step_;
         }
         return s;
     }
@@ -163,7 +165,22 @@ private:
         const size_t at = text.find("linking again in ");
         unsigned s = 0, n = 0;
         if (at != std::string::npos && std::sscanf(text.c_str() + at, "linking again in %u s, try %u", &s, &n) == 2 && s <= 3600)
-            try_ = n, next_at_ = now + s * 1000ull;
+            try_ = n, next_at_ = now + s * 1000ull, step_.clear();
+    }
+
+    std::string step_;   // (what the link does now, in words: minutes each on a USB drive, and the bar hardly moves)
+
+    /// A line of the builder's log: the link's own steps (link.rs, "the game's files into one for the linker: 340 of 1240 MB")
+    void step(const std::string& text) {
+        const char* const copying = "the game's files into one for the linker: ";
+        if (const size_t at = text.find(copying); at != std::string::npos) {
+            const size_t from = at + std::char_traits<char>::length(copying);
+            step_ = "joining the files: " + text.substr(from, text.find(')', from) - from);
+        } else if (text.find("the drive writes the last of it") != std::string::npos) {
+            step_ = "joining the files: the drive writes the last of it";
+        } else if (text.find("(the linker runs)") != std::string::npos) {
+            step_ = "the linker is running";
+        }
     }
 
     static double since(uint64_t then, uint64_t now) { return then && now > then ? double(now - then) / 1000 : 0; }
