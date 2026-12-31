@@ -223,6 +223,7 @@ uint32_t handle_of(const State& s, const Stage& st, const D& d, uint32_t k) {
         if (d.has_secondary)
             h = (h << d.shift_left) |
                 (stage_cbuf_word(s, st, d.secondary_cbuf_index, d.secondary_cbuf_offset + k * step) << d.secondary_shift_left);
+        else if (d.shift_single_word) h <<= d.shift_left;   // stamp:
     }
     return h;
 }

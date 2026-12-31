@@ -40,6 +40,7 @@
 #include "d3d_unwritten.h"
 #include "d3d_upscale.h"
 #include "d3d_draw_depths.h"
+#include "d3d_handle_table.h"
 #include "d3d_mesh_lists.h"
 #include "d3d_pipe_variety.h"
 #include "d3d_whys.h"
@@ -313,6 +314,7 @@ enum BatchEnd { kEndOther, kEndTargets, kEndFull, kEndPayload, kBatchEnds };
 int64_t st_batches = 0, st_batched = 0, st_batch_ends[kBatchEnds]{}, st_alone_writes = 0, st_alone_states = 0;
 std::atomic<int64_t> st_pending{0};   // (left out while their program or pipeline was made)
 int64_t st_colour_feedback = 0;   // (draws that sample a colour target at the level they write into it: rings_line's window)
+int64_t st_table_live = 0, st_table_all = 0;   // (handle tables' elements that are the game's, and all: d3d_handle_table.h)
 int64_t st_colour_copied = 0;     // (those that sampled a copy of it: RX_D3D12_FEEDBACK_COPY)
 
 /// (replay_mu) The switches HOS_AB may flip within a run (host/hos_ab.c, asked through host->ab_value), read
@@ -3086,24 +3088,36 @@ bool stage_tables(const State& s, const Stage& st, Tables* t) {
     thread_local std::vector<uint32_t> skeys;
     skeys.assign(t->n[kSampler], 0);
     const uint32_t aniso = settings_anisotropy();
+    static const bool table_whole = getenv("RX_VK_HANDLE_TABLE_COUNT") && !env_on("RX_VK_HANDLE_TABLE_COUNT");
+    thread_local std::vector<uint32_t> table;
     for (size_t i = 0; i < info.texture_descriptors.size() && i < st.tex_reg.size(); i++) {
         const uint16_t reg = st.tex_reg[i];
         if (reg == Stage::kNoReg) continue;
         const auto& d = info.texture_descriptors[i];
+        const bool is_table = d.handle_program != ~0U && d.count > 1;
+        if (is_table) {
+            table.resize(d.count);
+            st_table_live += table_handles(
+                info, d.handle_program, d.count, table.data(), table_whole,
+                [&](uint32_t index, uint32_t offset) { return stage_cbuf_word(s, st, index, offset); },
+                [](uint64_t at, void* out, size_t n) { ub_read(at, out, n); });
+            st_table_all += d.count;
+        }
         if (dlog && reg + d.count > t->n[kSrv]) {   // (registers past the table's: not bound)
             char b[96];
             snprintf(b, sizeof b, " t%zu: registers %u+%u past the table's %u;", i, (unsigned)reg, d.count, t->n[kSrv]);
             *dlog += b;
         }
         for (uint32_t k = 0; k < d.count && reg + k < t->n[kSrv]; k++) {
-            const uint32_t h = d.handle_is_pointer_word ? 0 : handle_of(s, st, d, k);
+            const bool pointer = st.nvn_stage == 1 ? handle_is_storage_pointer(info, d, k) : d.handle_is_pointer_word;
+            const uint32_t h = is_table ? table[k] : pointer ? 0 : handle_of(s, st, d, k);
             const D3D12_CPU_DESCRIPTOR_HANDLE at = view_at(srv0 + reg + k);
             if (dlog) {   // (which descriptor, which register; and why none is bound when none is)
                 char b[120];
                 int n = snprintf(b, sizeof b, " t%zu.%u r%u", i, k, (unsigned)(reg + k));
                 if (!h)
                     snprintf(b + n, sizeof b - n, " %s c%u+%#x;",
-                             d.handle_is_pointer_word ? "a pointer word, no texture:" : "handle 0 at", d.cbuf_index,
+                             pointer ? "a pointer word, no texture:" : "handle 0 at", d.cbuf_index,
                              d.cbuf_offset + (k << d.size_shift));
                 *dlog += b;
             }
@@ -4794,6 +4808,11 @@ std::string rings_line() {
         snprintf(b, sizeof b, "; draws that sample a colour target where they write it %lld", (long long)st_colour_feedback);
         s += b;
         st_colour_feedback = 0;
+    }
+    if (st_table_all) {
+        snprintf(b, sizeof b, "; handle tables: %lld of %lld elements are the game's", (long long)st_table_live, (long long)st_table_all);
+        s += b;
+        st_table_live = st_table_all = 0;
     }
     if (st_colour_copied) {
         snprintf(b, sizeof b, "; draws that sample a copy of the colour target they write %lld", (long long)st_colour_copied);

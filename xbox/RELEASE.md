@@ -21,6 +21,11 @@ there. The main processor needed about 112 ms for each picture.
 - In that log these copies and tries took about 22 of the 112 ms. So expect some more pictures a second, not a smooth game: the rest of the work is still there,
   and the memory is still full.
 
+## Warping water (issue 45)
+Objects lit by lamps and fires look their textures up in a table of 64 places, of which the game fills 3 to 40. YeetShot read all of them, and the leftovers could
+name the very picture that was being drawn, or its depth. The water is drawn that way too. It now reads only the places the game filled, as the PC version does.
+**Whether that was the cause of the warping water is not known**: if you saw it, please say whether it is still there.
+
 ## The question about shared memory is answered for the Series S (issues 44 and 48)
 4.3.0's Precompile tried whether the game's memory can be shared in another way. On a Series S it can't: both ways end with `0x80070057`. So about 550 MB stay
 there twice on it. A Series X has not answered yet: please send its log's lines with `shared memory:`.

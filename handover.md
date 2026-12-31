@@ -23,7 +23,8 @@ from the game.
 | Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; the console held it still for 5 s to save a dump | The tester runs `xbox/tools/crash_dump.py` on the dump and pastes what it prints |
 | Issues 45 and 46: closes with the memory full | Two large shaders made at once; that is stopped since 4.2.0.175 | A crash report from 4.3.0, if it still happens |
-| Issue 45: green cubes, warping water | No explanation | Ask when they appear; look for draws whose texture is missing |
+| Issue 45: warping water | **Not proven, not seen on a console.** The D3D12 renderer looked up all 64 elements of the game's light table in every lit draw, the water's too; the game fills 3 to about 40, and the rest name whatever has the slot now: the picture drawn into, or the depth buffer in use (then the draw wrote no depth). A buffer's address in a handle word named a texture as well. Both as in the Vulkan renderer now (`d3d_handle_table.h`; `RX_VK_HANDLE_TABLE_COUNT=0` is the old way) | Ask about the water with the next nightly. In the log: `handle tables: N of M elements are the game's`, and whether `sample a colour target where they write it` went down |
+| Issue 45: green cubes | No explanation | Ask when they appear; look for draws whose texture is missing |
 | Issue 47 (and 43): the linker stands still | Not a slow drive: it was the console's own. 4.3.0 only works around it | The `build.log` lines about it: how far it came, the memory it held |
 | Owl without a body in Hyrule Field (the owner's video) | Large shaders waited for memory without end; changed in 4.3.0 | The owner sends that run's `longshot_log.txt` and says which build it was |
 | White grass blades; `tests/test_mesh_fallback_capacity.py` fails 2 of 6 cases | On purpose: the records buffer is 32 MB here, 128 MB in Longshot, to save a console's memory (`emit_spirv.h`, `MESH_FALLBACK_RECORD_WORDS`). It fits 381,300 records of the blades; 1.02 million were measured at Grass distance 4x. The default, Game's, should stay well under it | Ask a player with white grass for that setting. Then decide with the owner: no 4x on a console, or a larger buffer for the grass alone |
@@ -53,6 +54,9 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- **The water (issue 45): three things the Vulkan renderer does and the D3D12 one did not**, all in which texture a draw's handle names (see Open). Testers' logs
+  had up to 17,314 draws in 5 s that sampled what they drew into. Test: `test_d3d12_handle_table`, broken five ways on purpose. The shaders' stamp is the same:
+  no console has to make its shaders again. Seen and left: texel buffers are always bound empty, and a 3D texture read as a 2D array is refused.
 - **A review the owner brought: all eight findings were real, and are fixed.**
   - Optimise ROMFS, files of several textures (`scripts/romfs-optimise/bntx_mipdrop2.py`): a texture's mip pointers went back only by its own dropped mip, not by
     those of the textures before it; one with no mip to drop was not moved at all; a thin one ended with a height of 0. Now every pointer moves by all the
