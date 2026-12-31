@@ -60,6 +60,7 @@ void job_wait(const JobRef& j);
 bool job_wait_most(const JobRef& j, int seconds, bool small = false);
 inline void* thread_handle() { return GetCurrentThread(); }
 bool job_done(const JobRef& j);
+bool job_held(const JobRef& j);
 }
 """
 PROGRAM = r"""
@@ -347,6 +348,31 @@ int main() {
     level = 0, release = true;
     for (const JobRef& j : held) job_wait(j);
     job_wait(large);
+    // (issue 46: at 4,935 MB the next large one began the second the one before was a minute old, and the two took all there was)
+    CHECK(pressure_holds(4874, 5024, 0) && !pressure_holds(4873, 5024, 0) && !pressure_holds(9000, 0, 5));
+    CHECK(pressure_holds(4724, 5024, 1) && !pressure_holds(4723, 5024, 3));
+    release = false, holding = 0, held.clear();
+    hold(13);
+    for (int i = 0; i < 61; i++) jobs_tick();
+    level = 2, done = 0;
+    const JobRef later = job_push(work, true, 14), translation = job_push(work), little = job_push(work, false, 15, true);
+    job_wait(translation), job_wait(little);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(done == 2 && !job_done(later) && job_held(later) && !job_held(held[0]));
+    const auto from = std::chrono::steady_clock::now();
+    CHECK(!job_wait_most(later, 8) && std::chrono::steady_clock::now() - from < std::chrono::seconds(1));   // (no wait for it)
+    std::atomic<bool> idled{false};
+    job_push_idle([&] { idled = true; });
+    level = 1;   // (4,700 MB, a minute-old one beside it: 24 MB more than the 300 it leaves)
+    CHECK(job_wait_most(later, 8) && !job_held(later));
+    level = 2, idled = false;
+    job_push_idle([&] { idled = true; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(!idled);   // (nor one made ahead)
+    level = 0, release = true;
+    for (const JobRef& j : held) job_wait(j);
+    for (int t = 0; !idled && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(idled);
     NoRoom no;
     const int64_t ms = 1'000'000;
     CHECK(!no.waits(100, 200, 0));

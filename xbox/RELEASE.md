@@ -36,6 +36,14 @@ YeetShot copies what the game writes to memory over to the graphics processor. O
 at 60 a second. Most of it looks like one question to the system, asked again for every small piece.
 - **It is now asked once for all the pieces.** How much time this saves on a console is not known yet. The log now shows it.
 
+## A crash when the memory is full (issue 46)
+A Series X ran for 54 minutes, then closed as the game was paused, with 5,114 of its 5,120 MB in use. The console's own shader compiler can hold hundreds of MB
+for one large shader. When one took over a minute, YeetShot stopped counting it and started the next beside it, with 190 MB left. Both together used that up in
+eight seconds.
+- **No large shader is started any more when the memory is nearly full.** It is made once there is room again. Until then what needs it is missing from the
+  picture, and the log says how many wait. Small ones go on.
+- This closes one way to run out of memory, not all of them. No console has run it yet.
+
 ## Crashes without a word (issue 42)
 On a Series X the game stood still for five seconds while a new area loaded, and was gone. Its memory was not full, and the log said nothing.
 - **Shaders now have as much stack memory to be made in as on a PC: 8 MB.** On the console it was 1 MB, which a large shader can use up, and then the game
@@ -90,6 +98,11 @@ after every start: one Series X made 3,527 in one session. Things are missing fr
 On a Series S the game fills all the memory it may have. Textures then stay away and shaders are made one at a time. About 550 MB of the game's memory is there
 twice, as the console refuses the way YeetShot asks to share it with the graphics processor.
 - **Precompile now tries once whether another way works.** It changes nothing in the game yet. Please send the log's lines with `shared memory:`.
+
+## A benchmark in the menu
+**Debug tab, Benchmark:** choose 30 seconds, 1 minute or 3 minutes, close the menu and play. It shows the average frame rate, the 1% low, the longest frame and
+how often the picture froze, next to your last result. The same is in the log as lines that begin with `benchmark:`, so you can copy them into a report. Walk the
+same way each time when you compare two settings. Opening the menu stops it.
 
 ## Play reminds you of Precompile (issue 43)
 After a crash a player pressed Play without Precompile. The Deku Tree was very dark, and some of its textures came in minutes later.

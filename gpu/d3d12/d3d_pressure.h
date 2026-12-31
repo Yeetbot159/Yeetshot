@@ -51,6 +51,15 @@ inline bool pressure_small(int level, uint64_t used_mb, uint64_t limit_mb, int l
     return level < 2 && used_mb + 96 + kMakingMb * (uint64_t)(std::max)(large, 0) + kSmallMb * (uint64_t)((std::max)(small, 0) + 1) <= limit_mb;
 }
 
+/// Whether no large pipeline begins now (RX_D3D12_LARGE_HOLD): with less than 150 MB left, or than 300 beside one that has been in the
+/// driver's compiler for over a minute (`endless`), which holds its memory and takes more though it counts as made no longer. One at
+/// least always began: in a Series X's log, at 4,935 MB of 5,024, the next large one did in the very second the one before was a minute
+/// old, both took 180 MB in 8 s, and the console closed the game (https://github.com/yeetbot159/yeetshot/issues/46). It comes
+/// down again as they end, some 400 to 600 MB each; the small ones and the translations go on
+inline bool pressure_holds(uint64_t used_mb, uint64_t limit_mb, int endless) {
+    return pressure_level(used_mb + (endless > 0 ? 150 : 0), limit_mb) >= 2;
+}
+
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
 /// ahead: they filled it to the last MB, and a large shader's 100 MB and more went past the 96 MB the limit keeps to the console's
 constexpr uint64_t kCompilerMb = 96;

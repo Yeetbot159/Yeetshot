@@ -3904,7 +3904,7 @@ const char* wait_cause = nullptr;
 bool pipe_wait(Pipe& pe) {
     const char* const what = std::exchange(wait_cause, nullptr);
     if (job_done(pe.job)) return true;
-    if (pe.late) return false;
+    if (pe.late || job_held(pe.job)) return false;   // (held: not late, and waited for again once there is memory to make it)
     if (pipes_ahead()) translate_ahead();   // (what the frame asks for after it is made beside it, not each in its turn)
     static const int most = env_int("RX_D3D12_PIPE_WAIT_S", 0);
     static PipeWaits frames;   // (replay_mu)
@@ -3931,6 +3931,7 @@ bool pipe_wait(Pipe& pe) {
         long_told++, logf("d3d12: the picture stood still %.1f s for the pipeline of program %016llx (%zu bytes of DXIL): %s", (double)waited / 1e9,
                           (unsigned long long)pe.program, pe.bytes, what ? what : "a dispatch, or what the renderer adds itself");
     if (made) return true;
+    if (job_held(pe.job)) return false;
     pe.late = true;
     logf("d3d12: the pipeline of program %016llx is not made after %.0f s (RX_D3D12_PIPE_WAIT_S; %zu bytes of DXIL): what draws with "
          "it is left out until it is", (unsigned long long)pe.program, (double)(work_clock() - t0) / 1e9, pe.bytes);

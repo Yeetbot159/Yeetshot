@@ -289,7 +289,7 @@ struct Job;
 using JobRef = std::shared_ptr<Job>;
 std::atomic<int> level{0};
 int memory_level() { return level; }
-uint64_t process_memory_mb() { return level ? 4900 : 2000; }
+uint64_t process_memory_mb() { return level ? 4700 : 2000; }   // (level 1: d3d_pressure.h)
 uint64_t memory_limit_mb() { return 5024; }
 void thread_named(const wchar_t*) {}
 void* thread_handle() { static thread_local int me; return &me; }

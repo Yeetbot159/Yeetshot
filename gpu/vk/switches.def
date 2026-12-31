@@ -378,6 +378,7 @@ SW(RX_D3D12_KEEP_LIVE, attempt, bool, "off: the storage homes go back at every l
 SW(RX_D3D12_KEEP_RETIRED, kill, bool, "the pools freed in the last 30 s are kept", "=1 keeps them for the whole session, =0 none.")
 SW(RX_D3D12_KEEP_TARGETS, kill, bool, "off: dead render targets are let go", "=1 keeps them.")
 SW(RX_D3D12_KIND6_READ_GAME_DEPTH, diag, bool, "off: a depth of its own", "A kind 6 draw of the compute rasteriser reads the game's depth.")
+SW(RX_D3D12_LARGE_HOLD, kill, bool, "on: with less than 150 MB left under RX_D3D12_HARD_LIMIT_MB no large pipeline begins", "=0 begins one all the same.")
 SW(RX_D3D12_LAZY_POOLS, attempt, int, "0: pools are opened when registered", "Which of the game's memory pools are not opened at once: 1 those of 16 MB and more that are mostly unused, 2 all of 16 MB and more, 3 every one.")
 SW(RX_D3D12_LEAN_MEMORY, tune, bool, "off", "=1 sets the memory budgets for a small machine (gpu/d3d12/d3d_device.cpp kLeanBudgets); a switch of its own wins.")
 SW(RX_D3D12_LEAVE_OUT, tune, string, "none", "Programs (keys, hex) whose compute pipelines are never given to the driver, whatever the build (the console package names one its driver stops in and one it never finishes).")
