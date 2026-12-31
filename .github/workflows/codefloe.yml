@@ -1,7 +1,8 @@
 name: Copy to CodeFloe
 
-# Keeps https://codefloe.com/Yeetbot159/Yeetshot the same as this repository: every branch and tag.
-# GitHub is the one that counts: what is pushed to CodeFloe directly is replaced. Nothing is deleted there.
+# Keeps https://codefloe.com/Yeetbot159/Yeetshot the same as this repository: every branch and tag, and the last
+# 3 stable Xbox releases and the nightly, with their files (scripts/ci/codefloe_releases.py).
+# GitHub is the one that counts: what is pushed to CodeFloe directly is replaced. No branch or tag is deleted there.
 # Needs the secret CODEFLOE_TOKEN: a CodeFloe access token that may write to repositories.
 on:
   push:
@@ -11,6 +12,8 @@ on:
   workflow_run:
     workflows: ["Xbox Release"]
     types: [completed]
+  release:
+    types: [published, edited]
   schedule:
     - cron: "23 */6 * * *"
   workflow_dispatch:
@@ -53,3 +56,21 @@ jobs:
           missing=$(comm -23 ../sent ../there)
           if [ -n "$missing" ]; then echo "::error::Not the same on CodeFloe:"; echo "$missing"; exit 1; fi
           echo "CodeFloe has all $(wc -l < ../sent) branches and tags."
+
+  releases:
+    needs: copy
+    if: github.repository == 'Yeetbot159/Yeetshot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Copy the newest Xbox releases, their signatures checked
+        run: python3 -I scripts/ci/codefloe_releases.py
+        env:
+          CODEFLOE_TOKEN: ${{ secrets.CODEFLOE_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
