@@ -91,7 +91,7 @@ export const TABS: readonly Panel[] = [
     // (the cheats on a page of their own, Debug's first line)
     { link: "cheats", opens: "cheats", label: "Cheats", value: "debug_tools" },
     // (the FPS counter's rows after it (their mod's place), then its details' page)
-    { link: "fps_details", opens: "fps_details", label: "FPS counter details", after: "fps_counter_load",
+    { link: "fps_details", opens: "fps_details", label: "FPS counter details", after: "benchmark",
       help: "Which lines the FPS counter's Dev level shows, and whether the version and hardware show at every level." },
     // (the Developer workaround rows on a page of their own)
     { link: "developer", opens: "developer", label: "Developer",

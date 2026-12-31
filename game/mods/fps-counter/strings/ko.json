@@ -18,5 +18,15 @@
  "Base %.0f": "기본 %.0f",
  "Base %.0f, %s": "기본 %.0f, %s",
  "NR time": "NR 시간",
- "NR VRAM": "NR VRAM"
+ "NR VRAM": "NR VRAM",
+ "Benchmark": "벤치마크",
+ "Starts in %d s": "%d초 후 시작",
+ "%d s left": "%d초 남음",
+ "%.1f fps on average": "평균 %.1f fps",
+ "Longest frame: %.0f ms": "가장 긴 프레임: %.0f ms",
+ "Freezes of 0.1 s or more: %d": "0.1초 이상 멈춤: %d",
+ "At the frame rate cap (%.0f)": "프레임 속도 제한에 도달 (%.0f)",
+ "Last time": "지난번",
+ "Last result": "마지막 결과",
+ "Shut the menu: it starts 3 seconds later.": "메뉴를 닫으면 3초 후에 시작합니다."
 }

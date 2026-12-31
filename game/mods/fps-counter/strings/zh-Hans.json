@@ -18,5 +18,15 @@
  "Base %.0f": "基础 %.0f",
  "Base %.0f, %s": "基础 %.0f, %s",
  "NR time": "NR耗时",
- "NR VRAM": "NR VRAM"
+ "NR VRAM": "NR VRAM",
+ "Benchmark": "性能测试",
+ "Starts in %d s": "%d 秒后开始",
+ "%d s left": "剩余 %d 秒",
+ "%.1f fps on average": "平均 %.1f fps",
+ "Longest frame: %.0f ms": "最长帧：%.0f ms",
+ "Freezes of 0.1 s or more: %d": "0.1 秒及以上的卡顿：%d",
+ "At the frame rate cap (%.0f)": "已达帧率上限（%.0f）",
+ "Last time": "上次",
+ "Last result": "上次结果",
+ "Shut the menu: it starts 3 seconds later.": "关闭菜单，3 秒后开始。"
 }

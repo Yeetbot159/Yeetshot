@@ -18,5 +18,15 @@
  "Base %.0f": "База %.0f",
  "Base %.0f, %s": "База %.0f, %s",
  "NR time": "Время NR",
- "NR VRAM": "NR VRAM"
+ "NR VRAM": "NR VRAM",
+ "Benchmark": "Тест производительности",
+ "Starts in %d s": "Начало через %d с",
+ "%d s left": "Осталось %d с",
+ "%.1f fps on average": "В среднем %.1f fps",
+ "Longest frame: %.0f ms": "Самый долгий кадр: %.0f мс",
+ "Freezes of 0.1 s or more: %d": "Зависания от 0,1 с: %d",
+ "At the frame rate cap (%.0f)": "На пределе частоты кадров (%.0f)",
+ "Last time": "В прошлый раз",
+ "Last result": "Последний результат",
+ "Shut the menu: it starts 3 seconds later.": "Закройте меню: тест начнётся через 3 секунды."
 }

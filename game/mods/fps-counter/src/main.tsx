@@ -20,6 +20,7 @@ import type { FrameStats, SettingId, SystemInfo } from "longshot";
 import { BREAKDOWN, DETAIL, DEV, DEV_KEYS, FRAME_TIME, GRAPH, OFF, SCREEN_1080, Steady, bodyKey, drawBody, drawGraphStill,
   drawHead, drawLoad, graphBox, headKey, loadLines, marginOf, plan, underBanner } from "./counter.ts";
 import type { Look, Plan } from "./counter.ts";
+import * as benchmark from "./benchmark.tsx";
 import { COLS, KEEP, SLOW, SPAN, drawStrip, hist, merge, resetScale, scale } from "./graph.ts";
 import log from "longshot/log";
 
@@ -273,7 +274,11 @@ function start(): void {
 }
 
 start();
-changed.on(start);
+changed.on((e) => {
+  if (e.id !== benchmark.ROW)   // (a benchmark's row is not the counter's: it runs on as it is)
+    start();
+});
+benchmark.start();
 readChanged.on(({ mod, id }) => {
   if (`${mod}:${id}` === MENU_SIZE || (menuOpen && `${mod}:${id}` === COMPACT_MENU))
     start();

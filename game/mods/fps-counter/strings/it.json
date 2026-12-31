@@ -18,5 +18,15 @@
  "Base %.0f": "Base %.0f",
  "Base %.0f, %s": "Base %.0f, %s",
  "NR time": "Tempo NR",
- "NR VRAM": "NR VRAM"
+ "NR VRAM": "NR VRAM",
+ "Benchmark": "Test delle prestazioni",
+ "Starts in %d s": "Inizia tra %d s",
+ "%d s left": "%d s rimanenti",
+ "%.1f fps on average": "%.1f fps in media",
+ "Longest frame: %.0f ms": "Fotogramma più lungo: %.0f ms",
+ "Freezes of 0.1 s or more: %d": "Blocchi di almeno 0,1 s: %d",
+ "At the frame rate cap (%.0f)": "Al limite di fotogrammi al secondo (%.0f)",
+ "Last time": "La volta precedente",
+ "Last result": "Ultimo risultato",
+ "Shut the menu: it starts 3 seconds later.": "Chiudi il menu: inizia 3 secondi dopo."
 }
