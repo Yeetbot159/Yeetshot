@@ -258,6 +258,13 @@ int hos_zs_write(const char *path, const uint8_t *data, size_t n);
 int hos_fs_save_root(char *out, size_t cap);
 /* host/nn_fs.c: lets go of what `hos_fs_save_root` held. */
 void hos_fs_save_end(void);
+/* host/nn_fs.c: the player's saves copied to `<saves>/save/.benchmark` before the benchmark takes Link round the map: 1,
+   0 when they could not be, -1 while the game is in the middle of a save (ask again). Any thread; it writes files. */
+int hos_saves_keep(void);
+/* host/nn_fs.c: what changed in the saves since `hos_saves_keep` put back as it was, and the copy removed: 1 (`changed`
+   the files and folders it put back), 0 when it could not be (the copy stays), -1 while the game is in the middle of a
+   save. Any thread; it writes files. */
+int hos_saves_put_back(int *changed);
 /* host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
    3 the heap, 4 an address region), 0 when it is not wholly mapped. */
 int hos_mem_region(uint64_t addr, uint64_t size);
@@ -290,6 +297,9 @@ extern char hos_main_build_id[HOS_BUILD_ID_MAX];
 /* ---- the game's folders and switches */
 /* The game folder, UTF-8, with its separator at the end; empty when not known. */
 const char *hos_game_folder(void);
+/* host/game_host.c: `name` beside the game's log, where a player finds it (the game folder; on the Xbox the drive's Longshot
+   folder), as UTF-8 to `out`: 1, 0 when there is none or it does not fit. */
+int hos_report_path(const char *name, char *out, size_t cap);
 /* The RomFS folder the game is served from (UTF-8), null for a .nup: set once before any game thread. */
 extern const char *hos_romfs_dir;
 /* The user folder (the saves' unless a launcher profile keeps them), UTF-8: set once before any game thread. */

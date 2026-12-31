@@ -3,8 +3,13 @@
    inline or name a macro). Each says which host part it stands on. */
 #include "game_host.h"
 #include "game_settings.h"   /* (#2434) the renderer's status: hos_input_held */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef LONGSHOT_UWP
+#include "uwp_platform.h"   /* (hos_uwp->work_folder) */
+#include "uwp_log.h"
+#endif
 
 /* The game folder, UTF-8, with its separator at the end ("" when it cannot be found): the executable's folder, or the
    folder above when the game is an older builder's bin/longshot(.exe) beside image.bin (hos_paths.h's hos_game_path_*). Worked out once */
@@ -31,6 +36,17 @@ const char *hos_game_folder(void) {
     folder[end] = 0;
     InterlockedExchange(&state, 2);
     return folder;
+}
+
+/* `name` as a file for the player to find, beside the game's log: the game folder on a PC, the drive's Longshot folder on
+   the Xbox (where the app's own is read-only) */
+int hos_report_path(const char *name, char *out, size_t cap) {
+#ifdef LONGSHOT_UWP
+    return hos_uwp && hos_uwp->work_folder && uwp_log_path(hos_uwp->work_folder, name, out, cap);
+#else
+    const char *folder = hos_game_folder();
+    return *folder && snprintf(out, cap, "%s%s", folder, name) < (int)cap;
+#endif
 }
 
 /* An environment switch's value (gpu/vk/switches.def, longshot_env.txt: the builder has set them in the game's

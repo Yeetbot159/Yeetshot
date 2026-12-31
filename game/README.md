@@ -138,7 +138,8 @@ What stands in for something not in this tree yet, or binds what will move:
   `host/hos.h`; `hos_guest_bytes`, `hos_free`, `hos_mem_copy_out` (`host/game_guest.c`), `hos_site_callee_get`/`_set` (the lift
   runtime's, `builder/rt/a64_rt.c`),
   `hos_thread_cpu_ns`, `hos_thread_major_faults` (`host/hos_thread.c`), and `hos_game_folder`, `hos_switch`,
-  `hos_write_whole`, `hos_input_taken`, `hos_key_down`, `hos_switch_set` (`host/game_host.c`),
+  `hos_write_whole`, `hos_input_taken`, `hos_key_down`, `hos_switch_set`, `hos_report_path` (`host/game_host.c`),
+  `hos_saves_keep`, `hos_saves_put_back` (`host/nn_fs.c`),
   `hos_quit` (`host/hos_close.c`), `hos_thread_background` (`host/hos_thread.c`), and the mods' network link
   `hos_net_*` (`host/net_link.c`, over `host/net_engine.c`).
 - `longshot-game/src/host.rs` declares the host calls `host-sys` does not mirror yet (`hos_zs_read`,

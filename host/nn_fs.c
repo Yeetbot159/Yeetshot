@@ -947,6 +947,109 @@ int hos_fs_save_root(char *out, size_t cap) {
 }
 void hos_fs_save_end(void) { ReleaseSRWLockShared(&save_lock); }
 
+/* (game_host.h) The benchmark's guard on the player's saves: a copy of them before Link is taken round the map
+   (<saves>/save/.benchmark, a dotted folder no save tool takes for a user's), and what changed since put back after it.
+   Put back in the game's own way: the work copy made what the copy says, each change noted, then published by the same
+   journal as a Commit, so a power cut leaves the saves as they were before or after and never between. -1: the game is
+   in the middle of a save of its own (a file open, a Commit still to come): ask again */
+static int save_keep_path(char *out, const char *more) {
+    return snprintf(out, HOS_FS_PATH, "%s\\save\\.benchmark%s", hos_saves_root(), more) < HOS_FS_PATH;
+}
+static Save *save_mounted(int *busy) {   /* (save_lock held) the save the game plays with, or NULL: none, or not staged */
+    AcquireSRWLockShared(&mount_lock);
+    Save *s = saves;
+    while (s && strcmp(s->committed, save_root)) s = s->next;
+    ReleaseSRWLockShared(&mount_lock);
+    if (!s || s->direct) return NULL;
+    DWORD at;
+    *busy = s->handles || s->writers || s->lost || s->notes || s->deleted || !save_attr(s->journal, &at) ||
+            at != INVALID_FILE_ATTRIBUTES;
+    return s;
+}
+int hos_saves_keep(void) {
+    char to[HOS_FS_PATH], part[HOS_FS_PATH];
+    int busy = 0, ok = 0;
+    AcquireSRWLockExclusive(&save_lock);
+    Save *s = save_mounted(&busy);
+    if (s && !busy)
+        ok = save_keep_path(to, "") && save_keep_path(part, ".part") && save_remove(part) &&
+             save_copy_tree(s->committed, part) && save_remove(to) && MoveFileExA(part, to, MOVEFILE_WRITE_THROUGH);
+    ReleaseSRWLockExclusive(&save_lock);
+    return s && busy ? -1 : ok;
+}
+typedef struct { Save *save; const char *keep, *rel; int changed; } SaveBack;
+static int save_back_join(const SaveBack *d, const char *name, char *rel, char *k, char *w) {
+    return snprintf(rel, HOS_FS_PATH, "%s%s%s", d->rel, *d->rel ? "/" : "", name) < HOS_FS_PATH &&
+           save_path(k, d->keep, rel) && save_path(w, d->save->work, rel);
+}
+static int save_back_gone(Save *s, const char *rel, const char *w) {   /* (as DeleteDirectoryRecursively) */
+    SaveNote *deleted = NULL;
+    if (!save_remember_deleted(&deleted, s->work, rel)) { save_free_notes(&deleted); return 0; }
+    const int ok = save_remove(w);
+    save_keep_deleted(s, deleted);
+    return save_note(s, rel, 'T') && ok;
+}
+static int save_back_extra(void *arg, const char *name, DWORD at) {   /* what the work copy has and the copy has not */
+    SaveBack *d = arg;
+    char rel[HOS_FS_PATH], k[HOS_FS_PATH], w[HOS_FS_PATH];
+    DWORD ka;
+    if (!save_relative(name)) return 1;
+    if (!save_back_join(d, name, rel, k, w) || !save_attr(k, &ka)) return 0;
+    if (ka == INVALID_FILE_ATTRIBUTES || !(ka & FILE_ATTRIBUTE_DIRECTORY) != !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+        d->changed++;
+        return save_back_gone(d->save, rel, w);
+    }
+    if (!(at & FILE_ATTRIBUTE_DIRECTORY)) return 1;
+    SaveBack in = {d->save, d->keep, rel, 0};
+    const int ok = save_walk(w, save_back_extra, &in);
+    d->changed += in.changed;
+    return ok;
+}
+static int save_back_each(void *arg, const char *name, DWORD at) {   /* what the copy has, as it has it */
+    SaveBack *d = arg;
+    char rel[HOS_FS_PATH], k[HOS_FS_PATH], w[HOS_FS_PATH];
+    DWORD wa;
+    if (!save_back_join(d, name, rel, k, w) || !save_attr(w, &wa)) return 0;
+    if (at & FILE_ATTRIBUTE_DIRECTORY) {
+        if (wa == INVALID_FILE_ATTRIBUTES && (!CreateDirectoryA(w, NULL) || !save_note(d->save, rel, 'D'))) return 0;
+        SaveBack in = {d->save, d->keep, rel, 0};
+        const int ok = save_walk(k, save_back_each, &in);
+        d->changed += in.changed;
+        return ok;
+    }
+    const int same = wa == INVALID_FILE_ATTRIBUTES ? 0 : save_same(k, w);
+    if (same) return same > 0;
+    d->changed++;
+    return MoveFileExA(k, w, MOVEFILE_REPLACE_EXISTING) && save_note(d->save, rel, 'F');
+}
+int hos_saves_put_back(int *changed) {
+    char keep[HOS_FS_PATH], stage[HOS_FS_PATH];
+    int busy = 0, ok = 0;
+    DWORD at;
+    *changed = 0;
+    AcquireSRWLockExclusive(&save_lock);
+    Save *s = save_mounted(&busy);
+    if (s && !busy && save_keep_path(keep, "") && save_attr(keep, &at) && at != INVALID_FILE_ATTRIBUTES) {
+        /* (a copy of the copy whole on the disk first, its files then moved into place: a full disk is met before anything of
+           the game's is touched) */
+        SaveBack d = {s, stage, "", 0};
+        const int staged = save_keep_path(stage, ".part") && save_remove(stage) && save_copy_tree(keep, stage);
+        ok = staged && save_walk(s->work, save_back_extra, &d) && save_walk(stage, save_back_each, &d);
+        if (!staged) hos_log("fs: save: no room to put the benchmark's copy of the saves back: %s", keep);
+        /* (half of it made: the work copy goes back to what is committed, nothing of it published) */
+        else if (!ok) {
+            if (save_remove(s->work) && save_copy_tree(s->committed, s->work)) save_clear(s);
+            else s->lost = 1;
+        }
+        else ok = save_publish(s);
+        (void)save_remove(stage);
+        *changed = d.changed;
+        if (ok && !save_remove(keep)) hos_log("fs: save: the benchmark's copy of the saves could not be removed: %s", keep);
+    }
+    ReleaseSRWLockExclusive(&save_lock);
+    return s && busy ? -1 : ok;
+}
+
 /* (longshot, game_host.h) A mod's save profile (game/crates/api's profiles: a mod with "saves": "separate", or one that
    adds flags to the game's save): its folder, <saves>/save/.profiles/<name> (inside the save folder the sandbox already
    gives the game, a dotted folder no save tool takes for a user's), keeps the run's save/ and save-work/ from now on (the

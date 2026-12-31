@@ -277,6 +277,9 @@ def run_cases(lib, tmp, only):
     def new(case):
         return Fs(lib, tmp / case)
 
+    if hasattr(lib, "hos_saves_keep"):   # (--source: an nn_fs.c from before it)
+        assert lib.hos_saves_keep() == 0 and lib.hos_saves_put_back(ctypes.byref(ctypes.c_int())) == 0, "(keep): no save mounted yet"
+
     f = new("a")
     old = b"old saved bytes!" * 256
     (f.c / "progress.sav").write_bytes(old)
@@ -330,6 +333,97 @@ def run_cases(lib, tmp, only):
         finally:
             up.chmod(0o700)
         print("PASS (confined): the user folder's parent refused, as the sandbox does: Commit still publishes", flush=True)
+
+    # (the benchmark's tour, hos_saves_keep and hos_saves_put_back: the saves as they were before Link was taken round the map)
+    def tree(at):
+        return {str(p.relative_to(at)): p.read_bytes() if p.is_file() else None for p in at.rglob("*")}
+
+    def put_back():
+        n = ctypes.c_int(-7)
+        return lib.hos_saves_put_back(ctypes.byref(n)), n.value
+
+    f = new("keep")
+    keep = f.root / "save/.benchmark"
+    (f.c / "slot_00").mkdir()
+    (f.c / "slot_00/progress.sav").write_bytes(b"before the tour")
+    (f.c / "slot_01/inner").mkdir(parents=True)
+    (f.c / "slot_01/inner/caption.sav").write_bytes(b"caption")
+    (f.c / "option.sav").write_bytes(b"options")
+    f.mount()
+    was = tree(f.c)
+    assert put_back() == (0, 0), "(keep): put back with no copy"
+    h = f.open("option.sav")
+    assert lib.hos_saves_keep() == -1 and not keep.exists(), "(keep): a copy while the game has a save open"
+    f.close(h)
+    f.replace("option.sav", b"not committed yet")
+    assert lib.hos_saves_keep() == -1 and not keep.exists(), "(keep): a copy between a write and its Commit"
+    f.replace("option.sav", b"options")
+    assert f.commit() == 0
+    assert lib.hos_saves_keep() == 1 and tree(keep) == was
+    assert not (keep.parent / ".benchmark.part").exists()
+    assert put_back() == (1, 0) and tree(f.c) == was and not keep.exists(), "(keep): nothing changed, nothing put back"
+
+    assert lib.hos_saves_keep() == 1
+    f.replace("slot_00/progress.sav", b"an autosave in the Market")
+    f.replace("slot_02/progress.sav", b"a new slot")
+    f.create("account.sav")
+    assert f.call("rmtree", f.path("slot_01")) == 0
+    assert f.call("delete", f.path("option.sav")) == 0
+    assert f.commit() == 0 and tree(f.c) != was
+    h = f.open("slot_00/progress.sav")
+    assert put_back()[0] == -1 and keep.exists(), "(keep): put back under the game's open save"
+    f.close(h)
+    assert f.commit() == 0
+    ok, changed = put_back()
+    assert ok == 1 and changed >= 4, (ok, changed)
+    assert tree(f.c) == was and tree(f.w) == was, "(keep): the saves are not as they were"
+    assert not keep.exists()
+    f.clean()
+    f.replace("slot_00/progress.sav", b"played on")   # (the game saves on as ever)
+    assert f.commit() == 0 and (f.c / "slot_00/progress.sav").read_bytes() == b"played on"
+
+    was = tree(f.c)
+    assert lib.hos_saves_keep() == 1
+    f.replace("slot_00/progress.sav", b"an autosave")
+    assert f.commit() == 0
+    now = tree(f.c)
+    assert limited(4, put_back)[0] == 0   # (a full disk: nothing of the game's touched, and it saves on)
+    assert tree(f.c) == now and tree(f.w) == now and tree(keep) == was, "(keep): a full disk lost the copy, or half of it was put back"
+    f.replace("slot_00/progress.sav", b"an autosave more")
+    assert f.commit() == 0
+    ctypes.c_int.in_dll(lib, "test_fail_renames").value = 1000   # (published, not applied: the next mount does it)
+    ok, _ = put_back()
+    ctypes.c_int.in_dll(lib, "test_fail_renames").value = 0
+    assert ok == 0 and tree(keep) == was
+    f.unmount()
+    f.mount()
+    assert tree(f.c) == was and tree(f.w) == was
+    assert put_back() == (1, 0) and not keep.exists() and not (keep.parent / ".benchmark.part").exists()
+    f.unmount()
+
+    for crash in (1, 2):   # (the console switched off as they are put back: before or after, never between)
+        f = new("keep%d" % crash)
+        (f.c / "a.sav").write_bytes(b"a")
+        (f.c / "b.sav").write_bytes(b"b")
+        was = tree(f.c)
+        pid = os.fork()
+        if pid == 0:
+            f.mount()
+            assert lib.hos_saves_keep() == 1
+            f.replace("a.sav", b"A")
+            f.replace("b.sav", b"B")
+            f.commit()
+            ctypes.c_int.in_dll(lib, "test_apply_count").value = 0
+            ctypes.c_int.in_dll(lib, "test_crash_apply").value = crash
+            put_back()
+            os._exit(87)
+        _, status = os.waitpid(pid, 0)
+        assert os.waitstatus_to_exitcode(status) == 86
+        f.mount()
+        assert tree(f.c) == was, "(keep): a crash left the saves half put back"
+        f.clean()
+        f.unmount()
+    print("PASS (keep): the benchmark's copy of the saves, and what a tour changed put back; never under the game's own save", flush=True)
 
     f = new("c")
     (f.c / "option.sav").write_bytes(b"old")

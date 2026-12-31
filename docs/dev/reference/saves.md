@@ -63,6 +63,12 @@ they were. A folder that cannot be made or written ends the start. With no such
 mod the saves are the folder above, untouched. A transfer to an emulator copies `save/<user id>/` alone. (In these docs
 a "profile" is the launcher's alone; the mod API keeps its names, `storage.saves.profile` and `SaveProfile`.)
 
+The Benchmark row's tour (`game/mods/fps-counter`) guards the saves it plays on: `hos_saves_keep` (`host/nn_fs.c`) copies
+`save/<user id>/` to `<saves>/save/.benchmark` before it, and `hos_saves_put_back` makes the work copy equal to that again and
+publishes it through the journal a Commit goes through, so a power cut leaves the saves as they were before or after. Neither
+runs while the game has a save open or not committed yet, and a full disk is met before anything of the game's is touched
+(`tests/test_fs_save_commit.py`, `keep`).
+
 ## The script
 
 ```sh
