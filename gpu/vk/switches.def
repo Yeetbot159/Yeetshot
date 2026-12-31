@@ -340,6 +340,7 @@ SW(RX_D3D12_DEPTH_KEYS, diag, string, "every one", "The programs (keys, hex) who
 SW(RX_D3D12_DEPTH_ONE_TRI, diag, bool, "off", "The compute rasteriser draws one triangle a dispatch for depth-tested draws.")
 SW(RX_D3D12_DEPTH_PER_TRIANGLE, diag, bool, "off", "The compute rasteriser tests depth a triangle at a time.")
 SW(RX_D3D12_DRAWS_AHEAD, tune, int, "0", "Precompile makes the pipelines of the draws play asked for, and for this many minutes those the players' lists name (30 in the console package; 0: neither).")
+SW(RX_D3D12_DRAW_DEPTH_HOLD, kill, bool, "on: a thing's depth alone is not drawn while its colour draw is left out", "=0 draws it: the thing comes out white.")
 SW(RX_D3D12_DRAW_ORDER_KEY, diag, string, "off", "Logs the order of the draws of the frame after this program's (key, hex) first draw.")
 SW(RX_D3D12_DRAW_ORDER_MAX, diag, int, "3000", "The most lines of RX_D3D12_DRAW_ORDER_KEY's log.")
 SW(RX_D3D12_DRED, diag, bool, "page faults alone; everything in the run after a lost device", "=1 breadcrumbs and page faults in every run, =0 neither.")

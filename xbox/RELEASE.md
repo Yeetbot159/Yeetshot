@@ -13,7 +13,13 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
 ## Very bright spots in the picture (issue 41)
 A player on a Series S saw very bright spots. Some things are drawn while they read the very picture they are drawn into. On a console such a read can
 return garbage. That player's log has about four of these in every picture, and far more while walking.
-- **They now read a copy of the picture instead.** This is the likely cause, not a proven one. If you still see bright spots, please say where.
+- **They now read a copy of the picture instead.** This is a possible cause, not a proven one.
+
+## Water, characters or Link far too bright (issue 44)
+The game first draws where a thing is, then its colours. While the console still made the shader for the colours, YeetShot drew the first part alone, and the
+bright sky was painted into the shape. On a Series S dozens of things were left out of every picture for that reason.
+- **A thing now appears once its colours can be drawn.** Until then it is missing, not white. This fits what a player saw, but no console has confirmed it. If
+  something is still too bright, please say what.
 
 ## Less work for the processor in every picture
 YeetShot copies what the game writes to memory over to the graphics processor. On a Series S that took about 10 ms in every picture, and a picture has 16 ms

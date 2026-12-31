@@ -38,6 +38,7 @@
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
 #include "d3d_upscale.h"
+#include "d3d_draw_depths.h"
 #include "d3d_mesh_lists.h"
 #include "d3d_pipe_variety.h"
 #include "d3d_whys.h"
@@ -5288,6 +5289,20 @@ bool program_uses_guest_warps(const Program& p) {
 }
 }  // namespace
 
+namespace {
+int64_t presents_now();
+DrawDepths draw_depths;   // (replay_mu)
+
+/// (draw_one) Whatever way a colour draw is left out from here on, what it draws knows (d3d_draw_depths.h)
+struct ColourLeft {
+    uint64_t thing;   // (0: no colour draw, or one that is not followed)
+    bool drawn = false;
+    ~ColourLeft() {
+        if (thing) drawn ? draw_depths.drew(thing, presents_now()) : draw_depths.left(thing, presents_now());
+    }
+};
+}  // namespace
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -5296,6 +5311,13 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     // (the scene's camera and depth for Intel XeSS, d3d_temporal.cpp: the vertex stage's uniform buffer 0, NVN's binding 0)
     if (temporal_on && tg.nrt && tg.ct[0] && tg.ds)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
+    // (what it draws, and whether into colour or the depth alone: a depth with no colour comes out white, d3d_draw_depths.h)
+    static const bool depths_held = env_int("RX_D3D12_DRAW_DEPTH_HOLD", 1) != 0;
+    const uint64_t thing = depths_held && a.indexed && !s.raster_discard
+                               ? draw_thing(tg.ds, s.vbuf[0].address, a.ibuf, a.first, a.count, a.base_vertex) : 0;
+    bool colours = false;
+    for (UINT i = 0; i < tg.nrt && i < 8; i++) colours |= tg.ct[i] && (s.chmask.mask >> (4 * i) & 0xF);
+    ColourLeft ends{colours ? thing : 0};
     // the program, the topology, the pipeline
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
@@ -5405,6 +5427,8 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         program_wait_ahead(*p);
     }
     if (p->failed) return left(st_no_program, "its program does not translate");
+    if (!colours && s.ds.dt && s.ds.dw && draw_depths.held(thing, presents_now()) && skippable())
+        return left_pending("its colour draw is left out");
     // Re-evaluate after translation completes so st.wave16_safe is settled.
     narrow_group = narrow_wave() && program_uses_guest_warps(*p) && !normal_guest;
     // (RX_D3D12_MARKERS=3:<key>: the draw log's text of this program's draws alone, for its marks)
@@ -5880,7 +5904,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
     st_drawn++;
-    return true;
+    return ends.drawn = true;
 }
 
 bool draw(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
