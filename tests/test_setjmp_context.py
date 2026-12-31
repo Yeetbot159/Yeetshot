@@ -6,6 +6,10 @@ slots' depth is refused (its buffer matches no return address, and is the proces
 its pop is safe on any thread after the one that pushed it has ended), never made room for by moving the live slots that
 the frames below still hold.
 
+And at the memory limit a context's first slots are waited for, never left out: the game's font drawing jumps back with
+longjmp, so a thread that draws text and got no slots (a sign read on a console with its memory full) crashed at its
+first one, "branch to a non-function". The list of the contexts grows outside its lock, so the wait keeps no other thread.
+
 The slots' code (from `#define DEPTH` to the assembly, and recomp_sj_push to recomp_sj_pop) is production code; only
 the host's lock and log are made up.
 """
@@ -51,6 +55,24 @@ static __attribute__((unused)) void AcquireSRWLockExclusive(SRWLOCK *l) { pthrea
 static __attribute__((unused)) void ReleaseSRWLockExclusive(SRWLOCK *l) { pthread_rwlock_unlock(l); }
 static int logs;
 static void hos_log(const char *fmt, ...) { (void)fmt; logs++; }
+/* (the memory limit: `left_out` allocations are refused. host/mkw_glue.c's waiting ones try again, as here: never NULL) */
+static int left_out, waited, lock_held_in_wait;
+static SRWLOCK *watched;
+static void *limited(void *old, size_t n) { return left_out > 0 && left_out-- ? NULL : old ? realloc(old, n) : calloc(1, n); }
+static __attribute__((unused)) void *plain_calloc(size_t n, size_t size) { return limited(NULL, n * size); }
+static __attribute__((unused)) void *plain_realloc(void *old, size_t n) { return limited(old, n); }
+static __attribute__((unused)) void *hos_xcalloc(size_t n, size_t size, const char *what) {
+    void *p;
+    CHECK(what && *what, "an allocation without a name for the log");
+    while (!(p = limited(NULL, n * size))) {
+        waited++;
+        if (watched && pthread_rwlock_trywrlock(watched)) lock_held_in_wait = 1;
+        else if (watched) pthread_rwlock_unlock(watched);
+    }
+    return p;
+}
+#define calloc plain_calloc
+#define realloc plain_realloc
 
 @SLOTS@
 
@@ -113,6 +135,21 @@ int main(int argc, char **argv) {
         CHECK(hos_setjmp_depth(&c) == DEPTH - 1, "the newest slot's pop");
         return 0;
     }
+    if (!strcmp(argv[1], "limit")) {   /* (every allocation refused twice before it is made, for more contexts than the list starts with) */
+        static Ctx many[40];
+        watched = &owners_lock;
+        for (int i = 0; i < 40; i++) {
+            left_out = 2;
+            void **buf = recomp_sj_push(&many[i], 0x81681690, 0, 0, 0);
+            CHECK(slot_of(buf)->rets[0] == 0x81681690 && hos_setjmp_depth(&many[i]) == 1,
+                  "at the memory limit a context got no slots: its first longjmp has nowhere to go");
+            left_out = 0;
+        }
+        CHECK(waited >= 80, "nothing waited for memory");
+        CHECK(!lock_held_in_wait, "the wait for memory held the contexts' lock");
+        for (int i = 0; i < 40; i++) CHECK(hos_setjmp_depth(&many[i]) == 1, "the grown list lost a context");
+        return 0;
+    }
     if (!strcmp(argv[1], "refused")) {   /* (two threads refused at once, both ended; their pushes popped on this thread) */
         pthread_t a, b;
         CHECK(!pthread_create(&a, NULL, refuse, &deep_a) && !pthread_create(&b, NULL, refuse, &deep_b) &&
@@ -161,6 +198,9 @@ class SetjmpContextTests(unittest.TestCase):
 
     def test_a_push_past_the_depth_is_refused_and_moves_no_live_slot(self):
         self.run_case("deep")
+
+    def test_at_the_memory_limit_a_context_s_slots_are_waited_for(self):
+        self.run_case("limit")
 
     def test_a_refused_push_is_popped_safely_after_its_thread_ended(self):
         self.run_case("refused")
