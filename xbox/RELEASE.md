@@ -40,6 +40,11 @@ Since 4.2.0 Precompile tests whether your console can save its pipelines. A firs
 YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds them in memory
 until YeetShot closes. On that Series X all 4,076 for the game's compute shaders took 14 minutes. Whether other consoles can save them is not known yet.
 
+## Memory: a question to your console (issue 44)
+On a Series S the game fills all the memory it may have. Textures then stay away and shaders are made one at a time. About 550 MB of the game's memory is there
+twice, as the console refuses the way YeetShot asks to share it with the graphics processor.
+- **Precompile now tries once whether another way works.** It changes nothing in the game yet. Please send the log's lines with `shared memory:`.
+
 ## Play reminds you of Precompile (issue 43)
 After a crash a player pressed Play without Precompile. The Deku Tree was very dark, and some of its textures came in minutes later.
 - **Play now says once that nothing is precompiled since YeetShot opened.** Press Precompile first, or Play again to play without it. A console that has saved

@@ -7,7 +7,7 @@ gpu/d3d12/d3d_storetrial.h, run here with its file:
 - a device lost in the trial puts the store off, one lost later only the third time: thousands of shaders are made with it;
 - a store whose loads are no faster than making is not worth it, and five slow loads in a later run put it off.
 And in the source: the console package has it on trial, the trial comes before Precompile's pipelines, what the device went or the
-app ended in is made last and alone, the draws' pipelines have a trial of their own, and one that is on the disk is not held in memory. No GPU, driver or game file:
+app ended in is made last and alone, the trial of shared memory (d3d_share_trial.cpp) runs once and before them, the draws' pipelines have a trial of their own, and one that is on the disk is not held in memory. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_store_trial.py [--cxx g++]
 """
@@ -57,6 +57,11 @@ need(pipes.index("store_tried(programs)") < pipes.index("pipestore_on()") < pipe
 need(pipes.index("store_tried(programs)") < pipes.index("journal.open(") and pipes.index("journal.begin(key)") < pipes.index("pipeline_ahead(") and "i >= alone) settle(0)" in pipes,
      "a pipeline the app ends in ends every Precompile")
 need(re.search(r"if \(n->lost\) return;.*?journal\.done\(key\)", pipes, re.S), "what the device went in is not remembered")
+share, api = source("d3d_share_trial.cpp"), source("d3d_prepare_api.cpp")
+shared = block(share, "bool share_trial()")
+need(shared.index("StoreTrial::kTrying") < shared.index("OpenExistingHeapFromFileMapping("), "an end in the trial of shared memory ends every Precompile")
+need(api.index("roots_ready()") < api.index("if (!share_trial()) return LONGSHOT_PREPARE_LOST;") < api.index("prepare_list("), "it is not Precompile's, or loses its work")
+need('{"RX_D3D12_SHARE_TRIAL", "1"}' in (ROOT / "xbox/app/modules.h").read_text(encoding="utf-8"), "the console does not try it")
 need("translator_stamp()" in block(store, "void file_open()"), "pipelines of shaders an update changed keep the room for good")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_PIPELINE_STORE", "2"}' in modules, "the console has the store without its trial, or not at all")

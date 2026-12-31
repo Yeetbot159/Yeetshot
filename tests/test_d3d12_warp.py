@@ -2,7 +2,8 @@
 no GPU, game file or window). The renderer's code is cut from its sources: the root signatures (d3d_draw.cpp make_root), the memory
 the CPU and the GPU share (shared_heap, without a GPU upload heap; d3d_memory.cpp copy_buffer), the guest pointers' table
 (d3d_pointer_table.h), the shaders' hash (d3d_dxil_hash.h), Mesa's converter held to shader model 6.4, and the composition
-swapchain's flags (d3d_present.cpp swap_flags). A compute shader follows guest pointers into three buffers; each word it wrote is
+swapchain's flags (d3d_present.cpp swap_flags). And Precompile's one trial of memory shared by a file mapping (d3d_share_trial.cpp), whose
+lines are shown: what opens has to hold what both wrote. A compute shader follows guest pointers into three buffers; each word it wrote is
 looked at. The device is asked for at feature level 11_0.
 
 python -I -B tests/test_d3d12_warp.py --mingw <llvm-mingw> --directx <DirectX-Headers> --glslang <glslang.exe>   (Windows;
@@ -45,6 +46,7 @@ PROGRAM = r"""
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 #define NOMINMAX
@@ -54,6 +56,7 @@ PROGRAM = r"""
 #include <dxguids/dxguids.h>   // (the interfaces' IDs for MinGW)
 #include "d3d_pointer_table.h"
 #include "d3d_dxil_hash.h"
+#include "d3d_storetrial.h"
 #include "spirv_to_dxil.h"
 using namespace d3d;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
@@ -66,7 +69,10 @@ template <class T> struct Ref {
     explicit operator bool() const { return p != nullptr; }
 };
 struct Caps { bool heap_indexed = false; };
-struct { Ref<ID3D12Device> dev; Caps caps; bool tearing = true; } dev;
+struct { Ref<ID3D12Device> dev; Caps caps; bool tearing = true; uint32_t vendor = 0x1414, device_id = 0x8c; std::string driver, name = "WARP"; } dev;
+struct Host { void (*log_flush)(); } * host = nullptr;
+bool device_there() { return SUCCEEDED(dev.dev->GetDeviceRemovedReason()); }
+std::string cache_file(const char* name) { return name; }
 bool uwp = true;
 uint64_t root_hashes[2];
 void logf(const char* f, ...) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); putchar('\n'); }
@@ -102,6 +108,15 @@ int main(int c, char** v) {
     OK(d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &o1, sizeof o1));
     printf("WARP: binding tier %d, waves of %u to %u lanes\n", (int)o.ResourceBindingTier, o1.WaveLaneCountMin, o1.WaveLaneCountMax);
     CHECK(o.ResourceBindingTier == D3D12_RESOURCE_BINDING_TIER_3);
+
+    _putenv("RX_D3D12_SHARE_TRIAL=1");
+    CHECK(share_trial());
+    FILE* const said_once = fopen("longshot_d3d12_share_trial.bin", "rb");
+    uint32_t came[2] = {};
+    CHECK(said_once && fread(came, 4, 2, said_once) == 2 && (came[1] == StoreTrial::kWorks || came[1] == StoreTrial::kOff));
+    fclose(said_once);
+    puts("shared memory: asked again, it says nothing");
+    CHECK(share_trial());
 
     ID3D12RootSignature *root = make_root(true), *graphics = make_root(false);
     CHECK(root && graphics);
@@ -247,6 +262,8 @@ constants += [line(draw, s) for s in ("constexpr uint32_t kRuntimeWords", "const
 cut = [block(draw, "ID3D12RootSignature* make_root(bool compute) {"), block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {"),
        block(memory, "HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {"),
        block(present, "UINT swap_flags(bool proxy) {")]
+share = read("d3d_share_trial.cpp")
+cut.append(share[share.index("namespace d3d {") + len("namespace d3d {"):share.rindex("}  // namespace d3d")])
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     d = Path(d)
     (d / "t.cpp").write_text(PROGRAM.replace("@CONSTANTS@", "\n".join(constants)).replace("@CUT@", "\n".join(cut)), encoding="utf-8")
@@ -262,8 +279,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         print("compiled, not run")
         raise SystemExit(0)
     r = subprocess.run([str(d / "t.exe"), str(d / "t.spv"), str(MESA / "bin" / "spirv_to_dxil.dll")], capture_output=True, text=True,
-                       timeout=300)
+                       timeout=300, cwd=d)
     print(r.stdout.strip())
+    if "are not what was written" in r.stdout or r.stdout.count("d3d12: shared memory:") < 2 or "d3d12:" in r.stdout.split("it says nothing")[-1]:
+        raise SystemExit("the trial of shared memory is not right")
     if r.returncode or not r.stdout.strip().endswith("ok"):
         raise SystemExit("the console's path does not run on WARP (exit code %#x) %s" % (r.returncode & 0xFFFFFFFF, r.stderr.strip()))
 print("the Direct3D 12 back end's console path runs: feature level 11_0, shader model 6.4, no GPU upload heap")

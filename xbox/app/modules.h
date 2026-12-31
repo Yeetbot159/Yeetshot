@@ -160,6 +160,9 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         // (a draw that reads the scene as it writes it, four a picture at rest, reads a copy: Direct3D leaves what it reads undefined, and a
         //  player saw very bright spots, issue 41)
         {"RX_D3D12_FEEDBACK_COPY", "32"},
+        // (some 550 MB of the game's memory are there twice, as the driver refuses the CPU's memory by its address, issue 44. Whether it takes a
+        //  file mapping is tried once, in Precompile, and only the log says so)
+        {"RX_D3D12_SHARE_TRIAL", "1"},
         // (and one that is large all the same never gets to the driver, which stopped in one of 300 KB and took the picture with it.
         //  On 4.0.46 one of 211 KB was made in 16 s, and the driver stopped in one of 220. With their writes' search in a loop the
         //  culling's should be under 100, so that none should be left out)

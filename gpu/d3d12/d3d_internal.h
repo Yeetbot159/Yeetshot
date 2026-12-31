@@ -779,6 +779,9 @@ void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool draw, bool
 /// whether those are made again from their shaders later (Intel's draw faster so; the console's memory has no room for a second); whether it has key's
 /// for the game to read (draw: as above; the file may hold draws' from before their trial was lost)
 bool pipestore_on();
+/// (d3d_share_trial.cpp, in the launcher's Precompile) RX_D3D12_SHARE_TRIAL=1: once a driver, whether it opens a file mapping as a heap, which the
+/// log says. false: the device is lost
+bool share_trial();
 bool pipestore_draws();
 bool pipestore_remakes();
 bool pipestore_has(const PipeKey& key, bool draw);

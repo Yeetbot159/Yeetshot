@@ -39,6 +39,7 @@ int prepare(const LongshotPrepareAsk& ask, PrepareFollow& follow) {
     if (!dev.dev && !device_create()) return LONGSHOT_PREPARE_NO_RENDERER;
     stall_start();   // (jobs_tick: a compiler that sticks gives its worker up)
     if (!roots_ready()) return device_there() ? LONGSHOT_PREPARE_NO_RENDERER : LONGSHOT_PREPARE_LOST;
+    if (!share_trial()) return LONGSHOT_PREPARE_LOST;
     std::vector<PreparedProgram> programs;
     if (ask.workers > 0) job_workers_set(ask.workers);
     PrepareEnd end = prepare_list(ask.list ? ask.list : "", follow, programs);
