@@ -10,12 +10,12 @@
 
 namespace d3d {
 
-/// 0 normal, 1 soft (the limit less 400 MB), 2 hard (less 150 MB), 3 at the limit. No limit (0): always 0
+/// 0 normal, 1 soft (the limit less 600 MB), 2 hard (less 150 MB), 3 at the limit. No limit (0): always 0
 inline int pressure_level(uint64_t used_mb, uint64_t limit_mb) {
     if (!limit_mb) return 0;
     if (used_mb >= limit_mb) return 3;
     if (limit_mb > 150 && used_mb >= limit_mb - 150) return 2;
-    if (limit_mb > 400 && used_mb >= limit_mb - 400) return 1;
+    if (limit_mb > 600 && used_mb >= limit_mb - 600) return 1;
     return 0;
 }
 

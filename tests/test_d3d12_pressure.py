@@ -93,7 +93,7 @@ void all(int n) {
     CHECK(done == n);
 }
 int main() {
-    CHECK(pressure_level(9000, 0) == 0 && pressure_level(4600, 5024) == 0 && pressure_level(4624, 5024) == 1);
+    CHECK(pressure_level(9000, 0) == 0 && pressure_level(4600, 5024) == 1 && pressure_level(4624, 5024) == 1);
     CHECK(pressure_level(4874, 5024) == 2 && pressure_level(5058, 5024) == 3);
     CHECK(pressure_workers(2000, 5024, 0, 3) == 3 && pressure_workers(4700, 5024, 0, 3) == 1 && pressure_workers(5100, 5024, 0, 3) == 1);
     CHECK(pressure_workers(5100, 5024, 0, 0) == 0 && pressure_workers(5100, 0, 2, 3) == 3 && pressure_workers(5100, 5024, 9, 1) == 1);
@@ -102,7 +102,7 @@ int main() {
     CHECK(pressure_workers(3000, 5024, 2, 3) == 3 && pressure_workers(3900, 5024, 2, 3) == 2);
     CHECK(pressure_replaces(2000, 5024, 1, 2, 7) && !pressure_replaces(2000, 5024, 3, 0, 8) && pressure_replaces(9000, 0, 1, 2, 0));
     CHECK(!pressure_replaces(4700, 5024, 1, 2, 0) && pressure_replaces(5024, 5024, 3, 0, 0));
-    CHECK(pressure_replaces(4100, 5024, 1, 2, 0) && !pressure_replaces(4300, 5024, 1, 2, 0));   // (room for all three's memory yet?)
+    CHECK(pressure_replaces(3900, 5024, 1, 2, 0) && !pressure_replaces(4000, 5024, 1, 2, 0));   // (room for all three's memory yet?)
     CHECK(pressure_making(1, true, 0, 1, 1) == 1 && pressure_making(0, false, 1, 1, 1) == 2 && pressure_making(2, true, 0, 1, 1) == 2);
     // (a Series S at 4,585 MB, 141 waiting: small ones go on, one beside a large one; none in the last 150 MB)
     CHECK(pressure_small(0, 4585, 5024, 0, 2) && pressure_small(0, 4585, 5024, 1, 0) && !pressure_small(0, 4585, 5024, 1, 1));
