@@ -4,13 +4,13 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 22:30 UTC)
+## Where things stand (2026-12-31, 22:20 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.185** (`97fb7d53`), its files checked, with the
-  texture tool's fix, the rest of the review and the waits at the memory limit (the sign); before it 4.3.0.182 (183 and 184 failed at a test)
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.186** (`bca21dc9`), with the water change and the
+  shared pipelines. Next: **4.3.0.187**, started 22:20 UTC, with the two fixes from issue 59's logs. **When it is out, say so on issue 59** (promised there)
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
-- The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Issue 49 was answered. Nobody waits for an answer.
+- The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 got what its logs show and waits for the build.
 
 ## Open
 | What | Known | Next step |
@@ -39,7 +39,9 @@ from the game.
 - **Fail on this Linux machine and mean nothing:** `test_d3d12_warp`, `test_bc_storage_views`, `test_xbox_renderer_start` (need arguments),
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
   `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
-  `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++). `test_pipeline_tour` can fail in the full run and passes alone.
+  `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
+  `test_lifter` stops at two old complaints: clippy's in `game/crates/content/src/ainb/add.rs:1086`, and `the_renderer_names_no_program_of_ours`
+  (widescreen mod), as the ray tracing files in `gpu/vk` name the fog's program `1a7482c0ec9991ea` and always have; `cargo test --no-fail-fast` runs the rest. `test_pipeline_tour` can fail in the full run and passes alone.
 - **The ROMFS scripts run on the console's Python 3.14**, whose `zstandard` is `scripts/romfs-optimise/zstandard.py`, a small part of the real one. Before a nightly:
   `uv venv -p 3.14 v && uv pip install -p v/bin/python numpy texture2ddecoder && LONGSHOT_NEED_DECODER=1 v/bin/python -I -B tests/test_romfs_optimise.py`.
 - **Rust:** `CARGO_INCREMENTAL=0 cargo test -p <crate>`; `rustfmt --edition 2024 --config-path . <files>`.
