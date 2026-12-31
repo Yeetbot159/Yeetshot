@@ -161,6 +161,17 @@ inline RunEnd run_end(const LastRun::Before& run, uint64_t free_now_mb, const st
     return end;
 }
 
+// A game that said nothing, whose memory was not full, and that stood still for its last seconds: the console holds a program that crashed
+// still while it saves the dump. Three ends of a Series X did so, 5 s each at some 4,550 of 5,120 MB (issue 42); a memory that is full
+// ends in the same way, and is judged before
+inline void judge_frozen(CrashSaid& said, const std::vector<LastMinute::Sample>& last) {
+    if (said.why != CrashSaid::Why::unknown || last.size() < 2 || last.back().window_ms < 3000) return;
+    said.what = "The game stood still for its last seconds and then stopped without a word, its memory not full. A console does that to a program that "
+                "crashed, while it saves a crash dump.";
+    said.advice = "Start the game again. If it happens at the same place, send the report. The console's Dev Portal may list the dump under Crash data: "
+                  "never post it, YeetShot's crash_dump.py reads the reason out of it.";
+}
+
 // A game that said nothing, and that the console kept a copy of
 inline void judge_copy(CrashSaid& said, uint64_t copy_mb) {
     if (said.why != CrashSaid::Why::unknown || !copy_mb) return;

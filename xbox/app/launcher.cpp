@@ -239,7 +239,7 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     const std::string game = lx::last_lines(base / "Longshot" / "longshot_log.txt", kGameLog), launcher = lx::last_lines(log, kLauncherLog);
     lx::CrashSaid said = lx::what_crashed(game, launcher);
     const std::vector<lx::LastMinute::Sample> memory = g_last_minute.read();
-    if (!now) lx::judge_memory(said, memory, allowed), lx::judge_copy(said, copy_mb);
+    if (!now) lx::judge_memory(said, memory, allowed), lx::judge_frozen(said, memory), lx::judge_copy(said, copy_mb);
     const std::time_t t = std::time(nullptr);
     std::tm at{};
     localtime_s(&at, &t);

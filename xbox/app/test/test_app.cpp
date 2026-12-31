@@ -570,6 +570,18 @@ static void test_last_minute() {
     auto known = judged({{"b", 5071}}, "");
     lx::judge_copy(known, 5000);
     CHECK(known.what.find("memory was full") != std::string::npos, "a reason that is known stays");
+    // (issue 42: 5 s of nothing at the very end, its memory not full; a window that answers, or a full memory, is another end)
+    auto frozen = judged({{"b", 4581}}, "");
+    lx::judge_frozen(frozen, {{"14:18:30", 4581, 4566, 194, 0}, {"14:18:35", 4563, 4547, 194, 4047}});
+    CHECK(frozen.why == lx::CrashSaid::Why::unknown && frozen.what.find("crash dump") != std::string::npos, "a crash the console held still for");
+    auto quick = judged({{"b", 4581}}, "");
+    const std::string before = quick.what;
+    lx::judge_frozen(quick, {{"14:18:29", 4581, 4566, 194, 0}, {"14:18:30", 4581, 4566, 194, 16}});
+    lx::judge_frozen(quick, {});
+    CHECK(quick.what == before, "one that did not stand still");
+    auto filled = judged({{"b", 5071}}, "");
+    lx::judge_frozen(filled, {{"14:18:30", 5071, 5060, 194, 0}, {"14:18:35", 5071, 5060, 194, 4047}});
+    CHECK(filled.what.find("memory was full") != std::string::npos, "a full memory stays the reason");
     CHECK(lx::stood_still({{"10:28:46"}, {"10:28:47"}, {"10:29:08"}, {"10:29:14"}}) == "Nothing ran for 21 s, from 10:28:47 to 10:29:08", "the longest gap");
     CHECK(lx::stood_still({{"23:59:58"}, {"00:00:05"}}) == "Nothing ran for 7 s, from 23:59:58 to 00:00:05", "over midnight");
     CHECK(lx::stood_still(all).empty() && lx::stood_still({}).empty() && lx::stood_still({{"a"}, {"10:00:00"}, {"09:59:59"}}).empty(), "no gap; no time; a clock set back");

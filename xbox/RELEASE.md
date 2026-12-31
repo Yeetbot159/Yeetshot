@@ -21,6 +21,11 @@ bright sky was painted into the shape. On a Series S dozens of things were left 
 - **A thing now appears once its colours can be drawn.** Until then it is missing, not white. This fits what a player saw, but no console has confirmed it. If
   something is still too bright, please say what.
 
+## Black flashes (issue 45)
+A shadow map tells the light what stands in its way. When one was missing, as happens while the memory is full or shaders are still being made, everything
+that light reaches counted as in the shade. A Series S's log had 10 to 35 such reads in every picture in its last minutes, the sun's own maps among them.
+- **A missing shadow map now means no shadow, not darkness.** This fits the black flashes a player saw, but no console has confirmed it.
+
 ## Less work for the processor in every picture
 YeetShot copies what the game writes to memory over to the graphics processor. On a Series S that took about 10 ms in every picture, and a picture has 16 ms
 at 60 a second. Most of it looks like one question to the system, asked again for every small piece.
@@ -31,6 +36,11 @@ On a Series X the game stood still for five seconds while a new area loaded, and
 - **Shaders now have as much stack memory to be made in as on a PC: 8 MB.** On the console it was 1 MB, which a large shader can use up, and then the game
   ends just like this. Whether that was the reason is not proven.
 - **If it does run out, the log and the crash report now say so.** Until now nothing could.
+- **The report no longer blames the console for such an end.** Three of that Series X's crashes stood still for the same five seconds, which is how a console
+  ends a program that crashed: it saves a crash dump first.
+- **The reason can now be read out of that dump.** The Dev Portal lists it under Crash data. Download it to your PC and run
+  [`crash_dump.py`](https://github.com/Yeetbot159/Yeetshot/blob/xbox-series-5gb/xbox/tools/crash_dump.py) on it. **Never post the dump itself**: it is a copy of
+  the game's memory. What the script prints is only the error and where it happened.
 
 ## The end of a build no longer looks like a failure (issue 43)
 At the end YeetShot joins the game's 623 files. Its first try never worked on a console and said so on the screen. The second try worked, but first copied over
