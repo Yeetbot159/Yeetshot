@@ -591,6 +591,12 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         &p.out,
         r,
     )?;
+    // (usually well under a minute; it goes with the end of the step, or of a build that stops here)
+    let mut slow = Some(build_core::doing::watch(
+        r,
+        "reading your game files",
+        if crate::read::xbox() { "the console" } else { "the PC" },
+    ));
     let _read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
@@ -672,9 +678,11 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                 r.log(format!("the mods' ExeFS patches: {} files applied", patches.applied));
             }
             r.progress(0.5);
+            build_core::doing::at("making the image of", &p.work.exefs);
             let hle = crate::hle::for_exefs(&p.root, &p.work.exefs, r)?;
             st.game.image(&p.work.exefs, &mut patches, &hle, &p.work.image, r)?;
             r.progress(1.0);
+            slow.take();
             clock.done("read");
 
             // (the mods' own hook sites: the accepted ones, placed by the lift)

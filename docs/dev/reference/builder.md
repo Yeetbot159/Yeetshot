@@ -545,6 +545,7 @@ own builder, compiled, its pack attached (a commit from before the pack was appe
     build/                     the compile's: obj/, the game, the renderer, compile_state.json (each unit's time)
     build_times.json           the last 20 builds' times
     build.log                  the last build's log
+    build.previous.log         the log of the one before
   store/                       shared by every work folder (LONGSHOT_STORE or dev's --store names another)
     compile/v1/objects/, manifests/   the object store, by key (v1: its layout's version; an earlier layout beside it goes
                                after a build)

@@ -22,6 +22,7 @@ pub mod control;
 pub mod crash_block;
 pub mod curl;
 pub mod cursor_clip;
+pub mod doing;
 pub mod driver_caches;
 pub mod env_line;
 pub mod env_own;

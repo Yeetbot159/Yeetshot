@@ -239,7 +239,7 @@ impl ReadStage {
 }
 
 /// The game built is the Xbox app's module: the app names the romfs at each start, so none in the game folder is read.
-fn xbox() -> bool {
+pub(crate) fn xbox() -> bool {
     std::env::var("LONGSHOT_XBOX").as_deref() == Ok("1")
 }
 
@@ -326,6 +326,7 @@ pub fn read_exefs_of(
     let mut read = GameRead::default();
     match game {
         GameSource::Nup(p) => {
+            build_core::doing::at("reading", p);
             let n = Nup::open(p)?;
             let t = n.pick_title(None)?;
             // (beside its place, then renamed: a read stopped half way leaves no exefs that looks whole)
@@ -348,10 +349,13 @@ pub fn read_exefs_of(
             checks::refuse_dump_links(from)?;
             fsx::copy_tree(from, exefs)?; // (unpacked in the copy: the player's dump stays as it is)
             for rel in fsx::files_under(exefs)? {
-                nso::unpack_in_place(&exefs.join(rel))?;
+                let file = exefs.join(rel);
+                build_core::doing::at("unpacking", &file);
+                nso::unpack_in_place(&file)?;
             }
         }
     }
+    build_core::doing::at("checking", exefs);
     checks::check_modules(exefs)?;
     checks::check_build_in(exefs, builds)?;
     read.build_id = checks::main_build_id(exefs)?;

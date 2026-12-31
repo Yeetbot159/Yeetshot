@@ -55,7 +55,7 @@ The app keeps its logs in the `Longshot` folder of the drive the game is on:
 - `launcher.log`: the app's own, with its version, the console, the time, and the lines that say why there is no picture
   (`launcher_previous.log`: an older, long one);
 - `longshot_log.txt`: the game's, from its last start (`longshot_log_previous.txt`: the start before);
-- `build.log`: the build's.
+- `build.log`: the build's; `build.previous.log`: that of the build before.
 
 With **Build storage** on internal, the game's log is in the `Longshot` folder of the app's own storage instead. When the game has
 sound and no picture, leave it running for a minute before you close it: `launcher.log` then says how far it got. None of the three

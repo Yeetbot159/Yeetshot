@@ -783,6 +783,14 @@ int main() {
         CHECK(joins.words(u + 5000).find("try 2 in 15 s") != std::string::npos && joins.words(u).find("the linker is") == std::string::npos, "its wait");
         says("  (the linker runs)");
         CHECK(joins.words(u + 21000).find("  |  the linker is running (try 2)") != std::string::npos, "and its next try");
+        // (the first step standing still: what to do, not the file it is at, which is for the log)
+        lx::BuildProgress reads;
+        reads.line(R"({"v":1,"type":"build_progress","fraction":0.0009,"seconds":0})", u);
+        reads.line(R"x({"v":1,"type":"log","text":"  (reading your game files takes longer than usual: 6 min, it did nothing for 5 min: restart the console, then build again) at copying E:\\Longshot\\game\\exefs\\main"})x", u);
+        CHECK(reads.words(u).ends_with("  |  reading your game files takes longer than usual: 6 min, it did nothing for 5 min: restart the console, then build again"),
+              "the first step says that it stands still");
+        reads.line(R"({"v":1,"type":"stage","stage":"lift","text":"Translating the game's code"})", u);
+        CHECK(reads.words(u).find("reading") == std::string::npos, "and no more once it is over");
         // (one that stood still is followed by the next at once: no file was refused)
         lx::BuildProgress stood = b;
         stood.line(R"x({"v":1,"type":"log","text":"  (the next one has one thread, which takes longer: linking again in 0 s, try 2)"})x", u);

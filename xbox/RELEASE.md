@@ -41,7 +41,10 @@ At the end YeetShot joins the game's 623 files. Its first try never worked on a 
   did nothing for 20 minutes, and one that works after two hours at most. The screen says each minute whether it works.
 - **A linker that stands still is noticed after 3 minutes.** On a Series X it worked for one minute and then did nothing at all, on the internal drive as well.
   YeetShot now stops it and links again with one thread. If the app was closed in the middle of a link, the next build does so from the start. Why it stands
-  still is not known yet, so whether this helps is not either. The log says how far it had come.
+  still is not known yet. One Series X that failed three times linked with this version. The log says how far it had come.
+- **A first step that stands still says so.** On a Series S "Reading your game files" stood 20 minutes at 0.0%. It is usually short, so each minute past the first
+  is now told, with whether it still works, and after 5 minutes of nothing what to do: restart the console and build again. Why it stood still is not known.
+- **The log of the build before is kept**, as `build.previous.log` beside `build.log`. Building again wrote over the log that said where it had stopped.
 - If your USB drive is slow, **Build storage: Internal** is much faster at this step. The first build there compiles everything again.
 
 ## Saving pipelines did not work on one Series X (issue 42)

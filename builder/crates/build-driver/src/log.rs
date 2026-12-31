@@ -17,6 +17,9 @@ pub fn for_log(who: &Who, line: &str) -> String {
     s
 }
 
+/// The log of the build before, beside `build.log`
+pub const PREVIOUS: &str = "build.previous.log";
+
 /// stdout, and the log files.
 pub struct Tee {
     out: Box<dyn Write + Send>,
@@ -37,6 +40,10 @@ impl Tee {
         for f in files {
             if let Some(dir) = f.parent() {
                 let _ = std::fs::create_dir_all(dir);
+            }
+            // (a build that stood still is built again, and the new log was written over the one that said where)
+            if f.file_name().is_some_and(|n| n == "build.log") && std::fs::metadata(f).is_ok_and(|m| m.len() > 0) {
+                let _ = std::fs::rename(f, f.with_file_name(PREVIOUS));
             }
             match std::fs::File::create(f) {
                 Ok(h) => opened.push(h),
@@ -116,6 +123,21 @@ mod tests {
         drop(tee);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "first\nsecond\n");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_log_of_the_build_before_is_kept() {
+        let d = crate::scratch("log-previous");
+        let (f, other) = (d.join("build.log"), d.join("mine.log"));
+        for n in 1..=3 {
+            let mut t = Tee::new(Box::new(std::io::sink()), &[&f, &other], |error| panic!("{error}"));
+            writeln!(t, "build {n}").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "build 3\n");
+        assert_eq!(std::fs::read_to_string(d.join(PREVIOUS)).unwrap(), "build 2\n");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "build 3\n");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3, "a file the player named is only written again");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

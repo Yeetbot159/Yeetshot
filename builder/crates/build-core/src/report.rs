@@ -634,15 +634,20 @@ impl Reporter {
         self.send(Event::Progress { stage, fraction, overall: lo + (hi - lo) * fraction });
     }
 
+    /// This reporter again, for a thread of its own: the same output and observer.
+    pub(crate) fn shared(&self) -> Reporter {
+        Reporter {
+            format: self.format,
+            state: Arc::clone(&self.state),
+            observer: self.observer.clone(),
+            dispatch: OnceLock::new(),
+        }
+    }
+
     /// Route worker diagnostics through this build's writer and observer, including on worker threads.
     pub fn trace(&self, emit: impl FnOnce()) {
         let dispatch = self.dispatch.get_or_init(|| {
-            let sink = Reporter {
-                format: self.format,
-                state: Arc::clone(&self.state),
-                observer: self.observer.clone(),
-                dispatch: OnceLock::new(),
-            };
+            let sink = self.shared();
             tracing::Dispatch::new(tracing_subscriber::registry().with(Diagnostics(move |event| sink.send(event))))
         });
         tracing::dispatcher::with_default(dispatch, emit);

@@ -13,6 +13,7 @@
 //!     build/                       the compile's: objects, the executable, the renderer, compile_state.json
 //!     build_times.json             the builds' times
 //!     build.log                    the last build's log
+//!     build.previous.log           the log of the one before
 //!     game_folder.txt              the game folder it builds: a work folder whose game folder is gone is let go
 //!   store/                         shared by every work folder (--store or LONGSHOT_STORE names another)
 //!     compile/v1/objects, manifests  the object store (build_compile::store, its layout's version), by key

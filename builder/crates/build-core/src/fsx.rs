@@ -187,6 +187,7 @@ pub fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool> {
 
 /// A folder and everything under it removed; nothing to do if it is not there.
 pub fn remove_tree(path: &Path) -> Result<()> {
+    crate::doing::at("removing", path);
     match fs::remove_dir_all(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(crate::Error::io(path, e)),
         _ => Ok(()),
@@ -314,9 +315,10 @@ pub fn link_tree(from: &Path, to: &Path) -> Result<Placed> {
 /// A tree of files copied under `to` as it is under `from`.
 pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     for rel in files_under(from)? {
-        let dst = to.join(&rel);
+        let (src, dst) = (from.join(&rel), to.join(&rel));
+        crate::doing::at("copying", &src);
         parent_made(&dst)?;
-        patient(|| fs::copy(from.join(&rel), &dst)).at(&dst)?;
+        patient(|| fs::copy(&src, &dst)).at(&dst)?;
     }
     Ok(())
 }

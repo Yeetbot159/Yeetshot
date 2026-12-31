@@ -184,6 +184,8 @@ private:
             // (each minute, "(the linker runs: 12 min, it works)": a player could not tell a slow drive's from one that hangs, issue 43)
             const size_t from = at + 18;
             step_ = "the linker is running: " + text.substr(from, text.find(')', from) - from);
+        } else if (const size_t at = text.find("(reading your game files takes longer than usual: "); at != std::string::npos) {
+            step_ = text.substr(at + 1, text.find(')', at) - at - 1);   // (a Series S stood here for 20 minutes, issue 43)
         }
     }
 
