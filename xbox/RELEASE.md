@@ -1,4 +1,4 @@
-# YeetShot Xbox Series S and X D3D12 (v4.2.1.0) - Bright spots and a lighter processor load
+# YeetShot Xbox Series S and X D3D12 (v4.2.1.0) - Bright spots, silent crashes and a build that says what it does
 
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
@@ -20,10 +20,22 @@ YeetShot copies what the game writes to memory over to the graphics processor. O
 at 60 a second. Most of it looks like one question to the system, asked again for every small piece.
 - **It is now asked once for all the pieces.** How much time this saves on a console is not known yet. The log now shows it.
 
+## Crashes without a word (issue 42)
+On a Series X the game stood still for five seconds while a new area loaded, and was gone. Its memory was not full, and the log said nothing.
+- **Shaders now have as much stack memory to be made in as on a PC: 8 MB.** On the console it was 1 MB, which a large shader can use up, and then the game
+  ends just like this. Whether that was the reason is not proven.
+- **If it does run out, the log and the crash report now say so.** Until now nothing could.
+
+## The end of a build no longer looks like a failure (issue 43)
+At the end YeetShot joins the game's 623 files. Its first try never worked on a console and said so on the screen. The second try worked, but first copied over
+1 GB, for minutes on a USB drive, without a word. A player restarted the console there, three times.
+- **The first try is gone on the console**, and with it its message.
+- **The screen says how far the copy is**, when the drive writes the last of it, and when the linker runs. Please let it finish.
+
 ## Saving pipelines did not work on one Series X (issue 42)
 Since 4.2.0 Precompile tests whether your console can save its pipelines. A first Series X has tried, with a test build: its graphics driver gave up, and
-YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds about 240 of the slowest
-in memory, as before 4.2.0. Whether other consoles can save them is not known yet.
+YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds them in memory
+until YeetShot closes. On that Series X all 4,076 for the game's compute shaders took 14 minutes. Whether other consoles can save them is not known yet.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
