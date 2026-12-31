@@ -27,6 +27,9 @@ A Series S player's logs from Hyrule Field showed two mistakes of ours. They are
   and what they draw was missing. Now each is given room by its size, and the next one follows after 2 seconds, not 20.
 - **Every new shader cost 5 seconds** once less than 64 MB was left, even the smallest. The picture stood still for up to 21 seconds. Small ones now
   wait only for the little memory they need.
+- **What found no room was tried again and again**, about 1,600 times in every picture, and the memory was counted anew four times a second, some 50 ms each,
+  while the game waited. YeetShot now tries again after a tenth of a second and leaves the counting to another thread. How many more pictures a second
+  that gives is not known yet.
 - The memory still gets full in Hyrule Field on a Series S, and the console can still close the game then. That is not solved.
 
 ## Share your pipelines, and Precompile makes them for everybody

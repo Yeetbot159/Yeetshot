@@ -1808,6 +1808,11 @@ bool storage_all_zero(uint64_t gpu, uint64_t size);
 
 /// A texture's resource made (null: none; logged). whole: at its own size, though its storage is all zero (a copy's side)
 Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot, bool whole = false) {
+    // (one there was no room for is tried again after a while, not at each draw that samples it: some 1,600 tries a picture, each with
+    // the driver asked for its size, in a Series S's log at 7 fps, https://github.com/yeetbot159/yeetshot/issues/59)
+    static NoRoom no_room;   // (replay_mu)
+    const uint64_t storage_end = t->gpu + std::max<uint64_t>(t->L.size, 1);
+    if (no_room.waits(t->gpu, storage_end, work_clock())) return slot.reset(), nullptr;
     slot = std::make_unique<Tex>();
     Tex* x = slot.get();
     x->d = t->d, x->L = t->L, x->gpu = t->gpu, x->f = f;
@@ -1877,6 +1882,7 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
     } else {
         const uint64_t takes = allocation_of(rd).SizeInBytes;
         if (takes != ~0ull && !memory_room(takes, "a sampled texture")) {
+            no_room.refused(t->gpu, storage_end, work_clock());
             slot.reset();   // (nothing kept of it: asked for again, it is tried again)
             return nullptr;
         }
@@ -3182,6 +3188,7 @@ void console_count() {
     if (uint64_t (*const ask)() = console_bytes.load(std::memory_order_acquire)) memory.count(MemoryCount::kConsole, ask);
 }
 void own_count() { memory.count(MemoryCount::kOwn, private_commit_bytes); }
+std::atomic<bool> own_wanted{false};                      // (memory_room: hard_limit_level's thread counts at once)
 
 /// The heaps' memory that was freed and is kept for the next allocation, given back to the system: a shader's conversion frees
 /// tens of MB that way, which count against the limit still. The process's every heap (HeapOptimizeResources; Windows 8.1)
@@ -3260,7 +3267,7 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                              (unsigned long long)(private_commit_bytes() >> 20));
                     said = true;
                 }
-                for (int ms = pressure_count_ms(mb, hard_limit_mb()); ms > 0; ms -= 100) {
+                for (int ms = pressure_count_ms(mb, hard_limit_mb()); ms > 0 && !own_wanted.exchange(false, std::memory_order_relaxed); ms -= 100) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                     console_count();
                 }
@@ -3324,8 +3331,15 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
         pool_trim(0);   // (the resources kept for the next targets first)
         static int64_t own_at = 0, console_at = 0;
         const int64_t now = work_clock();
-        if (!own_at || now - own_at > 250'000'000) own_at = now, own_count();   // (some 50 ms: not for each)
         if (!console_at || now - console_at > 5'000'000) console_at = now, console_count();
+        // (the process's own takes some 50 ms. Counted here every 250 ms, that was a sixth of the replay's time for as long as something
+        // found no room, and changed nothing: the console's count is the larger, https://github.com/yeetbot159/yeetshot/issues/59. Here
+        // only where the console does not say; else its thread counts, when that count, with what was made since, is all in the way)
+        if (const uint64_t says = memory.of(MemoryCount::kConsole); !says) {
+            if (!own_at || now - own_at > 250'000'000) own_at = now, own_count();
+        } else if (says + bytes <= limit && !memory.fits(bytes, limit)) {
+            own_wanted.store(true, std::memory_order_relaxed);
+        }
         // (the picture before pipelines nothing draws with: 109 targets were refused in a Series S's log at 4,930 MB, where the slow ones
         // made ahead went only at 5,024, https://github.com/yeetbot159/yeetshot/issues/39. A few at a time: some took minutes to make)
         for (int i = 0; target && i < 2 && !memory.fits(bytes, limit) && warm_give(); i++) {}

@@ -4,13 +4,13 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 22:20 UTC)
+## Where things stand (2027-01-01, 00:00 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.186** (`bca21dc9`), with the water change and the
-  shared pipelines. Next: **4.3.0.187**, started 22:20 UTC, with the two fixes from issue 59's logs. **When it is out, say so on issue 59** (promised there)
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.187** (`e9915b59`), its files checked, with the two
+  fixes from issue 59's logs; the tester was told on issue 59. Next: **4.3.0.188**, started 2027-01-01 00:00 UTC, with fewer tries at the memory limit (Log). Its run may still need checking
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
-- The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 got what its logs show and waits for the build.
+- The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
 
 ## Open
 | What | Known | Next step |
@@ -57,6 +57,15 @@ from the game.
 - A scheduled task looks for new issues and comments every two hours. It runs in the owner's Claude session: without credits nobody looks, so look yourself.
 
 ## Log
+### 2027-01-01
+- **Work done for nothing at the memory limit (issue 59's logs).** 56,000 requests refused in 5 s, 1,600 a picture at 7 fps, each asked of the driver again; and
+  `memory_room` counted the process's own memory (some 50 ms) on the replay's thread every 250 ms, though the console's count is the larger. Now: a refused texture
+  waits 100 ms (`tex_make`, `NoRoom`), the count is left to its thread where the console says (`own_wanted`), and a pool open in runs that finds no room becomes one
+  in parts, so that its blocks wait together (`pool_grow`). Tests: `test_d3d12_target_room`, `test_d3d12_pool_parts`, broken five ways on purpose. **The gain is not measured**:
+  compare `the replay's last 5.0 s` near the limit. In those logs the time under "presents under the lock" is only the wait for the replay.
+- **Next for the memory itself:** wait for the `hold nothing but zeros` line. If much of the 214 MB pool is empty, leave the empty blocks out of its copy (they read as 0 either
+  way), but a block the game writes to later must be opened then.
+
 ### 2026-12-31
 - **Issue 59's logs read (Series S, 4.3.0.180, Hyrule Field).** From the log: 498 to 501 large pipelines waited for 40 minutes at 4,933 to 4,949 MB, as one only began under 4,920.
   Now each by its size, the next one 2 s later (`gpu/d3d12/d3d_pressure.h` `pressure_takes`, `pressure_waited_next`; `d3d_jobs.cpp`). And every pipeline was waited

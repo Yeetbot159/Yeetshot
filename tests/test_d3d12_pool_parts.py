@@ -6,6 +6,7 @@ buffers fail once they are past the room there is:
 - a pool with holes keeps the runs that did open, and a part there is no room for is not asked for at each use;
 - a view there is no room for whole is refused rather than bound short, one that is there already is still bound;
 - the rest is copied a piece a present once there is room, and is all there then; a pool there is room for is one buffer as before;
+- a pool with holes that finds no room later on is one in parts from there: its blocks wait together, not each for itself;
 - a pool that has parts keeps them apart: no part is copied again for a neighbour's sake.
 No GPU, driver or game file:
 
@@ -266,6 +267,24 @@ int main() {
     CHECK(asked_system <= 2);
     // more of a block than what was asked about before is looked at
     CHECK(!bound(55 * M + 983040, 100) && bound(55 * M + 983040, 131072));
+    // a pool with holes, all of it open, and then no room for more: hundreds of blocks of it wait together, the system not asked for
+    // each; there is room again: what is used is opened, and the rest is not copied on
+    pools.push_back({81 * M, 95 * M});
+    std::fill(committed.begin() + 83 * 256, committed.begin() + 95 * 256, 0);
+    room = in_use + 3 * M;
+    CHECK(bound(81 * M, 5000) && opened[81 * M]->split && !opened[81 * M]->parts);
+    std::fill(committed.begin() + 85 * 256, committed.begin() + 95 * 256, 1);
+    generation++, room = in_use, tried = asked_system = 0;
+    for (uint64_t i = 0; i < 150; i++) CHECK(!bound(85 * M + i * 65536, 100));
+    CHECK(tried == 1 && asked_system <= 4 && bound(81 * M, 5000));
+    clock_ns += NoRoom::kWaitNs, room = in_use + 40 * M;
+    CHECK(bound(90 * M, 5000) && opened[81 * M]->parts);
+    was = in_use;
+    for (int i = 0; i < 10; i++) {
+        for (auto& [lo, o] : opened) if (lo != 81 * M) o->fill_at = o->hi;
+        pools_fill();
+    }
+    CHECK(in_use == was);
     puts("ok");
     fflush(stdout);
     _Exit(0);

@@ -650,8 +650,12 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     static int told, failed;
     bool opened_it = false;
     if (!r) {
-        if (hr == E_OUTOFMEMORY) no_room.refused(asked, asked_to, work_clock());
-        else o.bare[lo & ~(kOpenAlign - 1)] = hi;
+        if (hr == E_OUTOFMEMORY) {
+            // (a copy open in runs is one in parts from here on, so that its blocks wait together: each tried for itself, with the system
+            // asked for its pages, https://github.com/yeetbot159/yeetshot/issues/59. Only what its draws use of it is opened, as before)
+            if (!o.parts && copy_pools()) o.parts = true, o.fill_at = o.hi;
+            no_room.refused(o.parts ? o.lo : asked, room_to(hi), work_clock());
+        } else o.bare[lo & ~(kOpenAlign - 1)] = hi;
         if (failed++ < 16)
             logf("d3d12: pool %#llx: %#llx-%#llx of it did not open (%#lx)", (unsigned long long)o.lo, (unsigned long long)a,
                  (unsigned long long)b, (unsigned long)hr);
