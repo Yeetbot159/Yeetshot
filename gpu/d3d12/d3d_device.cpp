@@ -102,6 +102,12 @@ int env_int(const char* name, int otherwise) {
 int env_int_lean(const char* name, int otherwise) { return env_int(name, otherwise); }
 void thread_named(const wchar_t* what) {
     SetThreadDescription(GetCurrentThread(), (std::wstring(L"mkw_vk d3d12 ") + what).c_str());
+    // (room for the handler that tells the log, were this thread's stack to run out: host/mkw_glue.c stack_ran_out. By name: not every
+    // console's kernel32 is known to have it)
+    using Guarantee = BOOL(WINAPI*)(PULONG);
+    static const auto guarantee = reinterpret_cast<Guarantee>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "SetThreadStackGuarantee")));
+    ULONG room = 32 << 10;
+    if (guarantee) guarantee(&room);
 }
 void* thread_handle() {
     HANDLE h = nullptr;

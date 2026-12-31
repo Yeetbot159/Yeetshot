@@ -244,13 +244,29 @@ static LONG CALLBACK commit_on_touch(EXCEPTION_POINTERS *info) {
    back for that 64 KB, so the line, the notice and the crash report have a stack to run on */
 enum { STACK_ROOM = 0x10000, STACK_SPARE = 1 << 20 };
 static void *volatile stack_spare;
+
+/* (longshot) A stack that really ran out leaves its thread no room to say so: the crash report died there, and a console's game had
+   "stopped without a word" (issue 42). So another thread, started with the handlers, writes the line while this one waits */
+static HANDLE ran_out_go, ran_out_told;   /* (events; no thread to tell while they are null) */
+static EXCEPTION_POINTERS *ran_out_of;
+static const NT_TIB *ran_out_tib;
+static LONG stack_ran_out(EXCEPTION_POINTERS *info) {
+    static volatile LONG taken;   /* (the first alone) */
+    if (ran_out_go && !InterlockedExchange(&taken, 1)) {
+        ran_out_of = info, ran_out_tib = (const NT_TIB *)NtCurrentTeb();
+        SetEvent(ran_out_go);
+        WaitForSingleObject(ran_out_told, 5000);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 static LONG CALLBACK stack_on_touch(EXCEPTION_POINTERS *info) {
     if (info->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
     char *const limit = (char *)((NT_TIB *)NtCurrentTeb())->StackLimit;
     MEMORY_BASIC_INFORMATION mbi;
-    if (!VirtualQuery(limit - 1, &mbi, sizeof mbi) || mbi.State != MEM_RESERVE) return EXCEPTION_CONTINUE_SEARCH;
+    if (!VirtualQuery(limit - 1, &mbi, sizeof mbi) || mbi.State != MEM_RESERVE) return stack_ran_out(info);
     const size_t left = (size_t)(limit - (char *)mbi.AllocationBase);
-    if (left < 2 * STACK_ROOM) return EXCEPTION_CONTINUE_SEARCH;   /* (it really ran out) */
+    if (left < 2 * STACK_ROOM) return stack_ran_out(info);   /* (it really ran out) */
     char *const room = limit - STACK_ROOM;
     int ms = 0;
     while (!VirtualAlloc(room, STACK_ROOM, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD)) {
@@ -400,6 +416,34 @@ static int unwind_step(CONTEXT *ctx, StackRange s) {
 }
 #endif
 
+#ifdef _WIN32
+/* The thread stack_ran_out tells: whose stack it was, as far as the log can say, and its frames. Not a "CRASH" line: whoever made
+   the thread may have a handler of its own for it. The app's crash report knows the words (xbox/app/crash_report.h) */
+static DWORD WINAPI ran_out_main(void *unused) {
+    (void)unused;
+    WaitForSingleObject(ran_out_go, INFINITE);
+    CONTEXT ctx = *ran_out_of->ContextRecord;
+    const StackRange stack = {(uint64_t)ran_out_tib->StackLimit, (uint64_t)ran_out_tib->StackBase};
+    MEMORY_BASIC_INFORMATION mbi;
+    const uint64_t from = VirtualQuery((void *)stack.lo, &mbi, sizeof mbi) ? (uint64_t)mbi.AllocationBase : stack.lo;
+    char hb[1024];
+    int n = snprintf(hb, sizeof hb, "mem: a thread's stack ran out, all %llu KB of it:", (unsigned long long)((stack.hi - from) >> 10));
+    for (int i = 0; i < 20 && ctx.Rip && n < (int)sizeof hb - 48; i++) {
+        HMODULE m = NULL;
+        char mn[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &m))
+            GetModuleFileNameA(m, mn, MAX_PATH);
+        const char *mb = strrchr(mn, '\\');
+        n += snprintf(hb + n, sizeof hb - n, " %.24s+%#llx", mb ? mb + 1 : mn, (unsigned long long)(ctx.Rip - (uint64_t)m));
+        if (!unwind_step(&ctx, stack)) break;
+    }
+    hos_log("%s", hb);
+    hos_log_flush();
+    SetEvent(ran_out_told);
+    return 0;
+}
+#endif
+
 static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     record_exception(info);
     EXCEPTION_RECORD *rec = info->ExceptionRecord;
@@ -534,6 +578,12 @@ void hos_commit_init(void) {
     AddVectoredExceptionHandler(1, commit_on_touch);
 #ifdef _WIN32
     stack_spare = VirtualAlloc(NULL, STACK_SPARE, MEM_COMMIT, PAGE_READWRITE);
+    ran_out_told = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE go = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ran_out_go = go;
+    HANDLE teller = go && ran_out_told ? CreateThread(NULL, 0, ran_out_main, NULL, 0, NULL) : NULL;
+    if (teller) CloseHandle(teller);
+    else ran_out_go = NULL;
     AddVectoredExceptionHandler(1, stack_on_touch);
 #endif
     AddVectoredExceptionHandler(0, report_fatal);

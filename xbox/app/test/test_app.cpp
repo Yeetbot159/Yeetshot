@@ -593,6 +593,9 @@ static void test_crash_report() {
     CHECK(why("[hos host] status: fine\n[hos Main] CRASH: exception 0xc0000005 (read 0x10, guest 0x0) at game+0x10\n[hos Main] CRASH: host backtrace: a\n").line ==
               "CRASH: exception 0xc0000005 (read 0x10, guest 0x0) at game+0x10", "a crash's own line, without the thread");
     CHECK(why("[hos Main] CRASH: exception 0xc0000005\n").why == Why::error, "an error of the program");
+    CHECK(why("[hos host] mem: a thread's stack ran out, all 1024 KB of it: driver.dll+0x10\n[hos host] status: fine\n").why == Why::error &&
+              why("[hos host] mem: a thread's stack ran out, all 1024 KB of it: driver.dll+0x10\n[hos A] CRASH: exception 0xc0000005\n").line == "CRASH: exception 0xc0000005",
+          "a thread whose stack ran out, which has no crash line of its own (issue 42)");
     CHECK(why("[hos host] d3d12: program 1 not translated: std::bad_alloc\n").why == Why::memory, "issue 33: memory");
     CHECK(why("[hos host] d3d12: program 1 not translated: std::bad_alloc\n[hos Main] CRASH: exception 0xc0000005\n").why == Why::memory, "a crash right after memory was refused");
     CHECK(why("d3d12: FATAL: a C++ exception nothing could catch: std::bad_alloc: std::bad_alloc\r\n").why == Why::memory, "a last word about memory");
@@ -763,6 +766,21 @@ int main() {
         CHECK(waits.words(u + 5000).find("  |  the console refused a file: try 3 in 15 s") != std::string::npos &&
                   waits.words(u + 21000).find("  |  try 3 is running") != std::string::npos && had.find("try") == std::string::npos,
               "a link that waits for its next try is told from one that hangs");
+        // (issue 43: the files are copied into one first, minutes on a USB drive, and the screen said nothing of it)
+        lx::BuildProgress joins = b;
+        const auto says = [&](const char* text) { joins.line(std::string(R"({"v":1,"type":"log","text":")") + text + "\"}", u); };
+        says("  (the game's files into one for the linker: 340 of 1240 MB)");
+        CHECK(joins.words(u).find("  |  joining the files: 340 of 1240 MB") != std::string::npos, "how far the copy is");
+        says("  (the game's files are in one: the drive writes the last of it)");
+        CHECK(joins.words(u).find("  |  joining the files: the drive writes the last of it") != std::string::npos, "and what it waits for");
+        says("  (the linker runs)");
+        CHECK(joins.words(u).find("  |  the linker is running") != std::string::npos, "then the linker");
+        says("  (the linker could not open a file: linking again in 20 s, try 2)");
+        CHECK(joins.words(u + 5000).find("try 2 in 15 s") != std::string::npos && joins.words(u).find("the linker is") == std::string::npos, "its wait");
+        says("  (the linker runs)");
+        CHECK(joins.words(u + 21000).find("  |  the linker is running (try 2)") != std::string::npos, "and its next try");
+        joins.line(R"({"v":1,"type":"stage","stage":"finish","text":"Finishing"})", u + 30000);
+        CHECK(joins.words(u + 30000).find("link") == std::string::npos, "nothing of it once the next step begins");
         lx::BuildProgress next = waits;
         next.line(R"({"v":1,"type":"stage","stage":"finish","text":"Finishing"})", u + 30000);
         CHECK(next.words(u + 30000).find("try") == std::string::npos, "no try once the next step begins");

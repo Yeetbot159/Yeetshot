@@ -49,8 +49,10 @@ $src = 'launcher.cpp', 'platform.cpp', 'present.cpp', 'modules.cpp', 'dcomp_shim
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 $src += Join-Path $PSScriptRoot '..\loader\pe_loader.c'
 
+# (/STACK: what a thread gets that names no size, the graphics driver's own and the renderer's workers, which translate shaders and call
+# the driver's compiler. 8 MB as the PC's executable has (builder/crates/build-compile): it was Windows' 1 MB. Only reserved)
 cl /nologo /MP /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /I $cppwinrt /Fo"$obj\\" $src `
-    /link /SUBSYSTEM:WINDOWS /APPCONTAINER /OUT:"$pkg\Longshot.exe" `
+    /link /SUBSYSTEM:WINDOWS /APPCONTAINER /STACK:8388608 /OUT:"$pkg\Longshot.exe" `
     WindowsApp.lib d3d11.lib dxgi.lib d2d1.lib dwrite.lib windowscodecs.lib xaudio2.lib
 if ($LASTEXITCODE) { throw "Longshot.exe did not build ($LASTEXITCODE)" }
 

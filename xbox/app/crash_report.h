@@ -73,6 +73,9 @@ inline CrashSaid what_crashed(const std::string& game_log, const std::string& la
         }
     for (size_t i = lines.size(); said.why == Why::unknown && i-- > 0;)
         if (has(lines[i], "CRASH: exception") || has(lines[i], "FATAL:")) said.why = memory(lines[i]) ? Why::memory : Why::error, said.line = lines[i];
+    // (host/mkw_glue.c: a thread whose stack ran out has no room for a report of its own. Of late alone: one may have been handled)
+    for (size_t i = lines.size(), n = 0; said.why == Why::unknown && i-- > 0 && n < 200; n++)
+        if (has(lines[i], "a thread's stack ran out")) said.why = Why::error, said.line = lines[i];
     // (memory refused just before it is the likelier reason, and says more than the address it crashed at)
     if (said.why == Why::unknown || said.why == Why::error)
         for (size_t i = lines.size(), n = 0; i-- > 0 && n < 60; n++)
