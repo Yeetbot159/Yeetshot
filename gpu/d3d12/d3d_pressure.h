@@ -55,9 +55,19 @@ inline bool pressure_small(int level, uint64_t used_mb, uint64_t limit_mb, int l
 /// driver's compiler for over a minute (`endless`), which holds its memory and takes more though it counts as made no longer. One at
 /// least always began: in a Series X's log, at 4,935 MB of 5,024, the next large one did in the very second the one before was a minute
 /// old, both took 180 MB in 8 s, and the console closed the game (https://github.com/yeetbot159/yeetshot/issues/46). It comes
-/// down again as they end, some 400 to 600 MB each; the small ones and the translations go on
-inline bool pressure_holds(uint64_t used_mb, uint64_t limit_mb, int endless) {
-    return pressure_level(used_mb + (endless > 0 ? 150 : 0), limit_mb) >= 2;
+/// down again as they end, some 400 to 600 MB each; the small ones and the translations go on.
+/// Not without end, though: where the game and the picture alone fill the memory, nothing that ends gives any back, and what draws
+/// with the large ones was never seen (a player's first visit to Hyrule Field, 4.8 GB in use all the way: an owl with eyes and no
+/// body for its whole scene). From kStarved seconds on, `waited` without one, room is made for it (pressure_starved); after
+/// kHeldMost the room beside an endless one is no longer asked for, and with none beside it one begins if what most take still fits
+/// under what the console itself allows, 96 MB past the limit
+constexpr int kStarved = 3, kHeldMost = 20;
+constexpr uint64_t kPastLimitMb = 96, kLargeTakesMb = 200;
+inline bool pressure_starved(int waited) { return waited >= kStarved; }
+inline bool pressure_holds(uint64_t used_mb, uint64_t limit_mb, int endless, int waited = 0) {
+    const bool long_enough = waited >= kHeldMost;
+    if (pressure_level(used_mb + (endless > 0 && !long_enough ? 150 : 0), limit_mb) < 2) return false;
+    return endless > 0 || !long_enough || used_mb + kLargeTakesMb > limit_mb + kPastLimitMb;
 }
 
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
@@ -130,6 +140,13 @@ private:
     int64_t spent_ = 0, since_ = 0;
     bool over_ = false;   // (past `most`)
 };
+
+/// How much of the sampled textures stays at a level (those the last frames used stay whatever it says), in bytes. Above Market's
+/// 280 MB, so that a load's peak does not start a round of dropping and making again; below it only while a large pipeline waits for
+/// the room (`starved`): what is out of sight goes then, for what is in sight and not drawn
+inline uint64_t pressure_textures_keep(int level, bool starved) {
+    return (uint64_t)(starved ? 192 : level >= 3 ? 320 : level == 2 ? 384 : 512) << 20;
+}
 
 /// How long until the memory is counted again, in ms (a count takes some 50 ms): a scene's load takes some 400 MB in a few seconds
 inline int pressure_count_ms(uint64_t used_mb, uint64_t limit_mb) {

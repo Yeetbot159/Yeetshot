@@ -3239,7 +3239,8 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                 const int64_t now = work_clock();
                 // (at the limit itself the slow ones no draw asked for too, hundreds of MB of them: the next allocation may fail, and
                 // the console's driver gave up in one, https://github.com/yeetbot159/yeetshot/issues/38)
-                if (pressure_level(mb, hard_limit_mb()) >= 3) warm_drop(true);
+                // (and while a large one that is drawn with waits for the room)
+                if (pressure_level(mb, hard_limit_mb()) >= 3 || jobs_starved()) warm_drop(true);
                 if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
                     warm_drop(false);
                     heaps_give_back();
@@ -3434,11 +3435,11 @@ void textures_frame(int64_t present) {
     // (RX_D3D12_HARD_LIMIT_MB) Near the process's committed+VRAM ceiling, trim the texture cache toward a smaller
     // static working set. The min_age below keeps the textures the last frames used: forcing over=tex_bytes and
     // min_age=1 at hlevel 2/3 re-uploaded Market's entire active working set every frame (2.38M evictions, 1-9 fps).
-    // The keep values (512/384/320) stay above Market's ~280 MB steady set and only shed textures older than the
+    // The keep values (pressure_textures_keep) stay above Market's ~280 MB steady set and only shed textures older than the
     // min_age, so a load spike trims a few cold textures instead of starting evict/re-upload churn that grows the
     // driver's RW slabs until the total can never fall under the limit again.
     if (hlevel >= 1) {
-        const uint64_t keep = (uint64_t)(hlevel >= 3 ? 320 : hlevel == 2 ? 384 : 512) << 20;
+        const uint64_t keep = pressure_textures_keep(hlevel, jobs_starved());
         if (tex_bytes > keep) over = std::max(over, tex_bytes - keep);
     }
     // (the min_age below holds here too: what the last frames used stays)

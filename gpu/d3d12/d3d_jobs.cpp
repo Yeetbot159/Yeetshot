@@ -94,13 +94,17 @@ int slow_jobs() {
     return !stuck ? 0 : (int)std::count_if(running.begin(), running.end(), [](const JobRef& j) { return j->stuck && j->seconds < kEndless; });
 }
 
+/// (jobs_mu) The seconds large pipelines have waited for memory with none begun (jobs_tick), 0 while none does
+int held_s = 0;
+std::atomic<bool> starved{false};   // (pressure_starved of it, for who has memory to give)
+
 /// (jobs_mu held) Whether no large pipeline begins now, for want of memory (pressure_holds); a job's is one unless it is small. A job
 /// with no program is a translation, whose memory is its own few MB and Mesa's
 bool large_held() {
     static const bool on = env_int("RX_D3D12_LARGE_HOLD", 1) != 0;
     if (!on) return false;
     const auto endless = std::count_if(running.begin(), running.end(), [](const JobRef& j) { return j->stuck && j->seconds >= kEndless; });
-    return pressure_holds(process_memory_mb(), memory_limit_mb(), (int)endless);
+    return pressure_holds(process_memory_mb(), memory_limit_mb(), (int)endless, held_s);
 }
 bool is_large(const Job& j) { return j.program && !j.small; }
 
@@ -123,6 +127,7 @@ void run_here(Job& j) {
 
 /// (jobs_mu held) j is this thread's to run, no longer queued
 void job_begins(const JobRef& j, void* self) {
+    if (is_large(*j)) held_s = 0, starved = false;   // (the next one waits its own time)
     count_made(*j, 1);
     j->state.store(1, std::memory_order_relaxed);
     j->worker = self;
@@ -434,7 +439,6 @@ void jobs_tick() {
     };
     std::vector<Told> told;
     size_t kept = 0;   // (the large pipelines that wait for memory: said twice a minute while there are any)
-    static int kept_s = 0;
     const uint64_t used_mb = process_memory_mb(), limit_mb = memory_limit_mb();
     {
         std::lock_guard<std::mutex> g(jobs_mu);
@@ -448,9 +452,10 @@ void jobs_tick() {
             }
             if (j->seconds == kEndless && j->program) told.push_back({j->program, j->seconds, Told::endless});
         }
-        if (!large_held()) kept_s = 0;
-        else if (const auto n = std::count_if(queue.begin(), queue.end(), [](const JobRef& j) { return is_large(*j); }); n && kept_s++ % 30 == 0)
-            kept = (size_t)n;
+        const auto large = (size_t)std::count_if(queue.begin(), queue.end(), [](const JobRef& j) { return is_large(*j); });
+        if (!large || !(held_s || large_held())) held_s = 0;
+        else if (held_s++ % 30 == 0) kept = large;
+        starved = pressure_starved(held_s);
         if (stuck && pressure_blames(used_mb, limit_mb)) {
             const auto at = std::max_element(running.begin(), running.end(), [](const JobRef& x, const JobRef& y) {
                 return x->seconds < y->seconds;
@@ -469,7 +474,7 @@ void jobs_tick() {
     }
     if (kept)
         logf("d3d12: %zu large pipelines wait for memory (RX_D3D12_LARGE_HOLD), %llu MB in use of %llu: what draws with them is left out "
-             "until there is room", kept, (unsigned long long)used_mb, (unsigned long long)limit_mb);
+             "until there is room, which the picture's older textures make", kept, (unsigned long long)used_mb, (unsigned long long)limit_mb);
     for (const Told& t : told) {
         if (t.what == Told::another)
             logf("d3d12: another worker takes the place of program %016llx's (RX_D3D12_STUCK_S); %llu MB in use", (unsigned long long)t.program,
@@ -484,6 +489,8 @@ void jobs_tick() {
     }
     queued_cv.notify_all();   // (one that was held back for the job that is stuck)
 }
+
+bool jobs_starved() { return starved.load(std::memory_order_relaxed); }
 
 size_t jobs_waiting() {
     std::lock_guard<std::mutex> g(jobs_mu);

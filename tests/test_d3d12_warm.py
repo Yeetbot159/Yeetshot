@@ -55,7 +55,7 @@ watch = block(texture, "int hard_limit_level(uint64_t* out_priv_mb = nullptr)")
 need("warm_drop(false);" in watch, "none are let go when memory is short")
 room = block(texture, "bool memory_room(uint64_t bytes, const char* what, bool target)")
 need(re.search(r"target && i < 2 && !memory\.fits\(bytes, limit\) && warm_give\(\)", room), "a render target is refused while pipelines nothing draws with stay")
-need(">= 3) warm_drop(true);" in watch, "the slow ones are kept at the limit itself")
+need(">= 3 || jobs_starved()) warm_drop(true);" in watch, "the slow ones are kept at the limit itself, or while a large one that is drawn with waits")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
 need('{"RX_D3D12_WARM_COMPUTE", "1"}' in modules, "the console does not make them ahead")
 

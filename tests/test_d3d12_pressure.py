@@ -53,6 +53,7 @@ int memory_level();
 uint64_t process_memory_mb();
 uint64_t memory_limit_mb();
 int jobs_running();
+bool jobs_starved();
 JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0, bool small = false);
 void jobs_tick();
 void job_push_idle(std::function<void()> run);
@@ -351,6 +352,11 @@ int main() {
     // (issue 46: at 4,935 MB the next large one began the second the one before was a minute old, and the two took all there was)
     CHECK(pressure_holds(4874, 5024, 0) && !pressure_holds(4873, 5024, 0) && !pressure_holds(9000, 0, 5));
     CHECK(pressure_holds(4724, 5024, 1) && !pressure_holds(4723, 5024, 3));
+    // (not without end: Hyrule Field's owl had no body for a whole scene, at 4.8 GB all the way)
+    CHECK(!pressure_starved(2) && pressure_starved(3) && pressure_holds(4900, 5024, 0, 19) && !pressure_holds(4900, 5024, 0, 20));
+    CHECK(pressure_holds(4921, 5024, 0, 600) && pressure_holds(4900, 5024, 1, 600) && !pressure_holds(4873, 5024, 1, 20));
+    CHECK(pressure_textures_keep(1, false) == 512ull << 20 && pressure_textures_keep(3, false) == 320ull << 20 &&
+          pressure_textures_keep(2, true) == 192ull << 20);
     release = false, holding = 0, held.clear();
     hold(13);
     for (int i = 0; i < 61; i++) jobs_tick();
@@ -373,6 +379,20 @@ int main() {
     for (const JobRef& j : held) job_wait(j);
     for (int t = 0; !idled && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     CHECK(idled);
+    level = 2, done = 0;   // (nothing beside it that will ever give memory back: it waits, room is asked for, and then it begins)
+    const JobRef owl = job_push(work, true, 16);
+    for (int i = 0; i < 2; i++) jobs_tick();
+    CHECK(!jobs_starved());
+    for (int i = 2; i < 19; i++) jobs_tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(jobs_starved() && job_held(owl) && !job_done(owl));
+    jobs_tick();
+    CHECK(job_wait_most(owl, 8) && !jobs_starved());
+    const JobRef next_large = job_push(work, true, 17);   // (the next waits its own time)
+    jobs_tick();
+    CHECK(job_held(next_large));
+    level = 0;
+    job_wait(next_large);
     NoRoom no;
     const int64_t ms = 1'000'000;
     CHECK(!no.waits(100, 200, 0));

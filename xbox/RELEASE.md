@@ -42,6 +42,9 @@ for one large shader. When one took over a minute, YeetShot stopped counting it 
 eight seconds.
 - **No large shader is started any more when the memory is nearly full.** It is made once there is room again. Until then what needs it is missing from the
   picture, and the log says how many wait. Small ones go on.
+- **They no longer wait without end.** On a player's first visit to Hyrule Field the memory was at 4.8 of 5.0 GB all the way, and the owl had eyes but no body
+  for its whole scene. When large shaders wait, YeetShot now lets go of what is out of sight to make room for them, and after 20 seconds starts one if it still
+  fits. We think this is why the owl was missing; a log from that place will tell.
 - This closes one way to run out of memory, not all of them. No console has run it yet.
 
 ## Crashes without a word (issue 42)

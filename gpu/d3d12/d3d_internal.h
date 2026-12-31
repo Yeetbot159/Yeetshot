@@ -860,6 +860,7 @@ bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; n
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
 void job_asked(const JobRef& j);          // a draw is left out for want of what it makes: the most asked for goes first
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
+bool jobs_starved();                      // large pipelines wait for memory (RX_D3D12_LARGE_HOLD): what can be spared goes
 size_t jobs_waiting();                    // those no worker has started
 int jobs_running();                       // shaders and pipelines being made now, those past 60 s not counted
 int job_workers();                        // the workers started (-1: none yet, the first push starts them)
