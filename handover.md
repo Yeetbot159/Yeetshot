@@ -35,7 +35,8 @@ from the game.
   the system's older compiler makes `test_dlss_actor` and `test_gfx_world` fail.
 - **Fail on this Linux machine and mean nothing:** `test_d3d12_warp`, `test_bc_storage_views`, `test_xbox_renderer_start` (need arguments),
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
-  `test_checks_container`. `test_pipeline_tour` can fail in the full run and passes alone.
+  `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
+  `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++). `test_pipeline_tour` can fail in the full run and passes alone.
 - **Rust:** `CARGO_INCREMENTAL=0 cargo test -p <crate>`; `rustfmt --edition 2024 --config-path . <files>`.
 - **The launcher's test:** `g++ -std=c++20 xbox/app/test/test_app.cpp xbox/app/profiles.cpp xbox/app/game_files.cpp xbox/app/settings.cpp -pthread`.
 - **Mods:** `target/release/longshot-builder mod test game/mods/fps-counter` (or `game/mods/menu`).
