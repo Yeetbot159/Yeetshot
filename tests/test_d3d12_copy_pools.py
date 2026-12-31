@@ -145,6 +145,18 @@ int main() {
         s.collected(LO, LO + 48 * P);
         CHECK(rd(c, 3 * P) == 8 && rd(c, 7 * P) == 10 && rd(m, P) == 1 && rd(e, 24 * P) == 1 && s.base_bytes() == 0);
     }
+    {   // how much of a range holds nothing but zeros, by blocks of 64 KB, the last one shorter
+        std::vector<uint8_t> g(5 * 65536 + 100), c(g.size());
+        CHECK(zero_blocks(g.data(), g.size()) == g.size() && zero_blocks(g.data(), 1) == 1);
+        g[65536 - 1] = 1, g[2 * 65536] = 1, g[5 * 65536 + 50] = 1;
+        CHECK(zero_blocks(g.data(), g.size()) == 3 * 65536);
+        CopyPools s(64 << 20);
+        std::vector<uint8_t> h(2 * 65536), d(h.size());
+        h[7] = 1;
+        uint64_t empty = 0;
+        s.add(LO, LO + h.size(), h.data(), d.data(), 1, &empty);
+        CHECK(empty == 65536 && d[7] == 1);
+    }
     {   // small and large ranges marked at every value, the pool copied again between: the new copy's words go back too
         CopyPools s(64 << 20);
         std::vector<uint8_t> g(N), c(N), d(N);

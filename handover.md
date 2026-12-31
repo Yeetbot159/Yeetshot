@@ -4,7 +4,7 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 21:30 UTC)
+## Where things stand (2026-12-31, 22:30 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.185** (`97fb7d53`), its files checked, with the
   texture tool's fix, the rest of the review and the waits at the memory limit (the sign); before it 4.3.0.182 (183 and 184 failed at a test)
@@ -20,6 +20,7 @@ from the game.
 | Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.185 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
 | Optimised copies made before 4.3.0.185 can hold wrong textures | Fixed in the tool (`bntx_mipdrop2.py`); a copy stays as it was made. Whether it explains the green cubes, the water or the white screen is **not** known: which of the game's files hold several textures can't be checked without the game | Ask testers with wrong textures for `optimised` in the ROMFS line of their log, and to make the copy again from the original, then Build |
 | Series S: the game's memory is there twice (550 MB) | Settled: a file mapping and its address are both refused (`0x80070057`). It can't be shared that way | Copy less: only the parts in use of every large pool, not only of those with no room. A Series X's `shared memory:` lines |
+| Issue 59: Hyrule Field on a Series S (4.3.0.180), 7 fps at the end, things missing, closes at 5,117 MB after 78 minutes | Two faults of ours, both changed, not seen on a console: (1) up to 1,000 large shaders never got their turn, 13 to 29 MB short of the room each was given (`pressure_takes`); (2) with less than 64 MB left each shader, tiny ones too, waited 5 s for nothing (`pipeline_memory`). **Left: the memory itself.** The game took 174 MB more in the last minutes and nothing gave any back; the largest thing beside the game's own memory is its copies, 721 MB, one of them 214 MB | A log with the next nightly: `a pipeline of N KB of DXIL was made in some` (what each really takes), `hold nothing but zeros` (whether a copy can be smaller), `large pipelines wait` |
 | Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; the console held it still for 5 s to save a dump | The tester runs `xbox/tools/crash_dump.py` on the dump and pastes what it prints |
 | Issues 45 and 46: closes with the memory full | Two large shaders made at once; that is stopped since 4.2.0.175 | A crash report from 4.3.0, if it still happens |
@@ -55,6 +56,11 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- **Issue 59's logs read (Series S, 4.3.0.180, Hyrule Field).** From the log: 498 to 501 large pipelines waited for 40 minutes at 4,933 to 4,949 MB, as one only began under 4,920.
+  Now each by its size, the next one 2 s later (`gpu/d3d12/d3d_pressure.h` `pressure_takes`, `pressure_waited_next`; `d3d_jobs.cpp`). And every pipeline was waited
+  for with 64 MB, 5 s each, one after the other: a picture of 21.7 s. Now by its size, and 0.25 s after a wait that brought none (`d3d_retry.h` `pipeline_bytes`,
+  `PipelineWaits`). New log lines: what each large one took, and how much of a copy of 32 MB or more is empty. Checks: `test_d3d12_pressure`,
+  `test_d3d12_pipeline_memory` (new), `test_d3d12_copy_pools`. The 80 MB + 1 MB a KB is an estimate: correct it from the new log lines.
 - **More pipelines made before play, shared between players.** The launcher writes what the console's draws asked for into `pipelines_to_share.txt`
   (`xbox/app/share_pipelines.h`, `gpu/d3d12/d3d_drawshare.h`: about 20 characters a pipeline), players attach it to issue 60, `scripts/d3d12_pipelines.py` checks every number
   and merges, the package carries the result, and Precompile makes them after the console's own (`d3d_drawlist.cpp`), also on consoles that can't save pipelines.

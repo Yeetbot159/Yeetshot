@@ -568,7 +568,13 @@ void pages_unmap(const Opened& o) {
 /// the rest of its first and last block may be another pool's, which has a copy of its own
 void copy_add(uint64_t lo, uint64_t hi, uint8_t* c, uint64_t pool_lo, uint64_t pool_hi) {
     const uint64_t a = std::max(lo, pool_lo & ~0xFFFull), b = std::min(hi, (pool_hi + 0xFFF) & ~0xFFFull);
-    copies().add(a, b, host->guest_base() + a, c + (a - lo), dev.signaled + 1);
+    // (a copy of 200 MB is the largest thing beside the game's own memory: whether a smaller one would do)
+    const bool look = b > a && b - a >= 32ull << 20;
+    uint64_t empty = 0;
+    copies().add(a, b, host->guest_base() + a, c + (a - lo), dev.signaled + 1, look ? &empty : nullptr);
+    if (look)
+        logf("d3d12: the game's memory %#llx-%#llx, copied for the GPU: %.1f of %.1f MB of it hold nothing but zeros", (unsigned long long)a,
+             (unsigned long long)b, (double)empty / 1048576.0, (double)(b - a) / 1048576.0);
 }
 
 /// (replay_mu) Guest memory [lo, hi), whole 64 KB blocks, opened for split pool o, in place or as a copy; null: it did not (hr)

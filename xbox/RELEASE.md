@@ -21,6 +21,14 @@ there. The main processor needed about 112 ms for each picture.
 - In that log these copies and tries took about 22 of the 112 ms. So expect some more pictures a second, not a smooth game: the rest of the work is still there,
   and the memory is still full.
 
+## Missing things and 5 second stops when the memory is full (issue 59)
+A Series S player's logs from Hyrule Field showed two mistakes of ours. They are changed; no console has confirmed it yet.
+- **Large shaders waited for ever.** Each was given 200 MB, whatever its size. With 13 MB too little for that, about 500 of them never had their turn in 40 minutes,
+  and what they draw was missing. Now each is given room by its size, and the next one follows after 2 seconds, not 20.
+- **Every new shader cost 5 seconds** once less than 64 MB was left, even the smallest. The picture stood still for up to 21 seconds. Small ones now
+  wait only for the little memory they need.
+- The memory still gets full in Hyrule Field on a Series S, and the console can still close the game then. That is not solved.
+
 ## Share your pipelines, and Precompile makes them for everybody
 The first time something new appears, the console has to make a pipeline for it. Until that is done the game stands still, or the thing is missing. Precompile
 could only make those your own game had asked for before.

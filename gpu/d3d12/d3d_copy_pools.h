@@ -96,6 +96,17 @@ std::pair<uint64_t, uint64_t> next_run(const Runs& runs, uint64_t lo, uint64_t h
     return {a, b};
 }
 
+/// How many of the n bytes at p are in blocks of 64 KB with nothing but zeros in them
+inline uint64_t zero_blocks(const uint8_t* p, uint64_t n) {
+    constexpr uint64_t kBlock = 64 << 10;
+    uint64_t zero = 0;
+    for (uint64_t at = 0; at < n; at += kBlock) {
+        const size_t k = (size_t)std::min(kBlock, n - at);
+        if (!p[at] && (k == 1 || !std::memcmp(p + at, p + at + 1, k - 1))) zero += k;   // (each byte as the one before it)
+    }
+    return zero;
+}
+
 class CopyPools {
 public:
     static constexpr uint64_t kPage = 4096, kSmall = 256 << 10;
@@ -107,14 +118,15 @@ public:
 
     /// Guest memory [lo, hi) (whole pages, at g) copied into c (zeros until now), which the GPU uses from now on. An older copy of some of it is
     /// what those bytes come from, and what the GPU still writes there by fence value `value` is brought over when it passed.
-    /// What the older copy holds outside [lo, hi) stays its own (a pool beside this one)
-    void add(uint64_t lo, uint64_t hi, uint8_t* g, uint8_t* c, uint64_t value) {
+    /// What the older copy holds outside [lo, hi) stays its own (a pool beside this one). empty: how much of it holds nothing but zeros
+    void add(uint64_t lo, uint64_t hi, uint8_t* g, uint8_t* c, uint64_t value, uint64_t* empty = nullptr) {
         if (lo >= hi) return;
         const Front lk(*this);
         for (uint64_t at = 0; at < hi - lo;) {
             bool held = true;
             const uint64_t n = alike(g + at, hi - lo - at, &held);
             if (held) std::memcpy(c + at, g + at, (size_t)n);
+            if (empty) *empty += held ? zero_blocks(g + at, n) : n;
             at += n;
         }
         std::vector<std::unique_ptr<Run>> rest;

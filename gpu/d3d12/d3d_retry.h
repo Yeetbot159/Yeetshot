@@ -3,6 +3,8 @@
 // too. When d3d_shader.cpp's program_for tries one again. No Direct3D here: tests/test_d3d12_memory_failures.py runs it
 #pragma once
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -40,5 +42,23 @@ inline bool refused_again(int tries, bool may_run_out) { return tries < (may_run
 bool memory_there(size_t bytes, int ms);
 constexpr size_t kTranslateBytes = 48u << 20;   // (what a large shader's conversion takes at its most, about)
 constexpr size_t kPipelineBytes = 64u << 20;    // (a pipeline's, but for the few the driver takes hundreds for)
+/// The memory a pipeline of so many bytes of DXIL is waited for with: 8 MB and half a MB for each KB. All were waited for with
+/// kPipelineBytes: with 51 MB left, for the last minute of a Series S's session, each of them took 5.1 s, the ones of 4 KB too, one
+/// after the other, and the picture stood still for 21.7 s once (https://github.com/yeetbot159/yeetshot/issues/59)
+constexpr size_t pipeline_bytes(size_t dxil) { return dxil >= kPipelineBytes / 512 ? kPipelineBytes : (std::min)(kPipelineBytes, (size_t{8} << 20) + dxil * 512); }
+
+/// How long the next pipeline waits for its memory: all of kMost, but once that brought none, kShort until one finds it again. It is
+/// made all the same afterwards. Any thread
+class PipelineWaits {
+public:
+    static constexpr int kMost = 5000, kShort = 250;   // (ms)
+    int next() const { return vain_.load(std::memory_order_relaxed) ? kShort : kMost; }
+    void ended(bool there) { vain_.store(!there, std::memory_order_relaxed); }
+
+private:
+    std::atomic<bool> vain_{false};
+};
+/// (d3d_texture.cpp; a worker) Room for the driver to make a pipeline of so many bytes of DXIL, waited for
+void pipeline_memory(size_t dxil);
 
 }  // namespace d3d

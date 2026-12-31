@@ -3672,7 +3672,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         bool stored = false;
         const bool there = device_there();
         draw_note(pkey, d);   // (for the next Precompile)
-        (void)memory_there(kPipelineBytes, 5000);   // (a wait at the memory limit: the driver does not outlive a refusal either)
+        pipeline_memory(pe->bytes);   // (a wait at the memory limit: the driver does not outlive a refusal either)
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx", (unsigned long long)pkey);
@@ -3703,7 +3703,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                 debug_messages();
             }
         }
-    }, false, pkey, pe->bytes <= kSmallPipe);
+    }, false, pkey, pe->bytes <= kSmallPipe, pe->bytes);
     pipelines.emplace(key, std::move(made));
     return pe;
 }
@@ -3759,7 +3759,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         const int64_t t0 = work_clock();
         bool stored = false;
         const bool there = device_there();
-        (void)memory_there(kPipelineBytes, 5000);   // (a wait at the memory limit: the driver does not outlive a refusal either)
+        pipeline_memory(pe->bytes);   // (a wait at the memory limit: the driver does not outlive a refusal either)
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         work_add(stored ? kWorkStored : kWorkCompute, ns);
@@ -3787,7 +3787,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                 debug_messages();
             }
         }
-    }, urgent, key, pe->bytes <= kSmallPipe);
+    }, urgent, key, pe->bytes <= kSmallPipe, pe->bytes);
     return made;
 }
 
@@ -3899,7 +3899,7 @@ MadeAhead stage_ahead(const Program& p, const Stage& st) {
 JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const std::function<void(MadeAhead)>& made) {
     if (!stage_makes(*p, st)) return nullptr;
     const uint64_t key = p->key;
-    return job_push([p = std::move(p), &st, made] { made(stage_ahead(*p, st)); }, false, key, st.dxil.size() <= kSmallPipe);
+    return job_push([p = std::move(p), &st, made] { made(stage_ahead(*p, st)); }, false, key, st.dxil.size() <= kSmallPipe, st.dxil.size());
 }
 
 namespace {
@@ -5131,7 +5131,7 @@ MadeAhead draw_ahead(const Program& p, const std::vector<Stage>& stages, D3D12_G
     const Waiting why("the driver makes, for Precompile, the pipeline of program", p.key);
     const bool there = device_there();
     const int64_t t0 = work_clock();
-    (void)memory_there(kPipelineBytes, 5000);
+    pipeline_memory(d.VS.BytecodeLength + d.PS.BytecodeLength);
     bias_shared(d.RasterizerState);   // (one noted by an earlier version, too)
     *key = pipe_key(d);
     const MadeAhead a = pipestore_on() && pipestore_draws() ? pipestore_make(*key, d) : warm_make(*key, d);

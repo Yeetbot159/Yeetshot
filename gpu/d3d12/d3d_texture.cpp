@@ -3285,7 +3285,7 @@ bool memory_there(size_t bytes, int ms) {
     if (there()) return true;
     static std::atomic<int> told{0};
     if (told++ < 16)
-        logf("d3d12: the system has no %zu MB left for a shader, %llu MB in use: waited for up to %.0f s", bytes >> 20,
+        logf("d3d12: the system has no %zu MB left for a shader, %llu MB in use: waited for up to %.1f s", bytes >> 20,
              (unsigned long long)(private_commit_bytes() >> 20), ms / 1000.0);
     heaps_give_back();
     for (; ms > 0; ms -= kRefusedMs) {
@@ -3293,6 +3293,11 @@ bool memory_there(size_t bytes, int ms) {
         if (there()) return true;
     }
     return false;
+}
+
+void pipeline_memory(size_t dxil) {
+    static PipelineWaits waits;
+    waits.ended(memory_there(pipeline_bytes(dxil), waits.next()));
 }
 
 int memory_level() { return hard_limit_level(); }

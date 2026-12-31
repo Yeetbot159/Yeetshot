@@ -66,7 +66,7 @@ void logf(const char*, ...) {}
 void endless_add(uint64_t, const char*) {}
 void endless_drop(uint64_t) {}
 bool job_done(const JobRef&);
-JobRef job_push(std::function<void()>, bool urgent = false, uint64_t program = 0, bool small = false);
+JobRef job_push(std::function<void()>, bool urgent = false, uint64_t program = 0, bool small = false, size_t bytes = 0);
 bool job_wait_most(const JobRef&, int, bool small = false);
 bool job_wait_for(const JobRef&, int);
 }

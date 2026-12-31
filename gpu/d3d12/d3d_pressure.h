@@ -60,14 +60,25 @@ inline bool pressure_small(int level, uint64_t used_mb, uint64_t limit_mb, int l
 /// with the large ones was never seen (a player's first visit to Hyrule Field, 4.8 GB in use all the way: an owl with eyes and no
 /// body for its whole scene). From kStarved seconds on, `waited` without one, room is made for it (pressure_starved); after
 /// kHeldMost the room beside an endless one is no longer asked for, and with none beside it one begins if what most take still fits
-/// under what the console itself allows, 96 MB past the limit
-constexpr int kStarved = 3, kHeldMost = 20;
+/// under what the console itself allows, 96 MB past the limit. What it takes goes by its size: counted as 200 MB each, some 500 waited
+/// for forty minutes of a Series S's session at 4,933 to 4,949 MB in use, 13 MB short of the 4,920 where one may begin, and at 1,000
+/// the picture had most of its things missing. And after one that had to wait so long the next one waits kNextWaits seconds, for the
+/// memory to come back, not all of kHeldMost again: 500 of them would take three hours
+constexpr int kStarved = 3, kHeldMost = 20, kNextWaits = 2;
 constexpr uint64_t kPastLimitMb = 96, kLargeTakesMb = 200;
+/// The memory one of `bytes` of DXIL (0: not known) is given while it is made: 1 MB for each KB, and 80. An estimate, with room in it: two
+/// at once took 180 MB in a Series X's log. The log says what each took (jobs_tick)
+inline uint64_t pressure_takes(size_t bytes) {
+    if (!bytes) return kLargeTakesMb;
+    return (std::min)(kLargeTakesMb, 80 + (uint64_t)bytes / 1024);
+}
+/// The seconds waited that the next one begins with, when one begins after `waited` of them
+inline int pressure_waited_next(int waited) { return waited >= kHeldMost ? kHeldMost - kNextWaits : 0; }
 inline bool pressure_starved(int waited) { return waited >= kStarved; }
-inline bool pressure_holds(uint64_t used_mb, uint64_t limit_mb, int endless, int waited = 0) {
+inline bool pressure_holds(uint64_t used_mb, uint64_t limit_mb, int endless, int waited = 0, uint64_t takes_mb = kLargeTakesMb) {
     const bool long_enough = waited >= kHeldMost;
     if (pressure_level(used_mb + (endless > 0 && !long_enough ? 150 : 0), limit_mb) < 2) return false;
-    return endless > 0 || !long_enough || used_mb + kLargeTakesMb > limit_mb + kPastLimitMb;
+    return endless > 0 || !long_enough || used_mb + takes_mb > limit_mb + kPastLimitMb;
 }
 
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
