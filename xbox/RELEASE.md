@@ -67,6 +67,16 @@ Since 4.2.0 Precompile tests whether your console can save its pipelines. A firs
 YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds them in memory
 until YeetShot closes. On that Series X all 4,076 for the game's compute shaders took 14 minutes. Whether other consoles can save them is not known yet.
 
+## Freezes while something new comes into view (issues 41 and 42)
+In two long sessions the picture stood still 539 and 689 times, up to 8 s each, until the console's driver had made a pipeline. Often that was for
+one object. YeetShot can leave an object out until its pipeline is there, but not in a picture part that looked new, and near the memory limit the console's
+are made again some 250 times a second, so many looked new.
+- **An object in a part the game redraws in every picture no longer stops the picture.** It is missing for a moment instead. This also goes for things drawn
+  against their own depth, which always waited.
+- **The log says what the picture stood still for**: look for `the picture stood still`.
+- How much smoother this is on a console is not known yet. In busy places the game is also slow without any freeze, as the processor is fully used: that is
+  another cause, and not solved.
+
 ## Precompile left out most of what the game draws with (issues 41, 42 and 45)
 On a console that cannot save pipelines, Precompile made only those of the compute shaders. Everything the game draws with was made while you played, again
 after every start: one Series X made 3,527 in one session. Things are missing from the picture until theirs is made, and the game can stutter meanwhile.

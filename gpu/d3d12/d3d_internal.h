@@ -344,6 +344,7 @@ struct Target {
     bool e5 = false;                      // its texels are RGB9E5 bits a shader stored as integers (texture_uav): sampled as RGB9E5
     uint32_t upload_gen = 0;              // (the memory generation the CPU's writes were last taken at)
     int64_t first_present = -1;           // (the presents counted when a draw or the game's clear first wrote it; -1: none yet)
+    bool habit = false;                   // (made again for every frame: d3d_target_habit.h)
     uint64_t bytes = 0;                   // (its VRAM)
     uint64_t size = 0;                    // (its storage's bytes in guest memory: the texture's layout's)
     float scale_x = 1.0f, scale_y = 1.0f; // (RX_D3D12_MAX_RT_DIM: physical / logical)

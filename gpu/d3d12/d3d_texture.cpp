@@ -15,6 +15,7 @@
 //  - The CPU's texel copies (ReadTexels, WriteTexels), which read and write the texture's storage in guest memory as the Vulkan
 //    back end does (gpu/vk/vk_texture.cpp texture_read_texels).
 #include "d3d_internal.h"
+#include "d3d_target_habit.h"
 #include "d3d_draw.h"
 #include "d3d_int_image.h"
 #include "d3d_code.h"
@@ -702,6 +703,20 @@ void depth_lost(uint64_t gpu) {
 }  // namespace
 void depth_cleared(float depth) { depth_far.cleared(depth); }
 
+/// (replay_mu) Whether t, just made, is one that is made again for every frame (Target::habit)
+bool target_habit(const Target& t) {
+    static const bool on = env_int("RX_D3D12_TARGET_HABIT", 1) != 0;
+    static TargetHabits habits;
+    if (!on) return false;
+    uint64_t key = t.gpu;
+    for (const uint64_t w : {(uint64_t)t.d.width << 32 | (uint32_t)t.d.height, (uint64_t)t.d.format << 32 | (uint32_t)t.d.samples,
+                             (uint64_t)t.levels << 32 | (uint32_t)target_slices(t.d)})
+        key = (key ^ w) * 0x9e3779b97f4a7c15ull, key ^= key >> 29;
+    int64_t now = 0;
+    frame_info(&now, nullptr, nullptr, nullptr);
+    return habits.made(key, now);
+}
+
 Target* target_for(const nvn_tex* t) {
     if (!t || !t->gpu || !t->d.width || !t->d.height) return nullptr;
     if (const auto it = targets.find(t->gpu); it != targets.end())
@@ -896,6 +911,7 @@ Target* target_for(const nvn_tex* t) {
     // (in the map and counted once it is made: one that could not be leaves no address with none, and no bytes counted)
     n_targets++, target_bytes += x->bytes;
     depth_far.made(t->gpu);
+    x->habit = target_habit(*x);
     auto& at = targets[t->gpu];
     at.push_back(std::move(x));
     found_gen++;

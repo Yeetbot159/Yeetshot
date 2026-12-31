@@ -32,6 +32,7 @@
 #include "d3d_pipeline.h"
 #include "d3d_settings.h"
 #include "d3d_framegen.h"
+#include "d3d_target_habit.h"
 #include "d3d_temporal.h"
 #include "d3d_pressure.h"   // (PipeWaits, kSmallPipe)
 #include "d3d_retry.h"
@@ -3894,10 +3895,14 @@ Pipe* compute_pipeline(const Program& p, bool* fresh) { return stage_pipeline(p.
 
 bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 
+/// (replay_mu) What the next pipe_wait is for, for the log: a draw's, set where it is found not to be one that may be left out
+const char* wait_cause = nullptr;
+
 /// Waited for (made here if no worker has started it): the replay's wait counted in kWorkWaitPipeline. false: not made in
 /// RX_D3D12_PIPE_WAIT_S seconds (0: waited for without end; the frames' waits together, PipeWaits), and what asks for it is left out until it is. The console's driver
 /// took over 2 s for some, and one run stood still for good while the first scene's were made (issue 29)
 bool pipe_wait(Pipe& pe) {
+    const char* const what = std::exchange(wait_cause, nullptr);
     if (job_done(pe.job)) return true;
     if (pe.late) return false;
     if (pipes_ahead()) translate_ahead();   // (what the frame asks for after it is made beside it, not each in its turn)
@@ -3919,7 +3924,12 @@ bool pipe_wait(Pipe& pe) {
     const bool made = job_wait_most(pe.job, seconds, pe.bytes <= kSmallPipe);
     frames.waited(work_clock(), made);
     submit_waits.n++, submit_waits.ns += work_clock() - t0;
-    work_add(kWorkWaitPipeline, work_clock() - t0);
+    const int64_t waited = work_clock() - t0;
+    work_add(kWorkWaitPipeline, waited);
+    static int long_told = 0;
+    if (waited >= 200'000'000 && long_told < 120)
+        long_told++, logf("d3d12: the picture stood still %.1f s for the pipeline of program %016llx (%zu bytes of DXIL): %s", (double)waited / 1e9,
+                          (unsigned long long)pe.program, pe.bytes, what ? what : "a dispatch, or what the renderer adds itself");
     if (made) return true;
     pe.late = true;
     logf("d3d12: the pipeline of program %016llx is not made after %.0f s (RX_D3D12_PIPE_WAIT_S; %zu bytes of DXIL): what draws with "
@@ -4376,10 +4386,11 @@ bool stage_writes_memory(const Stage& st) {
 
 /// Whether the targets of a draw kept a picture from an earlier frame: a draw left out of them shows for one frame (the Vulkan
 /// back end's targets_persistent)
-bool targets_persistent(const DrawTargets& g) {
+/// part: the draw is a part of the picture (draws_a_part): a target made again for every picture counts too (d3d_target_habit.h)
+bool targets_persistent(const DrawTargets& g, bool part) {
     int64_t now = 0;
     frame_info(&now, nullptr, nullptr, nullptr);
-    const auto earlier = [now](const Target* t) { return t && t->first_present >= 0 && t->first_present < now; };
+    const auto earlier = [now, part](const Target* t) { return t && ((t->first_present >= 0 && t->first_present < now) || (part && t->habit)); };
     for (UINT i = 0; i < g.nrt; i++)
         if (earlier(g.ct[i])) return true;
     return earlier(g.ds);
@@ -4388,14 +4399,16 @@ bool targets_persistent(const DrawTargets& g) {
 // doc: docs/d3d12.md#36-workers
 /// Whether a draw may be left out while its program's back half or its pipeline is made, as the Vulkan back end's
 /// (RX_VK_PIPE_SKIP=1, gpu/vk/vk_draw.cpp draw): no stage of it writes memory (a mesh program's task and mesh stages among
-/// them), and its targets hold an earlier frame's picture. Every other one waits. RX_D3D12_PIPE_SKIP=0: every one waits
-bool may_leave_out(const DrawTargets& g, const Program& p) {
+/// them), and its targets hold an earlier frame's picture, or are drawn in every frame (part: targets_persistent). Every other one waits.
+/// RX_D3D12_PIPE_SKIP=0: every one waits
+bool may_leave_out(const DrawTargets& g, const Program& p, bool part) {
     static const bool wait_all = env_int("RX_D3D12_PIPE_SKIP", 1) == 0;
     if (wait_all) return false;
     for (const std::vector<Stage>* stages : {&p.stages, &p.mesh_cs})
         for (const Stage& st : *stages)
-            if (stage_writes_memory(st)) return false;
-    return targets_persistent(g);
+            if (stage_writes_memory(st)) return wait_cause = "a draw that writes memory", false;
+    if (targets_persistent(g, part)) return true;
+    return wait_cause = part ? "a draw into a target with nothing in it yet" : "a draw over a whole target with nothing in it yet", false;
 }
 
 // doc: docs/d3d12.md#36-workers
@@ -4408,7 +4421,7 @@ bool mesh_pipes_ready(const DrawTargets& g, const Program& p, Pipe& pipe, Pipe* 
     bool made = true;
     for (size_t k = 0; k < p.mesh_cs.size() && k < 2; k++)
         if (!compute_pipe_ready(*cpipe[k], fresh[k], wait_all)) made = false;
-    if (made && (pipe_made(pipe) || (!may_leave_out(g, p) && pipe_wait(pipe)))) return true;
+    if (made && (pipe_made(pipe) || (!may_leave_out(g, p, true) && pipe_wait(pipe)))) return true;
     for (size_t k = 0; k < p.mesh_cs.size() && k < 2; k++) job_asked(cpipe[k]->job);   // (it takes all of them)
     job_asked(pipe.job);
     return false;
@@ -5426,12 +5439,15 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     // (its translation's back half and its pipeline are made on the workers: a draw that may be left out meanwhile is. Asked
     // only then: most draws find both made)
     int may_skip = -1;
+    const char* why_not = nullptr;
     const auto skippable = [&] {
-        if (may_skip < 0) may_skip = may_leave_out(tg, *p) ? 1 : 0;
+        if (may_skip < 0) may_skip = may_leave_out(tg, *p, draws_a_part(a.count)) ? 1 : 0, why_not = wait_cause;
+        wait_cause = may_skip ? nullptr : why_not;   // (the wait after this one)
         return may_skip == 1;
     };
     if (!program_made(*p)) {
         if (skippable()) return left_pending("its program is being translated");
+        wait_cause = nullptr;
         program_wait_ahead(*p);
     }
     if (p->failed) return left(st_no_program, "its program does not translate");
@@ -5575,7 +5591,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (!taken) return left(st_other, "the rings (indices, vertices, views)");
     if (depth_read) {   // (bound read-only: a pipeline that writes neither depth nor stencil, made here the first time)
         Pipe* ro = read_only_depth_pipe(*p, fx, il, tg, pipe);
-        if (!pipe_wait(*ro)) return left_pending("its pipeline is being made");
+        if (!pipe_made(*ro) && (skippable() || !pipe_wait(*ro))) return job_asked(ro->job), left_pending("its pipeline is being made");
         if (!(pso = ro->pso.get())) return left(st_no_pipeline, "no pipeline");
     }
     // (its push block, whose answer picks the pipeline with RX_D3D12_GP_TABLE=4: S's for a draw that must search, made the first
@@ -8513,7 +8529,8 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     // (its translation's back half is made on a worker, as a draw's program's: the draw left out meanwhile when may_leave_out
     // says so, its list held as while its pipelines are made; else waited for. Its DXIL is read once it is made)
     if (!program_made(*p)) {
-        if (may_leave_out(tg, *p)) return left_pending("its program is being translated", kWorkLeftMesh);
+        if (may_leave_out(tg, *p, true)) return left_pending("its program is being translated", kWorkLeftMesh);
+        wait_cause = nullptr;
         program_wait_ahead(*p);
     }
     if (p->failed) return left(st_no_program, "its program does not translate");

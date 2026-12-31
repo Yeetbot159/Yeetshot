@@ -474,6 +474,7 @@ SW(RX_D3D12_STORE_MARKS, kill, bool, "on: only written storage buffers count as 
 SW(RX_D3D12_STRICT_WAVES, kill, bool, "off", "=1 refuses a GPU whose waves are not exactly 32 lanes.")
 SW(RX_D3D12_STUCK_S, tune, int, "0: no limit", "The seconds after which a pipeline still being made no longer keeps another from being started near the memory limit (the console: 15).")
 SW(RX_D3D12_SWAP_BUFFERS, tune, int, "3", "The swapchain's buffers (from 2).")
+SW(RX_D3D12_TARGET_HABIT, kill, bool, "on: a draw into a target made again for every frame does not wait for its pipeline", "=0 waits for the draws into each target that is new, one that every frame draws anew too.")
 SW(RX_D3D12_TARGET_POOL_MB, tune, int, "256 (64 with RX_D3D12_LEAN_MEMORY)", "The MB of dead render targets kept for the next ones.")
 SW(RX_D3D12_TEXTURE_BUDGET_MB, tune, int, "by the GPU's memory (3072 with RX_D3D12_LEAN_MEMORY)", "The MB of sampled textures held.")
 SW(RX_D3D12_TEX_HEAPS, kill, int, "1: textures share heaps", "=0 gives each a resource of its own, =2 shares for the small ones alone.")
