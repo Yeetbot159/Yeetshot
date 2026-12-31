@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 20:30 UTC)
+## Where things stand (2026-12-31, 20:12 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.180 (`ecc5d254`), with the fix for issue 48; the next was
-  started on 2026-12-31 at 20:00 UTC, with the picture check and the Recommended button
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.181 (`89e9d827`), with the picture check, the Recommended button
+  and the fix for issue 48; 4.3.0.182 was started on 2026-12-31 at 20:12 UTC, with the waits at the memory limit (the sign)
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Issue 49 was answered. Nobody waits for an answer.
