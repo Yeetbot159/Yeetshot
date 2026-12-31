@@ -719,7 +719,9 @@ void present(const nvn_tex* t, const int crop[4]) {
                     logged();
                 };
         }
+        if (picture) picture_watch_shown(src, r.x, r.y, r.w, r.h);
         const uint64_t gpu = cmd_flush();
+        picture_watch_present(number, gpu);
         // (RX_D3D12_RECORDER: the frame's lists executed before what follows marks them sent and the present goes on the queue)
         rec::settle();
         pipes_remade(number);   // (here, with no list open: what drew with the pipelines put out of use ends at or before gpu)

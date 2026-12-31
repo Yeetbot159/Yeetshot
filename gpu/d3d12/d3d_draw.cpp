@@ -6109,6 +6109,7 @@ bool upscale_stub(const State& s) {
     const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
     if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
         sharpen_upscale(out.t, out_view);
+        picture_watch_scene(in.t, out.t);
         framegen_scene(out.t);
         return true;
     }
@@ -6119,6 +6120,7 @@ bool upscale_stub(const State& s) {
         diag_dispatch("the edge-following upscale for program", s.prog.serial);
         if (easu_upscale(in.t, in_view, out.t, out_view)) {
             sharpen_upscale(out.t, out_view);
+            picture_watch_scene(in.t, out.t);
             if (framegen_still()) framegen_scene(out.t);
             if (mkwvk::upscale_route::wanted_fast() && mkwvk::upscale_route::wanted()) {
                 namespace ur = mkwvk::upscale_route;
@@ -6199,7 +6201,7 @@ bool upscale_stub(const State& s) {
         logf("d3d12: a compute pass that does not run here (program %llu, an upscale network) is %s: %ux%u to %ux%u",
              (unsigned long long)s.prog.serial, stub.name, in.t.d.width, in.t.d.height, w, h);
     }
-    if (gameplay) sharpen_upscale(out.t, out_view);
+    if (gameplay) sharpen_upscale(out.t, out_view), picture_watch_scene(in.t, out.t);
     return true;
 }
 }  // namespace

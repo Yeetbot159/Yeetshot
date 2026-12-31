@@ -368,6 +368,7 @@ struct Target {
 };
 DXGI_FORMAT dxgi_format(int nvn_format, bool* depth, bool* stencil);
 Target* target_for(const nvn_tex* t);   // the render target for a texture, made (cleared to 0) on first use; null: none
+Target* target_held(const nvn_tex* t);  // (replay_mu) the one that holds a texture's texels now, none made; null: none
 /// (replay_mu) A draw or a clear of the game's writes t: the present it first did kept (Target::first_present; the Vulkan back
 /// end's texture_rendered), and the presents counted as its last use and write (Target::used_present, written_present)
 void target_rendered(Target* t);
@@ -674,6 +675,14 @@ bool memory_watched();   // (the host has a write watch: the CPU's writes are se
 /// Where the virtual pool pages of [gpu, gpu + size) are mapped now, as one number (0 below 1 TB: the guest's own addresses)
 uint64_t storage_mapping(uint64_t gpu, uint64_t size);
 uint32_t vmap_generation();   // changes with every mapping of a virtual pool's pages (0: the host does not say)
+
+// ---- d3d_picture_watch.cpp: is the picture white, black or no number, and where on its way? ----
+/// (replay_mu, once the game's upscale is drawn) The scene it took and what came of it, in a frame to look at
+void picture_watch_scene(const nvn_tex& scene, const nvn_tex& upscaled);
+/// (replay_mu, a present, the lists open) What is shown: src's w x h texels at x, y
+void picture_watch_shown(Target* src, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+/// (replay_mu, a present, its lists sent: the GPU is past them at `value`) The looks that are done, told where something is wrong
+void picture_watch_present(int64_t number, uint64_t value);
 
 // ---- d3d_replay.cpp: the op stream, the fences, the queues' waits ----
 extern std::mutex replay_mu;   // submits, presents and CPU signals, one at a time (the Vulkan back end's sync_order_mu)

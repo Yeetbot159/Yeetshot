@@ -483,6 +483,15 @@ uint32_t res_layers(const D3D12_RESOURCE_DESC& rd) {
 
 }  // namespace
 
+Target* target_held(const nvn_tex* t) {
+    if (!t || !t->gpu) return nullptr;
+    bool depth, stencil;
+    if (t->d.format != NVN_FORMAT_RGB9E5F) return target_sampled(t, family(dxgi_format(t->d.format, &depth, &stencil)));
+    nvn_tex kept = *t;   // (what a shader stored as RGB9E5: texture_uav)
+    kept.d.format = NVN_FORMAT_R11G11B10F;
+    return target_sampled(&kept, family(DXGI_FORMAT_R11G11B10_FLOAT));
+}
+
 // RX_D3D12_DUMP_TARGETS=<folder>: the render targets and storage images the draw log's frame used (drawn into, cleared,
 // sampled, stored to or copied), each one's first level as the frame left it, written to the folder as DDS files
 // (<present>_<address>_<width>x<height>x<layers>_<DXGI format>.dds) once the GPU is done: what each pass made, to look at

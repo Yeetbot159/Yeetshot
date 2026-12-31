@@ -25,6 +25,14 @@ there. The main processor needed about 112 ms for each picture.
 4.3.0's Precompile tried whether the game's memory can be shared in another way. On a Series S it can't: both ways end with `0x80070057`. So about 550 MB stay
 there twice on it. A Series X has not answered yet: please send its log's lines with `shared memory:`.
 
+## A white screen, and a sign in Lon Lon Ranch
+- **One player's screen was all white in the game, on a Series S.** The title was fine and the logs show no error, so the cause is not known. **It is not fixed.**
+  This build looks at a few points of the picture every other second. If they stay white, black or invalid, `longshot_log.txt` gets a line with
+  `the picture is`, which says where it went wrong. If you see a white screen, wait about 10 seconds, then send that file.
+- Until then, try this in the game's menu: Upscaler **Off**, Sharpness **0** and Anti-aliasing **Off**. Please say which of the three changes something.
+- **Reading a sign in Lon Lon Ranch closes the game** for one player. No log of it has reached us yet. Please send the newest file in
+  `Longshot\crash_reports`, `longshot_log_previous.txt`, and the language you play in.
+
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
 `longshot_log_previous.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with
