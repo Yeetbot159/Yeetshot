@@ -42,6 +42,9 @@ from the game.
   `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
   `test_lifter` stops at two old complaints: clippy's in `game/crates/content/src/ainb/add.rs:1086`, and `the_renderer_names_no_program_of_ours`
   (widescreen mod), as the ray tracing files in `gpu/vk` name the fog's program `1a7482c0ec9991ea` and always have; `cargo test --no-fail-fast` runs the rest. `test_pipeline_tour` can fail in the full run and passes alone.
+- **A renderer file's compile errors show here** with MinGW and a clone of microsoft/DirectX-Headers (`$H` its `include`): `x86_64-w64-mingw32-g++ -std=c++20 -fsyntax-only -w -fpermissive
+  -I $H -I $H/directx -I gpu/d3d12 -I gpu -I gpu/vk -I gpu/vk/compat -I host -I . gpu/d3d12/<file>.cpp`. Errors about `rpcndr.h`, `assert_reports_` and
+  `operator|(D3D12_RESOURCE_STATES` are the headers', not ours. The nightly is still the real build.
 - **The ROMFS scripts run on the console's Python 3.14**, whose `zstandard` is `scripts/romfs-optimise/zstandard.py`, a small part of the real one. Before a nightly:
   `uv venv -p 3.14 v && uv pip install -p v/bin/python numpy texture2ddecoder && LONGSHOT_NEED_DECODER=1 v/bin/python -I -B tests/test_romfs_optimise.py`.
 - **Rust:** `CARGO_INCREMENTAL=0 cargo test -p <crate>`; `rustfmt --edition 2024 --config-path . <files>`.
