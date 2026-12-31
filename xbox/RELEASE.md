@@ -37,7 +37,7 @@ at 60 a second. Most of it looks like one question to the system, asked again fo
 - **It is now asked once for all the pieces.** How much time this saves on a console is not known yet. The log now shows it.
 
 ## A crash when the memory is full (issue 46)
-A Series X ran for 54 minutes, then closed as the game was paused, with 5,114 of its 5,120 MB in use. The console's own shader compiler can hold hundreds of MB
+A Series X ran for 54 minutes, then closed in the pause menu, with 5,114 of its 5,120 MB in use. The console's own shader compiler can hold hundreds of MB
 for one large shader. When one took over a minute, YeetShot stopped counting it and started the next beside it, with 190 MB left. Both together used that up in
 eight seconds.
 - **No large shader is started any more when the memory is nearly full.** It is made once there is room again. Until then what needs it is missing from the
