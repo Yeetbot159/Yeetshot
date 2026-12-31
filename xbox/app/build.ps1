@@ -93,6 +93,10 @@ if ($RendererD3D12) {
     $signer = if ($Dxil) { $Dxil } else { Join-Path (Split-Path (Split-Path (Split-Path (Get-SdkBin)))) 'Redist\D3D\x64\dxil.dll' }
     if (-not (Test-Path $signer)) { throw "no dxil.dll at $signer (pass -Dxil, or install the Windows SDK's Redist\D3D\x64)" }
     Copy-Item $signer $pkg
+    # (the pipelines players shared, for Precompile: docs/d3d12.md section 3.9)
+    $python = if ($PythonHome) { Join-Path $PythonHome 'python.exe' } else { 'python' }
+    & $python -I (Join-Path $RepoRoot 'scripts\d3d12_pipelines.py') merge --out (Join-Path $pkg 'longshot_d3d12_pipelines.txt')
+    if ($LASTEXITCODE) { throw "the shared pipelines did not merge ($LASTEXITCODE)" }
 }
 if (-not $Renderer -and -not $RendererD3D12) {
     Write-Warning 'no -Renderer or -RendererD3D12: this is a launcher-only package; it cannot render the game'

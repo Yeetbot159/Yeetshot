@@ -28,6 +28,7 @@ from the game.
 | Issue 47 (and 43): the linker stands still | Not a slow drive: it was the console's own. 4.3.0 only works around it | The `build.log` lines about it: how far it came, the memory it held |
 | Owl without a body in Hyrule Field (the owner's video) | Large shaders waited for memory without end; changed in 4.3.0 | The owner sends that run's `longshot_log.txt` and says which build it was |
 | White grass blades; `tests/test_mesh_fallback_capacity.py` fails 2 of 6 cases | On purpose: the records buffer is 32 MB here, 128 MB in Longshot, to save a console's memory (`emit_spirv.h`, `MESH_FALLBACK_RECORD_WORDS`). It fits 381,300 records of the blades; 1.02 million were measured at Grass distance 4x. The default, Game's, should stay well under it | Ask a player with white grass for that setting. Then decide with the owner: no 4x on a console, or a larger buffer for the grass alone |
+| Shared pipelines (the owner's wish): [issue 60](https://github.com/Yeetbot159/Yeetshot/issues/60) | Players **attach** `pipelines_to_share.txt` to a comment there (the owner wants the file, not pasted text). Every package build takes the files in by itself (`release.yml`, "Take in the pipelines players shared"), which has not run with a real attachment yet: if it can't be fetched, the build goes on without it | After the first file is attached, read that step's log (`comment N of NAME: X pipelines, Y of them new`). To keep lists for good, commit what `gather` wrote where attachments can be fetched. Then a log with `other players shared` and the memory after it |
 | Freezing while Precompile can't save pipelines | On one Series X the driver refuses to save them | `launcher.log` lines with `shared memory:` and about saving, from other consoles |
 | Security, all low or accepted | `crypto-bigint` 0.5.5 through `p256`, unmaintained crates, pillow 13.0.0, the website's build tools | Update them when upstream allows it |
 
@@ -54,6 +55,10 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- **More pipelines made before play, shared between players.** The launcher writes what the console's draws asked for into `pipelines_to_share.txt`
+  (`xbox/app/share_pipelines.h`, `gpu/d3d12/d3d_drawshare.h`: about 20 characters a pipeline), players attach it to issue 60, `scripts/d3d12_pipelines.py` checks every number
+  and merges, the package carries the result, and Precompile makes them after the console's own (`d3d_drawlist.cpp`), also on consoles that can't save pipelines.
+  Tests: `test_d3d12_shared_pipelines`, `test_d3d12_draws_held`, the launcher's. No console has run it.
 - **The water (issue 45): three things the Vulkan renderer does and the D3D12 one did not**, all in which texture a draw's handle names (see Open). Testers' logs
   had up to 17,314 draws in 5 s that sampled what they drew into. Test: `test_d3d12_handle_table`, broken five ways on purpose. The shaders' stamp is the same:
   no console has to make its shaders again. Seen and left: texel buffers are always bound empty, and a 3D texture read as a 2D array is refused.

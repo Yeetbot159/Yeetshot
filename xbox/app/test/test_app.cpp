@@ -51,6 +51,7 @@
 #include "../prepare_progress.h"
 #include "../profiles.h"
 #include "../save_backup.h"
+#include "../share_pipelines.h"
 #include "../settings.h"
 #include "../speakers.h"
 #include "../update.h"
@@ -694,9 +695,44 @@ static void test_page_marks() {
           "a header cut short or broken: nothing is read past the end");
 }
 
+// The file of pipelines for other players: what play asked for and the package has not, and nothing but that and the console's name
+static void test_share_pipelines() {
+    namespace ds = d3d::drawshare;
+    const fs::path at = fs::temp_directory_path() / "longshot-share-test";
+    fs::remove_all(at);
+    fs::create_directories(at);
+    const fs::path noted = at / "draws.bin", shared = at / "shared.txt", file = at / lx::kShareFile;
+    lx::PipelinesToShare p = lx::pipelines_to_share(noted, shared, "an Xbox Series S");
+    CHECK(!p.asked && p.text.empty() && lx::share_file_write(file, p) && !fs::exists(file), "no game played: no file");
+    CHECK(lx::share_said(p, true, "x").find("play for a while") != std::string::npos, "and the row says why");
+    {
+        d3d::DrawStates d;
+        d.open(noted.string());
+        for (uint64_t i = 1; i <= 3000; i++) {
+            d3d::DrawState s;
+            s.program = i * 0x9E3779B97F4A7C15ull, s.code = i * 0x10001, s.seen[3] = uint32_t(i % 7), s.hidden[2] = uint32_t(i % 90), s.elements = 1, s.element[1] = uint32_t(i % 5);
+            d.add(s);
+        }
+    }
+    p = lx::pipelines_to_share(noted, shared, "an Xbox Series S");
+    CHECK(p.asked == 3000 && p.fresh == 3000 && lx::share_file_write(file, p) && lx::share_bytes_of(file) == p.text, "a file of 3,000");
+    CHECK(p.text.rfind("3000 pipelines of an Xbox Series S\nYSP1 3000 ", 0) == 0 && p.text.size() < 80000, "its first line says whose, and it is small");
+    std::vector<d3d::DrawState> all = ds::read_parts(p.text, 5000);
+    CHECK(all.size() == 3000 && all[2999].program == 3000 * 0x9E3779B97F4A7C15ull && all[2999].code == 3000 && all[2999].element[1] == 0, "each is in it, in play's order");
+    std::ofstream(shared, std::ios::binary) << "2990 pipelines of 2 players\n" << ds::part(all.data(), 2990);
+    p = lx::pipelines_to_share(noted, shared, "an Xbox Series S");
+    CHECK(p.asked == 3000 && p.fresh == 10 && lx::share_file_write(file, p) && lx::share_bytes_of(file) == p.text, "those of the package are left out");
+    CHECK(lx::share_said(p, true, "E:\\x.txt").find("10 pipelines are in E:\\x.txt. Attach that file") == 0, "the row says what to do with it");
+    std::ofstream(shared, std::ios::binary) << ds::part(all.data(), 3000);
+    p = lx::pipelines_to_share(noted, shared, "an Xbox Series S");
+    CHECK(p.asked == 3000 && p.text.empty() && lx::share_file_write(file, p) && !fs::exists(file), "all of them shared: no file");
+    fs::remove_all(at);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // (a check that ends the program is the last one named)
     test_gamepad_keys();
+    test_share_pipelines();
     test_held_keys();
     test_last_work();
     test_lost_picture();

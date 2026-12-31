@@ -66,6 +66,7 @@
 #include "profiles.h"
 #include "save_backup.h"
 #include "settings.h"
+#include "share_pipelines.h"
 #include "update.h"
 
 using namespace winrt;
@@ -386,6 +387,8 @@ void keep_saves(const fs::path& drive) {
     }
 }
 
+void share_pipelines(bool pressed);
+
 // quiet: one the app makes by itself, for a drive plugged in later: said only when it finds something
 void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exefs, bool quiet = false) {
     {
@@ -468,6 +471,7 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
             if (end.crashed) crash_shown(run.version, run.status, false, end.copy_mb);
         }
         if (const std::string work = g_last_work.before(); !work.empty()) S.note(work);
+        share_pipelines(false);
     }
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
 }
@@ -1535,6 +1539,32 @@ void stop_prepare() {
     S.note(again ? "Stopping Precompile: what is being made is finished first..." : "Press A on Precompile once more to stop it. What is made is kept.");
 }
 
+// What play asked for on this console, as a file players attach to a comment (share_pipelines.h): written beside launcher.log at the app's
+// start and by the Share pipelines row, which says where it is. pressed: by the row
+void share_pipelines(bool pressed) {
+    static std::mutex one;
+    std::lock_guard lk(one);
+    fs::path folder = local_folder;
+    std::string from;
+    {
+        std::lock_guard l2(S.m);
+        if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size()) && !S.romfs_folders[S.romfs].drive_root.empty()) folder = S.romfs_folders[S.romfs].drive_root / "Longshot";
+        from = std::string("an ") + lx::model_name(S.model) + ", YeetShot " + S.version;
+    }
+    try {   // (whatever a drive does)
+        const lx::PipelinesToShare list = lx::pipelines_to_share(lx::shader_cache_folder(local_folder) / "longshot_d3d12_draws.bin", package_folder / lx::kSharedPipelines, from);
+        const fs::path file = folder / lx::kShareFile;
+        const bool written = lx::share_file_write(file, list);
+        if (pressed) return S.note(lx::share_said(list, written, narrow(file.wstring())));
+        if (list.asked)
+            S.log("Pipelines: the game asked for " + std::to_string(list.asked) + " on this console, " + std::to_string(list.fresh) + " of them not shared yet" +
+                  (written ? "." : ": " + narrow(file.wstring()) + " could not be written."));
+    } catch (const std::exception& e) {
+        S.log(std::string("Pipelines: no list to share: ") + e.what() + ".");
+        if (pressed) S.note("The list of pipelines could not be made: launcher.log says why.");
+    }
+}
+
 // The Precompile row: the renderer makes the game's shaders and slowest pipelines with no game running (gpu/d3d12/d3d_prepare_api.cpp), in
 // this process, where Play then finds them
 void prepare() {
@@ -1750,7 +1780,7 @@ void play() {
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
 enum GfxRow { kRecommended, kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
-enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
+enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kSharePipelines, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
     return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : kAdvRows;
@@ -2138,6 +2168,7 @@ private:
             return;
         }
         if (tab_ == kTabGraphics && row_ == kRecommended) return recommend();
+        if (tab_ == kTabAdvanced && row_ == kSharePipelines) return start_background([] { share_pipelines(true); });
         if (tab_ == kTabAdvanced && row_ == kResetDefaults) {
             reset_defaults();
             return;
@@ -2210,6 +2241,7 @@ private:
             {"Zero reclaim", t.reclaim_zero ? "ON" : "OFF", true, t.reclaim_zero},
             {"Rumble", t.skip_movies ? "OFF" : "ON", true, !t.skip_movies},
             {"VRAM log", t.vram_log ? "ON" : "OFF", true, t.vram_log},
+            {"Share pipelines", "Make the file to send", false, false, false, true},
             {"Reset defaults", "Restore <5 GB Series S profile", false, false, false, true},
         };
     }
@@ -2347,6 +2379,10 @@ private:
             case kVramLog:
                 return {"VRAM census log", "When ON (RX_D3D12_VRAM_LOG=1), writes detailed render-target, pool, and heap "
                                            "breakdowns to the log for debugging."};
+            case kSharePipelines:
+                return {"Share pipelines", std::string("Writes the pipelines your game asked for on this console into Longshot\\") + lx::kShareFile +
+                                               " on your drive. Attach that file to a comment at " + lx::kSharePage + ". The next nightly's Precompile then makes them "
+                                               "for every player before they play. It holds numbers only: nothing of the game, your saves or you."};
             case kResetDefaults:
                 return {"Reset tuning defaults", "Restores every Graphics and Advanced option to the verified <5 GB Xbox "
                                                  "Series S profile without changing your folders, Mode, or Renderer."};

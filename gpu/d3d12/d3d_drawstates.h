@@ -3,7 +3,7 @@
 // made again when an update changed the shaders. The lists players sent for Vulkan (assets/pipeline_states) name some 80,000 more, but
 // Vulkan sets the culling, the depth bias and the depth and stencil test beside the pipeline, so they do not say those. DrawGuess gives
 // what draws like it had on this console. A wrong guess costs its time alone: the game takes a pipeline by all of its state.
-// Hashes and state only, nothing of the game's. No Direct3D here: tests/test_d3d12_draw_states.py runs it.
+// Hashes and state only, nothing of the game's: d3d_drawshare.h is how players share it. No Direct3D here: tests/test_d3d12_draw_states.py runs it.
 #pragma once
 
 #include <algorithm>
@@ -92,6 +92,7 @@ inline uint64_t draw_hash(const void* p, size_t n, uint64_t h = 0xcbf29ce4842223
 class DrawStates {
 public:
     static constexpr size_t kMost = 16384;   // (14 MB; a long session asks for some 2,500)
+    static constexpr uint32_t kMagic = 0x53443344, kFormat = 1;   // ("D3DS")
 
     DrawStates() = default;
     DrawStates(const DrawStates&) = delete;
@@ -131,7 +132,6 @@ public:
     }
 
 private:
-    static constexpr uint32_t kMagic = 0x53443344, kFormat = 1;   // ("D3DS")
     bool put(const void* p, size_t n) { return fwrite(p, n, 1, f) == 1 && !fflush(f); }
     FILE* f = nullptr;
     size_t whole = 0;   // (records in the file)

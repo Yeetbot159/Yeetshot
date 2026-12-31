@@ -32,6 +32,8 @@ records, `HKSTATE2`; `MAGIC` and `SIZE` are version 1's), convert or re-record e
 merge (`pipelines.rs`) with it. `scripts/pipeline_states.py` is a developer tool, not part of the build: `add` and `check`
 above, and the pipeline tour, run it.
 
+The Xbox version's Direct3D 12 lists are others: see [`assets/pipeline_states/d3d12`](../../../assets/pipeline_states/d3d12/README.md).
+
 ## The pipeline tour
 
 `scripts/pipeline_tour.py` plays the game unattended on Linux through the [control bridge](control-bridge.md) and

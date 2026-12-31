@@ -21,6 +21,15 @@ there. The main processor needed about 112 ms for each picture.
 - In that log these copies and tries took about 22 of the 112 ms. So expect some more pictures a second, not a smooth game: the rest of the work is still there,
   and the memory is still full.
 
+## Share your pipelines, and Precompile makes them for everybody
+The first time something new appears, the console has to make a pipeline for it. Until that is done the game stands still, or the thing is missing. Precompile
+could only make those your own game had asked for before.
+- **YeetShot now writes them into a file:** `pipelines_to_share.txt`, beside `launcher.log` in the `Longshot` folder of your drive. It is new each time you open
+  YeetShot after playing, or when you press **Share pipelines** in the Advanced tab.
+- **Attach that file to a comment in [issue 60](https://github.com/Yeetbot159/Yeetshot/issues/60).** The next nightly has it in it, and Precompile then
+  makes those pipelines on every console, after your own. How many fit depends on the memory: up to about 250 MB of them.
+- It holds only numbers: hashes of the game's shaders and the drawing settings around them. No game code, no saves, nothing about you.
+
 ## Warping water (issue 45)
 Objects lit by lamps and fires look their textures up in a table of 64 places, of which the game fills 3 to 40. YeetShot read all of them, and the leftovers could
 name the very picture that was being drawn, or its depth. The water is drawn that way too. It now reads only the places the game filled, as the PC version does.

@@ -3,7 +3,8 @@
 // in this process, and none is guessed. A Series S made 2,184 in one session, 26 minutes of its driver's work, and what they draw was
 // missing until then (issue 41). First those play asked for, in any run and with any build: each is noted by its program and its state
 // (longshot_d3d12_draws.bin), and an update that changes the shaders costs only the time to make them again, not their being missed in
-// play. Then the draws of the lists players sent for Vulkan, with what those do not say taken from the draws noted (d3d_drawstates.h),
+// play. Then those other players' consoles noted and they shared (d3d_drawshare.h), which come with the package: what they saw is made before
+// it is seen here. Then, on the disk only, the draws of the lists players sent for Vulkan, with what those do not say taken from the draws noted (d3d_drawstates.h),
 // where that gives enough of what play did ask for; for RX_D3D12_DRAWS_AHEAD minutes at a time, the next Precompile going on from there.
 #include "d3d_drawlist.h"
 
@@ -15,9 +16,11 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "d3d_cachefile.h"
 #include "d3d_crumbs.h"
+#include "d3d_drawshare.h"
 #include "d3d_internal.h"
 #include "d3d_pipeline.h"
 #include "d3d_prepare.h"
@@ -51,6 +54,25 @@ bool notes_read(bool keep) {
 
 /// Which of a program's variants a pipeline was made with: its shaders' bytes
 uint64_t code_of(const void* vs, size_t vs_bytes, const void* ps, size_t ps_bytes) { return draw_hash(ps, ps_bytes, draw_hash(vs, vs_bytes)); }
+
+/// The pipelines other players shared (scripts/d3d12_pipelines.py merge), what most of them had first: beside this DLL
+std::vector<DrawState> shared_read() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&shared_read), &self);
+    wchar_t path[MAX_PATH];
+    std::wstring at(path, GetModuleFileNameW(self, path, MAX_PATH));
+    at = at.substr(0, at.find_last_of(L"\\/") + 1) + L"longshot_d3d12_pipelines.txt";
+    std::string text;
+    if (FILE* f = _wfopen(at.c_str(), L"rb")) {
+        char some[65536];
+        for (size_t n; text.size() < (16u << 20) && (n = fread(some, 1, sizeof some, f)) > 0;) text.append(some, n);
+        fclose(f);
+    }
+    size_t bad = 0;
+    std::vector<DrawState> all = drawshare::read_parts(text, DrawStates::kMost, &bad);
+    if (bad) logf("d3d12: the preparation: %zu parts of the shared pipelines are damaged and left out", bad);
+    return all;
+}
 
 // ---- the lists' draws
 
@@ -136,13 +158,14 @@ bool listed_drawn(const ListedState& r, State& s, Desc& d) {
 
 struct Item {
     uint64_t name = 0, program = 0;
-    const DrawState* play = nullptr;       // (one play asked for; else one of the lists:)
+    const DrawState* play = nullptr;       // (one play asked for, here or, shared, on another player's console; else one of the lists:)
+    bool shared = false;                   // (its `code` is drawshare::tag_of's, of a build that may be another)
     const ListedState* listed = nullptr;
     DrawHidden hidden{};
 };
 /// Shared with the workers: one the driver sticks in ends after Precompile has
 struct Making {
-    std::vector<DrawState> play;
+    std::vector<DrawState> play, shared;
     std::vector<ListedState> listed;
     std::vector<Item> items;
     std::atomic<uint32_t> made{0}, kept{0}, refused{0};
@@ -152,12 +175,34 @@ struct Making {
     DrawsMade done;      // (mu)
 };
 
+/// Whether the shaders whose hash is `code` are those the item was drawn with
+bool drawn_with(const Item& i, uint64_t code) { return i.shared ? drawshare::tag_of(code) == i.play->code : code == i.play->code; }
+
+/// w.shared put among the items after play's own, those play has left out
+void shared_add(Making& w) {
+    std::unordered_set<uint64_t> own;
+    for (const DrawState& s : w.play) own.insert(drawshare::name_of(s));
+    size_t before = 0;
+    const size_t from = w.items.size();
+    for (const DrawState& s : w.shared) {
+        if (own.count(drawshare::name_of(s))) continue;
+        Item it;
+        it.name = draw_hash("shared", 6, draw_hash(&s, sizeof s)), it.program = s.program, it.play = &s, it.shared = true;
+        if (!w.held && w.done.done(it.name, [](const DrawsMade::Key& k) { return pipestore_has({k.a, k.b}, true); })) before++;
+        else w.items.push_back(it);
+    }
+    w.kept += (uint32_t)before;
+    logf("d3d12: the preparation: other players shared %zu pipelines, %zu of them are new here and %zu more are kept from before", w.shared.size(), w.items.size() - from, before);
+}
+
 /// The guesses for the players' lists added to w.items after the `played` ones there. told: as heads_of's
 template <class Told>
 void guesses_add(const std::string& list, Making& w, Told&& told) {
     const std::string at = list.substr(0, list.find_last_of("\\/") + 1) + "longshot_pipeline_states_shipped.bin";
-    const auto stop_said = [&] { return logf("d3d12: the preparation: no draws of the players' lists are made: %zu that play asked for are too few to go by", w.play.size()); };
-    if (!draws_worth(w.play.size(), w.play.size())) return stop_said();
+    std::vector<DrawState> known = w.play;   // (what other players' consoles had says as much of a draw as this one's)
+    known.insert(known.end(), w.shared.begin(), w.shared.end());
+    const auto stop_said = [&] { return logf("d3d12: the preparation: no draws of the players' lists are made: %zu that play asked for are too few to go by", known.size()); };
+    if (!draws_worth(known.size(), known.size())) return stop_said();
     const Heads heads = heads_of(list, told);
     if (heads.empty()) return;
     std::vector<ListedDraw> draws;
@@ -179,7 +224,7 @@ void guesses_add(const std::string& list, Making& w, Told&& told) {
         if (listed_drawn(r, *s, d) && draw_words(l.seen, d, seen_walk)) draws.push_back(l);
     });
     if (!read) return logf("d3d12: the preparation: %s is not there: only the draws play asked for are made ahead", at.c_str());
-    const DrawPicks p = draws_pick(w.play, draws);
+    const DrawPicks p = draws_pick(known, draws);
     logf("d3d12: the preparation: the players' lists name %zu draws, %zu of them with shaders kept here (%zu mesh, %zu of no shader of this game "
          "file, %zu with shaders left to play); of %zu pipelines play asked for they name %zu, and the guess gives %zu: %s",
          all, draws.size(), mesh, unknown, unmade, p.tried, p.known, p.found,
@@ -227,8 +272,8 @@ void item_make(const std::shared_ptr<Making>& w, const Item& item, const std::ve
                 const uint32_t* const e = &item.play->element[i * kDrawElementWords];
                 il.e[i] = {"TEXCOORD", e[0], (DXGI_FORMAT)e[1], e[2], e[3], (D3D12_INPUT_CLASSIFICATION)e[4], e[5]};
             }
-            if (p->search.size() && code_of(p->search[0].dxil.data(), p->search[0].dxil.size(), p->search.size() > 1 ? p->search[1].dxil.data() : nullptr,
-                                            p->search.size() > 1 ? p->search[1].dxil.size() : 0) == item.play->code)
+            if (p->search.size() && drawn_with(item, code_of(p->search[0].dxil.data(), p->search[0].dxil.size(), p->search.size() > 1 ? p->search[1].dxil.data() : nullptr,
+                                                             p->search.size() > 1 ? p->search[1].dxil.size() : 0)))
                 stages = &p->search;
         } else {
             const auto s = std::make_unique<State>();
@@ -261,7 +306,7 @@ std::vector<std::shared_ptr<const Program>> variants_of(const Item& item) {
     std::vector<std::shared_ptr<const Program>> out;
     for (std::unique_ptr<Program>& kept : progcache_peek(item.program)) {
         const auto had = [&](const std::vector<Stage>& v) {
-            return !v.empty() && code_of(v[0].dxil.data(), v[0].dxil.size(), v.size() > 1 ? v[1].dxil.data() : nullptr, v.size() > 1 ? v[1].dxil.size() : 0) == item.play->code;
+            return !v.empty() && drawn_with(item, code_of(v[0].dxil.data(), v[0].dxil.size(), v.size() > 1 ? v[1].dxil.data() : nullptr, v.size() > 1 ? v[1].dxil.size() : 0));
         };
         const bool own = item.play && (had(kept->stages) || had(kept->search));
         if (own) out.clear();
@@ -313,6 +358,8 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     logf("d3d12: the preparation: %zu pipelines of draws were noted in play, %zu of them are to be made", w->play.size(), played);
     bool stopped = false;
     w->listed.reserve((size_t)draws_minutes() * 200);   // (the items point into it)
+    w->shared = shared_read();
+    if (!w->shared.empty()) shared_add(*w);
     if (!held) guesses_add(list, *w, [&] { return stopped = stopped || follow.at(step); });
     if (follow.workers > 0) job_workers_set(follow.workers);
     // (what the app ended in is made last and alone, and after two such ends left to play: prepare_pipelines')
@@ -320,12 +367,13 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     journal.open(cache_file("longshot_d3d12_prepare_draws.bin"), translator_stamp());
     std::vector<Item> again;
     size_t skipped = 0;
+    const size_t own = played;
     std::vector<Item> order;
     for (size_t i = 0; i < w->items.size(); i++) {
         const int ends = journal.ends(w->items[i].name);
         if (ends >= PrepareJournal::kSkip) skipped++;
         else (ends ? again : order).push_back(w->items[i]);
-        if (ends && w->items[i].play) played--;
+        if (ends && i < own) played--;
     }
     if (skipped || !again.empty())
         logf("d3d12: the preparation: %zu draws whose pipelines the app ended in are made last, one at a time, and %zu after two such ends left to play", again.size(), skipped);
@@ -367,10 +415,11 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
         }
         const Item& item = order[i];
         if (i == played) guessing = Clock::now();
-        // (a guess is not worth the room of what play will ask for)
-        if (!held && (!pipestore_on() || (item.listed && (seconds_since(guessing) > draws_minutes() * 60.0 || !pipestore_roomy())))) {
+        // (what play did not ask for here is not worth the room of what it will)
+        const bool other = item.listed || item.shared;
+        if ((other && seconds_since(guessing) > draws_minutes() * 60.0) || (!held && (!pipestore_on() || (other && !pipestore_roomy())))) {
             logf("d3d12: the preparation: the other %zu draws' pipelines are left to the next Precompile, or to play: %s", order.size() - i,
-                 !pipestore_on() ? "the pipeline store is full" : pipestore_roomy() ? "the time for them is over" : "the pipeline store keeps its last quarter for play");
+                 !held && !pipestore_on() ? "the pipeline store is full" : held || pipestore_roomy() ? "the time for them is over" : "the pipeline store keeps its last quarter for play");
             break;
         }
         std::vector<std::shared_ptr<const Program>> programs = variants_of(item);

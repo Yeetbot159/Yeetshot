@@ -46,7 +46,7 @@ if (-not $NoTools) {
 }
 if ($D3D12) {
     # (the renderer, Mesa's SPIR-V to DXIL compiler it loads, its licence, and Windows' DXIL signer)
-    $required += 'longshot_d3d12.dll', 'spirv_to_dxil.dll', 'spirv_to_dxil-LICENSE.txt', 'dxil.dll'
+    $required += 'longshot_d3d12.dll', 'spirv_to_dxil.dll', 'spirv_to_dxil-LICENSE.txt', 'dxil.dll', 'longshot_d3d12_pipelines.txt'
 }
 if ($Vulkan) {
     # (the renderer, Mesa's Dozen as vulkan-1.dll, and the DXIL signer Dozen's shaders need)

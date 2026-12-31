@@ -197,7 +197,7 @@ need(re.search(r"draw_note\(pkey, d\);.*?make_pipeline\(d, pe->pso", block(draw,
 make = block(lists, "PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow)")
 need(make.index("!pipestore_draws()") < make.index("notes_read(true)"), "draws' pipelines are made where nothing keeps them")
 need(make.index("journal.begin(item.name)") < make.index("job_push("), "a pipeline the app ends in ends every Precompile")
-need("item.listed && (seconds_since(guessing)" in make and "!pipestore_roomy()" in make, "the guesses take the time or the store's room without end")
+need("other = item.listed || item.shared" in make and "(other && seconds_since(guessing)" in make and "(other && !pipestore_roomy())" in make and "!pipestore_roomy()" in make, "the guesses take the time or the store's room without end")
 need("kPipesMostMb" in make and "memory_level() > 0" in make, "the pipelines take the memory the game needs")
 need("held" not in block(store, "MadeAhead pipestore_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d)"), "one made ahead stays in memory")
 api = block(source("d3d_prepare_api.cpp"), "int prepare(const LongshotPrepareAsk& ask, PrepareFollow& follow)")
