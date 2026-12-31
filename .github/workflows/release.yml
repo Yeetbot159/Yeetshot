@@ -34,6 +34,8 @@ jobs:
       release: ${{ steps.look.outputs.release }}   # (the tag of the release this run makes; empty: none)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false   # (nothing after it asks git for the token)
       - id: look
         shell: bash
         run: |
@@ -99,6 +101,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false   # (nothing after it asks git for the token)
 
       # (first, so a broken launcher fails before the minutes the builds take; it needs only Visual Studio's cl)
       - name: Test the launcher's portable parts
@@ -236,6 +240,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false   # (nothing after it asks git for the token)
 
       # (the package version is the release notes' own; a tag that names another one stops here. A nightly's is between the last
       # release's and this one's, 4.0.45.<run> before 4.0.46.0, so that it installs over the one and the other over it: Windows

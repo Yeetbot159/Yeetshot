@@ -13,6 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false   # (nothing after it asks git for the token)
 
       # (llvm-mingw for the builder's C crates, the CPM headers + DirectX-Headers for the D3D12 renderer, and FFmpeg 9.0.2
       # + dav1d for host/nn_video.c)
@@ -110,7 +112,7 @@ jobs:
       # no cargo)
       - name: Build the PC builder (longshot-builder.exe, carrying the tree)
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts\ci\pack-builder.ps1 "${{ github.ref_name }}"
+        run: powershell -ExecutionPolicy Bypass -File scripts\ci\pack-builder.ps1 "$env:GITHUB_REF_NAME"
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
           LONGSHOT_FFMPEG: ${{ env.TOOLS }}\ffmpeg

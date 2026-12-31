@@ -6,6 +6,8 @@ everyone. This page is what an agent does on top.
 
 ## Every session
 
+0. **Read [handover.md](handover.md), and keep it true**: what was done last, what is open, how to go on. Update it in the same commit as each piece of
+   work, so that another agent can continue at any moment.
 1. **Read Tooling's [AGENTS.md](https://git.magicbean.dev/MagicBeanDev/Tooling/src/branch/main/AGENTS.md) first**: what
    every agent does in every MagicBeanDev repository. `../Tooling` is Tooling, beside this checkout: `mise run setup`
    clones it when it is missing and brings it up to date ([setup](docs/dev/setup.md)). Run its scripts from here:
