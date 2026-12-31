@@ -20,6 +20,11 @@ YeetShot copies what the game writes to memory over to the graphics processor. O
 at 60 a second. Most of it looks like one question to the system, asked again for every small piece.
 - **It is now asked once for all the pieces.** How much time this saves on a console is not known yet. The log now shows it.
 
+## Saving pipelines did not work on one Series X (issue 42)
+Since 4.2.0 Precompile tests whether your console can save its pipelines. A first Series X has tried, with a test build: its graphics driver gave up, and
+YeetShot turned saving off by itself. **On such a console press Precompile each time you open YeetShot**, before you play. It then holds about 240 of the slowest
+in memory, as before 4.2.0. Whether other consoles can save them is not known yet.
+
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
 `longshot_log_previous.txt` and `launcher.log` from the drive's `Longshot` folder, or paste the lines with
