@@ -131,7 +131,7 @@ void *mf_av1_open(int w, int h) {
     const HRESULT hr = IMFTransform_SetInputType(mft, 0, t, 0);
     IMFMediaType_Release(t);
     if (FAILED(hr)) { hos_log("video: the AV1 decoder refused its input type (%#lx)", (unsigned long)hr); IMFTransform_Release(mft); return NULL; }
-    MfAv1 *m = (MfAv1 *)calloc(1, sizeof *m);
+    MfAv1 *m = (MfAv1 *)hos_xcalloc(1, sizeof *m, "video: the AV1 decoder");
     m->mft = mft;
     m->w = w, m->h = h, m->stride = w;
     m->want_w = w, m->want_h = h;

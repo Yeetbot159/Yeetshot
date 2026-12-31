@@ -86,6 +86,8 @@ void recommend(AppSettings& s) {
     s.upscaler = "fsr1", s.frame_generation = "off";
 }
 
+const char* skipped_threads(const AppSettings& s) { return s.skip_movies ? "VibrationThread" : ""; }
+
 AppSettings parse_settings(const std::string& ini) {
     AppSettings s;
     std::istringstream in(ini);

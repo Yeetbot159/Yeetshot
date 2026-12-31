@@ -116,8 +116,13 @@ inline SaveCopy back_up_saves(const std::filesystem::path& local, const std::fil
     if (std::string why = save_detail::copy_whole(local / "save", backups / stamp); !why.empty()) return {false, why};
     had = save_detail::copies(backups);
     // (never the one just made, though the console's clock may have gone back)
-    for (size_t i = 0; had.size() > keep && i < had.size() - keep; ++i)
-        if (had[i] != backups / stamp) fs::remove_all(had[i], ec);
+    size_t left = had.size();
+    for (const fs::path& p : had) {
+        if (left <= keep) break;
+        if (p == backups / stamp) continue;
+        fs::remove_all(p, ec);
+        --left;
+    }
     return {true, {}};
 }
 

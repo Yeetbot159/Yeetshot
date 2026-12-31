@@ -182,13 +182,15 @@ def process_bntx_ui_hq(src: bytes, scale_override: int = 0):
 
         if not did_scale:
             payload.extend(raw_data)
-        new_mips[brti] = new_mip0
+        new_mips[brti] = (mips, new_mip0 - mip0)
 
     if changed == 0:
         return None, 0
 
-    for brti, new_mip0 in new_mips.items():
-        struct.pack_into("<Q", out_head, brti + 0x2A0, new_mip0)
+    # (every mip of a texture moves with its first, as in bntx_downscale.py)
+    for brti, (mips, moved) in new_mips.items():
+        for at in range(brti + 0x2A0, brti + 0x2A0 + 8 * max(1, mips), 8):
+            struct.pack_into("<Q", out_head, at, struct.unpack_from("<Q", src, at)[0] + moved)
 
     new_brtd_end = brtd_data_start + len(payload)
     rlt_pad = (-new_brtd_end) & 0xF

@@ -12,6 +12,7 @@ writes the result to `<out-dir>` with the same relative path. Workers run in par
 compressed once.
 """
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,14 +43,17 @@ def _process_one(job):
         dec = _DICTS.decompress(raw, max_output_size=1 << 30)
     except Exception:
         return 'skip'
-    dropped = bntx_mipdrop2.drop_bytes(dec)
-    if dropped is None:
+    try:
+        dropped = bntx_mipdrop2.drop_bytes(dec)
+        if dropped is None:
+            return 'skip'
+        for _ in range(_PASSES - 1):
+            less = bntx_mipdrop2.drop_bytes(dropped)
+            if less is None:
+                break
+            dropped = less
+    except (struct.error, IndexError):   # (a damaged file: left as it is, the others go on)
         return 'skip'
-    for _ in range(_PASSES - 1):
-        less = bntx_mipdrop2.drop_bytes(dropped)
-        if less is None:
-            break
-        dropped = less
     did, _ = frame_info(raw)
     try:
         zs = _DICTS.compress(dropped, dict_id=did, level=_LEVEL)
@@ -114,6 +118,10 @@ def main():
         if pool is not None:
             pool.close()
             pool.join()
+    # (the launcher looks for it: a copy without it was made by the tool that left textures pointing at others' bytes)
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, 'YeetShot-mips.txt'), 'w', encoding='utf-8') as f:
+        f.write('2\nWhich version of the texture tool made this copy. YeetShot reads it: leave it here.\n')
     print('done: %d mip-dropped, %d skipped' % (done, skipped), flush=True)
 
 

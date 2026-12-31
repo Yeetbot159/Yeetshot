@@ -83,7 +83,6 @@ inline std::vector<std::pair<std::string, std::string>> renderer_memory_env(Rend
         //  conversation/camera at 2560x1440, and an explicit 512 MB would be too small at 4K)
         // (three layers of 4-byte depth: 12 MB, and 9 more than at 512, whose shadows were blocks)
         {"HOS_SHADOW_RES", "1024"},
-        {"HOS_SKIP_THREAD_NAMES", "VibrationThread"},
         {"HOS_DAV1D_THREADS", "2"},
         {"RX_D3D12_LEAN_MEMORY", "1"},
         {"RX_D3D12_KEEP_RETIRED", "0"},
@@ -180,6 +179,8 @@ struct Config {
     Renderer renderer = Renderer::vulkan_dozen;       // which renderer the module set uses
 };
 void configure(const Config& c);
+// The Renderer row as it is now: it can change after a Play that did not start
+void set_renderer(Renderer r);
 
 // A DLL the app answers itself: GetProcAddress on it, and imports from it, ask lookup
 using Lookup = void* (*)(const char* name);

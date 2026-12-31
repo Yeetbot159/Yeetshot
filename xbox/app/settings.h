@@ -63,6 +63,10 @@ void reset_tuning_defaults(AppSettings& s);
 // and no frame generation. The player's own choices stay: folders, mode, language, overlay, Rumble, Skip title and the log.
 void recommend(AppSettings& s);
 
+// The game's threads that are not started, by name (HOS_SKIP_THREAD_NAMES), with either renderer: the vibration thread with Rumble OFF.
+// "": all of them are
+const char* skipped_threads(const AppSettings& s);
+
 // What launcher.ini's lines say. A mode or renderer line it does not know is the default; a legacy game= line fills the
 // folders it named when they are not there themselves (as launcher.ini's older versions wrote it).
 AppSettings parse_settings(const std::string& ini);

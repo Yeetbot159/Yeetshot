@@ -414,10 +414,10 @@ NV(nvnMemoryPoolInitialize) {
     if (o->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) {
         if (b->mem || !o->size || o->size % VPAGE) die("virtual pool storage %#llx size %#llx", (unsigned long long)b->mem,
                                                        (unsigned long long)o->size);
-        struct nvn_vmap *m = (struct nvn_vmap *)calloc(1, sizeof *m);
-        m->page = (uint64_t *)calloc(o->size / VPAGE, sizeof(uint64_t));
-        m->run = (uint32_t *)calloc(o->size / VPAGE, sizeof(uint32_t));
-        if (!m->page || !m->run || o->size >= VBASE) die("virtual pool of %#llx bytes", (unsigned long long)o->size);
+        struct nvn_vmap *m = (struct nvn_vmap *)hos_xcalloc(1, sizeof *m, "native NVN: virtual pool");
+        m->page = (uint64_t *)hos_xcalloc(o->size / VPAGE, sizeof(uint64_t), "native NVN: virtual pool");
+        m->run = (uint32_t *)hos_xcalloc(o->size / VPAGE, sizeof(uint32_t), "native NVN: virtual pool");
+        if (o->size >= VBASE) die("virtual pool of %#llx bytes", (unsigned long long)o->size);
         AcquireSRWLockExclusive(&vmap_lock);
         m->gpu = next_vbase;
         m->size = o->size;
@@ -1972,7 +1972,7 @@ NV(nvnCommandBufferEndRecording) {
     /* the copy is tied to the control memory position the console driver's descriptor would take */
     const uint64_t at = o->ctl + (o->ctl_used < o->ctl_size ? o->ctl_used : 0);
     o->ctl_used += 64;
-    rec_node *n = (rec_node *)malloc(sizeof *n);
+    rec_node *n = (rec_node *)hos_xmalloc(sizeof *n, "native NVN: recording table");
     n->ctl = o->ctl ? at : ~0ull;
     n->copy = copy;
     n->marked = 0;
@@ -1985,7 +1985,7 @@ NV(nvnCommandBufferEndRecording) {
     if (!rec_buckets) {
         const int shift = HOS_SETTING_START(nvn_rec_shift, 0);   /* (system/host-settings, HOS_NVN_REC_SHIFT's; 0 Auto: 16) */
         if (shift >= 12 && shift <= 24) rec_shift = (unsigned)shift;
-        rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
+        rec_buckets = (rec_node **)hos_xcalloc(REC_BUCKETS, sizeof *rec_buckets, "native NVN: recording table");
     }
     const unsigned b = rec_bucket(n->ctl);
     n->next = rec_buckets[b];
@@ -2586,7 +2586,7 @@ static void tex_copy(const nvn_tex **dst, uint64_t t) {
     size_t s = (size_t)(h >> 20) & (pin_slots - 1);
     while (pins[s] && !pin_same(pins[s], o)) s = (s + 1) & (pin_slots - 1);
     if (!pins[s]) {
-        pins[s] = (nvn_tex *)malloc(sizeof(nvn_tex));
+        pins[s] = (nvn_tex *)hos_xmalloc(sizeof(nvn_tex), "native NVN: texture copy");
         *pins[s] = *o;
         __atomic_fetch_add(&npins, 1, __ATOMIC_RELAXED);
     }
@@ -4051,10 +4051,10 @@ uint64_t nvn_native_proc(const char *name) {
     enum { N = sizeof impls / sizeof *impls };
     AcquireSRWLockExclusive(&lock);
     if (!sorted) {
-        sorted = (nvn_impl *)malloc(sizeof impls);
+        sorted = (nvn_impl *)hos_xmalloc(sizeof impls, "native NVN: procs");
         memcpy(sorted, impls, sizeof impls);
         qsort(sorted, N, sizeof *sorted, cmp_impl);
-        addr = (uint64_t *)calloc(N, sizeof *addr);
+        addr = (uint64_t *)hos_xcalloc(N, sizeof *addr, "native NVN: procs");
         hos_log("nvn: native NVN layer: %d procs", (int)N);
     }
     const nvn_impl key = {name, NULL};
@@ -4070,7 +4070,7 @@ uint64_t nvn_native_proc(const char *name) {
         size_t k;
         for (k = 0; k < nun && strcmp(un[k].name, name); k++) {}
         if (k == nun) {
-            un = realloc(un, (nun + 1) * sizeof *un);
+            un = hos_xrealloc(un, (nun + 1) * sizeof *un, "native NVN: procs");
             un[nun].name = _strdup(name);
             un[nun].a = hos_hostcall(un[nun].name, unimplemented, un[nun].name);
             nun++;

@@ -159,6 +159,7 @@ static void test_save_backup() {
     write(save, "early");
     CHECK(lx::back_up_saves(local, backups, "2020-01-01 00-00-00", 3).made && fs::exists(backups / "2020-01-01 00-00-00"),
           "a copy made with the clock set back is not taken for the oldest and deleted");
+    CHECK(lx::save_detail::copies(backups).size() == 3, "and no more than are to stay");
     fs::remove_all(root);
 }
 
@@ -980,7 +981,7 @@ int main() {
                   memory("RX_D3D12_SPLIT_SPARSE_POOLS") == "1" && memory("RX_D3D12_RECLAIM_ZERO") == "1" &&
                   memory("RX_D3D12_VIEWS") == "131072" && memory("RX_D3D12_FB_PAYLOAD_MB") == "4" &&
                   memory("HOS_RT_POOL_MB").empty() && memory("HOS_RESOURCE_BUDGET_MB") == "1856" && memory("HOS_RESOURCE_ROOM_MB") == "4096" &&
-                  memory("HOS_SKIP_THREAD_NAMES") == "VibrationThread" && memory("HOS_DAV1D_THREADS") == "2" &&
+                  memory("HOS_SKIP_THREAD_NAMES").empty() && memory("HOS_DAV1D_THREADS") == "2" &&
                   memory("RX_D3D12_UPLOAD_MB") == "32" && memory("RX_D3D12_STORAGE_MB") == "8" &&
                   memory("RX_D3D12_BOUNCE_MB") == "16" && memory("RX_D3D12_VRAM_BUDGET_MB") == "0" &&
                   memory("RX_D3D12_HARD_LIMIT_MB") == "5024" &&
@@ -1229,7 +1230,9 @@ int main() {
         custom.max_vol_depth = 64;
         custom.hard_limit_mb = 4800;
         custom.skip_title = true;
+        CHECK(std::string(lx::skipped_threads(custom)).empty(), "Rumble ON: every thread of the game's starts");
         custom.skip_movies = true;
+        CHECK(std::string(lx::skipped_threads(custom)) == "VibrationThread", "Rumble OFF: the vibration thread does not");
         custom.reclaim_zero = false;
         custom.split_sparse = false;
         custom.vram_log = true;
@@ -1302,6 +1305,10 @@ int main() {
         CHECK(lx::original_of(copy, {copy, drive / "games" / "copy2" / "romfs"}).empty(), "and is not guessed when it is not there");
         touch(table(copy), 290);
         CHECK(lx::original_of(copy, found).empty(), "a copy whose table is lowered needs nothing");
+        CHECK(lx::optimised_by_old_tool(copy) && !lx::optimised_by_old_tool(source), "a copy without the texture tool's mark is an old one, the original is none");
+        touch(copy / "YeetShot-mips.txt", 2);
+        CHECK(!lx::optimised_by_old_tool(copy), "and one with it is not");
+        fs::remove(copy / "YeetShot-mips.txt");
     }
     const auto exefs = lx::find_exefs_folders({drive, other_drive});
     bool oot_exefs = false, copy2_exefs = false, separate_exefs = false, installed_exefs = false;

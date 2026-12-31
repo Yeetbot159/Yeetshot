@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 20:12 UTC)
+## Where things stand (2026-12-31, 21:00 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.181 (`89e9d827`), with the picture check, the Recommended button
-  and the fix for issue 48; 4.3.0.182 was started on 2026-12-31 at 20:12 UTC, with the waits at the memory limit (the sign)
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.182 (`8b9fa135`), with the waits at the memory limit (the sign), the
+  picture check, the Recommended button and the fix for issue 48; 4.3.0.183 is started next, with the texture tool's fix and the rest of the review
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Issue 49 was answered. Nobody waits for an answer.
@@ -17,7 +17,8 @@ from the game.
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
-| Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries it after 4.3.0.181; if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
+| Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.183 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
+| Optimised copies made before 4.3.0.183 can hold wrong textures | Fixed in the tool (`bntx_mipdrop2.py`); a copy stays as it was made. Whether it explains the green cubes, the water or the white screen is **not** known: which of the game's files hold several textures can't be checked without the game | Ask testers with wrong textures for `optimised` in the ROMFS line of their log, and to make the copy again from the original, then Build |
 | Series S: the game's memory is there twice (550 MB) | Settled: a file mapping and its address are both refused (`0x80070057`). It can't be shared that way | Copy less: only the parts in use of every large pool, not only of those with no room. A Series X's `shared memory:` lines |
 | Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; the console held it still for 5 s to save a dump | The tester runs `xbox/tools/crash_dump.py` on the dump and pastes what it prints |
@@ -49,6 +50,21 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- **A review the owner brought: all eight findings were real, and are fixed.**
+  - Optimise ROMFS, files of several textures (`scripts/romfs-optimise/bntx_mipdrop2.py`): a texture's mip pointers went back only by its own dropped mip, not by
+    those of the textures before it; one with no mip to drop was not moved at all; a thin one ended with a height of 0. Now every pointer moves by all the
+    bytes cut before it. New copies get `YeetShot-mips.txt`; the launcher says it when a chosen copy has none (`optimised_by_old_tool`).
+    `bntx_ui_hq.py`, for the PC and not used by the app, had the same fault.
+  - `compress_extra_assets.py` never loaded the game's dictionaries (a method that does not exist); it now does, or stops and says so. `rbake_pass.py`: one
+    damaged file no longer stops the rest, written beside the file first.
+  - Rumble OFF on Vulkan too (`settings.cpp` `skipped_threads`). Save copies: never more than are to stay (`save_backup.h`). PE loader: the section table has to
+    lie in the headers (`headers_hold`). CodeFloe: the old release goes only once the new one is whole; the next release run is the first with it. A dead docs link.
+  - The review's suspicion about `configure_modules` was right in one case: another renderer chosen after a Play that failed was not taken (`set_renderer`).
+- Found further: `host/nvn_native.c`, `rx_backend.c`, `nvdrv.c` and `nn_video.c` had allocations nobody checked, some made in every picture (the written pages'
+  list, a recording's entry, **a new texture's copy**, which a sign's text could need), and `mf_av1.c` and `prompts.c` one each at a movie's and the game's start. They wait now like the rest, and `test_host_alloc_wait` refuses a new
+  one. The pipeline store said "another Longshot uses" its own file after a second trial (`d3d_pipestore.cpp`).
+- Tests: `test_romfs_optimise`, `test_codefloe_releases`, `test_doc_links` and `test_loader_headers` (the last three are new), and the launcher's. Each fix was broken on
+  purpose and caught, but for `set_renderer` and the pipeline store's line, which have no test. Not run on a console.
 - The sign: looked for what breaks when text is drawn with the memory full. The testers' logs show the console refusing memory for 150 to 300 ms at a time (error
   1455, which page commits wait out). These did not wait and one refusal could end the game; now they do, up to 5 s: the `setjmp` slots
   (`host/hos_setjmp.c`), threads and fibers (`host/hos_thread.c`), opened files (`host/romfs.c`, `host/nn_fs.c`), message queues, all of Rust's allocations

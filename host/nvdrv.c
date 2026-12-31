@@ -106,7 +106,7 @@ static void map_add(uint64_t va, uint64_t size, uint64_t guest) {
     if (end > at) { memmove(&maps[at], &maps[end], (nmaps - end) * sizeof *maps); nmaps -= end - at; }
     if (nmaps == capmaps) {
         capmaps = capmaps ? capmaps * 2 : 256;
-        maps = (Map *)realloc(maps, capmaps * sizeof *maps);
+        maps = (Map *)hos_xrealloc(maps, capmaps * sizeof *maps, "nvdrv: maps");
     }
     memmove(&maps[at + 1], &maps[at], (nmaps - at) * sizeof *maps);
     maps[at] = (Map){va, size, guest};
@@ -159,7 +159,7 @@ void hos_gpu_track(uint64_t guest, uint64_t size, int on) {
         else {
             if (ntracked == captracked) {
                 captracked = captracked ? captracked * 2 : 256;
-                tracked = (Tracked *)realloc(tracked, (size_t)captracked * sizeof *tracked);
+                tracked = (Tracked *)hos_xrealloc(tracked, (size_t)captracked * sizeof *tracked, "nvdrv: pools");
             }
             tracked[ntracked++] = (Tracked){lo, hi, 1};
         }
@@ -187,7 +187,7 @@ int hos_gpu_guest_ranges(uint64_t (*out)[2], int max) {
         const int nall = nmaps + ntracked;   /* (the GPU mappings and the native NVN pools) */
         if (capmerged < nall) {
             capmerged = nall + 64;
-            merged = (uint64_t (*)[2])realloc(merged, (size_t)capmerged * sizeof *merged);
+            merged = (uint64_t (*)[2])hos_xrealloc(merged, (size_t)capmerged * sizeof *merged, "nvdrv: the GPU's ranges");
         }
         for (int i = 0; i < nmaps; i++) {
             merged[i][0] = maps[i].guest & ~0xFFFULL;

@@ -26,12 +26,21 @@ def one(path):
         dec = zstd.ZstdDecompressor().decompress(raw, max_output_size=1 << 30)
     except Exception as exc:
         return (path, "decode", str(exc))
-    out, changed = bntx_downscale.downscale_bntx(dec, False)
-    if not out:
-        return (path, "unchanged", "")
-    with open(path, "wb") as f:
-        f.write(zstd.ZstdCompressor(level=6).compress(out))
-    return (path, "shrunk", f"{len(raw)}->{len(zstd.ZstdCompressor(level=6).compress(out))}")
+    part = path + ".part"
+    try:
+        out, changed = bntx_downscale.downscale_bntx(dec, False)
+        if not out:
+            return (path, "unchanged", "")
+        packed = zstd.ZstdCompressor(level=6).compress(out)
+        # (beside it first: a write that fails leaves the lightmap as it was)
+        with open(part, "wb") as f:
+            f.write(packed)
+        os.replace(part, path)
+    except Exception as exc:
+        if os.path.exists(part):
+            os.remove(part)
+        return (path, "damaged", str(exc))
+    return (path, "shrunk", f"{len(raw)}->{len(packed)}")
 
 
 def main():

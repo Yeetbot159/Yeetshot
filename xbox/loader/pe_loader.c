@@ -432,6 +432,13 @@ static void *default_import(pel_module *m, const char *dll, const char *name, un
     return (void *)GetProcAddress(h, name ? name : (LPCSTR)(uintptr_t)ordinal);
 }
 
+/* The PE header and the section table lie in the headers the image gets (SizeOfHeaders bytes of the file): they are read there from
+   then on, and past them the image may hold nothing, or no memory at all */
+static int headers_hold(uint64_t headers, uint64_t pe_at, uint64_t pe_size, uint64_t optional_size, uint64_t optional_at, uint64_t sections,
+                        uint64_t section_size) {
+    return pe_at <= headers && pe_at + pe_size <= headers && pe_at + optional_at + optional_size + sections * section_size <= headers;
+}
+
 static int map_image(pel_module *m, const reader *r, const pel_options *opt, char *err, size_t errlen) {
     IMAGE_DOS_HEADER dos;
     if (r->size < sizeof dos || !r->read(r->src, 0, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE)
@@ -445,6 +452,9 @@ static int map_image(pel_module *m, const reader *r, const pel_options *opt, cha
     if (!(nt.FileHeader.Characteristics & IMAGE_FILE_DLL)) return fail(err, errlen, "not a DLL"), 0;
     const IMAGE_OPTIONAL_HEADER64 *oh = &nt.OptionalHeader;
     if (oh->SizeOfHeaders > oh->SizeOfImage || oh->SizeOfHeaders > r->size) return fail(err, errlen, "bad header size"), 0;
+    if (!headers_hold(oh->SizeOfHeaders, (uint64_t)dos.e_lfanew, sizeof nt, nt.FileHeader.SizeOfOptionalHeader,
+                      offsetof(IMAGE_NT_HEADERS64, OptionalHeader), nt.FileHeader.NumberOfSections, sizeof(IMAGE_SECTION_HEADER)))
+        return fail(err, errlen, "its headers do not hold the section table"), 0;
 
     m->size = oh->SizeOfImage;
     /* (the section table, before there is an image to read it in) */

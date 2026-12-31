@@ -11,6 +11,7 @@ GITHUB = f"https://api.github.com/repos/{REPO}"
 CODEFLOE = f"https://codefloe.com/api/v1/repos/{REPO}"
 MARK = "<!-- copied-from-github "
 STABLE = 3   # (stable releases kept on CodeFloe, about 250 MB each)
+NEXT = "-being-copied"   # (behind the tag of a copy that is not whole)
 KEYS = pathlib.Path(__file__).resolve().parents[1] / "release_keys.json"
 
 
@@ -76,17 +77,18 @@ def copy(release, old, token):
             name = pathlib.Path(a["name"]).name
             subprocess.run(["curl", "-sSfL", "--retry", "3", "-o", folder / name, a["browser_download_url"]], check=True)
         check(folder)
-        if old:
-            call(f"{CODEFLOE}/releases/{old['id']}", token, "DELETE")
         note = (f"A copy of [this release on GitHub]({release['html_url']}), made by itself. GitHub is where YeetShot's downloads "
                 "come from: if the two differ, take GitHub's.\n\n")
-        # (a draft until every file is there, so that nobody sees half a release)
-        fields = {"tag_name": release["tag_name"], "name": release["name"] or release["tag_name"], "draft": True,
+        # (a draft under a name of its own until every file is there: nobody sees half a release, and the copy that is there stays
+        #  until then. CodeFloe takes no second release of a tag)
+        fields = {"tag_name": release["tag_name"] + NEXT, "name": release["name"] or release["tag_name"], "draft": True,
                   "prerelease": release["prerelease"], "body": note + (release["body"] or "") + "\n\n" + mark(release)}
         new = call(f"{CODEFLOE}/releases", token, "POST", fields)
         for f in sorted(folder.iterdir()):
             upload(f"{CODEFLOE}/releases/{new['id']}/assets?name={f.name}", f, token)
-        call(f"{CODEFLOE}/releases/{new['id']}", token, "PATCH", {"draft": False})
+        if old:
+            call(f"{CODEFLOE}/releases/{old['id']}", token, "DELETE")
+        call(f"{CODEFLOE}/releases/{new['id']}", token, "PATCH", {"tag_name": release["tag_name"], "draft": False})
 
 
 def main():
@@ -99,7 +101,15 @@ def main():
         raise SystemExit("GitHub named no release to copy: CodeFloe is left as it is")
     # (no "draft" in the address: with it CodeFloe lists the drafts alone. A token that may write is shown them without)
     there = call(f"{CODEFLOE}/releases?limit=50", token)
-    ours = {r["tag_name"]: r for r in there if MARK in (r.get("body") or "")}
+    ours = {}
+    for r in there:
+        if MARK not in (r.get("body") or ""):
+            continue
+        if r["draft"] and r["tag_name"].endswith(NEXT):   # (left by a run that failed)
+            call(f"{CODEFLOE}/releases/{r['id']}", token, "DELETE")
+            print(r["tag_name"], "removed: that copy was not whole")
+        else:
+            ours[r["tag_name"]] = r
     for release in want:
         old = ours.get(release["tag_name"])
         if old and not old["draft"] and mark(release) in old["body"]:

@@ -547,6 +547,11 @@ static DWORD run_python_tool(const fs::path& py_exe, const fs::path& script, con
     return exit_code;
 }
 
+// (what a build or Optimise ROMFS says of a copy the older texture tool made)
+constexpr const char* kOldCopy =
+    "This optimised ROMFS was made by a version before 4.3.1, which could leave wrong textures in files that hold several. "
+    "To mend it, choose the original folder in the ROMFS row, press Optimise ROMFS, then Build.";
+
 void run_romfs_optimise() {
     fs::path romfs_folder;
     bool no_romfs = false;
@@ -583,6 +588,7 @@ void run_romfs_optimise() {
         if (original.empty()) {
             S.note("This ROMFS is already optimised (a PC-made or earlier optimised copy): using it directly, no new copy. "
                    "For a new copy, choose the original folder in the ROMFS row first.");
+            if (lx::optimised_by_old_tool(romfs_folder)) S.note(kOldCopy);
             return;
         }
     }
@@ -870,6 +876,7 @@ void run_or_measure_build() {
     if (!romfs_folder.empty() && !exefs_folder.empty() && !builder.empty() && fs::exists(builder, ec)) {
         const uint64_t build_since = GetTickCount64();
         const lx::LastWork::Going going(g_last_work, lx::LastWork::What::build);
+        if (lx::optimised_by_old_tool(romfs_folder)) S.note(kOldCopy);
         S.note(std::string("Building from selected ROMFS and ExeFS on console in ") + p.name + " mode (" +
                std::to_string(p.compile_jobs) + " job(s))...");
         fs::path out = lx::game_out(base);
@@ -1453,10 +1460,6 @@ void configure_modules() {
             OutputDebugStringA((s + "\n").c_str());
             S.note(s);
         };
-        {
-            std::lock_guard lk(S.m);
-            cfg.renderer = S.renderer;
-        }
         lx::modules::configure(cfg);
         lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
         lx::present::set_note([](const char* s) { S.note(s); });
@@ -1464,6 +1467,12 @@ void configure_modules() {
         return true;
     }();
     (void)modules_ready;
+    lx::modules::Renderer renderer;
+    {
+        std::lock_guard lk(S.m);
+        renderer = S.renderer;
+    }
+    lx::modules::set_renderer(renderer);
 }
 
 // The game's module, loaded once: Precompile needs it too (the desktop functions the renderer imports are its stand-ins), and Play
@@ -1652,7 +1661,8 @@ void play() {
     lx::modules::set_env(L"HOS_HANDHELD", L"0");
     lx::modules::set_env(L"HOS_SHADOW_RES", widen(std::to_string(tuning.shadow_res)).c_str());
     lx::modules::set_env(L"HOS_START_SLOT", tuning.skip_title ? L"0" : nullptr);
-    if (!tuning.skip_movies) lx::modules::set_env(L"HOS_SKIP_THREAD_NAMES", nullptr);
+    const std::wstring skipped = widen(lx::skipped_threads(tuning));
+    lx::modules::set_env(L"HOS_SKIP_THREAD_NAMES", skipped.empty() ? nullptr : skipped.c_str());
     configure_modules();
     pel_module* m = load_game(module);
     if (!m) return;

@@ -468,6 +468,10 @@ void configure(const Config& c) {
     std::lock_guard lk(g_mu);
     g_cfg = c;
 }
+void set_renderer(Renderer r) {
+    std::lock_guard lk(g_mu);
+    g_cfg.renderer = r;
+}
 
 void add_virtual(const char* dll, Lookup lookup) {
     std::lock_guard lk(g_mu);

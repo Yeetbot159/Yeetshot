@@ -41,8 +41,23 @@ there twice on it. A Series X has not answered yet: please send its log's lines 
   fits:** drawing text needs a little memory of its own. If the console refused it at that moment, because the memory was full, the game went on without it
   and closed at the next step. The console refuses for some tenths of a second at a time; the game now waits up to 5 seconds, as it already did elsewhere.
 - **The same goes for** starting a thread, opening a file and the memory of YeetShot's own part of the game: one refusal could close the game.
+- **And for three things done in every picture:** the list of memory the game wrote, the entry for each list of draws, and a new texture, such as a sign's
+  text. One refusal there closed the game too.
 - If a sign still closes the game, please send the newest file in `Longshot\crash_reports` and `longshot_log_previous.txt`, and say which language you play
   in and whether you used Optimise ROMFS.
+
+## Used Optimise ROMFS? Please make the copy again
+- **The copy could have wrong textures.** Some of the game's files hold several textures. When one of them was made smaller, those behind it were left pointing at
+  the wrong place in the file. This is fixed for new copies. Whether it is behind the wrong pictures players have reported is not known.
+- **A copy made before this version stays as it is.** Choose the original folder in the ROMFS row, press **Optimise ROMFS**, then **Build**. YeetShot tells you
+  when the copy you chose is an old one. If you never used Optimise ROMFS, there is nothing to do.
+
+## Smaller fixes
+- **Rumble OFF works with the Vulkan renderer too.** It only did with D3D12.
+- Changing the renderer after a Play that did not start now takes effect at the next Play.
+- YeetShot keeps no more than 15 copies of your saves, also after the console's clock was set back.
+- One damaged lightmap no longer stops Optimise ROMFS, and a write that fails leaves the file as it was.
+- A damaged `longshot_game.dll` or renderer file is refused with a message in one more case.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,

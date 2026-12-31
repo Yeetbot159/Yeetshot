@@ -17,7 +17,8 @@ sys.path.insert(0, HERE)
 
 import bntx_mipdrop2
 import zstandard as zstd
-from hookymod.zs import ZstdDicts, frame_info
+from hookymod.sarc import SarcArchive
+from hookymod.zs import ZstdDicts, frame_info, is_zstd
 
 HEADER = 0x40
 ENTRY = 32
@@ -73,27 +74,21 @@ def main():
     print(f"index: {len(entries)} entries; nup: {nup_path} ({st.st_size} bytes, expected {nup_size})")
 
     dicts = ZstdDicts()
-    # Try loading ZsDic.pack.zs from the .nup if present
     dict_entry = next((e for e in entries if e[0].lower() == "pack/zsdic.pack.zs"), None)
     if dict_entry is not None:
+        # (a texture's frame names one of them: without them none could be read)
         try:
             with open(nup_path, "rb") as f:
-                zsdic_bytes = read_entry(f, dict_entry[1], dict_entry[2], dict_entry[3], dict_entry[4])
-            # Extract zstd dicts if supported by hookymod.zs
-            raw_pack = zstd.ZstdDecompressor().decompress(zsdic_bytes, max_output_size=64 << 20)
-            from hookymod.sarc import SarcArchive
-            arc = SarcArchive.from_bytes(raw_pack)
-            for name in arc.names():
-                data = arc.read(name)
-                from hookymod.zs import dict_name_id
-                did = dict_name_id(name)
-                d = zstd.ZstdCompressionDict(data, dict_type=zstd.DICT_TYPE_RAWCONTENT)
-                dicts.by_name[name] = d
-                if did:
-                    dicts.by_id[did] = (name, d)
-            print(f"loaded {len(dicts)} zstd dicts from nup Pack/ZsDic.pack.zs: {dicts.describe()}")
+                pack = read_entry(f, *dict_entry[1:5])
+            if is_zstd(pack):
+                pack = zstd.ZstdDecompressor().decompress(pack, max_output_size=64 << 20)
+            for entry in SarcArchive.parse(pack):
+                dicts.add(entry.name, entry.data)
         except Exception as exc:
-            print(f"note: could not load Pack/ZsDic.pack.zs ({exc}); continuing without dicts")
+            raise SystemExit(f"could not read the game's dictionaries (Pack/ZsDic.pack.zs): {exc}")
+        if not dicts:
+            raise SystemExit("Pack/ZsDic.pack.zs holds no dictionary")
+        print(f"loaded {len(dicts)} zstd dicts from nup Pack/ZsDic.pack.zs: {dicts.describe()}")
 
     todo = []
     ui_count = ui_bytes = rbake_count = rbake_bytes = other_count = other_bytes = 0
@@ -162,12 +157,15 @@ def main():
         passes = args.ui_passes if rel.lower().startswith("ui/") else args.other_passes
         cur = dec
         dropped_n = 0
-        for _ in range(passes):
-            nxt = bntx_mipdrop2.drop_bytes(cur)
-            if nxt is None:
-                break
-            cur = nxt
-            dropped_n += 1
+        try:
+            for _ in range(passes):
+                nxt = bntx_mipdrop2.drop_bytes(cur)
+                if nxt is None:
+                    break
+                cur = nxt
+                dropped_n += 1
+        except (struct.error, IndexError) as exc:   # (a damaged file: the others go on)
+            return ("skip_dec", rel, 0, 0, str(exc))
         if dropped_n == 0:
             return ("skip_nomip", rel, len(raw_zs), len(raw_zs), "")
         try:

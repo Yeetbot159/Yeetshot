@@ -6,8 +6,10 @@ game's loader (which copies the data block) sees a matching, smaller block.
 
 For each BRTI: the mip-0 bytes of every layer are cut from the data block, the block and
 relocation table shrink, the header's rlt/size and the BRTD size are repointed, and the mip
-pointer table shifts left (new mip N = old mip N+1, minus the removed per-layer size).
+pointer table shifts left (new mip N = old mip N+1). Every texture's pointers, whether it lost a
+mip or not, go back by all the bytes removed before them: its own and those of the textures before it.
 """
+import bisect
 import struct
 import sys
 
@@ -28,12 +30,15 @@ def drop_bytes(src):
     """The mip-dropped BNTX with each texture's mip-0 bytes removed and every pointer/field the
     game's loader reads repointed, or `None` when it is no BNTX or no texture had a mip to drop.
     """
+    if len(src) < 0x40 or src[:4] != b'BNTX':
+        return None
     out = bytearray(src)
     count = u32(out, 0x24)
     array = u32(out, 0x28)
     # cuts: (offset, length) sorted descending so the file shrinks from the end
     cuts = []
     dropped = []  # (brti, mips, step, layers) for the repoint pass
+    kept = []  # (brti, mips) of the textures that lose none: what goes before them moves them too
     changed = 0
     for i in range(count):
         brti = u32(out, array + i * 8) if count > 1 else u32(out, array)
@@ -41,11 +46,13 @@ def drop_bytes(src):
             continue
         mips = u16(out, brti + 0x16)
         if mips < 2:
+            kept.append((brti, max(1, mips)))
             continue
         mip0 = u64(out, brti + 0x2a0)
         mip1 = u64(out, brti + 0x2a0 + 8)
         step = mip1 - mip0
         if step <= 0 or step > (1 << 30):
+            kept.append((brti, mips))
             continue
         layers = u32(out, brti + 0x30) or 1
         stride = u32(out, brti + 0x50) // layers
@@ -61,14 +68,26 @@ def drop_bytes(src):
     for off, length in cuts:
         del out[off:off + length]
     total_removed = sum(length for _, length in cuts)
-    # fix every BRTI: mips, width/height, size, and the mip pointer table (new N = old N+1 - step)
+    starts = [off for off, _ in reversed(cuts)]
+    removed = [0]  # (removed[n]: the bytes of the first n cuts)
+    for _, length in reversed(cuts):
+        removed.append(removed[-1] + length)
+
+    def moved(at):
+        """Where a mip that began at `at` begins now"""
+        return at - removed[bisect.bisect_left(starts, at)]
+
+    # fix every BRTI: mips, width/height (one texel at least), size, and the mip pointer table (new N = old N+1, moved)
     for brti, mips, step, layers in dropped:
         struct.pack_into('<H', out, brti + 0x16, mips - 1)
-        struct.pack_into('<I', out, brti + 0x24, u32(out, brti + 0x24) >> 1)
-        struct.pack_into('<I', out, brti + 0x28, u32(out, brti + 0x28) >> 1)
+        struct.pack_into('<I', out, brti + 0x24, max(1, u32(out, brti + 0x24) >> 1))
+        struct.pack_into('<I', out, brti + 0x28, max(1, u32(out, brti + 0x28) >> 1))
         struct.pack_into('<I', out, brti + 0x50, u32(out, brti + 0x50) - step * layers)
         for n in range(mips - 1):
-            struct.pack_into('<Q', out, brti + 0x2a0 + n * 8, u64(src, brti + 0x2a0 + (n + 1) * 8) - step)
+            struct.pack_into('<Q', out, brti + 0x2a0 + n * 8, moved(u64(src, brti + 0x2a0 + (n + 1) * 8)))
+    for brti, mips in kept:
+        for at in range(brti + 0x2a0, brti + 0x2a0 + 8 * mips, 8):
+            struct.pack_into('<Q', out, at, moved(u64(src, at)))
     # the header's rlt and file size, and the BRTD size: all before the tail, so they shrink by the
     # removed bytes before them
     old_rlt = u32(src, 0x18)

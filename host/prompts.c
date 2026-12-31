@@ -348,6 +348,7 @@ static Run *texture_runs(const uint8_t *t, long tn, const int *bind, int n64, si
     const uint32_t count = rd32le(t + 4);
     size_t at = 8, cap_runs = 256;
     Run *runs = (Run *)malloc(cap_runs * sizeof *runs);
+    if (!runs) cap_runs = 0;   /* (add_run asks again) */
     *nruns = 0;
     for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
         const int sw = t[at], input = t[at + 1], flags = t[at + 2] | t[at + 3] << 8;
@@ -873,6 +874,7 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     const int ring_moved = !(o->place[0] == 0 && o->place[1] == 1 && o->place[2] == 2 && o->place[3] == 3);
     size_t cap_runs = 64;
     o->runs = (Run *)malloc(cap_runs * sizeof *o->runs);
+    if (!o->runs) cap_runs = 0;   /* (add_run asks again) */
     o->h = fnv(0xcbf29ce484222325ull, o->place, sizeof o->place);
     long tn = 0, hn = 0;
     snprintf(path, sizeof path, "%sprompts/ring.bin", dir);
@@ -911,8 +913,8 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
         shift[5] = shift[0];   /* (the text with the first icon) */
         o->spread = shift[0] != 0;
         const uint32_t count = panes_at + 4 <= (size_t)hn ? rd32le(hint + panes_at) : 0;
-        if (o->spread && count <= ((size_t)hn - panes_at - 4) / 12) {
-            o->xs = (float *)malloc((count ? count : 1) * sizeof *o->xs);
+        if (o->spread && count <= ((size_t)hn - panes_at - 4) / 12 &&
+            (o->xs = (float *)malloc((count ? count : 1) * sizeof *o->xs))) {
             for (uint32_t k = 0; k < count; k++) {
                 const uint8_t *e = hint + panes_at + 4 + 12 * k;
                 memcpy(&o->xs[k], e + 8, 4);

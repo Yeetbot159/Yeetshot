@@ -229,7 +229,7 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
     }
 #endif
     size_t n = 0, cap = 4096;
-    uint32_t *out = malloc(cap * sizeof *out);
+    uint32_t *out = hos_xmalloc(cap * sizeof *out, "the written pages' list");
     for (int r = 0; r < nranges; r++) {
         const uint64_t lo = ranges[r][0], hi = ranges[r][1] < hos_guest_size() ? ranges[r][1] : hos_guest_size();
         uint64_t p1 = (hi + 4095) >> 12;
@@ -279,7 +279,7 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
                 }
             }
             if (__atomic_load_n(&A64_DIRTY[p], __ATOMIC_RELAXED) && __atomic_exchange_n(&A64_DIRTY[p], 0, __ATOMIC_ACQUIRE)) {
-                if (n == cap) out = realloc(out, (cap *= 2) * sizeof *out);
+                if (n == cap) out = hos_xrealloc(out, (cap *= 2) * sizeof *out, "the written pages' list");
                 out[n++] = (uint32_t)p;
             }
             p++;
@@ -296,7 +296,7 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
 }
 static int64_t host_collect(uint32_t **pages) {
     static uint64_t (*ranges)[2];
-    if (!ranges) ranges = malloc(sizeof *ranges * 4096);
+    if (!ranges) ranges = hos_xmalloc(sizeof *ranges * 4096, "the GPU's ranges");
     return collect_in(ranges, hos_gpu_guest_ranges(ranges, 4096), pages);
 }
 /* (only within the given guest ranges: the submit-time capture of the mirrored pools, a small part of the 20 ms the
@@ -726,7 +726,7 @@ static int keep_early(const early_call *c) {
     }
     if (n_early == cap_early) {
         cap_early = cap_early ? cap_early * 2 : 1024;
-        early = (early_call *)realloc(early, cap_early * sizeof *early);
+        early = (early_call *)hos_xrealloc(early, cap_early * sizeof *early, "the renderer's first calls");
     }
     early[n_early++] = *c;
     ReleaseSRWLockExclusive(&early_lock);

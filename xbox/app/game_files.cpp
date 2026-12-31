@@ -175,6 +175,10 @@ bool optimised_copy(const fs::path& romfs) {
     std::error_code ec;
     return prefixed(romfs, L"romfs-optimised") || fs::exists(romfs / "YeetShot-romfs-optimised.txt", ec);
 }
+bool optimised_by_old_tool(const fs::path& romfs) {
+    std::error_code ec;
+    return optimised_copy(romfs) && !fs::exists(romfs / "YeetShot-mips.txt", ec) && !ec;
+}
 static std::string size_table(const fs::path& romfs) {
     std::error_code ec;
     for (fs::directory_iterator it(romfs / "System" / "Resource", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;

@@ -801,7 +801,7 @@ static void movie_report(Dec *d) {
     d->shown_slot = 0;
 }
 static void pending_push(Dec *d, AVPacket *pkt) {
-    Pending *n = (Pending *)calloc(1, sizeof *n);
+    Pending *n = (Pending *)hos_xcalloc(1, sizeof *n, "video: a packet");
     n->pkt = pkt;
     d->npending++;
     if (d->ptail) d->ptail->next = n;

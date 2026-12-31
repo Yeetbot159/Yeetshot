@@ -189,6 +189,7 @@ void trials_read() {
 void file_open() {
     if (file_tried) return;
     file_tried = true;
+    if (file.f) return;   // (asked again after the draws' trial: this run has it open, and its own lock would refuse it)
     if (env_on("RX_D3D12_NO_PIPELINE_STORE")) return logf("d3d12: the pipeline store is off (RX_D3D12_NO_PIPELINE_STORE=1)");
     // (the Xbox's driver: the device was lost, "driver internal error", right after the first pipelines were made with the store
     // open, in every such run, and in none where the store's file did not open. RX_D3D12_PIPELINE_STORE=1 tries it there)

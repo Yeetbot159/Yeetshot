@@ -42,6 +42,9 @@ std::vector<std::filesystem::path> copies_in_the_way(const std::filesystem::path
                                                      std::uintmax_t wanted);
 // A ROMFS Optimise ROMFS made, here or on a PC
 bool optimised_copy(const std::filesystem::path& romfs);
+// One made before 4.3.1: in a file of several textures, those behind a shortened one were left pointing at other textures' bytes
+// (scripts/romfs-optimise/bntx_mipdrop_batch.py writes YeetShot-mips.txt since). Only a new copy of the original mends it
+bool optimised_by_old_tool(const std::filesystem::path& romfs);
 // The ROMFS an optimised copy was made from, of the ones found: the one with the very same resource size table. Empty: none of them,
 // or the copy's table is lowered already (scripts/romfs-optimise/size_table.py)
 std::filesystem::path original_of(const std::filesystem::path& copy, const std::vector<std::filesystem::path>& found);
