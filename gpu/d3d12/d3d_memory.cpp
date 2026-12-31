@@ -17,6 +17,7 @@
 #include <cstring>
 #include <map>
 #include <shared_mutex>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace d3d {
@@ -271,8 +272,12 @@ struct Opened {
     // RX_D3D12_SPLIT_SPARSE_POOLS=1, and for the copies of copy_pools. None yet: nothing of it was committed)
     bool split = false;
     std::vector<std::unique_ptr<SubRun>> subs;
+    // (parts: a split pool there was no room to copy whole. Its draws open the parts they use, and pools_fill the rest once there
+    // is room, from fill_at on)
+    bool parts = false;
+    uint64_t fill_at = 0;
     uint32_t bare_gen = 0;        // (split: memory_generation when `bare` was last emptied)
-    std::unordered_set<uint64_t> bare;   // (split: 64 KB blocks found not committed since)
+    std::unordered_map<uint64_t, uint64_t> bare;   // (split: 64 KB block -> up to where nothing more of it was committed since)
     uint8_t* copy_cpu = nullptr;  // (copy_pools: its buffer, mapped)
     std::vector<int64_t> views;   // (its page views, one per 512 MB of it, made at its first map: pages_map; -1: none)
     int64_t retired_ms = -1;      // (when the game freed its pool, on work_clock; -1: in use)
@@ -300,6 +305,7 @@ uint64_t closed_bytes = 0;
 Ref<ID3D12Device13> dev13;
 bool dev13_tried = false;
 constexpr uint64_t kOpenAlign = 64 * 1024;
+constexpr uint64_t kPart = 1ull << 20;     // (a part of a pool there is no room for whole, at least; as much as a snapshot holds)
 uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool opens now, from before its commit to its entry in opened
 
 // Where the GPU cannot use guest memory in place, the pools have copies it uses instead (d3d_copy_pools.h keeps the two the same):
@@ -600,36 +606,34 @@ uint64_t committed_end(uint64_t lo, uint64_t hi) {
 /// (replay_mu) A split pool opened further, so that one buffer holds [lo, lo + need): the game came to use pages that were only
 /// reserved when it opened (a pool opened before it was filled read as zeros there for good). What a shader writes is opened
 /// whether it is committed or not, what it reads as far as it is. With the runs that touch it, which close once the GPU passed
-/// them, and some room past it, a quarter of what is there, so that a pool filled bit by bit is not opened again for each
-void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
+/// them, and some room past it, a quarter of what is there, so that a pool filled bit by bit is not opened again for each.
+/// false: there is more of it than is open, and it did not open
+bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     const uint64_t gen = memory_generation();
     if (o.bare_gen != gen) o.bare.clear(), o.bare_gen = (uint32_t)gen;
     uint64_t hi = std::min(lo + std::max<uint64_t>(need, 1), o.hi);
+    // (what there was no room for, no_room: this range; in a pool open in parts any as large, to the MB, as each of its hundreds of
+    // parts would try for itself otherwise)
+    const uint64_t asked = o.parts ? o.lo : lo & ~(kOpenAlign - 1);
+    const auto room_to = [&](uint64_t to) { return o.parts ? o.lo + ((to - lo + kPart - 1) & ~(kPart - 1)) : to; };
     if (!written) {
         const uint64_t block = lo & ~(kOpenAlign - 1);
-        if (o.bare.count(block)) return;
+        if (const auto it = o.bare.find(block); it != o.bare.end() && hi <= it->second) return true;
+        if (no_room.waits(asked, room_to(hi), work_clock())) return false;   // (before the system is asked: some 0.2 ms on a console)
         const uint64_t end = committed_end(lo, hi);
         bool held = false;
         for (const auto& r : o.subs) held = held || (r->lo <= lo && r->hi >= end);
         if (end <= lo || held) {
-            o.bare.insert(block);
-            return;
+            uint64_t& to = o.bare[block];
+            to = std::max(to, hi);
+            return true;
         }
         hi = end;
     }
-    const uint64_t asked = lo & ~(kOpenAlign - 1), asked_to = hi;
-    if (no_room.waits(asked, asked_to, work_clock())) return;
-    uint64_t a = lo & ~(kOpenAlign - 1), b = std::min((hi + kOpenAlign - 1) & ~(kOpenAlign - 1), o.hi);
-    const auto hull = [&] {
-        for (bool more = true; more;) {
-            more = false;
-            for (const auto& r : o.subs)
-                if (r->lo <= b && r->hi >= a && (r->lo < a || r->hi > b)) a = std::min(a, r->lo), b = std::max(b, r->hi), more = true;
-        }
-    };
-    hull();
-    b = std::min(o.hi, b + std::max<uint64_t>(1ull << 20, (b - a) / 4 & ~(kOpenAlign - 1)));
-    hull();
+    const uint64_t asked_to = room_to(hi);
+    if (no_room.waits(asked, asked_to, work_clock())) return false;
+    const int64_t t0 = work_clock();
+    const auto [a, b] = next_run(o.subs, lo, hi, o.hi, kOpenAlign, o.parts);
     {
         std::unique_lock lk(opened_mu);   // (as open_pool's: the pages the game frees meanwhile are zeroed, not decommitted)
         opening_lo = a, opening_hi = b;
@@ -638,9 +642,10 @@ void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     uint64_t added = 0;
     std::unique_ptr<SubRun> r = run_open(o, a, b, hr, &added);
     static int told, failed;
+    bool opened_it = false;
     if (!r) {
-        o.bare.insert(asked);
         if (hr == E_OUTOFMEMORY) no_room.refused(asked, asked_to, work_clock());
+        else o.bare[lo & ~(kOpenAlign - 1)] = hi;
         if (failed++ < 16)
             logf("d3d12: pool %#llx: %#llx-%#llx of it did not open (%#lx)", (unsigned long long)o.lo, (unsigned long long)a,
                  (unsigned long long)b, (unsigned long)hr);
@@ -667,9 +672,12 @@ void pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
             retire(gone.get(), false);
             opened_all.push_back(std::move(gone));
         }
+        work_add(kWorkPoolOpen, work_clock() - t0, (int64_t)(b - a));
+        opened_it = true;
     }
     std::unique_lock lk(opened_mu);
     opening_lo = 0, opening_hi = 0;
+    return opened_it;
 }
 
 /// The pool [lo, hi) opened (replay_mu held; null: it did not, and why is logged)
@@ -770,6 +778,9 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                     total_added += added;
                     o->subs.push_back(std::move(sr));
                 }
+                // (no room for all of them: those there are stay, and the draws open what they use of the rest. They were let go again,
+                // and copied anew at the next try, https://github.com/yeetbot159/yeetshot/issues/48)
+                if (!ok && copy && hr == E_OUTOFMEMORY) ok = o->parts = true, o->fill_at = o->lo;
                 if (ok) {
                     o->split = split_done = true;
                     static int split_told = 0;
@@ -832,8 +843,16 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                      (unsigned long long)o->lo, (unsigned long long)((o->hi - o->lo) >> 20), (unsigned long long)(pool_added >> 20));
         }
     } else if (!why && copy && !split_done) {
-        if (FAILED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) || !o->copy_cpu) why = "no copy of it could be made";
-        else copy_add(o->lo, o->hi, o->copy_cpu, lo, hi);
+        if (SUCCEEDED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) && o->copy_cpu) {
+            copy_add(o->lo, o->hi, o->copy_cpu, lo, hi);
+        } else if (hr == E_OUTOFMEMORY && o->hi - o->lo > kPart) {
+            // (one pool of 214 MB found no room in Hyrule Field on a Series S, and every draw copied each buffer it read there: 117 MB a
+            // picture, https://github.com/yeetbot159/yeetshot/issues/48. Its draws copy the parts they use, once)
+            o->buf.reset(), o->copy_cpu = nullptr;
+            o->split = o->parts = true, o->fill_at = o->lo;
+        } else {
+            why = "no copy of it could be made";
+        }
     }
     // (RenderDoc in the process: the buffer stays mapped. Its capture takes what the CPU writes into mapped memory at each submit,
     // and a heap opened in place is not mapped otherwise: a capture at the save took none of the game's writes into its pools,
@@ -860,7 +879,8 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     }
     if (told++ < 32)
         logf("d3d12: pool %#llx (%.1f MB) %s in %.1f ms", (unsigned long long)lo, (double)(hi - lo) / 1048576.0,
-             copy ? "copied for the GPU" : "opened in place", ms);
+             o->parts ? "copied for the GPU as far as there is room, the rest a part at a time as it is used" :
+             copy     ? "copied for the GPU" : "opened in place", ms);
     if (o->heap) name_object(o->heap.get(), "guest pool %#llx-%#llx, opened in place", (unsigned long long)o->lo, (unsigned long long)o->hi);
     if (o->buf) name_object(o->buf.get(), "guest pool %#llx-%#llx", (unsigned long long)o->lo, (unsigned long long)o->hi);
     pages_map(*o, lo, hi);
@@ -929,7 +949,13 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
             return nullptr;
         };
         const SubRun* r = held();
-        if (!r || r->hi - gpu < std::min(need, o->hi - gpu)) pool_grow(*o, gpu, need, written), r = held();
+        if (o->parts && !written) need = need == 1 ? kPart : need;   // (a bare pointer's: as much as its snapshot would hold)
+        if (!r || r->hi - gpu < std::min(need, o->hi - gpu)) {
+            const bool whole = pool_grow(*o, gpu, need, written);
+            r = held();
+            // (there is more of it, with no room: the snapshot holds more than the end of a part does)
+            if (r && !whole && !written && r->hi - gpu < kPart) return nullptr;
+        }
         if (!r) return nullptr;
         *offset = gpu - r->lo;
         *avail = r->hi - gpu;
@@ -1249,9 +1275,40 @@ void reclaim_zero_sweep(int64_t number, int mode) {
              total_decommitted / 1048576.0, seen_pools.size(), swept_bytes / 1048576.0);
 }
 
+/// (pools_present, replay_mu) The pools there was no room to copy whole, copied on where there is room again, a piece a present:
+/// what shaders read through pointers is not asked for, and reads 0 where a pool is not open
+void pools_fill() {
+    if (!copy_pools() || dev.lost || memory_level()) return;
+    Opened* o = nullptr;
+    {
+        std::shared_lock lk(opened_mu);
+        for (const auto& [lo, p] : opened)
+            if (p->parts && p->fill_at < p->hi) {
+                o = p;
+                break;
+            }
+    }
+    if (!o) return;
+    constexpr uint64_t kPiece = 4ull << 20;
+    uint64_t from = o->fill_at, to = 0;
+    for (const auto& r : o->subs)   // (by address)
+        if (r->lo <= from && r->hi > from) from = r->hi;
+    to = std::min(from + kPiece, o->hi);
+    for (const auto& r : o->subs)
+        if (r->lo > from) to = std::min(to, r->lo);
+    if (from < o->hi && !pool_grow(*o, from, to - from, false)) return;   // (no room yet)
+    o->fill_at = to;
+    if (to < o->hi) return;
+    static int told = 0;
+    if (told++ < 16)
+        logf("d3d12: pool %#llx (%.1f MB): there was room for the rest of it, all of it is copied now, in %zu parts",
+             (unsigned long long)o->lo, (double)(o->hi - o->lo) / 1048576.0, o->subs.size());
+}
+
 }  // namespace
 
 void pools_present(int64_t number) {
+    pools_fill();
     const retired_give_back::Mode mode = keep_mode();
     if (mode != retired_give_back::Mode::KEEP && (dev13 || copy_pools()) && !dev.lost) {
         // (the pools the game freed since retired: those of opened whose start is not in the game's table now, the two walked
@@ -1352,7 +1409,7 @@ void copy_pools_collected(uint32_t before) {
         copied_runs += (int64_t)runs.size();
         for (const auto& [a, b] : runs) {
             if (copy_pools()) copies().collected(a, b, &pass);
-            if (!o->split) continue;
+            if (!o->split || (o->parts && o->fill_at < o->hi)) continue;   // (in parts: opened as it is used, or by pools_fill)
             // (only a run's end can lie outside every part: what it covers is asked for piece by piece)
             for (uint64_t p = a; p < b;) {
                 const SubRun* r = nullptr;

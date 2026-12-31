@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 #ifdef __AVX2__
 #include <immintrin.h>
@@ -68,6 +69,31 @@ inline bool copy_merge(uint8_t* g, uint8_t* c, uint8_t* b, size_t n) {
         }
     }
     return any;
+}
+
+/// The whole blocks [first, second) to open next in a pool that is open in runs (sorted, r->lo and r->hi), so that one buffer holds
+/// [lo, hi) of it: with the runs it reaches into, whose place it takes, and room past it, a quarter of it and 1 MB at least, up to
+/// the pool's end. parts: a pool there was no room for whole. A run beside it stays as it is then: every neighbour taken in would be
+/// copied again, both copies there at once, until the parts are the whole pool there is no room for
+template <class Runs>
+std::pair<uint64_t, uint64_t> next_run(const Runs& runs, uint64_t lo, uint64_t hi, uint64_t end, uint64_t block, bool parts) {
+    uint64_t a = lo & ~(block - 1), b = std::min((hi + block - 1) & ~(block - 1), end);
+    const auto hull = [&] {
+        for (bool more = true; more;) {
+            more = false;
+            for (const auto& r : runs)
+                if ((parts ? r->lo < b && r->hi > a : r->lo <= b && r->hi >= a) && (r->lo < a || r->hi > b))
+                    a = std::min(a, r->lo), b = std::max(b, r->hi), more = true;
+        }
+    };
+    hull();
+    uint64_t to = std::min(end, b + std::max<uint64_t>(1ull << 20, (b - a) / 4 & ~(block - 1)));
+    if (parts)
+        for (const auto& r : runs)
+            if (r->lo >= b) to = std::min(to, r->lo);
+    b = to;
+    if (!parts) hull();
+    return {a, b};
 }
 
 class CopyPools {

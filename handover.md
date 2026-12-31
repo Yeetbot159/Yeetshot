@@ -4,16 +4,19 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2026-12-31, 12:15 UTC)
+## Where things stand (2026-12-31, 13:40 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.2.0.178, the same code.
-- **No console has confirmed what is new in 4.3.0.** Never say a fix works before a tester has said so.
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). The nightly that follows has the fix for issue 48 (version 4.3.1 in
+  `xbox/RELEASE.md`, not released as stable).
+- **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47. Nobody waits for an answer.
 
 ## Open
 | What | Known | Next step |
 |---|---|---|
-| Low frame rate (6 to 14 fps in Hyrule Field, 9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
+| Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
+| Series S: the game's memory is there twice (550 MB) | Settled: a file mapping and its address are both refused (`0x80070057`). It can't be shared that way | Copy less: only the parts in use of every large pool, not only of those with no room. A Series X's `shared memory:` lines |
+| Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; the console held it still for 5 s to save a dump | The tester runs `xbox/tools/crash_dump.py` on the dump and pastes what it prints |
 | Issues 45 and 46: closes with the memory full | Two large shaders made at once; that is stopped since 4.2.0.175 | A crash report from 4.3.0, if it still happens |
 | Issue 45: green cubes, warping water | No explanation | Ask when they appear; look for draws whose texture is missing |
@@ -43,6 +46,9 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- Issue 48 (Hyrule Field): a pool with no room for a whole copy is copied in parts, as the draws use it, the rest once there is room
+  (`gpu/d3d12/d3d_memory.cpp` `pool_grow`, `pools_fill`; `d3d_copy_pools.h` `next_run`; `tests/test_d3d12_pool_parts.py`). Slow pipelines made ahead stay when
+  letting them go frees nothing (`d3d_pressure.h` `GiveHelps`). Tested without a console. What shaders read there through pointers still reads 0 until that part is copied.
 - Workflows: checkout keeps no token, and the tag's name goes to the PC release's script as a variable. The next release run is the first with it.
 - **4.3.0 released**, files and checksums checked, testers told.
 - Issue 47: a linker that can't be stopped no longer ends the build; the next one runs beside it when 2 GB are free

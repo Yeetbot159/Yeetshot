@@ -650,9 +650,13 @@ bool warm_give() {
     const auto let_go = [](ID3D12PipelineState* p) { p->Release(); };
     size_t n = warm.drop(let_go);
     const bool slow = !n;
+    static GiveHelps helps;   // (replay_mu)
+    if (slow && !helps.may(work_clock())) return false;
+    const uint64_t before = process_memory_mb();
     if (slow) n = warm.drop(let_go, true, 8);
     if (!n) return false;
     const uint64_t mb = memory_recount_mb();
+    if (slow) helps.gave(before, mb, work_clock());
     static std::atomic<int> told{0};
     if (told++ < 32)
         logf("d3d12: %zu %spipelines made ahead that no draw asked for yet are let go for a render target (%llu MB in use after it)", n,

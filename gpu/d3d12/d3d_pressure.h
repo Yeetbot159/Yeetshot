@@ -191,6 +191,22 @@ private:
     }
 };
 
+/// Whether pipelines made ahead that were slow to make go for a render target: not for a while after some went and the memory in use
+/// stayed as it was. 32 times eight of them went in one run on a Series S, 4,950 to 4,985 MB in use after each: what Precompile and
+/// the start had made was made again as it was drawn, seconds each (https://github.com/yeetbot159/yeetshot/issues/48). One thread at a time
+class GiveHelps {
+public:
+    static constexpr int64_t kWaitNs = 60'000'000'000;
+    static constexpr uint64_t kHelpsMb = 8;
+    bool may(int64_t now) const { return now >= until_; }
+    void gave(uint64_t before_mb, uint64_t after_mb, int64_t now) {
+        if (after_mb + kHelpsMb > before_mb) until_ = now + kWaitNs;
+    }
+
+private:
+    int64_t until_ = 0;
+};
+
 /// The ranges of memory [lo, hi) no copy could be made of for want of room, each tried again after a while, not at the next draw
 /// that needs it: at the limit every one of some thousand draws a frame tried again, and each try asks the system for the range's
 /// pages and gives the renderer's spare resources up. What needs less than was refused is tried at once. One thread at a time

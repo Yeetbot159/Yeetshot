@@ -393,6 +393,15 @@ int main() {
     CHECK(job_held(next_large));
     level = 0;
     job_wait(next_large);
+    GiveHelps give;
+    const int64_t second = 1'000'000'000;
+    CHECK(give.may(second));
+    give.gave(4980, 4940, second);   // (40 MB came back: some more may go)
+    CHECK(give.may(second));
+    give.gave(4970, 4970, 2 * second);
+    CHECK(!give.may(3 * second) && !give.may(61 * second) && give.may(62 * second));
+    give.gave(4960, 4985, 70 * second);   // (what else runs took more than they gave)
+    CHECK(!give.may(100 * second) && give.may(130 * second));
     NoRoom no;
     const int64_t ms = 1'000'000;
     CHECK(!no.waits(100, 200, 0));
