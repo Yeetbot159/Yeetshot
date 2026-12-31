@@ -97,7 +97,8 @@ def main():
     want = wanted(call(f"{GITHUB}/releases?per_page=100", os.environ.get("GITHUB_TOKEN")))
     if not want:
         raise SystemExit("GitHub named no release to copy: CodeFloe is left as it is")
-    there = call(f"{CODEFLOE}/releases?limit=50&draft=true", token)
+    # (no "draft" in the address: with it CodeFloe lists the drafts alone. A token that may write is shown them without)
+    there = call(f"{CODEFLOE}/releases?limit=50", token)
     ours = {r["tag_name"]: r for r in there if MARK in (r.get("body") or "")}
     for release in want:
         old = ours.get(release["tag_name"])
