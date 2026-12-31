@@ -54,6 +54,7 @@ PROGRAM = r"""
 #include <directx/d3d12.h>
 #include <dxgi1_6.h>
 #include <dxguids/dxguids.h>   // (the interfaces' IDs for MinGW)
+#include "d3d_block_target.h"
 #include "d3d_pointer_table.h"
 #include "d3d_dxil_hash.h"
 #include "d3d_storetrial.h"
@@ -258,6 +259,53 @@ int main(int c, char** v) {
     for (UINT i = 0; i < 6; i++) CHECK(*(float*)(to_cpu + i * 512) == 1.0f);
     puts("the farthest depth: 1 in all six layers");
 
+    // the blocks of a compressed volume, drawn as raw integers and copied into it (d3d_texture.cpp): the levels drawn, whole
+    D3D12_RESOURCE_DESC vd{};
+    vd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D, vd.Width = vd.Height = 16, vd.DepthOrArraySize = 64, vd.MipLevels = 2;
+    vd.Format = DXGI_FORMAT_R16G16B16A16_TYPELESS, vd.SampleDesc.Count = 1, vd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_HEAP_PROPERTIES vh{};
+    vh.Type = D3D12_HEAP_TYPE_DEFAULT;
+    ID3D12Resource *raw, *bc;
+    OK(d->CreateCommittedResource(&vh, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, IID_PPV_ARGS(&raw)));
+    vd.Width = vd.Height = 64, vd.Format = DXGI_FORMAT_BC4_TYPELESS, vd.Flags = D3D12_RESOURCE_FLAG_NONE;
+    OK(d->CreateCommittedResource(&vh, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&bc)));
+    OK(l->Reset(alloc, nullptr));
+    for (UINT m = 0; m < 2; m++) {
+        D3D12_RENDER_TARGET_VIEW_DESC v{};
+        v.Format = DXGI_FORMAT_R16G16B16A16_UINT, v.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D;
+        v.Texture3D.MipSlice = m, v.Texture3D.WSize = 64 >> m;
+        d->CreateRenderTargetView(raw, &v, rtv);
+        const float of[4] = {1.0f + m, 2, 3, 4};
+        l->ClearRenderTargetView(rtv, of, 0, nullptr);
+    }
+    rb.Transition = {raw, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    l->ResourceBarrier(1, &rb);
+    copy_blocks(l, raw, 2, bc, 2, 3, 64, 64, 64, 1);
+    rb.Transition = {bc, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    l->ResourceBarrier(1, &rb);
+    memset(to_cpu, 0, 65536);
+    for (UINT m = 0; m < 2; m++) {   // (the last slice of each level)
+        D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+        src.pResource = bc, src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = m;
+        dst.pResource = to, dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint = {m * 8192ull, {DXGI_FORMAT_BC4_TYPELESS, 64u >> m, 64u >> m, 1, 256}};
+        const D3D12_BOX last{0, 0, (64u >> m) - 1, 64u >> m, 64u >> m, 64u >> m};
+        l->CopyTextureRegion(&dst, 0, 0, 0, &src, &last);
+    }
+    OK(l->Close());
+    queue->ExecuteCommandLists(1, lists);
+    OK(queue->Signal(fence, 3));
+    OK(fence->SetEventOnCompletion(3, done));
+    CHECK(WaitForSingleObject(done, 60000) == WAIT_OBJECT_0);
+    OK(d->GetDeviceRemovedReason());
+    for (UINT m = 0; m < 2; m++)
+        for (UINT y = 0; y < (16u >> m); y++)
+            for (UINT x = 0; x < (16u >> m); x++) {
+                const uint16_t* b = (const uint16_t*)(to_cpu + m * 8192 + y * 256 + x * 8);
+                CHECK(b[0] == 1 + m && b[1] == 2 && b[2] == 3 && b[3] == 4);
+            }
+    puts("a compressed volume's blocks: drawn and copied into it");
+
     // the picture's swapchain, resized with the flags it was made with
     DXGI_SWAP_CHAIN_DESC1 sd{};
     sd.Width = 1280, sd.Height = 720, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc.Count = 1, sd.BufferCount = 3;
@@ -266,8 +314,8 @@ int main(int c, char** v) {
     IDXGISwapChain1* swap;
     OK(factory->CreateSwapChainForComposition(queue, &sd, nullptr, &swap));
     OK(swap->Present(0, 0));
-    OK(queue->Signal(fence, 3));
-    OK(fence->SetEventOnCompletion(3, done));
+    OK(queue->Signal(fence, 4));
+    OK(fence->SetEventOnCompletion(4, done));
     CHECK(WaitForSingleObject(done, 60000) == WAIT_OBJECT_0);
     OK(swap->ResizeBuffers(3, 1920, 1080, DXGI_FORMAT_R10G10B10A2_UNORM, swap_flags(false)));
     OK(swap->Present(0, 0));
@@ -303,7 +351,8 @@ constants += [line(draw, s) for s in ("constexpr uint32_t kRuntimeWords", "const
 cut = [block(draw, "ID3D12RootSignature* make_root(bool compute) {"), block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {"),
        block(memory, "HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {"),
        block(present, "UINT swap_flags(bool proxy) {"),
-       block(read("d3d_texture.cpp"), "HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource** out) {")]
+       block(read("d3d_texture.cpp"), "HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource** out) {"),
+       block(read("d3d_texture.cpp"), "void copy_blocks(ID3D12GraphicsCommandList* c, ID3D12Resource* from, uint32_t from_levels, ID3D12Resource* to, uint32_t to_levels, uint32_t drawn,")]
 share = read("d3d_share_trial.cpp")
 cut.append(share[share.index("namespace d3d {") + len("namespace d3d {"):share.rindex("}  // namespace d3d")])
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

@@ -20,6 +20,7 @@
 #include "d3d_code.h"
 #include "d3d_pressure.h"
 #include "d3d_target_age.h"
+#include "d3d_block_target.h"
 #include "d3d_depth_far.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
@@ -990,6 +991,34 @@ Attachment target_view(Target* t, const nvn_view* v) {
     return a;
 }
 
+// doc: docs/d3d12.md#814-compressed-textures-drawn-into
+/// Whether a view of that NVN format draws the blocks of a compressed texture of that one
+bool draws_blocks(int nvn, int view) {
+    static const bool on = env_int("RX_D3D12_BLOCK_TARGETS", 1) != 0;
+    if (!on || !view || view == nvn) return false;
+    bool depth = false, stencil = false;
+    return raw_blocks(sample_format(nvn).res, dxgi_format(view, &depth, &stencil));
+}
+
+Attachment attachment_for(const nvn_tex* t, const nvn_view* v) {
+    if (!t || !v || !v->set_format || !draws_blocks((int)t->d.format, (int)v->format)) return target_view(target_for(t), v);
+    nvn_tex blocks = *t;
+    blocks.d.format = v->format;
+    blocks.d.width = blocks_along(t->d.width), blocks.d.height = blocks_along(t->d.height);
+    nvn_view its = *v;
+    its.set_format = 0;
+    Target* const x = target_for(&blocks);
+    const Attachment a = target_view(x, &its);
+    if (a.t) {
+        x->block_levels |= 1u << a.level;
+        static int logged;
+        if (logged++ < 4)
+            logf("d3d12: a compressed texture (NVN format %#x, %ux%ux%u) is drawn into as raw blocks: into a target of %ux%u, copied over",
+                 (unsigned)t->d.format, t->d.width, t->d.height, t->d.depth, blocks.d.width, blocks.d.height);
+    }
+    return a;
+}
+
 DXGI_FORMAT colour_format(const nvn_tex* t, const nvn_view* v) {
     if (!t || !t->gpu || !t->d.width || !t->d.height) return DXGI_FORMAT_UNKNOWN;
     return drawn_format((int)t->d.format, v && v->set_format ? (int)v->format : 0, false);
@@ -997,7 +1026,7 @@ DXGI_FORMAT colour_format(const nvn_tex* t, const nvn_view* v) {
 
 DXGI_FORMAT drawn_format(int nvn, int view, bool want_depth) {
     bool depth = false, stencil = false;
-    const DXGI_FORMAT format = dxgi_format(nvn, &depth, &stencil);   // (target_for's)
+    const DXGI_FORMAT format = dxgi_format(!want_depth && draws_blocks(nvn, view) ? view : nvn, &depth, &stencil);   // (attachment_for's, target_for's)
     if (depth != want_depth || format == DXGI_FORMAT_UNKNOWN) return DXGI_FORMAT_UNKNOWN;
     if (view && view != nvn) {   // (target_view's: a view's format of the target's family)
         const DXGI_FORMAT vf = dxgi_format(view, &depth, &stencil);
@@ -2285,6 +2314,44 @@ bool depth_far_srv(const nvn_tex* t, DXGI_FORMAT view, UINT map, D3D12_SRV_DIMEN
 }
 }  // namespace
 
+namespace {
+/// The levels a pass drew of a compressed texture's blocks copied into it: the rest of it holds what guest memory does. D3D12 copies
+/// between a compressed format and an integer one of a block's bytes, a texel a block
+void copy_blocks(ID3D12GraphicsCommandList* c, ID3D12Resource* from, uint32_t from_levels, ID3D12Resource* to, uint32_t to_levels, uint32_t drawn,
+                 uint32_t w, uint32_t h, uint32_t depth, uint32_t layers) {
+    for (uint32_t m = 0; m < std::min(from_levels, to_levels); m++) {
+        uint32_t bw = 0, bh = 0;
+        if (!(drawn >> m & 1) || !blocks_level(w, h, m, &bw, &bh)) continue;
+        for (uint32_t a = 0; a < layers; a++) {
+            D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+            dst.pResource = to, dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, dst.SubresourceIndex = m + a * to_levels;
+            src.pResource = from, src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = m + a * from_levels;
+            const D3D12_BOX box{0, 0, 0, bw, bh, std::max(1u, depth >> m)};
+            c->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+        }
+    }
+}
+
+/// (replay_mu) A compressed texture whose blocks were drawn into y since it last had them: they are copied into its own. Its
+/// texture; null: there was no room for it
+Tex* blocks_take(Target* y, const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot) {
+    Tex* const x = slot ? slot.get() : tex_make(t, f, slot, true);
+    if (!x || !x->res || (x->zeros && !tex_whole(x)) || !tex_refresh(x)) return nullptr;
+    ID3D12GraphicsCommandList* const c = cmd();
+    if (!c) return nullptr;
+    const bool volume = t->d.target == NVN_TEXTURE_TARGET_3D;
+    target_state(y, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    transition(x->res.get(), x->state, D3D12_RESOURCE_STATE_COPY_DEST);
+    copy_blocks(c, y->res.get(), y->levels, x->res.get(), x->levels, y->block_levels, t->d.width, t->d.height, volume ? t->d.depth : 1,
+                volume ? 1 : std::min(x->layers, target_slices(y->d)));
+    list_copied();
+    x->gpu_wrote = ++use_count;
+    x->upload_gen = x->checked_gen = memory_generation();
+    y->blocks_taken = y->writes;
+    return x;
+}
+}  // namespace
+
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,
                  uint32_t version) {
     if (!t || !t->gpu || t->d.target == NVN_TEXTURE_TARGET_BUFFER || dev.lost) return false;
@@ -2395,11 +2462,15 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
             // (render targets of other shapes hold its storage: it reads as zero, as the Vulkan back end's, until the CPU writes
             // it or the GPU copies into it after them: the movie's luma, in the virtual pool the title menu draws its labels in)
             alone = false;
-            const Target* newest = nullptr;
+            Target* newest = nullptr;
             for (const auto& y : it->second)
                 if (!newest || y->used > newest->used) newest = y.get();
+            const bool blocks = newest->block_levels && newest->d.width == blocks_along(t->d.width) && newest->d.height == blocks_along(t->d.height) &&
+                                draws_blocks((int)t->d.format, (int)newest->d.format);
+            if (blocks && newest->writes != newest->blocks_taken && !blocks_take(newest, t, tf, sampled[key])) return false;
             const auto had = sampled.find(key);
-            const bool copied_since = had != sampled.end() && had->second && had->second->gpu_wrote > newest->used;
+            const bool copied_since = had != sampled.end() && had->second && had->second->gpu_wrote &&
+                                      (blocks || had->second->gpu_wrote > newest->used);
             if (!copied_since && !storage_written_since(t->gpu, t->L.size, newest->upload_gen)) {
                 if (depth_far_srv(t, vf.view, map, dim, at)) return true;
                 refused("render targets of another shape or format there", t, dim);
@@ -3537,7 +3608,8 @@ void targets_pressure(int64_t present) {
                 gone.push_back(x.get());
                 continue;
             }
-            const bool unfin_stale = stale_idle_presents && x->used_present + stale_idle_presents <= now;
+            // (blocks no one sampled yet are nowhere else: attachment_for)
+            const bool unfin_stale = stale_idle_presents && x->used_present + stale_idle_presents <= now && (!x->block_levels || x->writes == x->blocks_taken);
             if ((fin_idle || unfin_stale) && !target_bound(x.get()))
                 idle.push_back(x.get()), idle_bytes += x->bytes;
         }

@@ -26,6 +26,11 @@ A shadow map tells the light what stands in its way. When one was missing, as ha
 that light reaches counted as in the shade. A Series S's log had 10 to 35 such reads in every picture in its last minutes, the sun's own maps among them.
 - **A missing shadow map now means no shadow, not darkness.** This fits the black flashes a player saw, but no console has confirmed it.
 
+## Trees without leaves
+The game draws two small blocks of noise while an area loads, and uses them to blend trees in the distance. The D3D12 renderer left that out, on every console:
+all ten logs looked at, from a Series S and a Series X, say so.
+- **They are now drawn.** On a PC the same gap left trees bare at some distance. What else it changes on a console is not known yet.
+
 ## Less work for the processor in every picture
 YeetShot copies what the game writes to memory over to the graphics processor. On a Series S that took about 10 ms in every picture, and a picture has 16 ms
 at 60 a second. Most of it looks like one question to the system, asked again for every small piece.

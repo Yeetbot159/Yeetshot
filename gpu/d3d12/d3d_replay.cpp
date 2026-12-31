@@ -566,7 +566,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
     case NOP_SET_RT:
         if (const auto* s = payload<nvn_p_set_rt>(h)) {
             for (int i = 0; i < 8; i++)
-                q.color[i] = i < s->n && s->color[i] ? target_view(target_for(s->color[i]), s->has_cview[i] ? &s->cview[i] : nullptr)
+                q.color[i] = i < s->n && s->color[i] ? attachment_for(s->color[i], s->has_cview[i] ? &s->cview[i] : nullptr)
                                                      : Attachment{};
             q.depth = s->depth ? target_view(target_for(s->depth), s->has_dview ? &s->dview : nullptr) : Attachment{};
             if (draw_log_on()) {

@@ -362,6 +362,8 @@ struct Target {
     uint64_t writes = 0;                  // (what draws, clears, stores, copies and uploads wrote it: FlatCopy::at)
     FeedCopies feed;   // (texture_srv: which writes its copy for a draw that samples it as it writes it is of)
     std::vector<std::unique_ptr<FlatCopy>> flats;
+    uint32_t block_levels = 0;            // (the blocks of a compressed texture, a texel each: a bit a level drawn, attachment_for)
+    uint64_t blocks_taken = 0;            // (its writes when they were last copied into that texture)
 };
 DXGI_FORMAT dxgi_format(int nvn_format, bool* depth, bool* stencil);
 Target* target_for(const nvn_tex* t);   // the render target for a texture, made (cleared to 0) on first use; null: none
@@ -383,6 +385,9 @@ void depth_cleared(float depth);
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
 /// is drawn), some of its layers, or another level; its own, the whole first level, for none. Each other view is made once
 Attachment target_view(Target* t, const nvn_view* v);
+/// (replay_mu) What a pass draws into for a texture and the game's view of it: target_view of its render target; the blocks of a
+/// compressed one through a raw integer view have a target of their own (d3d_block_target.h)
+Attachment attachment_for(const nvn_tex* t, const nvn_view* v);
 /// The format a colour attachment of a texture through a view would draw in (target_for's and target_view's choice), with no
 /// target or view made: UNKNOWN for a depth format, one with no render target, or none. For draws the replay has not reached yet
 /// (d3d_replay.cpp translate_ahead)

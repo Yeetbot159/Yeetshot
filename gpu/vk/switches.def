@@ -314,6 +314,7 @@ SW(RX_D3D12_ALLOW_GROUP_KEYS, diag, string, "none", "The programs (keys, hex) wh
 SW(RX_D3D12_ASTC_CPU, kill, bool, "off: ASTC textures decoded on the GPU", "=1 decodes them on the CPU.")
 SW(RX_D3D12_BACK_MARKS, kill, bool, "on: only what the GPU wrote is copied back", "=0 copies back without those marks.")
 SW(RX_D3D12_BLOCKS, diag, string, "off", "Counts how often each block of the program (key, hex) runs.")
+SW(RX_D3D12_BLOCK_TARGETS, kill, bool, "on: the blocks of a compressed texture are drawn into", "=0 leaves them out: noise volumes stay empty, trees bare.")
 SW(RX_D3D12_BORDER_COLORS, diag, string, "every sampler's own border colour", "=unused: a zero colour for a sampler that samples no border; =static: a static sampler's colour for the others too.")
 SW(RX_D3D12_BOUNCE_CAP_MB, tune, int, "16", "The largest storage buffer, in MB, that atomics write on a copy in video memory (0 to 128); a larger one is written in place.")
 SW(RX_D3D12_BOUNCE_HOMES, tune, int, "256", "The MB of video memory kept for storage the shaders write (0: the bounce ring alone).")
