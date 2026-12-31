@@ -60,7 +60,9 @@ std::string app_type_note(uint64_t limit_bytes, uint64_t expected_limit_bytes);
 // what the player chose in the game's menu stays until they change the mode here.
 std::string game_settings(const Profile& p, const std::string& output_res, const std::string& game_language = {},
                           const std::string& overlay = {}, const std::string& upscaler = {}, const std::string& frame_generation = {});
-// settings.toml without the game's record of those lines, so its next start sets each of them again (Reset defaults).
+// "640x360": what the profile draws the 3D at with that output size ("": the game chooses).
+std::string scene_size(const Profile& p, const std::string& output_res);
+// settings.toml without the game's record of those lines, so its next start sets each of them again (Reset defaults, Recommended).
 std::string forget_game_settings(const std::string& toml);
 
 // Hours the on-console build is expected to take: the PC's known build time scaled by the CPU benchmark (bench.h) and

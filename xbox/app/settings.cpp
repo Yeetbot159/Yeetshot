@@ -79,6 +79,13 @@ void reset_tuning_defaults(AppSettings& s) {
     s.vram_log = d.vram_log;
 }
 
+void recommend(AppSettings& s) {
+    const bool title = s.skip_title, movies = s.skip_movies, log = s.vram_log;
+    reset_tuning_defaults(s);
+    s.skip_title = title, s.skip_movies = movies, s.vram_log = log;
+    s.upscaler = "fsr1", s.frame_generation = "off";
+}
+
 AppSettings parse_settings(const std::string& ini) {
     AppSettings s;
     std::istringstream in(ini);

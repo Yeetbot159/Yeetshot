@@ -25,6 +25,13 @@ there. The main processor needed about 112 ms for each picture.
 4.3.0's Precompile tried whether the game's memory can be shared in another way. On a Series S it can't: both ways end with `0x80070057`. So about 550 MB stay
 there twice on it. A Series X has not answered yet: please send its log's lines with `shared memory:`.
 
+## A button for the best settings
+- **Graphics tab, first row: Recommended.** Press A and everything that costs speed or memory goes to what runs best: the 3D at 640x360, drawn up to a 1280x720
+  picture, AMD FSR 1, no frame generation. Saves, folders, language, overlay and controls stay.
+- **YeetShot now starts with these settings.** The 3D was at 854x480 before, so it is a little softer now. If you update, your Render resolution goes to
+  50 % once. Change it in the game's menu if you like: that stays.
+- It takes work off the graphics processor. Where the main processor is the limit, as in Hyrule Field, expect little from it.
+
 ## A white screen, and a sign in Lon Lon Ranch
 - **One player's screen was all white in the game, on a Series S.** The title was fine and the logs show no error, so the cause is not known. **It is not fixed.**
   This build looks at a few points of the picture every other second. If they stay white, black or invalid, `longshot_log.txt` gets a line with

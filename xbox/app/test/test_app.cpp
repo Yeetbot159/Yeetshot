@@ -1018,7 +1018,7 @@ int main() {
 
     // (settings/launcher.ini, which the game reads over its own settings: longshot-game settings_now.rs tests that side of it)
     CHECK(lx::game_settings(lx::series_s(), "1920x1080") ==
-              "quality_preset=1\nresolution=3\nupscaling=0\nsharpness=30\nframe_pacing=1\ngame_speed=1\nmemory_budget=1\n"
+              "quality_preset=1\nresolution=4\nupscaling=0\nsharpness=30\nframe_pacing=1\ngame_speed=1\nmemory_budget=1\n"
               "frame_rate_cap=0\nhandheld_profile=0\nanisotropic_filtering=0\noutput_res=1920x1080\n",
           "the game gets the mode's settings and the Output resolution row's");
     CHECK(lx::game_settings(lx::series_x(), "1280x720").find("quality_preset=2\n") == 0, "another mode, another preset");
@@ -1048,6 +1048,27 @@ int main() {
         CHECK(lx::game_languages().size() == 17 && std::string(lx::language_name("zh-Hans")) == "Chinese (Simplified)" &&
                   std::string(lx::language_name("")) == "As set in the game",
               "the game's 16 languages");
+    }
+    {   // (the Recommended row)
+        CHECK(lx::scene_size(lx::series_s(), "1280x720") == "640x360" && lx::scene_size(lx::series_x(), "1280x720") == "960x540" &&
+                  lx::scene_size(lx::series_s(), "1920x1080") == "960x540" && lx::scene_size(lx::series_s(), "") == "",
+              "the 3D's size, as the mode's share of the output");
+        lx::Profile two_thirds = lx::series_s(), its_own = two_thirds;
+        two_thirds.options = {{"resolution", "3"}}, its_own.options = {{"resolution", "0"}};
+        CHECK(lx::scene_size(two_thirds, "1280x720") == "854x480" && lx::scene_size(its_own, "1280x720").empty(), "two thirds, and the game's own choice");
+        lx::AppSettings s = lx::parse_settings("mode=series_x\nromfs=E:\\romfs\noutput_res=1920x1080\nshadow_res=2048\ntex_budget_mb=64\nupscaler=fsr31\n"
+                                               "frame_generation=on\ngame_language=de\noverlay=fps\nskip_title=1\nskip_movies=1\nvram_log=1\nbuild_storage=internal\n");
+        lx::recommend(s);
+        CHECK(s.output_res == "1280x720" && s.shadow_res == 1024 && s.tex_budget_mb == 512 && s.upscaler == "fsr1" && s.frame_generation == "off",
+              "Recommended sets what costs speed or memory");
+        CHECK(s.mode == lx::Mode::series_x && s.romfs == "E:\\romfs" && s.game_language == "de" && s.overlay == "fps" && s.skip_title &&
+                  s.skip_movies && s.vram_log && s.build_storage == "internal",
+              "and leaves the player's own choices");
+        lx::AppSettings fresh;   // (a new install: the same tuning, so nothing but the two rows' own words differs)
+        lx::AppSettings pressed;
+        lx::recommend(pressed);
+        pressed.upscaler.clear(), pressed.frame_generation.clear();
+        CHECK(lx::format_settings(fresh) == lx::format_settings(pressed), "a new install starts with the recommended settings");
     }
     CHECK(profile_env(lx::series_s(), "RX_VK_AUTO_PRESET") == "0" && profile_env(lx::series_x(), "RX_VK_AUTO_PRESET") == "0",
           "a first start's Auto does not take the mode's place");

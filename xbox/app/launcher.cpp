@@ -1739,7 +1739,7 @@ void play() {
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
-enum GfxRow { kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
+enum GfxRow { kRecommended, kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
 enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
@@ -1988,12 +1988,27 @@ private:
             std::lock_guard lk(S.m);
             lx::reset_tuning_defaults(S.tuning);
         }
+        set_again();
+        S.note("Settings reset to the <5 GB Series S defaults, and the game's graphics settings to the mode's at its next start.");
+    }
+
+    void recommend() {
+        std::string size;
+        {
+            std::lock_guard lk(S.m);
+            lx::recommend(S.tuning);
+            size = lx::scene_size(active_profile(S.mode, S.model, S.memory_limit), S.tuning.output_res);
+        }
+        set_again();
+        S.note("Recommended settings are on from the game's next start: the 3D at " + size + ", the picture at 1280x720.");
+    }
+
+    void set_again() {
         save_settings();
         // (the mode's settings over the game's own again at its next start; what the mode does not set, as the controls, stays)
         const fs::path game = game_settings_folder() / "settings.toml";
         const std::string text = read_file(game), less = lx::forget_game_settings(text);
         if (less.size() < text.size()) write_file(game, less);
-        S.note("Settings reset to the <5 GB Series S defaults, and the game's graphics settings to the mode's at its next start.");
     }
 
     void change(int dir) {
@@ -2060,6 +2075,7 @@ private:
                 case kTexBudget: cycle_choice<int>(S.tuning.tex_budget_mb, {64, 128, 256, 320, 512}, dir); break;
                 case kHardLimit: cycle_choice<int>(S.tuning.hard_limit_mb, {4600, 4800, 5000, 5024, 5120}, dir); break;
                 case kSkipTitle: S.tuning.skip_title = !S.tuning.skip_title; break;
+                default: return;
                 }
             } else if (tab_ == kTabAdvanced) {
                 switch (row_) {
@@ -2111,6 +2127,7 @@ private:
             if (row_ == kPlay) start_background(play);
             return;
         }
+        if (tab_ == kTabGraphics && row_ == kRecommended) return recommend();
         if (tab_ == kTabAdvanced && row_ == kResetDefaults) {
             reset_defaults();
             return;
@@ -2163,6 +2180,7 @@ private:
         const auto& t = S.tuning;
         if (tab_ == kTabGraphics) {
             return {
+                {"Recommended", "Press A for the best settings", false, false, false, true},
                 {"Output res", "<  " + t.output_res + "  >"},
                 {"Upscaler", std::string("<  ") + lx::upscaler_name(t.upscaler) + "  >"},
                 {"Frame generation", std::string("<  ") + lx::frame_generation_name(t.frame_generation) + "  >"},
@@ -2254,6 +2272,11 @@ private:
             }
         } else if (tab_ == kTabGraphics) {
             switch (row) {
+            case kRecommended:
+                return {"Recommended settings", "Sets everything that costs speed or memory to what runs best on this console: the 3D at " +
+                                                    lx::scene_size(active_profile(S.mode, S.model, S.memory_limit), "1280x720") +
+                                                    ", drawn up to 1280x720 by AMD FSR 1, and no frame generation. "
+                                                    "YeetShot starts with these. Your saves, folders, language, overlay and controls stay. It counts from the game's next start."};
             case kOutRes:
                 return {"Output resolution", "Sets HOS_OUTPUT_RES. 1280x720 is recommended for Xbox Series S (best FPS and "
                                              "lowest shared RAM + VRAM). Higher sizes use substantially more memory. The game always starts "
@@ -2770,7 +2793,7 @@ private:
         const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 198.0f * scale, row_h = (tab_ == kTabPlay ? 43.0f : 48.0f) * scale, row_gap = 4.0f * scale;
+        const float content_y = 198.0f * scale, row_h = (tab_row_count(tab_) > 12 ? 43.0f : 48.0f) * scale, row_gap = 4.0f * scale;
         const float radius = 12.0f * scale;
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
@@ -2964,7 +2987,7 @@ private:
     float width_ = 1920, height_ = 1080;
     float ui_ = 1.0f;   // (draw's scale: every size below is the 1080p figure times it)
     int tab_ = kTabPlay;
-    int tab_rows_[kTabs] = {kRomfs, 0, 0};
+    int tab_rows_[kTabs] = {kRomfs, kOutRes, 0};
     int row_ = kRomfs;
     winrt::Windows::System::Display::DisplayRequest display_{nullptr};   // (keep_awake)
     bool awake_ = false, display_held_ = false;

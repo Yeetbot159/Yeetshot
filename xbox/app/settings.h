@@ -59,6 +59,10 @@ const char* frame_generation_name(const std::string& frame_generation);
 // Reset only the tuning fields back to the verified <5 GB Series S profile (preserving mode, renderer, and folders).
 void reset_tuning_defaults(AppSettings& s);
 
+// The configuration that runs best, which a new install starts with (the Recommended row): the tuning's defaults, the lightest upscaler
+// and no frame generation. The player's own choices stay: folders, mode, language, overlay, Rumble, Skip title and the log.
+void recommend(AppSettings& s);
+
 // What launcher.ini's lines say. A mode or renderer line it does not know is the default; a legacy game= line fills the
 // folders it named when they are not there themselves (as launcher.ini's older versions wrote it).
 AppSettings parse_settings(const std::string& ini);

@@ -45,6 +45,7 @@ with the controller (D-pad, A):
 | Build storage | **External (USB)** = the ROMFS drive's `Longshot\game` / `Longshot\work` / `Longshot\cache`; **Internal** = the app's local storage (`LocalState\Longshot\...`) on the console's internal drive. Build writes the game folder, work folder and the builder's cache to the chosen storage |
 | Game language | **As set in the game** (nothing is written), or one of the game's 16 languages: `game_language=` in `launcher.ini`, from the next Play on |
 | Overlay | **As set in the game**, **Off**, **FPS**, or **FPS, CPU, GPU, RAM, VRAM**: `fps_counter=` and `fps_counter_load=` in `launcher.ini` (the mod `system/fps-counter`) |
+| Recommended (GRAPHICS) | Press A: every row that costs speed or memory goes to what runs best (the table below, AMD FSR 1, no frame generation), and the game takes the mode's settings again. A new install starts with them. Folders, mode, language, overlay, Rumble and Skip title stay |
 | Upscaler (GRAPHICS) | **As set in the game**, **AMD FSR 1** (`dlss=0`: the game's own row, which FSR 1 draws) or **AMD FSR 3.1** (`dlss=3`), which also uses the frames before: calmer edges and finer detail for about 40 MB and more GPU time. D3D12 only |
 | Frame generation (GRAPHICS) | **As set in the game**, **Off** (`frame_generation=0`) or **On** (`frame_generation=2`): AMD FSR 3.1 makes a frame between each two of the game's. Motion looks smoother; the game runs no faster and answers buttons a little later. About 65 MB more, and AMD FSR 3.1 is the upscaler with it. D3D12 only |
 | Optimise ROMFS | Makes a smaller copy of the selected ROMFS (`Longshot\game\romfs-optimised`) for the console's 5 GB, then selects it. A copy that was not finished is not offered, and the next run removes it |
@@ -83,7 +84,7 @@ Microsoft documents as unsupported on Xbox. ([Xbox UWP limitations](https://lear
 | | Series S | Series X |
 | --- | --- | --- |
 | Quality preset | Minimum (`quality_preset=1`) | Low (`quality_preset=2`) |
-| Render resolution | 67 % (`resolution=3`), drawn up by AMD FSR 1 | 75 % (`resolution=2`) |
+| Render resolution | 50 % (`resolution=4`): 640x360 of 1280x720, drawn up by AMD FSR 1 | 75 % (`resolution=2`) |
 | Sharpness | 30 (`sharpness=30`, AMD RCAS) | the row's own |
 | Frame rate | 60 (`frame_rate_cap=0`) | 60 |
 | Anisotropic filtering | the game's own (`anisotropic_filtering=0`) | the game's own |

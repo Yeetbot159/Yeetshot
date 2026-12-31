@@ -1,6 +1,9 @@
 #include "profiles.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <iterator>
 #include <sstream>
 
 namespace longshot_xbox {
@@ -39,7 +42,8 @@ Mode mode_from_key(const std::string& key) {
 // (quality_preset: 1 Minimum (4GB), 2 Low (6GB), and the rows such a preset sets when it is chosen in the menu (longshot-game
 // engine_rules::PRESETS), as the game sets the lines alone: but not Minimum's handheld size (the Output resolution row says it), nor
 // its filter and sharpening (Auto's plain window scale, the lightest). anisotropic_filtering 0 is the game's own, as before the
-// renderer read the row: the menu's default, 16x, takes GPU time. frame_rate_cap 0 is 60, the safe one;
+// renderer read the row: the menu's default, 16x, takes GPU time. resolution 4 is 50 %, 640x360 of 1280x720, for a playable
+// frame rate. frame_rate_cap 0 is 60, the safe one;
 // RX_VK_AUTO_PRESET=0: a first start's own choice for "this PC" would take the preset's place;
 // RX_VK_MEMORY_MB limits VMA allocations across all heaps, leaving room for the game and host; RX_VK_VRAM_MB is the texture
 // budget; RX_VK_MIRROR_MB caps imported-pool mirrors separately against the app's shared-memory limit;
@@ -53,7 +57,7 @@ const Profile& series_s() {
         5120,
         2048,
         1,
-        {{"quality_preset", "1"}, {"resolution", "3"}, {"upscaling", "0"}, {"sharpness", "30"}, {"frame_pacing", "1"},
+        {{"quality_preset", "1"}, {"resolution", "4"}, {"upscaling", "0"}, {"sharpness", "30"}, {"frame_pacing", "1"},
          {"game_speed", "1"}, {"memory_budget", "1"}, {"frame_rate_cap", "0"}, {"handheld_profile", "0"},
          {"anisotropic_filtering", "0"}},
         {{"RX_VK_VRAM_MB", "768"}, {"RX_VK_MIRROR_MB", "256"}, {"RX_VK_IMAGE_PREALLOC", "0"},
@@ -114,6 +118,18 @@ std::string game_settings(const Profile& p, const std::string& output_res, const
     if (!upscaler.empty()) out += std::string("dlss=") + (upscaler == "fsr31" ? "3" : "0") + "\n";   // (the Upscaler row: upscaler_rows.h)
     if (!frame_generation.empty()) out += std::string("frame_generation=") + (frame_generation == "on" ? "2" : "0") + "\n";   // (Fixed, 2x)
     return out;
+}
+
+std::string scene_size(const Profile& p, const std::string& output_res) {
+    // (the shares of system/graphics' Render resolution row, by its values; 0: the game's own choice from frame to frame)
+    static constexpr int kShares[] = {0, 100, 75, 67, 50, 58, 33, 42, 83, 92};
+    unsigned w = 0, h = 0, at = 0;
+    for (const auto& [key, value] : p.options)
+        if (key == "resolution") at = unsigned(std::strtoul(value.c_str(), nullptr, 10));
+    if (at >= std::size(kShares) || !kShares[at] || std::sscanf(output_res.c_str(), "%ux%u", &w, &h) != 2) return {};
+    // (67 % is two thirds, as the renderer draws it; its sizes are even)
+    const auto of = [&](unsigned side) { return kShares[at] == 67 ? (side * 2 / 3 + 1) & ~1u : (side * kShares[at] / 100 + 1) & ~1u; };
+    return std::to_string(of(w)) + "x" + std::to_string(of(h));
 }
 
 std::string forget_game_settings(const std::string& toml) {

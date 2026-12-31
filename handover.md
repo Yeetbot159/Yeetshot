@@ -6,10 +6,11 @@ from the game.
 
 ## Where things stand (2026-12-31, 20:30 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.180 (`ecc5d254`), with the fix for issue 48
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: 4.3.0.180 (`ecc5d254`), with the fix for issue 48; the next was
+  started on 2026-12-31 at 20:00 UTC, with the picture check and the Recommended button
   (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
-- The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Nobody waits for an answer.
+- The testers were told about 4.3.0 on issues 45 and 47, and about 4.3.0.180 on issue 48. Issue 49 was answered. Nobody waits for an answer.
 
 ## Open
 | What | Known | Next step |
@@ -48,6 +49,10 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- Asked by the owner: a **Recommended** button (launcher, Graphics tab) and a start with the same settings: the 3D at 50 %, 640x360 of 1280x720
+  (`xbox/app/profiles.cpp` `series_s`, `settings.cpp` `recommend`, `launcher.cpp` `kRecommended`; `xbox/app/test/test_app.cpp`). In Dev Mode a Series X on Auto gets
+  them too; the Series X mode keeps 75 %. The logs say the processor is the limit, so little more speed is expected; not measured on a console.
+- Issue 49 (4.1.1.137, two endings with the memory nearly full): old version, answered.
 - White screen: nothing in a log said how the picture looks. The renderer now reads nine points of the scene, of it upscaled and of the picture shown every
   other second and logs when they stay white, black or not a number (`gpu/d3d12/d3d_picture_watch.*`, `tests/test_d3d12_picture_watch.py`). It fixes nothing.
 - Issue 48 (Hyrule Field): a pool with no room for a whole copy is copied in parts, as the draws use it, the rest once there is room
