@@ -46,6 +46,10 @@ const CONSOLE_LINK_WRITES: Duration = Duration::from_secs(9 * 60);
 /// done, and not before: a Series X's build ended 20 s after such a stop, telling the player to restart the console, and the next
 /// build went through (issue 47).
 const CONSOLE_LINK_GONE: Duration = Duration::from_secs(10 * 60);
+/// The same for the first linker of a build, when there is memory for another beside it ([`BESIDE_MB`]). Issue 47's game was on the
+/// console's own drive, too quick to be all that its linker waited for, so more time alone may not be enough.
+const CONSOLE_LINK_BESIDE: Duration = Duration::from_secs(2 * 60);
+const BESIDE_MB: u64 = 2048;
 
 /// How long the linkers of a build may run.
 #[derive(Clone, Copy)]
@@ -57,6 +61,9 @@ struct Limits {
     writes: Duration,
     /// Being gone, once stopped.
     gone: Duration,
+    /// The same when the next may run beside it.
+    beside: Duration,
+    stop: fn(&mut Child),
     /// Doing nothing, one with one thread, or the only one.
     idle: Duration,
     /// In all.
@@ -67,11 +74,12 @@ impl Limits {
     fn here() -> Limits {
         if crate::pace::Pace::from_env().console() {
             let (idle, most) = (CONSOLE_LINK_LIMIT, CONSOLE_LINK_MOST);
-            let (writes, gone) = (CONSOLE_LINK_WRITES, CONSOLE_LINK_GONE);
-            return Limits { console: true, stuck: Some(CONSOLE_LINK_STUCK), writes, gone, idle, most };
+            let (writes, gone, beside) = (CONSOLE_LINK_WRITES, CONSOLE_LINK_GONE, CONSOLE_LINK_BESIDE);
+            return Limits { console: true, stuck: Some(CONSOLE_LINK_STUCK), writes, gone, beside, stop, idle, most };
         }
         let limit = crate::compile::UNIT_LIMIT;
-        Limits { console: false, stuck: None, writes: limit, gone: Duration::from_secs(20), idle: limit, most: limit }
+        let gone = Duration::from_secs(20);
+        Limits { console: false, stuck: None, writes: limit, gone, beside: gone, stop, idle: limit, most: limit }
     }
 }
 
@@ -123,6 +131,8 @@ struct Watch<'a> {
     gone: Duration,
     /// Whether it has begun to write its output.
     writing: &'a dyn Fn() -> bool,
+    /// Told the process that is about to be stopped.
+    stopping: &'a dyn Fn(u32),
     stop: fn(&mut Child),
 }
 
@@ -157,6 +167,7 @@ fn ended(child: &mut Child, w: &Watch, said: &mut dyn FnMut(Duration, Option<Dur
             Some(_) => {}
             // (every linker has worked at first: no time at all is one not told)
             None if now - worked_at > if used.is_zero() { idle * 2 } else { idle } || now > w.most => {
+                (w.stopping)(child.id());
                 (w.stop)(child);
                 stopped_at = Some(now);
             }
@@ -717,11 +728,8 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
     let trace = link_trace(cmd);
     let mut full = cmd.to_vec();
     full.extend(trace.iter().flatten().cloned());
-    // (the linker's output goes to a file in the build folder, read back for the caller's log)
-    let link_log = PathBuf::from(format!("{}.link.out", output.display()));
     // (on Windows the linker is run itself, so its objects can go to it as one file: `bundled`)
     let direct = if cfg!(windows) { direct_link_command(cmd) } else { None };
-    let direct_rsp = PathBuf::from(format!("{}.link.rsp", output.display()));
     let mut held: Option<PathBuf> = None; // (the last try's archive: there while the next is made, so theirs differ)
     let mut kept: Option<(PathBuf, Vec<String>)> = None; // (the last try's archive with its symbols, for the next to use)
     let mut tries = 0;
@@ -743,8 +751,13 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             log(&format!("  (the game's files into one for the linker: {} of {} MB)", done >> 20, all >> 20));
         }
     };
+    let mut left = false; // (a stopped linker is still there)
     let out = loop {
         tries += 1;
+        // (each try's own: one that was stopped and stays holds its)
+        // (the linker's output goes to a file in the build folder, read back for the caller's log)
+        let link_log = PathBuf::from(format!("{}.link{tries}.out", output.display()));
+        let direct_rsp = PathBuf::from(format!("{}.link{tries}.rsp", output.display()));
         let last = kept.take();
         let archive =
             last.as_ref().map_or_else(|| PathBuf::from(format!("{}.link{tries}.a", output.display())), |k| k.0.clone());
@@ -823,18 +836,23 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         let idle = limits.stuck.filter(|_| !alone).unwrap_or(limits.idle);
         // (a drive's clock is coarser than the system's: 2 s on a FAT one)
         let at = std::time::SystemTime::now() - Duration::from_secs(2);
+        let first = limits.stuck.is_some() && !alone;
+        let room = || build_core::memory::free_mb().is_none_or(|mb| mb >= BESIDE_MB);
+        let held_mb = std::cell::Cell::new(None);
         let watch = Watch {
             idle,
             writes: if alone { idle } else { limits.writes },
             most: limits.most,
-            gone: limits.gone,
+            gone: if first && room() { limits.beside } else { limits.gone },
             writing: &|| matches!(came(output, at), Came::Writing(_)),
-            stop,
+            stopping: &|pid| held_mb.set(build_core::memory::tree_mb(pid)),
+            stop: limits.stop,
         };
         let end = build_core::child::spawn(&mut command).and_then(|mut child| ended(&mut child, &watch, &mut minute));
         let stays = matches!(end, Ok(End::Stays));
         let mut status = end.map(|e| if let End::Itself(s) = e { Some(s) } else { None });
-        if !stays {
+        left |= stays;
+        if !left {
             let _ = std::fs::remove_file(&began); // (else the next build has one thread)
         }
         let said = std::fs::read_to_string(&link_log).unwrap_or_default();
@@ -843,13 +861,14 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         if let (Ok(None), true) = (&status, console) {
             let far = came(output, at);
             log(&format!(
-                "  (the linker stood still and was stopped{}: {}{})",
+                "  (the linker stood still and was stopped{}: {}{}{})",
                 if stays { ", and is not gone yet" } else { "" },
                 match far {
                     Came::Nothing => "it had not begun to write the game".to_string(),
                     Came::Writing(mb) => format!("it was writing the game, {mb} MB"),
                     Came::Written => "it had written the game, and only did not end".to_string(),
                 },
+                held_mb.get().map_or(String::new(), |mb| format!("; it held {mb} MB")),
                 build_core::memory::free_mb().map_or(String::new(), |mb| format!("; {mb} MB free")),
             ));
             for line in first_lines(&said) {
@@ -857,7 +876,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             }
             if far == Came::Written {
                 status = Ok(Some(ExitStatus::default()));
-            } else if limits.stuck.is_some() && !alone && !stays {
+            } else if first && (!stays || room()) {
                 alone = true;
                 log(&format!(
                     "  (the next one has one thread, which takes longer: linking again in 0 s, try {})",
@@ -872,7 +891,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             }
         }
         if stays && matches!(status, Ok(None)) {
-            // (it may hold 1 GB and more, and the files the next one would write)
+            // (no room beside it, or a second one that stays too)
             let why = "the linker stands still and can't be stopped: restart the console, then build again";
             return Err(Error::tool(&cmd[0], why.to_string()));
         }
@@ -918,6 +937,10 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         let status = status.map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
         break std::process::Output { status, stdout: said.into_bytes(), stderr: Vec::new() };
     };
+    if left && out.status.success() {
+        // (the app says it with the finished build: xbox/app/build_progress.h)
+        log("  (a stopped linker is still there and holds memory: restart the console before you play)");
+    }
     let (so, se) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let (mut read, said) = if trace.is_some() {
         let (f1, r1) = traced_files(&so);
@@ -1540,7 +1563,8 @@ mod tests {
         let t = Instant::now();
         let mut hangs = start("exec sleep 60");
         let (short, long) = (Duration::from_millis(300), Duration::from_secs(60));
-        let watch = |idle, most| Watch { idle, writes: idle, most, gone: long, writing: &|| false, stop };
+        let watch =
+            |idle, most| Watch { idle, writes: idle, most, gone: long, writing: &|| false, stopping: &|_| {}, stop };
         let ended = |child: &mut Child, idle, most| match ended(child, &watch(idle, most), &mut |_, _| {})? {
             End::Itself(s) => Ok(Some(s)),
             End::Stopped => std::io::Result::Ok(None),
@@ -1575,6 +1599,7 @@ mod tests {
             most: ms(60_000),
             gone: ms(20_000),
             writing: &|| false,
+            stopping: &|_| {},
             stop: stays,
         };
         assert_eq!(ended(&mut start("exec sleep 1"), &watch, &mut |_, _| {}).unwrap(), End::Stopped);
@@ -1624,6 +1649,8 @@ mod tests {
             stuck: Some(ms(150)),
             writes: ms(150),
             gone: ms(20_000),
+            beside: ms(20_000),
+            stop,
             idle: ms(20_000),
             most: ms(60_000),
         };
@@ -1655,6 +1682,15 @@ mod tests {
         assert!(!l.ok && ran() == 1 && l.said.contains(HUNG) && said.contains("it was writing the game"), "{said}");
         std::fs::remove_file(d.join("game.dll.tmp1a2b3c4")).unwrap();
         assert_eq!(came(&dll, std::time::SystemTime::now() + ms(60_000)), Came::Nothing);
+
+        // (issue 47: one that can't be stopped. The next runs beside it, and the build says what is left; the build after it, with
+        // the console not restarted, has one thread)
+        compiler("exec sleep 5");
+        let (l, said) = link(Limits { beside: ms(200), gone: ms(200), stop: |_| {}, ..console });
+        assert!(l.ok && ran() == 2 && std::fs::read_to_string(&dll).unwrap() == "one\n", "{said}");
+        assert!(said.contains("is not gone yet") && said.contains("restart the console before you play"), "{said}");
+        assert!(began_path(&dll).exists());
+        std::fs::remove_file(began_path(&dll)).unwrap();
 
         // (a PC's is stopped once, as before)
         compiler("exec sleep 60");

@@ -77,6 +77,7 @@ struct BuildProgress {
     double fraction = -1;       // of the whole build as last said, 0 to 1; under 0: nothing said yet
     unsigned seconds_left = 0;  // the builder's estimate as last said; 0: none yet
     unsigned files_done = 0, files = 0;
+    bool left_behind = false;   // a linker that could not be stopped is still there, with memory the game needs (issue 47)
 
     /// A line of the builder's, read at now (ms). The bar never goes back: the builder's estimate does when a step takes longer
     /// than it thought
@@ -186,6 +187,8 @@ private:
             step_ = "the linker is running: " + text.substr(from, text.find(')', from) - from);
         } else if (const size_t at = text.find("(reading your game files takes longer than usual: "); at != std::string::npos) {
             step_ = text.substr(at + 1, text.find(')', at) - at - 1);   // (a Series S stood here for 20 minutes, issue 43)
+        } else if (text.find("(a stopped linker is still there") != std::string::npos) {
+            left_behind = true;
         }
     }
 

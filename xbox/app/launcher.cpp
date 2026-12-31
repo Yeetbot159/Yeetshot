@@ -1063,8 +1063,15 @@ void run_or_measure_build() {
                 S.note("The build did not finish, so the game is still the one built before: Play starts that one. Press Build "
                        "again: it goes on from what is compiled already.");
         } else {
-            std::lock_guard lk(S.m);
-            write_file(lx::built_with_path(base), S.version + "\n");
+            bool left;
+            {
+                std::lock_guard lk(S.m);
+                write_file(lx::built_with_path(base), S.version + "\n");
+                left = S.build.left_behind;
+            }
+            if (left)
+                S.note("The game is built. Restart the console before you play: a program of the build could not be stopped, and it holds memory "
+                       "the game needs.");
         }
         return;
     }

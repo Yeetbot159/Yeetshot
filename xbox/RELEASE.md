@@ -68,10 +68,10 @@ At the end YeetShot joins the game's 623 files. Its first try never worked on a 
 - **A linker that stands still is noticed after 3 minutes.** On a Series X it worked for one minute and then did nothing at all, on the internal drive as well.
   YeetShot now stops it and links again with one thread. If the app was closed in the middle of a link, the next build does so from the start. Why it stands
   still is not known yet. One Series X that failed three times linked with this version. The log says how far it had come.
-- **A linker that waits for the drive gets its time** (issue 47). It uses no processor time while the drive takes the finished game from it, so YeetShot
-  could take it for one that stands still. It then waited 20 seconds for it to be gone and told a Series X's player to restart the console, though the next build
-  went through. One that writes the game now gets 9 minutes, and a stopped one 10 to be gone. If it still stays, the next build uses one thread. That the drive
-  was the reason is likely, not proven.
+- **A linker that can't be stopped no longer ends the build** (issue 47). On a Series X it worked for about a minute, stood still, and did not go away when it
+  was stopped; YeetShot told the player to restart the console, and the next build went through. The next linker, with one thread, now starts beside it after 2
+  minutes if there is memory for both. The game is then finished, and the screen asks you to restart the console before you play. One that is writing the game
+  gets 9 minutes, as it may only wait for the drive. Why it stands still is still not known: the log now says how far it had come and how much memory it held.
 - **A first step that stands still says so.** On a Series S "Reading your game files" stood 20 minutes at 0.0%. It is usually short, so each minute past the first
   is now told, with whether it still works, and after 5 minutes of nothing what to do: restart the console and build again. Why it stood still is not known.
 - **The log of the build before is kept**, as `build.previous.log` beside `build.log`. Building again wrote over the log that said where it had stopped.

@@ -789,12 +789,15 @@ int main() {
         CHECK(joins.words(u).find("  |  the linker is running") != std::string::npos, "then the linker");
         says("  (the linker runs: 12 min, it works)");
         CHECK(joins.words(u).find("  |  the linker is running: 12 min, it works") != std::string::npos, "a slow one is told");
+        CHECK(!joins.left_behind, "nothing is left behind");
         says("  (the linker runs: 19 min, it did nothing for 7 min)");
         CHECK(joins.words(u).find("  |  the linker is running: 19 min, it did nothing for 7 min") != std::string::npos, "from one that hangs");
         says("  (the linker could not open a file: linking again in 20 s, try 2)");
         CHECK(joins.words(u + 5000).find("try 2 in 15 s") != std::string::npos && joins.words(u).find("the linker is") == std::string::npos, "its wait");
         says("  (the linker runs)");
         CHECK(joins.words(u + 21000).find("  |  the linker is running (try 2)") != std::string::npos, "and its next try");
+        says("  (a stopped linker is still there and holds memory: restart the console before you play)");
+        CHECK(joins.left_behind, "one that could not be stopped is told with the finished game (issue 47)");
         // (the first step standing still: what to do, not the file it is at, which is for the log)
         lx::BuildProgress reads;
         reads.line(R"({"v":1,"type":"build_progress","fraction":0.0009,"seconds":0})", u);
