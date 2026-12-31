@@ -68,6 +68,10 @@ At the end YeetShot joins the game's 623 files. Its first try never worked on a 
 - **A linker that stands still is noticed after 3 minutes.** On a Series X it worked for one minute and then did nothing at all, on the internal drive as well.
   YeetShot now stops it and links again with one thread. If the app was closed in the middle of a link, the next build does so from the start. Why it stands
   still is not known yet. One Series X that failed three times linked with this version. The log says how far it had come.
+- **A linker that waits for the drive gets its time** (issue 47). It uses no processor time while the drive takes the finished game from it, so YeetShot
+  could take it for one that stands still. It then waited 20 seconds for it to be gone and told a Series X's player to restart the console, though the next build
+  went through. One that writes the game now gets 9 minutes, and a stopped one 10 to be gone. If it still stays, the next build uses one thread. That the drive
+  was the reason is likely, not proven.
 - **A first step that stands still says so.** On a Series S "Reading your game files" stood 20 minutes at 0.0%. It is usually short, so each minute past the first
   is now told, with whether it still works, and after 5 minutes of nothing what to do: restart the console and build again. Why it stood still is not known.
 - **The log of the build before is kept**, as `build.previous.log` beside `build.log`. Building again wrote over the log that said where it had stopped.
