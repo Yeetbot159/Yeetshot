@@ -39,6 +39,9 @@ At the end YeetShot joins the game's 623 files. Its first try never worked on a 
 - **The screen says how far the copy is**, when the drive writes the last of it, and when the linker runs. Please let it finish.
 - **A slow drive now gets its time.** YeetShot stopped every linker after 20 minutes. A USB drive that copies 5 MB a second can need longer. It now stops one that
   did nothing for 20 minutes, and one that works after two hours at most. The screen says each minute whether it works.
+- **A linker that stands still is noticed after 3 minutes.** On a Series X it worked for one minute and then did nothing at all, on the internal drive as well.
+  YeetShot now stops it and links again with one thread. If the app was closed in the middle of a link, the next build does so from the start. Why it stands
+  still is not known yet, so whether this helps is not either. The log says how far it had come.
 - If your USB drive is slow, **Build storage: Internal** is much faster at this step. The first build there compiles everything again.
 
 ## Saving pipelines did not work on one Series X (issue 42)

@@ -783,6 +783,12 @@ int main() {
         CHECK(joins.words(u + 5000).find("try 2 in 15 s") != std::string::npos && joins.words(u).find("the linker is") == std::string::npos, "its wait");
         says("  (the linker runs)");
         CHECK(joins.words(u + 21000).find("  |  the linker is running (try 2)") != std::string::npos, "and its next try");
+        // (one that stood still is followed by the next at once: no file was refused)
+        lx::BuildProgress stood = b;
+        stood.line(R"x({"v":1,"type":"log","text":"  (the next one has one thread, which takes longer: linking again in 0 s, try 2)"})x", u);
+        stood.line(R"x({"v":1,"type":"log","text":"  (the linker runs: 4 min, it works)"})x", u);
+        CHECK(stood.words(u).find("  |  the linker is running: 4 min, it works (try 2)") != std::string::npos && stood.words(u).find("refused") == std::string::npos,
+              "a linker that stood still is not a refused file");
         joins.line(R"({"v":1,"type":"stage","stage":"finish","text":"Finishing"})", u + 30000);
         CHECK(joins.words(u + 30000).find("link") == std::string::npos, "nothing of it once the next step begins");
         lx::BuildProgress next = waits;
