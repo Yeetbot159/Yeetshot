@@ -31,6 +31,9 @@ At the end YeetShot joins the game's 623 files. Its first try never worked on a 
 1 GB, for minutes on a USB drive, without a word. A player restarted the console there, three times.
 - **The first try is gone on the console**, and with it its message.
 - **The screen says how far the copy is**, when the drive writes the last of it, and when the linker runs. Please let it finish.
+- **A slow drive now gets its time.** YeetShot stopped every linker after 20 minutes. A USB drive that copies 5 MB a second can need longer. It now stops one that
+  did nothing for 20 minutes, and one that works after two hours at most. The screen says each minute whether it works.
+- If your USB drive is slow, **Build storage: Internal** is much faster at this step. The first build there compiles everything again.
 
 ## Saving pipelines did not work on one Series X (issue 42)
 Since 4.2.0 Precompile tests whether your console can save its pipelines. A first Series X has tried, with a test build: its graphics driver gave up, and

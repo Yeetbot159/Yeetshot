@@ -76,6 +76,6 @@ pub fn switch(value: &str) -> Option<bool> {
     }
 }
 pub use sys::{
-    hidden_console, join_job, lower_priority, machine_registry, message_box, raise_window_of_child, run_game,
-    run_game_with, running_programs, stay_awake, user_registry,
+    hidden_console, join_job, lower_priority, machine_registry, message_box, processor_time, raise_window_of_child,
+    run_game, run_game_with, running_programs, stay_awake, user_registry,
 };

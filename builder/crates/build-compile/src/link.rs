@@ -29,18 +29,42 @@ struct Record {
 /// What a failed link's text ends with when [`Linked::input_left_out`]: the driver keeps the objects then.
 pub const INPUT_LEFT_OUT: &str = "the linker left out a file it was given: the objects are not at fault";
 
-/// How long a linker may run on an Xbox before it is stopped as one that hangs (it took 104 to 384 s on players' Series S), the
-/// time the console suspends the app not counted.
+/// How long a linker may do nothing on an Xbox before it is stopped as one that hangs, the time the console suspends the app not
+/// counted. It was all it might run, as it took 104 to 384 s on players' Series S; but one that reads 1 GB from a slow USB drive and
+/// writes 800 MB back is not one that hangs, and was at it for over a quarter of an hour on a Series X (issue 43).
 const CONSOLE_LINK_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// How long one that works may run there.
+const CONSOLE_LINK_MOST: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// Waits for `child` to end; one that runs for longer than `limit` is stopped (`None`).
-fn ended(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
+/// Waits for `child` to end; one that did nothing for `idle` is stopped, and any after `most` (`None`). `said`: each minute, how long it
+/// has run and how long it did nothing. `None`: the system does not tell (wine says 0 for every other process), and it may be twice `idle`.
+fn ended(
+    child: &mut Child,
+    idle: Duration,
+    most: Duration,
+    said: &mut dyn FnMut(Duration, Option<Duration>),
+) -> std::io::Result<Option<ExitStatus>> {
     let mut ran = crate::compile::Ran::new(Instant::now());
+    let (mut used, mut worked_at, mut looked_at) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    let mut told = 0;
     loop {
         if let Some(s) = child.try_wait()? {
             return Ok(Some(s));
         }
-        if ran.read(Instant::now()) > limit {
+        let now = ran.read(Instant::now());
+        if now >= looked_at + Duration::from_secs(1).min(idle / 4) {
+            looked_at = now;
+            // (a clock tick or two: less may be the asking itself)
+            if let Some(t) = build_core::processor_time(child.id()).filter(|t| *t >= used + Duration::from_millis(30)) {
+                (used, worked_at) = (t, now);
+            }
+        }
+        if now.as_secs() / 60 > told {
+            told = now.as_secs() / 60;
+            said(now, (!used.is_zero()).then(|| now - worked_at));
+        }
+        // (every linker has worked at first: no time at all is one not told)
+        if now - worked_at > if used.is_zero() { idle * 2 } else { idle } || now > most {
             let _ = child.kill();
             let _ = child.wait();
             return Ok(None);
@@ -602,7 +626,11 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     let mut tries = 0;
     let (mut waited, mut told) = (Duration::ZERO, String::new()); // (between the tries, and what the linker said of the last)
     let console = crate::pace::Pace::from_env().console();
-    let limit = if console { CONSOLE_LINK_LIMIT } else { crate::compile::UNIT_LIMIT };
+    let (idle, most) = if console {
+        (CONSOLE_LINK_LIMIT, CONSOLE_LINK_MOST)
+    } else {
+        (crate::compile::UNIT_LIMIT, crate::compile::UNIT_LIMIT)
+    };
     // (over 1 GB from a USB drive to itself takes minutes, and a player restarted the console in it three times: issue 43. The
     // app shows these lines: xbox/app/build_progress.h)
     let mut told_at = std::time::Instant::now();
@@ -675,13 +703,26 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
             .stdin(Stdio::null())
             .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
             .stderr(file);
-        let status = build_core::child::spawn(&mut command).and_then(|mut child| ended(&mut child, limit));
+        let mut last = String::new();
+        let mut minute = |all: Duration, nothing: Option<Duration>| {
+            last = format!("{} min", all.as_secs() / 60);
+            match nothing.map(|t| t.as_secs() / 60) {
+                None => {}
+                Some(0 | 1) => last += ", it works",
+                Some(n) => last += &format!(", it did nothing for {n} min"),
+            }
+            if console {
+                log(&format!("  (the linker runs: {last})"));
+            }
+        };
+        let status =
+            build_core::child::spawn(&mut command).and_then(|mut child| ended(&mut child, idle, most, &mut minute));
         let said = std::fs::read_to_string(&link_log).unwrap_or_default();
         let _ = std::fs::remove_file(&link_log);
         let _ = std::fs::remove_file(&direct_rsp);
         if let Ok(None) = status {
             let _ = std::fs::remove_file(&archive);
-            let said = format!("{said}\n{HUNG} (after {} minutes)", limit.as_secs() / 60);
+            let said = format!("{said}\n{HUNG} (after {last})");
             return Ok(Linked { ok: false, skipped: false, said: said.trim_start().to_string() });
         }
         let status = status.map(|s| s.expect("not stopped"));
@@ -1342,9 +1383,21 @@ mod tests {
         let start = |script: &str| std::process::Command::new("sh").args(["-c", script]).spawn().unwrap();
         let t = Instant::now();
         let mut hangs = start("exec sleep 60");
-        assert_eq!(ended(&mut hangs, Duration::from_millis(300)).unwrap(), None);
+        let (short, long) = (Duration::from_millis(300), Duration::from_secs(60));
+        let ended = |child: &mut Child, idle, most| ended(child, idle, most, &mut |_, _| {});
+        assert_eq!(ended(&mut hangs, short, long).unwrap(), None);
         assert!(t.elapsed() < Duration::from_secs(20) && hangs.try_wait().unwrap().is_some(), "stopped, and gone");
-        assert_eq!(ended(&mut start("exit 3"), Duration::from_secs(60)).unwrap().and_then(|s| s.code()), Some(3));
+        assert_eq!(ended(&mut start("exit 3"), long, long).unwrap().and_then(|s| s.code()), Some(3));
+        // (issue 43: one that is slow but works goes on past what one that does nothing gets, though not for ever)
+        if cfg!(target_os = "linux") {
+            let works = "i=0; while [ $i -lt 1500000 ]; do i=$((i+1)); done; exit 4";
+            let t = Instant::now();
+            assert_eq!(ended(&mut start(works), short, long).unwrap().and_then(|s| s.code()), Some(4));
+            assert!(t.elapsed() > short, "too quick to say anything: {:?}", t.elapsed());
+            let mut spins = start("while :; do :; done");
+            assert_eq!(ended(&mut spins, short, Duration::from_secs(1)).unwrap(), None);
+            assert!(spins.try_wait().unwrap().is_some(), "stopped in the end");
+        }
     }
 
     #[test]

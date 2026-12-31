@@ -775,6 +775,10 @@ int main() {
         CHECK(joins.words(u).find("  |  joining the files: the drive writes the last of it") != std::string::npos, "and what it waits for");
         says("  (the linker runs)");
         CHECK(joins.words(u).find("  |  the linker is running") != std::string::npos, "then the linker");
+        says("  (the linker runs: 12 min, it works)");
+        CHECK(joins.words(u).find("  |  the linker is running: 12 min, it works") != std::string::npos, "a slow one is told");
+        says("  (the linker runs: 19 min, it did nothing for 7 min)");
+        CHECK(joins.words(u).find("  |  the linker is running: 19 min, it did nothing for 7 min") != std::string::npos, "from one that hangs");
         says("  (the linker could not open a file: linking again in 20 s, try 2)");
         CHECK(joins.words(u + 5000).find("try 2 in 15 s") != std::string::npos && joins.words(u).find("the linker is") == std::string::npos, "its wait");
         says("  (the linker runs)");

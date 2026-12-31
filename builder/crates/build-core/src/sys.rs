@@ -32,6 +32,11 @@ pub(crate) fn tree_resident(pid: u32) -> Option<u64> {
     imp::tree_resident(pid)
 }
 
+/// The processor time process `pid` has used, its children's not counted: one that waits for a slow drive gains some, one that hangs none.
+pub fn processor_time(pid: u32) -> Option<std::time::Duration> {
+    imp::processor_time(pid)
+}
+
 /// Keeps the PC from sleeping and this process from Windows' power throttling (EcoQoS: issue 87, a background
 /// window's build at 0 % CPU) while the build runs. Nothing to do elsewhere.
 pub fn stay_awake() {
@@ -387,6 +392,14 @@ mod imp {
         Some(bytes)
     }
 
+    pub(super) fn processor_time(pid: u32) -> Option<std::time::Duration> {
+        // (stat's 14th and 15th fields, after the name in brackets, which may hold spaces: user and system time, 100 a second)
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+        let ticks = fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?;
+        Some(std::time::Duration::from_millis(ticks * 10))
+    }
+
     pub(super) fn stay_awake() {}
 
     #[cfg(target_os = "linux")]
@@ -561,6 +574,26 @@ mod imp {
     pub(super) fn tree_resident(_pid: u32) -> Option<u64> {
         // (not told: the gate then counts a running job's whole need as still to come, the careful side)
         None
+    }
+
+    pub(super) fn processor_time(pid: u32) -> Option<std::time::Duration> {
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        const NONE: FILETIME = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let mut times = [NONE; 4]; // (made, ended, kernel, user)
+        let [made, ended, kernel, user] = &mut times;
+        // SAFETY: the handle is this call's own, closed once; the four times are written while they live.
+        let ok = unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let ok = GetProcessTimes(process, made, ended, kernel, user) != 0;
+            CloseHandle(process);
+            ok
+        };
+        let hundreds_ns = |t: &FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+        ok.then(|| std::time::Duration::from_nanos((hundreds_ns(&times[2]) + hundreds_ns(&times[3])) * 100))
     }
 
     pub(super) fn lower_priority() -> bool {

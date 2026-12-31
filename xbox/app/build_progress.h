@@ -180,6 +180,10 @@ private:
             step_ = "joining the files: the drive writes the last of it";
         } else if (text.find("(the linker runs)") != std::string::npos) {
             step_ = "the linker is running";
+        } else if (const size_t at = text.find("(the linker runs: "); at != std::string::npos) {
+            // (each minute, "(the linker runs: 12 min, it works)": a player could not tell a slow drive's from one that hangs, issue 43)
+            const size_t from = at + 18;
+            step_ = "the linker is running: " + text.substr(from, text.find(')', from) - from);
         }
     }
 
