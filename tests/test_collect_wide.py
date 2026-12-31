@@ -45,6 +45,9 @@ FIXTURE = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#define hos_xmalloc(n, what) malloc(n)
+#define hos_xcalloc(k, n, what) calloc(k, n)
+#define hos_xrealloc(p, n, what) realloc(p, n)
 #include <string.h>
 #include "longshot_env.h"   /* (env_value_off: the switches' one rule, as host/rx_backend.c includes it) */
 

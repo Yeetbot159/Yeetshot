@@ -117,6 +117,9 @@ FIXTURE = r"""#define _CRT_SECURE_NO_WARNINGS
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#define hos_xmalloc(n, what) malloc(n)
+#define hos_xcalloc(k, n, what) calloc(k, n)
+#define hos_xrealloc(p, n, what) realloc(p, n)
 #include <string.h>
 #include "longshot_env.h"
 #include "hos.h"

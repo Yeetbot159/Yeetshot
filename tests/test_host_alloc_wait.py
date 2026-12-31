@@ -73,8 +73,14 @@ def check_sites():
         body = block(nvn, head)
         if helper not in body or re.search(r"\b(malloc|calloc|realloc)\(", body):
             raise SystemExit("FAIL: %s allocates without %s" % (head, helper))
-    if nvn.count("hos_xmalloc(") != 3 or "hos_xmalloc(" not in block(nvn, "static void live_handle_add("):
-        raise SystemExit("FAIL: pool_get's two mallocs and live_handle_add's published table are not all hos_xmalloc")
+    # (what is allocated while the game draws: the list of its written pages, a recording's entry, a texture's copy, the maps. A few of
+    #  these had no check at all, and a refusal was a write through NULL)
+    checked = {"host/nvn_native.c": 0, "host/nvdrv.c": 0, "host/rx_backend.c": 2}   # (rx_backend.c's two can go without: they look)
+    for name, most in checked.items():
+        code = re.sub(r"/\*.*?\*/", "", (ROOT / name).read_text(encoding="utf-8"), flags=re.S)
+        raw = re.findall(r"[^\n]*[^\w](?:malloc|calloc|realloc)\([^\n]*", code)
+        if len(raw) != most:
+            raise SystemExit("FAIL: %s allocates %d times without the wait, not %d: %s" % (name, len(raw), most, raw[:3]))
     for head in ("static void cmd_reserve_rec(", "static uint8_t *flatten("):
         body = block(nvn, head)
         if "pool_get(" not in body or re.search(r"if \(!\w+\) die\(", body):
@@ -83,7 +89,7 @@ def check_sites():
     if leftover:
         raise SystemExit("FAIL: an allocation in nvn_native.c still dies on NULL: " + leftover[0])
     video = (ROOT / "host/nn_video.c").read_text(encoding="utf-8")
-    if "hos_fatal(NULL, \"video: out of memory" in video or video.count("hos_x") < 2:
+    if "hos_fatal(NULL, \"video: out of memory" in video or video.count("hos_x") < 3:
         raise SystemExit("FAIL: nn_video.c's decoder table and image pool do not use the helpers")
     # (the sync objects' own tables are not waited for: they grow under locks that every wake takes, those of the threads that
     #  give memory back among them)

@@ -21,6 +21,9 @@ FIXTURE = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#define hos_xmalloc(n, what) malloc(n)
+#define hos_xcalloc(k, n, what) calloc(k, n)
+#define hos_xrealloc(p, n, what) realloc(p, n)
 #include "/* ROOT */host/game_settings.h"
 /* No game: the start's snapshot is none, so HOS_SETTING_START gives its default */
 const LsSettings *game_settings_at_start(void) { return NULL; }

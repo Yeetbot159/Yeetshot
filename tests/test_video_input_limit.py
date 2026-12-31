@@ -63,6 +63,9 @@ HARNESS = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#define hos_xmalloc(n, what) malloc(n)
+#define hos_xcalloc(k, n, what) calloc(k, n)
+#define hos_xrealloc(p, n, what) realloc(p, n)
 #include <string.h>
 struct AVCodec { const char *name; };
 typedef struct AVCodecContext { const AVCodec *codec; } AVCodecContext;
