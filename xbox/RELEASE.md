@@ -1,9 +1,10 @@
-# YeetShot Xbox Series S and X D3D12 (v4.2.1.0) - Bright spots, silent crashes and a build that says what it does
+# YeetShot Xbox Series S and X D3D12 (v4.3.0.0) - A benchmark, fewer crashes and a build that finishes
 
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
 
-An experimental build. **No console has run what is new here yet.** It was tested on a PC only. If something goes wrong, the last section says what to send.
+An experimental build. **No console has confirmed what is new here yet.** Players have run some of its test builds, but the newest parts were tested on a PC
+only: the benchmark of 5 areas, the owl's fix in Hyrule Field and the linker that can't be stopped. If something goes wrong, the last section says what to send.
 Everything in [4.2.0](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.2.0) is in it.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
