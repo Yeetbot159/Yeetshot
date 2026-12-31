@@ -86,6 +86,92 @@ pub fn save_root() -> Option<String> {
     }
 }
 
+/// What became of an ask to copy the player's saves aside, or to put them back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saves {
+    /// Done; for the way back, how many files and folders had changed.
+    Done(u32),
+    /// Not done: no save is mounted, or the disk refused it (the log says which); nothing of the saves is changed.
+    Failed,
+    /// The game is in the middle of a save of its own: ask again.
+    Busy,
+}
+
+/// The player's saves copied aside before the benchmark takes Link round the map (`hos_saves_keep`). It writes files:
+/// never on the game's thread.
+#[must_use]
+pub fn saves_keep() -> Saves {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: a value call; the host locks its saves for it.
+        match unsafe { crate::ffi::hos_saves_keep() } {
+            1 => Saves::Done(0),
+            -1 => Saves::Busy,
+            _ => Saves::Failed,
+        }
+    }
+    #[cfg(feature = "fake")]
+    {
+        crate::fake::saves("keep")
+    }
+}
+
+/// The saves as [`saves_keep`] copied them, and the copy gone (`hos_saves_put_back`). It writes files: never on the
+/// game's thread.
+#[must_use]
+pub fn saves_put_back() -> Saves {
+    #[cfg(not(feature = "fake"))]
+    {
+        let mut changed = 0;
+        // SAFETY: changed is writable; the host locks its saves for it.
+        match unsafe { crate::ffi::hos_saves_put_back(&raw mut changed) } {
+            1 => Saves::Done(u32::try_from(changed).unwrap_or(0)),
+            -1 => Saves::Busy,
+            _ => Saves::Failed,
+        }
+    }
+    #[cfg(feature = "fake")]
+    {
+        crate::fake::saves("put back")
+    }
+}
+
+/// `name` (its folders with `/`) beside the game's log, where a player finds it; `None` when there is no such place.
+#[must_use]
+pub fn report_path(name: &str) -> Option<std::path::PathBuf> {
+    #[cfg(not(feature = "fake"))]
+    {
+        let n = crate::c_string(name);
+        let mut buf = vec![0 as core::ffi::c_char; 4096];
+        // SAFETY: a NUL-terminated name and a buffer writable for its length, both outliving the call.
+        if unsafe { crate::ffi::hos_report_path(n.as_ptr(), buf.as_mut_ptr(), buf.len()) } == 0 {
+            return None;
+        }
+        // SAFETY: the host wrote a NUL-terminated path into buf.
+        let path = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().ok()?.to_owned();
+        Some(std::path::PathBuf::from(path))
+    }
+    #[cfg(feature = "fake")]
+    {
+        crate::fake::dir(crate::paths::Dir::Game).map(|g| g.join(name))
+    }
+}
+
+/// The game's autosave as Link crosses between maps is dropped while this is set, whatever the player's setting says:
+/// the benchmark's tour, from its start until a save is loaded.
+static AUTOSAVE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Holds the Transition autosave back, or lets it go again.
+pub fn hold_autosave(on: bool) {
+    AUTOSAVE_HELD.store(on, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether [`hold_autosave`] holds it.
+#[must_use]
+pub fn autosave_held() -> bool {
+    AUTOSAVE_HELD.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The part of a host path under the RomFS folder the game is served from (to read with [`crate::romfs`]),
 /// `None` when it is not in it.
 #[must_use]

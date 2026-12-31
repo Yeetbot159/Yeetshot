@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "Op de framerate-limiet (%.0f)",
  "Last time": "Vorige keer",
  "Last result": "Laatste resultaat",
- "Shut the menu: it starts 3 seconds later.": "Sluit het menu: de test start 3 seconden later."
+ "Shut the menu: it starts 3 seconds later.": "Sluit het menu: de test start 3 seconden later.",
+ "Copying your saves": "Je opslagbestanden worden gekopieerd",
+ "Putting your saves back": "Je opslagbestanden worden teruggezet",
+ "Your saves are as they were before it.": "Je opslagbestanden zijn weer zoals ze waren.",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "Je opslagbestanden konden niet worden teruggezet. Er staat een kopie in save/.benchmark.",
+ "Load your save to go back to where you were.": "Laad je opslagbestand om terug te gaan naar waar je was.",
+ "Starts once you are in the game": "Begint zodra je in het spel bent",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "Hij kopieert je opslagbestanden, speelt ongeveer 5 minuten vanzelf op vijf plekken en zet je opslagbestanden terug.",
+ "Open the menu to stop it.": "Open het menu om te stoppen.",
+ "Your saves could not be copied, so it did not start.": "Je opslagbestanden konden niet worden gekopieerd, dus hij is niet begonnen.",
+ "It copies your saves first and puts them back after.": "Hij kopieert eerst je opslagbestanden en zet ze daarna terug.",
+ "Report: %s": "Rapport: %s",
+ "Through the gate on foot: loaded in %.1f s": "Te voet door de poort: geladen in %.1f s"
 }

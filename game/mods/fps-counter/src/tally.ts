@@ -104,6 +104,25 @@ export class Tally {
     this.ramLimitMb = load.ramLimitMb;
   }
 
+  /** Several runs' frames as one run's, each frame counted alike; null when there is none. */
+  static together(runs: readonly Tally[]): Result | null {
+    const all = new Tally(runs.reduce((a, t) => a + t.seconds, 0), 0);
+    for (const t of runs) {
+      for (const v of t.ms)
+        all.ms.push(v);
+      t.parts.forEach((v, k) => (all.parts[k]! += v));
+      t.renderThread.forEach((v, k) => (all.renderThread[k]! += v));
+      all.marked += t.marked;
+      all.targetMs = t.targetMs || all.targetMs;
+      for (const k of ["gpuMs", "cpu", "gpu"] as const)
+        all[k].sum += t[k].sum, all[k].n += t[k].n;
+      if (t.ramMb !== null)
+        all.ramMb = Math.max(all.ramMb ?? 0, t.ramMb);
+      all.ramLimitMb = t.ramLimitMb ?? all.ramLimitMb;
+    }
+    return all.result();
+  }
+
   /** The run's numbers; null when no frame was recorded. */
   result(): Result | null {
     const n = this.ms.length;
@@ -124,10 +143,11 @@ export class Tally {
 export const capped = (r: Result): boolean => r.targetMs > 0 && r.fps >= 0.97 * 1000 / r.targetMs;
 
 /** The log's lines, always in English: what a player sends with a report. Numbers and the hardware only, nothing of the
- *  game's or the save's. */
-export function report(r: Result, sys: SystemInfo | null, s: FrameStats | null): string[] {
+ *  game's or the save's; `where` names a tour's area. */
+export function report(r: Result, sys: SystemInfo | null, s: FrameStats | null, where = ""): string[] {
+  const head = where ? `benchmark: ${where}: ` : "benchmark: ";
   const f = (v: number) => v.toFixed(1), gb = (mb: number) => (mb / 1024).toFixed(2);
-  const lines = [`benchmark: ${r.seconds} s, ${r.frames} frames: ${f(r.fps)} fps on average, 1% low ${f(r.low)} fps, `
+  const lines = [`${head}${r.seconds} s, ${r.frames} frames: ${f(r.fps)} fps on average, 1% low ${f(r.low)} fps, `
     + `longest frame ${Math.round(r.longest)} ms; ${r.freezes} of ${FREEZE_MS} ms or more, ${f(r.freezeMs / 1000)} s in `
     + `all; ${r.marked} made shaders or left draws out; `
     + (r.targetMs > 0 ? `capped at ${Math.round(1000 / r.targetMs)} fps` : "no cap")
@@ -135,12 +155,12 @@ export function report(r: Result, sys: SystemInfo | null, s: FrameStats | null):
   const parts = PARTS.map((p, k) => `${p} ${f(r.parts[k]!)}`).join(", ");
   const rt = r.renderThread.some((v) => v > 0)
     ? "; the render thread: " + RENDER_PARTS.map((p, k) => `${p} ${f(r.renderThread[k]!)}`).join(", ") : "";
-  lines.push(`benchmark: a frame's ms: ${parts}${rt}` + (r.gpuMs !== null ? `; the GPU's own time ${f(r.gpuMs)}` : ""));
+  lines.push(`${head}a frame's ms: ${parts}${rt}` + (r.gpuMs !== null ? `; the GPU's own time ${f(r.gpuMs)}` : ""));
   const load = [r.cpu !== null ? `CPU ${Math.round(r.cpu)}%` : "", r.gpu !== null ? `GPU ${Math.round(r.gpu)}%` : "",
     r.ramMb !== null ? `RAM ${gb(r.ramMb)}${r.ramLimitMb !== null ? " of " + gb(r.ramLimitMb) : ""} GB at most` : ""];
   const on = [...(sys ? [sys.version, sys.cpu, sys.gpu] : []), s?.renderSize ?? "", s?.renderUpscale ?? "", ...load]
     .filter((v) => v !== "");
   if (on.length)
-    lines.push("benchmark: " + on.join(", "));
+    lines.push(head + on.join(", "));
   return lines;
 }

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Mutex;
 
 use crate::Ctx;
 use crate::call::CallResult;
@@ -568,6 +569,28 @@ pub(crate) fn version() -> String {
 
 pub(crate) fn build_id() -> String {
     with(|h| h.build_id.clone())
+}
+
+/// What the next ask about the player's saves is answered.
+pub fn saves_answer(a: crate::files::Saves) {
+    if let Ok(mut s) = SAVES.lock() {
+        s.0 = Some(a);
+    }
+}
+
+/// What was asked of the player's saves (`"keep"`, `"put back"`), oldest first; the list starts again.
+#[must_use]
+pub fn saves_asked() -> Vec<&'static str> {
+    SAVES.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default()
+}
+
+/// The next answer about the saves ([`saves_answer`]; done, with none given), and what was asked.
+static SAVES: Mutex<(Option<crate::files::Saves>, Vec<&'static str>)> = Mutex::new((None, Vec::new()));
+
+pub(crate) fn saves(what: &'static str) -> crate::files::Saves {
+    let Ok(mut s) = SAVES.lock() else { return crate::files::Saves::Failed };
+    s.1.push(what);
+    s.0.take().unwrap_or(crate::files::Saves::Done(0))
 }
 
 /// Gives a folder of the game's.

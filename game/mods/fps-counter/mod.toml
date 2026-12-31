@@ -8,7 +8,9 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["stats.read", "stats.system", "ui.hud", "settings.read", "settings.host", "storage"]
+permissions = ["stats.read", "stats.system", "ui.hud", "settings.read", "settings.host", "storage", "state.read", "state.write", "input.write"]
+# (the benchmark's tour takes Link from place to place)
+multiplayer = "all"
 # (the Menu size: Auto follows it, as the renderer's counter did; the compact menu's banner, which the counter shows
 #  under while the Insert menu is open (settings.host: whether it is))
 reads = ["system/interface:menu_size", "system/interface:compact_menu"]
@@ -67,9 +69,9 @@ place = { tab = "debug", after = "cheats", order = 13 }
 [[settings]]
 id = "benchmark"
 type = "choice"
-options = ["Off", "30 seconds", "1 minute", "3 minutes"]
+options = ["Off", "30 seconds", "1 minute", "3 minutes", "5 areas"]
 label = "Benchmark"
-help = "Measures how well the game runs while you play: shut the menu and it starts 3 seconds later. The average frame rate, the 1% low, the longest frame and the freezes show on the screen at the end, and the log has them for a report. Opening the menu stops it. Take the same way through the same place each time to compare two settings."
+help = "Measures how well the game runs while you play: shut the menu and it starts 3 seconds later. The average frame rate, the 1% low, the longest frame and the freezes show on the screen at the end, and the log has them for a report. Opening the menu stops it. Take the same way through the same place each time to compare two settings, or choose 5 areas: it copies your saves, plays by itself in Kokiri Forest, Hyrule Field, the Market, Goron City and Zora's Domain, once through a gate on foot, and measures each. At the end it writes a report file beside the log and puts your saves back; load your save to go on from where you were."
 store = "run"
 presetExempt = true
 place = { tab = "debug", after = "cheats", order = 14 }

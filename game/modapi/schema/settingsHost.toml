@@ -301,6 +301,25 @@ params = [
 returns = { type = "bool", async = true, doc = "True once bound." }
 ts = "bind(key: string, slot: number, input: number | string | null, swap: boolean): Promise<boolean> & { readonly call: number }"
 
+[[function]]
+name = "benchmark"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """For the Benchmark row's tour of the map, one ask at a time. `begin`: the player's saves are copied aside, and \
+the game's autosave between maps is held back from now on. `restore`: what changed in the saves since is put back as it \
+was, through the journal the game's own saves go through (the answer: how many files had changed). `report`: `text` is \
+written as `benchmark_reports/benchmark_<date>_<time>.txt` beside the game's log (the answer: its path). `release`: the \
+autosave is the player's setting's again, for when a save was loaded. The files are read and written off the game's \
+thread; while the game is in the middle of a save of its own the saves wait for it, up to 10 s. Rejects \
+(SettingsHostError `off_step`) with why when it could not be done: nothing of the saves is changed then."""
+params = [
+  { name = "op", type = "string", doc = "`begin`, `restore`, `report` or `release`." },
+  { name = "text", type = "string", doc = "The report's text, at most 1 MB; `\"\"` for the others." },
+]
+returns = { type = "string", async = true, doc = "What came of it, as above; `\"\"` when there is nothing to say." }
+ts = "benchmark(op: \"begin\" | \"restore\" | \"report\" | \"release\", text: string): Promise<string> & { readonly call: number }"
+
 [[event]]
 name = "changed"
 since = "0.1"

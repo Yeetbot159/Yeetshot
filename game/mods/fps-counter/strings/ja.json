@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "フレームレート上限に到達 (%.0f)",
  "Last time": "前回",
  "Last result": "前回の結果",
- "Shut the menu: it starts 3 seconds later.": "メニューを閉じると 3 秒後に始まります。"
+ "Shut the menu: it starts 3 seconds later.": "メニューを閉じると 3 秒後に始まります。",
+ "Copying your saves": "セーブデータをコピーしています",
+ "Putting your saves back": "セーブデータを元に戻しています",
+ "Your saves are as they were before it.": "セーブデータは開始前の状態に戻りました。",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "セーブデータを元に戻せませんでした。コピーは save/.benchmark にあります。",
+ "Load your save to go back to where you were.": "元の場所に戻るには、セーブデータをロードしてください。",
+ "Starts once you are in the game": "ゲームに入ると始まります",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "セーブデータをコピーし、約5分間、5つの場所で自動的にプレイしてから、セーブデータを元に戻します。",
+ "Open the menu to stop it.": "止めるにはメニューを開いてください。",
+ "Your saves could not be copied, so it did not start.": "セーブデータをコピーできなかったため、開始しませんでした。",
+ "It copies your saves first and puts them back after.": "最初にセーブデータをコピーし、終わったら元に戻します。",
+ "Report: %s": "レポート: %s",
+ "Through the gate on foot: loaded in %.1f s": "歩いて門を通過: %.1f 秒でロード"
 }

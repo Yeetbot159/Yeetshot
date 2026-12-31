@@ -1072,7 +1072,7 @@ impl Services {
 }
 
 /// A screenshot's name from the clock: `YYYYMMDD-HHMMSS-mmm`, UTC.
-fn shot_time_name() -> String {
+pub(super) fn shot_time_name() -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let (secs, ms) = ((ms / 1000) as i64, ms % 1000);
     let (days, s) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));

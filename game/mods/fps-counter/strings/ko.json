@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "프레임 속도 제한에 도달 (%.0f)",
  "Last time": "지난번",
  "Last result": "마지막 결과",
- "Shut the menu: it starts 3 seconds later.": "메뉴를 닫으면 3초 후에 시작합니다."
+ "Shut the menu: it starts 3 seconds later.": "메뉴를 닫으면 3초 후에 시작합니다.",
+ "Copying your saves": "세이브를 복사하는 중",
+ "Putting your saves back": "세이브를 되돌리는 중",
+ "Your saves are as they were before it.": "세이브가 시작 전과 같은 상태입니다.",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "세이브를 되돌리지 못했습니다. 복사본은 save/.benchmark에 있습니다.",
+ "Load your save to go back to where you were.": "있던 곳으로 돌아가려면 세이브를 불러오세요.",
+ "Starts once you are in the game": "게임에 들어가면 시작됩니다",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "세이브를 복사하고, 약 5분 동안 다섯 곳에서 스스로 플레이한 뒤 세이브를 되돌립니다.",
+ "Open the menu to stop it.": "멈추려면 메뉴를 여세요.",
+ "Your saves could not be copied, so it did not start.": "세이브를 복사하지 못해 시작하지 않았습니다.",
+ "It copies your saves first and puts them back after.": "먼저 세이브를 복사하고 끝나면 되돌립니다.",
+ "Report: %s": "보고서: %s",
+ "Through the gate on foot: loaded in %.1f s": "걸어서 문 통과: %.1f초 만에 로드"
 }

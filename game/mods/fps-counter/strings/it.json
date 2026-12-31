@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "Al limite di fotogrammi al secondo (%.0f)",
  "Last time": "La volta precedente",
  "Last result": "Ultimo risultato",
- "Shut the menu: it starts 3 seconds later.": "Chiudi il menu: inizia 3 secondi dopo."
+ "Shut the menu: it starts 3 seconds later.": "Chiudi il menu: inizia 3 secondi dopo.",
+ "Copying your saves": "Copia dei tuoi salvataggi",
+ "Putting your saves back": "Ripristino dei tuoi salvataggi",
+ "Your saves are as they were before it.": "I tuoi salvataggi sono com'erano prima.",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "Non è stato possibile ripristinare i tuoi salvataggi. Una copia si trova in save/.benchmark.",
+ "Load your save to go back to where you were.": "Carica il tuo salvataggio per tornare dov'eri.",
+ "Starts once you are in the game": "Parte appena sei nel gioco",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "Copia i tuoi salvataggi, gioca da solo in cinque luoghi per circa 5 minuti e poi li ripristina.",
+ "Open the menu to stop it.": "Apri il menu per fermarlo.",
+ "Your saves could not be copied, so it did not start.": "Non è stato possibile copiare i tuoi salvataggi, quindi non è partito.",
+ "It copies your saves first and puts them back after.": "Prima copia i tuoi salvataggi e alla fine li ripristina.",
+ "Report: %s": "Rapporto: %s",
+ "Through the gate on foot: loaded in %.1f s": "A piedi attraverso il passaggio: caricato in %.1f s"
 }

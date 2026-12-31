@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "已达帧率上限（%.0f）",
  "Last time": "上次",
  "Last result": "上次结果",
- "Shut the menu: it starts 3 seconds later.": "关闭菜单，3 秒后开始。"
+ "Shut the menu: it starts 3 seconds later.": "关闭菜单，3 秒后开始。",
+ "Copying your saves": "正在复制你的存档",
+ "Putting your saves back": "正在还原你的存档",
+ "Your saves are as they were before it.": "你的存档与测试前一样。",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "无法还原你的存档。副本在 save/.benchmark 中。",
+ "Load your save to go back to where you were.": "读取你的存档即可回到原来的位置。",
+ "Starts once you are in the game": "进入游戏后开始",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "它会复制你的存档，在五个地点自动游玩约 5 分钟，然后还原你的存档。",
+ "Open the menu to stop it.": "打开菜单即可停止。",
+ "Your saves could not be copied, so it did not start.": "无法复制你的存档，因此没有开始。",
+ "It copies your saves first and puts them back after.": "它会先复制你的存档，结束后再还原。",
+ "Report: %s": "报告：%s",
+ "Through the gate on foot: loaded in %.1f s": "步行穿过大门：加载用时 %.1f 秒"
 }

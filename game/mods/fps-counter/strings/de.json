@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "Am Bildratenlimit (%.0f)",
  "Last time": "Letztes Mal",
  "Last result": "Letztes Ergebnis",
- "Shut the menu: it starts 3 seconds later.": "Schließe das Menü: Es startet 3 Sekunden später."
+ "Shut the menu: it starts 3 seconds later.": "Schließe das Menü: Es startet 3 Sekunden später.",
+ "Copying your saves": "Deine Spielstände werden kopiert",
+ "Putting your saves back": "Deine Spielstände werden zurückgelegt",
+ "Your saves are as they were before it.": "Deine Spielstände sind so, wie sie vorher waren.",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "Deine Spielstände konnten nicht zurückgelegt werden. Eine Kopie liegt in save/.benchmark.",
+ "Load your save to go back to where you were.": "Lade deinen Spielstand, um dorthin zurückzukehren, wo du warst.",
+ "Starts once you are in the game": "Startet, sobald du im Spiel bist",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "Er kopiert deine Spielstände, spielt etwa 5 Minuten lang von selbst an fünf Orten und legt deine Spielstände zurück.",
+ "Open the menu to stop it.": "Öffne das Menü, um ihn zu stoppen.",
+ "Your saves could not be copied, so it did not start.": "Deine Spielstände konnten nicht kopiert werden, deshalb ist er nicht gestartet.",
+ "It copies your saves first and puts them back after.": "Er kopiert zuerst deine Spielstände und legt sie danach zurück.",
+ "Report: %s": "Bericht: %s",
+ "Through the gate on foot: loaded in %.1f s": "Zu Fuß durch das Tor: in %.1f s geladen"
 }

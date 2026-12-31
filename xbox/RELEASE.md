@@ -107,6 +107,18 @@ twice, as the console refuses the way YeetShot asks to share it with the graphic
 how often the picture froze, next to your last result. The same is in the log as lines that begin with `benchmark:`, so you can copy them into a report. Walk the
 same way each time when you compare two settings. Opening the menu stops it.
 
+**Or choose 5 areas, and it plays by itself** for about five minutes:
+1. It copies your saves.
+2. It takes Link to Kokiri Forest, Hyrule Field, the Market, Goron City and Zora's Domain and runs around in each. The first one he enters on foot, through
+   the gate, so that a normal loading screen is timed too.
+3. It writes everything down: each area's frame rate, its longest freeze, the loading times, and where Link was and how it ran every second. You find the
+   report in `Longshot\benchmark_reports` on your drive. It holds no game or save data, so you can attach it to an issue.
+4. It puts your saves back as they were. **Load your save afterwards** to go on from where you were.
+
+You can stop it at any time by opening the menu; your saves are put back then too. If the game closes during it, nothing is put back by itself: the copy is in
+`save\.benchmark`, and YeetShot's own backups from each start are in `Longshot\save-backups`. It has been tested on a computer without the game, not on a
+console yet.
+
 ## Play reminds you of Precompile (issue 43)
 After a crash a player pressed Play without Precompile. The Deku Tree was very dark, and some of its textures came in minutes later.
 - **Play now says once that nothing is precompiled since YeetShot opened.** Press Precompile first, or Play again to play without it. A console that has saved

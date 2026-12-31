@@ -1607,6 +1607,7 @@ impl SettingsHostApi for Services {
                 "status",
                 "answer",
                 "open",
+                "benchmark",
             ]
         };
         Json::from_value(&json!({
@@ -1861,6 +1862,10 @@ impl SettingsHostApi for Services {
         }
         promise.resolve(Value::Bool(taken));
         Ok(())
+    }
+
+    fn benchmark(&self, _cx: &mut CallCx<'_>, op: &str, text: &str, promise: Promise) -> ApiResult<()> {
+        super::benchmark::ask(op, text, promise)
     }
 
     fn binding(&self, cx: &mut CallCx<'_>, key: &str) -> ApiResult<Json> {

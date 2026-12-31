@@ -31,10 +31,18 @@ The renderer's old rows, with their keys, all kept in `longshot_options.ini`:
 - `fps_counter_load` (toggle; off; Debug tab, after the size): three lines under the counter at every level but Off, `CPU 45%  GPU 88%`,
   `RAM 4.6 / 5.0 GB`, `VRAM 2.1 / 4.4 GB`, for a console, where the CPU and the GPU share one memory. Built to cost next to nothing: three
   short texts, read with the counter's and drawn only when one changed, no history, no graph; what the system does not tell is left out.
-- `benchmark` (choice: Off, 30 seconds, 1 minute, 3 minutes; never kept; Debug tab, after the load's): a run. It starts 3 seconds after the
+- `benchmark` (choice: Off, 30 seconds, 1 minute, 3 minutes, 5 areas; never kept; Debug tab, after the load's): a run. It starts 3 seconds after the
   menu is shut (`src/benchmark.tsx`), counts every frame the renderer presents (`stats.history(since, true)`, `src/tally.ts`), and shows the
   average frame rate, the 1% low over the whole run, the longest frame and the frames of 100 ms or more, beside the last result. The log
   has them in three lines that begin with `benchmark:`, with a frame's time by its parts. Opening the menu stops it.
+  `5 areas` plays by itself (`src/tour.ts`), in this order: the player's saves are copied to `<saves>/save/.benchmark` and the game's autosave
+  between maps is held; Link is put down in Hyrule Field and turned back through its gate to Kokiri Forest on foot (15 s at most, else he
+  is taken there); Kokiri Forest, Hyrule Field, the Market, Goron City and Zora's Domain are each let settle for 5 s and measured for 20 s,
+  the sticks moved the same way in each; what changed in the saves is put back, the copy removed, and
+  `benchmark_reports/benchmark_<date>_<time>.txt` written beside the log: each area's numbers, what happened and when, and a line for each
+  second. The log has the same as it goes, every fifth second of the last. Opening the menu ends it the same way. The autosave stays held
+  until a save is loaded. A tour the console or a crash ended puts nothing back: the next start says so in the log, and the copy stays
+  until the next tour.
 - On the FPS counter details page: `version_and_hardware_at_every_level` (off), the Dev lines `vram_line` ...
   `write-backs_line`, `cpu_and_gpu_lines` and `render_lines` (all on).
 
@@ -48,7 +56,10 @@ No keys.
 - `longshot/stats`' `system()`, under **`stats.system`** (medium: the hardware's names identify the PC, so the mod holds
   no way off it): the footer's version, CPU, GPU and driver.
 - `longshot/ui`, a HUD root, under **`ui.hud`**: the counter.
-- `longshot/storage`, under **`storage`**: the benchmark's last result.
+- `longshot/storage`, under **`storage`**: the benchmark's last results, and that a tour is going on.
+- `longshot/settings-host`, under **`settings.host`**: whether the menu is open, and the tour's saves, held autosave and report (`benchmark`).
+- `longshot/world`'s `travel`, under **`state.write`**, `longshot/input`'s pad filter, under **`input.write`**, and where Link stands, the
+  camera looks and which map is loaded, under **`state.read`**: the tour's alone.
 - `longshot/settings`, `longshot/time`, `longshot/log`.
 
 ## Sites and hooks

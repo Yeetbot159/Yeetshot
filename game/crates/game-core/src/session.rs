@@ -34,10 +34,11 @@ use crate::mem;
 
 /// Whether Transition autosave is on: the Debug tab's Autosave (`autosave:`, its old option number 59), read from the
 /// game's settings snapshot at each save request, so no knob can be left unset; on with no snapshot yet (the game's
-/// own autosave as Link crosses between maps, as shipped). Off, the save manager's requests of it are dropped.
+/// own autosave as Link crosses between maps, as shipped). Off, the save manager's requests of it are dropped, as they are
+/// while the benchmark's tour holds it.
 #[must_use]
 pub fn transition_autosave() -> bool {
-    host_sys::settings_link::now().is_none_or(|s| s.autosave != 0)
+    !host_sys::files::autosave_held() && host_sys::settings_link::now().is_none_or(|s| s.autosave != 0)
 }
 
 // ---- the opening sites ----
@@ -289,6 +290,15 @@ mod tests {
     use host_sys::fake;
 
     const MEM: u64 = 0x8000_0000;
+
+    #[test]
+    fn a_tour_holds_the_autosave_whatever_the_setting() {
+        assert!(transition_autosave());
+        host_sys::files::hold_autosave(true);
+        assert!(!transition_autosave());
+        host_sys::files::hold_autosave(false);
+        assert!(transition_autosave());
+    }
 
     #[test]
     fn only_the_transition_autosave_is_dropped() {

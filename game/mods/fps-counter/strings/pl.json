@@ -28,5 +28,17 @@
  "At the frame rate cap (%.0f)": "Na limicie klatek na sekundę (%.0f)",
  "Last time": "Poprzednio",
  "Last result": "Ostatni wynik",
- "Shut the menu: it starts 3 seconds later.": "Zamknij menu: test zacznie się 3 sekundy później."
+ "Shut the menu: it starts 3 seconds later.": "Zamknij menu: test zacznie się 3 sekundy później.",
+ "Copying your saves": "Kopiowanie zapisów gry",
+ "Putting your saves back": "Przywracanie zapisów gry",
+ "Your saves are as they were before it.": "Twoje zapisy są takie, jak były przedtem.",
+ "Your saves could not be put back. A copy of them is in save/.benchmark.": "Nie udało się przywrócić zapisów. Ich kopia jest w save/.benchmark.",
+ "Load your save to go back to where you were.": "Wczytaj swój zapis, aby wrócić w poprzednie miejsce.",
+ "Starts once you are in the game": "Zacznie się, gdy będziesz w grze",
+ "It copies your saves, plays by itself in five places for about 5 minutes and puts your saves back.": "Kopiuje twoje zapisy, przez około 5 minut gra samodzielnie w pięciu miejscach i przywraca zapisy.",
+ "Open the menu to stop it.": "Otwórz menu, aby zatrzymać.",
+ "Your saves could not be copied, so it did not start.": "Nie udało się skopiować zapisów, więc test się nie zaczął.",
+ "It copies your saves first and puts them back after.": "Najpierw kopiuje twoje zapisy, a potem je przywraca.",
+ "Report: %s": "Raport: %s",
+ "Through the gate on foot: loaded in %.1f s": "Pieszo przez bramę: wczytano w %.1f s"
 }
