@@ -712,7 +712,7 @@ static DWORD WINAPI thread_main(void *p) {
 
 HosThread *hos_thread_create(uint64_t guest_tt, uint64_t entry, uint64_t arg, uint64_t stack, uint64_t stack_size,
                              int priority, int core) {
-    HosThread *t = (HosThread *)calloc(1, sizeof *t);
+    HosThread *t = (HosThread *)hos_xcalloc(1, sizeof *t, "a thread of the game's");
     t->guest_tt = guest_tt;
     t->entry = entry;
     t->arg = arg;
@@ -766,8 +766,11 @@ void hos_thread_start(HosThread *t) {
         }
     }
     /* Host stack: lifted code nests a C call per guest call, so give it plenty. */
-    t->handle = CreateThread(NULL, 64 << 20, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (!t->handle) hos_fatal(NULL, "CreateThread failed for %s", t->name);
+    for (int tries = 0; !(t->handle = CreateThread(NULL, 64 << 20, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL)); tries++) {
+        const DWORD error = GetLastError();
+        if (!hos_memory_short(error)) hos_fatal(NULL, "CreateThread failed for %s (error %lu)", t->name, error);
+        hos_memory_wait(tries, 0, "a thread of the game's");   /* (at the memory limit: until there is room) */
+    }
     if (t->name[0]) {   /* (named before it started: the OS name too, for profilers and HOS_SAMPLE) */
         wchar_t w[48];
         MultiByteToWideChar(CP_UTF8, 0, t->name, -1, w, 48);
@@ -2074,7 +2077,7 @@ static void fiber_switch(Ctx *from, HosFiber *to) {
 HLE(_ZN2nn2os15InitializeFiberEPNS0_9FiberTypeEPFS2_PvES3_S3_mi) {
     HosFiber *f = fiber_of_ft(ARG(0));
     if (!f) {
-        f = (HosFiber *)calloc(1, sizeof *f);
+        f = (HosFiber *)hos_xcalloc(1, sizeof *f, "a fiber of the game's");
         f->ft = ARG(0);
 #ifdef TRACY_ENABLE
         snprintf(f->tracy_name, sizeof f->tracy_name, "fiber %llx", (unsigned long long)ARG(0));
@@ -2089,8 +2092,11 @@ HLE(_ZN2nn2os15InitializeFiberEPNS0_9FiberTypeEPFS2_PvES3_S3_mi) {
     memset(&f->ctx, 0, sizeof f->ctx);
     f->fn = ARG(1), f->arg = ARG(2), f->stack = ARG(3), f->size = ARG(4);
     f->started = f->done = 0;
-    f->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, f);
-    if (!f->host) hos_fatal(c, "CreateFiberEx failed (%lu)", GetLastError());
+    for (int tries = 0; !(f->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, f)); tries++) {
+        const DWORD error = GetLastError();
+        if (!hos_memory_short(error)) hos_fatal(c, "CreateFiberEx failed (%lu)", error);
+        hos_memory_wait(tries, 0, "a fiber of the game's");   /* (at the memory limit: until there is room) */
+    }
     static volatile LONG logged;
     if (InterlockedIncrement(&logged) <= 8 || hos_trace)
         hos_log("fiber %#llx: function %#llx arg %#llx stack %#llx+%#llx flags %d", (unsigned long long)f->ft,

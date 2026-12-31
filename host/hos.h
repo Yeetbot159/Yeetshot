@@ -104,6 +104,11 @@ void hos_out_of_memory(int wait);
 /* (mkw_glue.c) the end of hos_alloc_failed's wait: the line, the notice and the stop (n 0: the size not known, as for
    the renderer's C++ allocations, MkwVkHost out_of_memory). Does not return */
 void hos_alloc_gave_up(size_t n, const char *what);
+/* (mkw_glue.c) for what is neither: a thread, a fiber, Rust's allocations. Called after each refusal with how many there were before
+   it: waits 50 ms and returns, to try again; after 5 s of them it ends as hos_alloc_gave_up. size 0: not known */
+void hos_memory_wait(int tries, size_t size, const char *what);
+/* whether a refusal's GetLastError says memory (or what it is charged to) was short, so that waiting may help */
+int hos_memory_short(unsigned long error);
 int hos_mem_region(uint64_t addr, uint64_t size);      /* (hos_mem.c) the control bridge: 0 if not wholly in mapped guest memory */
 #if defined(A64_WRITE_TRACK) && defined(A64_GAME_MODULE) && !defined(__EMSCRIPTEN__)
 /* (host C inside the game module, host/nn_libc.c's hooks with RX_GAME_MODULE=1: the module's own page marks set

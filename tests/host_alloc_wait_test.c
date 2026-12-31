@@ -34,6 +34,14 @@ static const char *scenario;
 static unsigned long long slept_ms, left_mb = 10;
 static int fails_left, fail_all, headless, boxes, box_closing, threads, deferred_thread, no_thread, fatals, sleeps_to_close = -1;
 static const char *refuse_env;
+static int threads_refused, fibers_refused;   /* (refusals left, with last_error) */
+static DWORD last_error;
+static DWORD GetLastError(void) { return last_error; }
+#define ERROR_NOT_ENOUGH_MEMORY 8L
+#define ERROR_OUTOFMEMORY 14L
+#define ERROR_NO_SYSTEM_RESOURCES 1450L
+#define ERROR_COMMITMENT_LIMIT 1455L
+#define ERROR_NOT_ENOUGH_QUOTA 1816L
 static char logs[8192], fatal_text[512];
 static jmp_buf fatal_jump;
 static volatile LONG oom_state;
@@ -96,6 +104,30 @@ static void *fake_realloc(void *p, size_t n) { return refuse_now() ? NULL : real
 #undef malloc
 #undef calloc
 #undef realloc
+
+/* (hos_thread.c's two loops that start a thread and a fiber, as they are there) */
+typedef struct { HANDLE handle; char name[32]; } HosThread;
+typedef struct { void *host; } HosFiber;
+#define STACK_SIZE_PARAM_IS_A_RESERVATION 0x10000
+#define FIBER_FLAG_FLOAT_SWITCH 1
+#define thread_main NULL
+#define fiber_main NULL
+static HANDLE limited_thread(void *a, size_t s, LPTHREAD_START_ROUTINE fn, LPVOID arg, DWORD f, DWORD *id) {
+    (void)a, (void)s, (void)fn, (void)arg, (void)f, (void)id;
+    return threads_refused && threads_refused-- ? NULL : (HANDLE)2;
+}
+static void *CreateFiberEx(size_t commit, size_t reserve, DWORD flags, void *fn, void *arg) {
+    (void)commit, (void)reserve, (void)flags, (void)fn, (void)arg;
+    return fibers_refused && fibers_refused-- ? NULL : (void *)3;
+}
+static void start_thread(HosThread *t) {
+#define CreateThread limited_thread
+#include "thread_start.inc"
+#undef CreateThread
+}
+static void start_fiber(void *c, HosFiber *f) {
+#include "fiber_start.inc"
+}
 
 /* run stmt: 1 if it reached hos_fatal */
 #define STOPS(stmt) (setjmp(fatal_jump) ? 1 : ((stmt), 0))
@@ -175,6 +207,25 @@ int main(int argc, char **argv) {
         CHECK(STOPS(hos_alloc_gave_up(0, "the renderer's C++ allocations")));
         CHECK(boxes == 1 && box_closing && strstr(logs, OOM_LINE));
         CHECK(!strcmp(fatal_text, OOM_FATAL "the renderer's C++ allocations"));
+    } else if (!strcmp(scenario, "threads")) {   /* (a thread and a fiber refused at the limit: waited for, not the end) */
+        HosThread t = {NULL, "UpdateText"};
+        HosFiber f = {NULL};
+        static const DWORD short_errors[] = {8, 14, 1450, 1455, 1816};
+        for (int i = 0; i < 5; i++) {
+            last_error = short_errors[i], threads_refused = 3, fibers_refused = 2, slept_ms = 0;
+            CHECK(!STOPS(start_thread(&t)) && t.handle == (HANDLE)2 && slept_ms == 150);
+            CHECK(!STOPS(start_fiber(NULL, &f)) && f.host == (void *)3 && slept_ms == 250);
+        }
+        CHECK(!fatals && !boxes && strstr(logs, "a thread of the game's: refused at the commit limit, waited for"));
+        CHECK(strstr(logs, "a fiber of the game's: refused at the commit limit, waited for"));
+        slept_ms = 0, last_error = 87, threads_refused = fibers_refused = 1;   /* (not memory: at once, with its number) */
+        CHECK(STOPS(start_thread(&t)) && slept_ms == 0 && !strcmp(fatal_text, "CreateThread failed for UpdateText (error 87)"));
+        CHECK(STOPS(start_fiber(NULL, &f)) && slept_ms == 0 && !strcmp(fatal_text, "CreateFiberEx failed (87)"));
+    } else if (!strcmp(scenario, "threads-limit")) {   /* (never given: 5 s, the notice, the fatal) */
+        HosThread t = {NULL, "UpdateText"};
+        last_error = 1455, threads_refused = 1000;
+        CHECK(STOPS(start_thread(&t)));
+        CHECK(slept_ms == 5000 && boxes == 1 && box_closing && !strcmp(fatal_text, OOM_FATAL "a thread of the game's"));
     } else {
         fprintf(stderr, "unknown scenario %s\n", scenario);
         return 2;

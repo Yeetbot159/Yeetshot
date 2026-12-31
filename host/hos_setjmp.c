@@ -53,18 +53,21 @@ static SjStack *stack_of(const Ctx *c, int make) {
         if (owners[i].c == c) found = owners[i].stack;
     ReleaseSRWLockShared(&owners_lock);
     if (found || !make) return found;
-    SjStack *s = (SjStack *)calloc(1, sizeof *s);
-    if (!s) return NULL;
+    /* (waited for at the memory limit, never left out: a thread with no slots crashed at its first longjmp, and the game's
+       font drawing uses longjmp: a sign's text, drawn with a console's memory full. The list grows outside its lock, which
+       every other thread's setjmp takes, those that give memory back among them) */
+    SjStack *s = (SjStack *)hos_xcalloc(1, sizeof *s, "the jumps of a thread that draws text or loads");
     AcquireSRWLockExclusive(&owners_lock);
-    if (nowners == cap_owners) {
+    while (nowners == cap_owners) {
         const int cap = cap_owners ? 2 * cap_owners : 16;
-        SjOwner *grown = (SjOwner *)realloc(owners, sizeof *owners * (size_t)cap);
-        if (!grown) {
-            ReleaseSRWLockExclusive(&owners_lock);
-            free(s);
-            return NULL;
+        ReleaseSRWLockExclusive(&owners_lock);
+        SjOwner *grown = (SjOwner *)hos_xcalloc((size_t)cap, sizeof *grown, "the list of the threads' jumps"), *old = grown;
+        AcquireSRWLockExclusive(&owners_lock);
+        if (cap > cap_owners) {   /* (another thread may have grown it meanwhile) */
+            if (nowners) memcpy(grown, owners, sizeof *grown * (size_t)nowners);
+            old = owners, owners = grown, cap_owners = cap;
         }
-        owners = grown, cap_owners = cap;
+        free(old);
     }
     owners[nowners++] = (SjOwner){c, s};   /* (only c's own thread makes c's: no other can have raced it in) */
     ReleaseSRWLockExclusive(&owners_lock);
@@ -205,10 +208,10 @@ __attribute__((naked, noreturn)) static void recomp_sj_longjmp(void **buf, int v
 
 void **recomp_sj_push(Ctx *c, uint64_t r0, uint64_t r1, uint64_t r2, uint64_t r3) {
     SjStack *const stack = stack_of(c, 1);
-    if (!stack || stack->depth >= DEPTH) {
+    if (stack->depth >= DEPTH) {
         /* (too deep: refused, not the outermost slots shifted out, which would move the live slots under the frames
            that hold them; a longjmp to this owner then misses as it would without the wrapper) */
-        if (stack && !stack->overflow++) hos_log("setjmp: more than %d nested setjmp owners in one context: refused", DEPTH);
+        if (!stack->overflow++) hos_log("setjmp: more than %d nested setjmp owners in one context: refused", DEPTH);
         return refused.buf;
     }
     SjSlot *s = &stack->slot[stack->depth++];

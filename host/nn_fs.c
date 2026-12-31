@@ -1400,7 +1400,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         RET(R_PATH_NOT_FOUND);
         return;
     }
-    Handle *fh = (Handle *)calloc(1, sizeof *fh);
+    Handle *fh = (Handle *)hos_xcalloc(1, sizeof *fh, "an open file");   /* (at the memory limit waited for) */
     if (!fh) {
         if (rom) hos_romfs_file_close(rom);
         else if (!CloseHandle(h)) hos_log("fs: OpenFile(%s): could not close host handle", g);
@@ -1819,7 +1819,7 @@ HLE(_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci) {
     char path[HOS_FS_PATH], pat[HOS_FS_PATH];
     if (!host_path(gstr(ARG(1)), path, sizeof path, NULL)) { RET(R_PATH_NOT_FOUND); return; }
     snprintf(pat, sizeof pat, "%s\\*", path);
-    Handle *dh = (Handle *)calloc(1, sizeof *dh);
+    Handle *dh = (Handle *)hos_xcalloc(1, sizeof *dh, "an open folder");
     dh->is_dir = (int)ARG(2);   /* mode: 1 directories, 2 files, 3 both */
     snprintf(dh->path, sizeof dh->path, "%s", pat);   /* (for GetDirectoryEntryCount) */
     const char *in_romfs = romfs_rel(path);

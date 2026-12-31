@@ -141,6 +141,22 @@ static pthread_mutex_t decoded_lock = PTHREAD_MUTEX_INITIALIZER;
 #define UNLOCK() pthread_mutex_unlock(&decoded_lock)
 #endif
 
+/* (longshot) memory for a file the game opens. At the memory limit it is waited for, up to 5 s, as a guest commit is
+   (mkw_glue.c commit_wait): refused, the game was told the file is not there, and it cannot go on without most. NULL past that */
+static void *file_memory(size_t n) {
+    void *p = malloc(n);
+    for (int i = 0; !p && i < 100; i++) {   /* (100 x 50 ms) */
+        if (!i) hos_log("romfs: %llu bytes for a file refused at the memory limit, waited for", (unsigned long long)n);
+#ifdef _WIN32
+        Sleep(50);
+#else
+        usleep(50000);
+#endif
+        p = malloc(n);
+    }
+    return p;
+}
+
 /* e's file decoded, or the copy another open made; NULL when it cannot be read or decoded. Decoded outside the lock:
    two first opens at once may both decode, and the first to finish is kept */
 /* (under the lock) the copy of e's frame, opened once more; NULL when none. Keyed by the frame's place, its length and
@@ -159,11 +175,11 @@ static Decoded *decode(const HosRomfsEntry *e) {
     Decoded *had = reopen(e);
     UNLOCK();
     if (had) return had;
-    uint8_t *frame = (uint8_t *)malloc(e->stored ? (size_t)e->stored : 1), *data = (uint8_t *)malloc((size_t)e->size + 1);
+    uint8_t *frame = (uint8_t *)file_memory(e->stored ? (size_t)e->stored : 1), *data = frame ? (uint8_t *)file_memory((size_t)e->size + 1) : NULL;
     const int ok = frame && data && hos_romfs_index_read_stored(hos_romfs_index, e, frame) &&
                    hos_zs_frame(data, (size_t)e->size, frame, (size_t)e->stored) == (size_t)e->size;
     free(frame);
-    Decoded *mine = ok ? (Decoded *)malloc(sizeof *mine) : NULL;
+    Decoded *mine = ok ? (Decoded *)file_memory(sizeof *mine) : NULL;
     if (!mine) { free(data); return NULL; }
     RomfsMap map = {0};
     uint8_t *view = ok ? map_ro(data, (size_t)e->size, &map) : NULL;
@@ -457,7 +473,7 @@ static HosRomfsFile *open_file(const char *rel, int stored, int *framed) {
         if (!folder_path(rel, path, sizeof path) || os_stat(path, &f.size) != 1 || (f.os = romfs_os_open(path)) == ROMFS_NO_FILE)
             return NULL;
     }
-    HosRomfsFile *out = (HosRomfsFile *)malloc(sizeof *out);
+    HosRomfsFile *out = (HosRomfsFile *)file_memory(sizeof *out);
     if (out) *out = f;
     else if (f.os != ROMFS_NO_FILE) romfs_os_close(f.os);
     else if (f.decoded) release(f.decoded);
@@ -513,7 +529,7 @@ uint8_t *hos_romfs_read(const char *rel, size_t *n, size_t limit) {
         hos_log("romfs: %s (%llu KB; %llu reads = %llu MB)", rel,
                 (unsigned long long)(f->size >> 10), (unsigned long long)r_count, (unsigned long long)(r_total >> 20));
     }
-    uint8_t *b = f->size <= limit ? (uint8_t *)malloc((size_t)f->size + 1) : NULL;
+    uint8_t *b = f->size <= limit ? (uint8_t *)file_memory((size_t)f->size + 1) : NULL;
     if (b && hos_romfs_file_read(f, 0, b, f->size) != (int64_t)f->size) free(b), b = NULL;
     if (b) b[f->size] = 0, *n = (size_t)f->size;
     hos_romfs_file_close(f);

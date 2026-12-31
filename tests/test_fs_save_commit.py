@@ -126,6 +126,7 @@ void hos_log(const char *fmt, ...) {
     if (at + 1 < sizeof test_logs) test_logs[at] = '\n', test_logs[at + 1] = 0;
 }
 void hos_fatal(Ctx *c, const char *fmt, ...) { (void)c; (void)fmt; abort(); }
+void *hos_xcalloc(size_t n, size_t size, const char *what) { (void)what; return calloc(n, size); }
 int hos_vcore_away(void) { return 0; }
 void hos_vcore_back(void) {}
 int hos_commit(uint64_t a, uint64_t n) { return a < sizeof test_guest && n <= sizeof test_guest - a; }

@@ -68,6 +68,7 @@ static int CloseHandle(HANDLE h) { (void)h; return 1; }
 static int hos_trace;
 static int fs_trace(void) { return 0; }
 static void hos_log(const char *f, ...) { (void)f; }
+static __attribute__((unused)) void *hos_xcalloc(size_t n, size_t size, const char *what) { (void)what; return calloc(n, size); }
 static void game_save_note(int kind, const char *rel) { (void)kind; (void)rel; }   /* (game/game.h: the mods' storage told of a save) */
 static const char *gstr(uint64_t a) { return (const char *)(uintptr_t)a; }
 

@@ -17,7 +17,7 @@ from the game.
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
-| Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | No log of it: none that was sent gets that far. Nothing found in the text and `longjmp` code | That player's newest crash report, `longshot_log_previous.txt`, version and language |
+| Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries it after 4.3.0.181; if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
 | Series S: the game's memory is there twice (550 MB) | Settled: a file mapping and its address are both refused (`0x80070057`). It can't be shared that way | Copy less: only the parts in use of every large pool, not only of those with no room. A Series X's `shared memory:` lines |
 | Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; the console held it still for 5 s to save a dump | The tester runs `xbox/tools/crash_dump.py` on the dump and pastes what it prints |
@@ -38,7 +38,7 @@ from the game.
 - **Rust:** `CARGO_INCREMENTAL=0 cargo test -p <crate>`; `rustfmt --edition 2024 --config-path . <files>`.
 - **The launcher's test:** `g++ -std=c++20 xbox/app/test/test_app.cpp xbox/app/profiles.cpp xbox/app/game_files.cpp xbox/app/settings.cpp -pthread`.
 - **Mods:** `target/release/longshot-builder mod test game/mods/fps-counter` (or `game/mods/menu`).
-- **The disk is small.** `df -h /` before a large build; `target/debug/incremental` can go.
+- **The disk is small.** `df -h /` before a large build; `target/debug/incremental` and `target/debug/build` (20 GB after some tests) can go.
 - **A nightly:** `gh api -X POST repos/Yeetbot159/yeetshot/actions/workflows/release.yml/dispatches -f ref=xbox-series-5gb`, about 25 minutes; a new one
   cancels one that runs. **Since 4.3.0 is out it needs a version above the last stable one in the first line of `xbox/RELEASE.md`** (4.3.1, with new notes), or it builds
   and publishes nothing.
@@ -49,6 +49,12 @@ from the game.
 
 ## Log
 ### 2026-12-31
+- The sign: looked for what breaks when text is drawn with the memory full. The testers' logs show the console refusing memory for 150 to 300 ms at a time (error
+  1455, which page commits wait out). These did not wait and one refusal could end the game; now they do, up to 5 s: the `setjmp` slots
+  (`host/hos_setjmp.c`), threads and fibers (`host/hos_thread.c`), opened files (`host/romfs.c`, `host/nn_fs.c`), message queues, all of Rust's allocations
+  (`longshot-rs/src/lib.rs`), through `hos_memory_wait` in `host/mkw_glue.c`. **Not** the sync objects' tables (`host/nn_os_sync.c`): they grow under locks that
+  every wake takes. Tests: `test_setjmp_context` (failed before), `test_host_alloc_wait`. Not run on a console.
+- `tests/test_lifter.py` fails here on a clippy complaint in `game/crates/content/src/ainb/add.rs:1086` (a newer clippy than the project's), not on a fault.
 - Asked by the owner: a **Recommended** button (launcher, Graphics tab) and a start with the same settings: the 3D at 50 %, 640x360 of 1280x720
   (`xbox/app/profiles.cpp` `series_s`, `settings.cpp` `recommend`, `launcher.cpp` `kRecommended`; `xbox/app/test/test_app.cpp`). In Dev Mode a Series X on Auto gets
   them too; the Series X mode keeps 75 %. The logs say the processor is the limit, so little more speed is expected; not measured on a console.

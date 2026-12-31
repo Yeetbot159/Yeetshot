@@ -20,6 +20,9 @@ GlobalMemoryStatusEx) and its Linux side (swap wording, sysinfo), on either host
 - renderer, renderer-not-limit, renderer-switch (issue 1280): hos_alloc_gave_up with no size, as the renderer's new_handler
   calls it through MkwVkHost out_of_memory after its own 5 s: the line, the notice and the fatal with no byte count; no notice
   with plenty of commit left; and HOS_TEST_ALLOC_REFUSE=renderer taken as the limit.
+- threads, threads-limit: the loops that start a thread and a fiber of the game's (host/hos_thread.c) wait at the limit as the
+  rest do (hos_memory_wait), whichever of Windows' memory errors says so, and end the game after 5 s of it; any other
+  error ends it at once. One refusal ended the game before, on a console with its memory full for some tenths of a second.
 
 And Linux's real thread_new and CreateThread (host/posix/win32_posix.c) cut out with tests/posix_thread_oom_test.c's
 refusing calloc: NULL and ERROR_NOT_ENOUGH_MEMORY, not a write through NULL, so no-thread is what Linux does.
@@ -43,7 +46,7 @@ RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ("recovers", "limit", "commit-first", "not-limit", "overflow", "headless", "no-thread", "test-switch", "renderer",
-         "renderer-not-limit", "renderer-switch")
+         "renderer-not-limit", "renderer-switch", "threads", "threads-limit")
 
 
 def block(text, head):
@@ -82,6 +85,10 @@ def check_sites():
     video = (ROOT / "host/nn_video.c").read_text(encoding="utf-8")
     if "hos_fatal(NULL, \"video: out of memory" in video or video.count("hos_x") < 2:
         raise SystemExit("FAIL: nn_video.c's decoder table and image pool do not use the helpers")
+    # (the sync objects' own tables are not waited for: they grow under locks that every wake takes, those of the threads that
+    #  give memory back among them)
+    if "hos_xcalloc(" not in block((ROOT / "host/nn_os_sync.c").read_text(encoding="utf-8"), "static void queue_init("):
+        raise SystemExit("FAIL: a message queue's buffer is not waited for")
 
 
 def main():
@@ -94,6 +101,7 @@ def main():
         "static DWORD WINAPI oom_box(LPVOID unused)", "void hos_out_of_memory(int wait)",
         "static int alloc_refused(const char *what)", "static void *alloc_try(",
         "void hos_alloc_gave_up(size_t n, const char *what)",   # (issue 1280: before its caller, as hos.h declares it)
+        "int hos_memory_short(unsigned long error)", "void hos_memory_wait(int tries, size_t size, const char *what)",
         "void *hos_alloc_failed(int kind,", "void *hos_xmalloc(size_t size, const char *what)",
         "void *hos_xcalloc(size_t count, size_t size, const char *what)",
         "void *hos_xrealloc(void *old, size_t size, const char *what)")]
@@ -113,6 +121,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="host-alloc-wait-") as temporary:
         folder = Path(temporary)
         (folder / "host_alloc_wait.inc").write_text("\n".join(pieces) + "\n", encoding="utf-8")
+        threads = (ROOT / "host/hos_thread.c").read_text(encoding="utf-8")
+        for name, head in (("thread_start.inc", "for (int tries = 0; !(t->handle = CreateThread("),
+                           ("fiber_start.inc", "for (int tries = 0; !(f->host = CreateFiberEx(")):
+            (folder / name).write_text(block(threads, head) + "\n", encoding="utf-8")
         (folder / "posix_thread_oom.inc").write_text("\n".join(posix) + "\n", encoding="utf-8")
         runs = []
         for side in ("windows", "linux"):

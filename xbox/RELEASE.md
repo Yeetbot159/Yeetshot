@@ -37,8 +37,12 @@ there twice on it. A Series X has not answered yet: please send its log's lines 
   This build looks at a few points of the picture every other second. If they stay white, black or invalid, `longshot_log.txt` gets a line with
   `the picture is`, which says where it went wrong. If you see a white screen, wait about 10 seconds, then send that file.
 - Until then, try this in the game's menu: Upscaler **Off**, Sharpness **0** and Anti-aliasing **Off**. Please say which of the three changes something.
-- **Reading a sign in Lon Lon Ranch closes the game** for one player. No log of it has reached us yet. Please send the newest file in
-  `Longshot\crash_reports`, `longshot_log_previous.txt`, and the language you play in.
+- **Reading a sign in Lon Lon Ranch closes the game** for one player. No log of it has reached us, so the cause is not proven. **We found and fixed one that
+  fits:** drawing text needs a little memory of its own. If the console refused it at that moment, because the memory was full, the game went on without it
+  and closed at the next step. The console refuses for some tenths of a second at a time; the game now waits up to 5 seconds, as it already did elsewhere.
+- **The same goes for** starting a thread, opening a file and the memory of YeetShot's own part of the game: one refusal could close the game.
+- If a sign still closes the game, please send the newest file in `Longshot\crash_reports` and `longshot_log_previous.txt`, and say which language you play
+  in and whether you used Optimise ROMFS.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,

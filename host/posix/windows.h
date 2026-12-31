@@ -114,6 +114,9 @@ static inline int localtime_s(struct tm *out, const time_t *t) { return localtim
 #define ERROR_ACCESS_DENIED 5L
 #define ERROR_INVALID_HANDLE 6L
 #define ERROR_NOT_ENOUGH_MEMORY 8L
+#define ERROR_OUTOFMEMORY 14L
+#define ERROR_NO_SYSTEM_RESOURCES 1450L
+#define ERROR_NOT_ENOUGH_QUOTA 1816L
 #define ERROR_NO_MORE_FILES 18L
 #define ERROR_HANDLE_EOF 38L
 #define ERROR_NOT_SUPPORTED 50L

@@ -145,6 +145,21 @@ void hos_alloc_gave_up(size_t n, const char *what) {
     hos_fatal(NULL, "out of memory (RAM plus swap): %s%s", what, size);
 #endif
 }
+/* (longshot) A thread or a fiber the game starts, and the Rust side's allocations, were not waited for: one refusal at the limit
+   ended the game at once (a fatal, or Rust's abort, which says nothing in the log) */
+int hos_memory_short(unsigned long error) {
+    return error == ERROR_NOT_ENOUGH_MEMORY || error == ERROR_OUTOFMEMORY || error == ERROR_NO_SYSTEM_RESOURCES ||
+           error == ERROR_COMMITMENT_LIMIT || error == ERROR_NOT_ENOUGH_QUOTA;
+}
+void hos_memory_wait(int tries, size_t size, const char *what) {
+    if (tries >= 100) {   /* (100 x 50 ms, as commit_wait) */
+        hos_alloc_gave_up(size, what);
+        return;   /* (it does not) */
+    }
+    static volatile LONG waits;
+    if (!tries && InterlockedIncrement(&waits) <= 8) hos_log("mem: %s: refused at the commit limit, waited for", what);
+    Sleep(50);
+}
 void *hos_xmalloc(size_t size, const char *what) {
     void *p = alloc_try('m', NULL, 1, size, what);
     return p || !size ? p : hos_alloc_failed('m', NULL, 1, size, what);
