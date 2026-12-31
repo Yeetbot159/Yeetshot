@@ -29,8 +29,8 @@ You need your own copy of the game. This repository and its releases hold **no g
 one**. Never commit, upload or share anything made from your game: builds, `romfs` and `exefs` folders, `.nup` files.
 
 > [!IMPORTANT]
-> **This is a test build, not a finished port.** Players have reached Kokiri Forest on real consoles,
-> and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
+> **This is a test build, not a finished port.** Players have explored Kokiri Forest and been inside the
+> Great Deku Tree on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
 
 **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 [docs.yeetshot.com](https://docs.yeetshot.com).** The downloads are this repository's
@@ -67,9 +67,9 @@ and no console report has come back yet.
 | Picture and sound | Works since 4.0.41 on a Series X and 4.0.43 on a Series S ([19](https://github.com/Yeetbot159/Yeetshot/issues/19), [21](https://github.com/Yeetbot159/Yeetshot/issues/21)) |
 | Controller | Works in a game built with 4.0.40 or newer |
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
-| Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one player ran it for 14 minutes without a crash, at 60 pictures a second near the end with the Insert menu open. The first ten minutes are still slow, and the picture can stand still for a minute or more. 4.1.2 and the newest nightly change that, **not confirmed on a console yet** ([39](https://github.com/Yeetbot159/Yeetshot/issues/39), [36](https://github.com/Yeetbot159/Yeetshot/issues/36), [38](https://github.com/Yeetbot159/Yeetshot/issues/38), [37](https://github.com/Yeetbot159/Yeetshot/issues/37)) |
-| Great Deku Tree | **Open.** The game crashes on the way there, and nobody has got inside on a console yet ([31](https://github.com/Yeetbot159/Yeetshot/issues/31)) |
-| Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Full memory is the main suspect, not proven ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
+| Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one run lasted 112 minutes without a crash, mostly at about 37 pictures a second, and at 10 to 18 once the memory was nearly full. **Full memory is the main problem now**: textures stay away, the game gets slow, and it can close ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [44](https://github.com/Yeetbot159/Yeetshot/issues/44), [45](https://github.com/Yeetbot159/Yeetshot/issues/45)) |
+| Great Deku Tree | **Works, roughly.** Players have been inside on both consoles, and on a Series S one finished it. It can be very dark until its textures arrive, and on a Series X a later build crashed while loading it ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [42](https://github.com/Yeetbot159/Yeetshot/issues/42), [43](https://github.com/Yeetbot159/Yeetshot/issues/43)) |
+| Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Both times it ended seconds after the same large shader was due to be ready. That is a suspicion, not proof ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
 | The whole game, start to finish | Nobody has reported it |
 
 **Known limits**
@@ -77,7 +77,8 @@ and no console report has come back yet.
 - **Memory is the hard part.** The console gives an app in Developer Mode about 5 GB for the CPU and the GPU together. The game
   was made for a machine with more.
 - **The first start is slow.** The console makes the game's shaders as they are needed, so new areas can stutter or show pieces
-  late the first time. They are kept for the next start. From 4.1.0 on, **Precompile** makes them before you play.
+  late the first time. They are kept for the next start. **Precompile** makes them before you play. The console's graphics driver has to
+  get them ready again after each start, and on the consoles tried so far that cannot be saved: press Precompile each time you open YeetShot.
 - **Direct3D 12 does not answer the game's occlusion queries.** The game asks the GPU what is hidden and gets no real answer, so it
   draws more than it has to. A few kinds of texture copies are left out and counted in the log.
 - **AMD FSR 1 and FSR 3.1 with Direct3D 12, no DLSS, XeSS or FSR 4.** From 4.1.0 on, FSR 1 draws the picture up to its full size, and
