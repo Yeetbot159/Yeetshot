@@ -184,10 +184,18 @@ flat[:, 4:] = 0, 0, 0, 0
 check(ui_shrink.shrink(flat, 8)[0, 0].tolist() == [200, 100, 50, 128], "a cut-out's edge keeps its colour, not the clear pixels' black")
 bc3 = laid_out(ui_shrink._encode_bc3_blocks(ui_shrink._to_blocks(art, 4)), 1024, 256, 16, 3)
 logo = bntx([(1024, 256, 3, [bc3], BC3, "Logo_Title"), chain])
-# (the PC's better one, without its decoder: only where the textures end up is asked)
+# (the PC's better one, without its decoder and Pillow, which a build machine has not: only where the textures end up is asked)
 import types  # noqa: E402
-sys.modules.setdefault("texture2ddecoder", types.ModuleType("texture2ddecoder"))
+without = {name: types.ModuleType(name) for name in ("texture2ddecoder", "PIL")}
+without["PIL"].Image = None
+had = {name: sys.modules.get(name) for name in without}
+sys.modules.update(without)
 import bntx_ui_hq  # noqa: E402
+for name, module in had.items():   # (what the checks after this import is the real one, or none)
+    if module is None:
+        del sys.modules[name]
+    else:
+        sys.modules[name] = module
 bntx_ui_hq.downscale_layer_hq = lambda raw, fmt, w, h, nw, nh, bh, new_bh: (
     b"z" * bntx_downscale.gob_offsets((nw + 3) // 4, (nh + 3) // 4, 16, new_bh)[0], BC3)
 small, changed = bntx_ui_hq.process_bntx_ui_hq(logo)
