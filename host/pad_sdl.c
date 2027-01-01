@@ -594,6 +594,17 @@ static void lights_poll(int i, int on, const uint8_t *rgb, int64_t now) {
     }
     lights_send(i, on ? rgb : NULL, mic);
 }
+/* RenHDrum told what it shapes by, each poll: the test, a mod's rumble, the strength and the Controls page's choices */
+static void rh_follow(int64_t now, int testing, int modding, uint16_t mod_level, int strength) {
+    rh_tick(now, testing, modding ? mod_level / 65535.0f : -1.0f, strength,
+            strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100, HOS_SETTING(dualsense_hd_haptics, 1) != 0);
+    const RhOptions options = {
+        HOS_SETTING(dualsense_crisp_notes, 1) != 0, HOS_SETTING(rumble_low_boost, 0),
+        HOS_SETTING(xbox_rumble_direct, 0) != 0,    strength,
+        HOS_SETTING(xbox_rumble_detail, 50),        HOS_SETTING(xbox_rumble_accents, 50),
+        HOS_SETTING(xbox_trigger_mix, 20)};
+    rh_options(&options);
+}
 static void vib_choose(int i, int mode, int64_t now) {
     void *gc = pads[i].gc;
     const int kind = pads[i].vib_kind;
@@ -887,15 +898,7 @@ static void pads_poll(void) {
         const uint64_t mod_word = __atomic_load_n(&rumble_mod, __ATOMIC_RELAXED);
         const int modding = !testing && mod_word && now / 1000000LL < (int64_t)(mod_word >> 16);
         const uint16_t mod_level = (uint16_t)(mod_word & 0xffffu);
-        rh_tick(now, testing, modding ? mod_level / 65535.0f : -1.0f, strength,
-                strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,
-                HOS_SETTING(dualsense_hd_haptics, 1) != 0);
-        const RhOptions options = {
-            HOS_SETTING(dualsense_crisp_notes, 1) != 0, HOS_SETTING(rumble_low_boost, 0),
-            HOS_SETTING(xbox_rumble_direct, 0) != 0,    strength,
-            HOS_SETTING(xbox_rumble_detail, 50),        HOS_SETTING(xbox_rumble_accents, 50),
-            HOS_SETTING(xbox_trigger_mix, 20)};
-        rh_options(&options);
+        rh_follow(now, testing, modding, mod_level, strength);
         const int lights = HOS_SETTING(dualsense_light_bar, 1) != 0;
         uint8_t rgb[3];
         const int have_rgb = lights && game_pad_light(rgb);
@@ -1219,6 +1222,45 @@ void hos_pad_motors(uint16_t out[2]) {
     rumble_strength(heavy, light, strength, out);
 }
 
+/* (xbox) The same for a controller whose triggers have motors too, where the app can turn all four (nn_hid.c xinput_motors;
+   on a PC SDL has these pads, and four_poll plays them): RenHDrum's direct mix, when the player turns Xbox direct rumble on. 1:
+   out is what the left grip, the right grip, the left trigger and the right one play now; 0: the two grips play hos_pad_motors'.
+   RenHDrum's translation, a PC's Auto, is not played here: it keeps the grips under 12 % and the triggers under 4 %, and the
+   game's usual vibration, a fifth of the grips on the console so far, would become a few percent without anyone having asked.
+   use 0: the slot has no such controller (any more). */
+static volatile LONG four_over;   /* (the game is over: RenHDrum has closed them all, and nothing ends a mix any more) */
+int hos_pad_four(int slot, int use, int64_t now, uint16_t out[4]) {
+    static struct {
+        int open;        /* (its address is the pad's name for RenHDrum) */
+        uint16_t play[4];
+    } four[4];
+    if (slot < 0 || slot >= 4) return 0;
+    if (vib_force < 0) vib_force = vibration_force(getenv("HOS_RUMBLE_BACKEND"));
+    const int strength = HOS_SETTING(rumble_strength, 100);
+    int mode = HOS_SETTING(vibration, VIB_MODE_AUTO);
+    if (mode < VIB_MODE_AUTO || mode > VIB_MODE_OFF) mode = VIB_MODE_AUTO;
+    if (strength <= 0) mode = VIB_MODE_OFF;
+    int want = use && !four_over && mode == VIB_MODE_AUTO && HOS_SETTING(xbox_rumble_direct, 0) && vib_rh_for(VIB_PAD_XBOX);
+    if (want) {
+        const int testing = now < __atomic_load_n(&rumble_test_until, __ATOMIC_RELAXED);
+        const uint64_t mod = __atomic_load_n(&rumble_mod, __ATOMIC_RELAXED);
+        rh_follow(now, testing, !testing && mod && now / 1000000LL < (int64_t)(mod >> 16), (uint16_t)(mod & 0xffffu), strength);
+        if (!four[slot].open) want = four[slot].open = rh_pad_open(&four[slot], VIB_RH_XBOX, 1, 0);
+    }
+    if (use)
+        __atomic_store_n(&vibration_status_now,
+                         vibration_status(VIB_PAD_XBOX, want ? VIB_SAY_FOUR : mode == VIB_MODE_OFF ? VIB_SAY_OFF : VIB_SAY_MOTORS),
+                         __ATOMIC_RELAXED);
+    if (!want) {
+        if (four[slot].open) rh_pad_close(&four[slot]);
+        memset(&four[slot], 0, sizeof four[slot]);
+        return 0;
+    }
+    rh_xbox_poll(&four[slot], now, four[slot].play);
+    memcpy(out, four[slot].play, sizeof four[slot].play);
+    return 1;
+}
+
 /* The game's own vibration value for one side (0 left, 1 right; {amp_low, freq_low, amp_high, freq_high}), for the
    pads that play HD rumble (hd_rumble.h); nn_hid.c's vibration_send, beside hos_sdl_rumble. */
 void hos_sdl_rumble_hd(int side, const float value[4]) {
@@ -1244,6 +1286,7 @@ void hos_sdl_vibration_shutdown(void) {
         if (!pads[i].gc || pads[i].vib == VIB_RH_DS_BT || pads[i].vib == VIB_RH_STEAM) continue;
         vib_leave(i, hos_now_ns());
     }
+    InterlockedExchange(&four_over, 1);
     rh_shutdown();
     for (int i = 0; i < MAX_PADS; i++) {
         if (!pads[i].gc) continue;

@@ -164,7 +164,7 @@ def wiring():
     listed = re.findall(r'"([A-Z]+_)"', re.search(r"const PREFIXES: \[&str; \d+\] = \[([^\]]*)\]", report).group(1))
     check(listed == allowed, "the report lists switches by %s, longshot_env.txt takes %s" % (listed, allowed))
     form = (ROOT / ".forgejo" / "ISSUE_TEMPLATE" / "1-game-problem.yml").read_text(encoding="utf-8")
-    check(not (ROOT / ".github" / "ISSUE_TEMPLATE").exists(), "the GitHub issue forms are back beside Forgejo's")
+    # (Yeetshot keeps GitHub issue forms in .github/ISSUE_TEMPLATE/ alongside upstream's Forgejo form)
     for label in ("Longshot version", "Where in the game", "Graphics card and driver version", "CPU, RAM and operating system",
                   "Changes from the defaults", "longshot_log.txt", "Screenshots or video"):
         check("label: " + label + "\n" in form, "the issue form has no field " + label)

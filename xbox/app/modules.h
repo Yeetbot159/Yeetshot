@@ -190,6 +190,11 @@ void add_virtual(const char* dll, Lookup lookup);
 // The game module's stand-ins for the desktop's functions (its longshot_uwp_win32 export)
 void set_win32(Lookup lookup);
 
+// What turns all four motors of the controller in a slot (left grip, right grip, left trigger, right trigger; 0 to 65535): the
+// game finds it as LongshotSetMotors in xinput1_4.dll. None set: not there, and the game uses XInputSetState
+using Motors = void (*)(uint32_t user, uint16_t left, uint16_t right, uint16_t left_trigger, uint16_t right_trigger);
+void set_motors(Motors motors);
+
 // A setting for the game and its renderer, which read the environment (value nullptr: taken out). Before load(): both read some
 // of them once
 void set_env(const wchar_t* name, const wchar_t* value);

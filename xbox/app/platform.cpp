@@ -360,17 +360,23 @@ int gamepad_read(uint32_t user_index, LongshotUwpGamepad* out) {
 }
 
 void gamepad_rumble(uint32_t user_index, uint16_t left_motor, uint16_t right_motor) {
+    platform_motors(user_index, left_motor, right_motor, 0, 0);
+}
+
+}  // namespace
+
+void platform_motors(uint32_t user_index, uint16_t left, uint16_t right, uint16_t left_trigger, uint16_t right_trigger) {
     try {
         auto pads = wgi::Gamepad::Gamepads();
         if (user_index >= pads.Size()) return;
         wgi::GamepadVibration vib{};
-        vib.LeftMotor = double(left_motor) / 65535.0;
-        vib.RightMotor = double(right_motor) / 65535.0;
+        vib.LeftMotor = double(left) / 65535.0;
+        vib.RightMotor = double(right) / 65535.0;
+        vib.LeftTrigger = double(left_trigger) / 65535.0;
+        vib.RightTrigger = double(right_trigger) / 65535.0;
         pads.GetAt(user_index).Vibration(vib);
     } catch (...) {}
 }
-
-}  // namespace
 
 void platform_set_log(std::function<void(const std::string&)> log) { g_log = std::move(log); }
 
