@@ -50,6 +50,7 @@ static int making = 1, given = 0;
 static uint64_t hard_limit_mb() { return limit_now; }
 static int hard_limit_level() { return pressure_level(in_use, limit_now); }
 static int jobs_running() { return making; }
+static uint64_t pool_most() { return 0; }
 static void pool_trim(uint64_t) {}
 static int64_t work_clock() { static int64_t t = 1; return t += 1'000'000'000; }
 static int own_counts = 0;

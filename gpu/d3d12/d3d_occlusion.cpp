@@ -57,10 +57,13 @@ bool occ_on() {
 
 // (a run with a draw that writes colour is not counted, as the Vulkan back end's: a box is depth alone, and a query's end waits for
 // its draw. RX_D3D12_OCC_QUERIES=2: counted too)
-void occ_ask(OccRun& run, bool colour) {
+// (depth: there is a depth target, it was used since it was made, and no target was refused in the last pictures. Near a console's
+// memory limit one is refused, its clear and its draws go nowhere, and the next one made begins empty: no box passes a test against
+// that, and every object of the scene read as hidden for the pictures after it)
+void occ_ask(OccRun& run, bool colour, bool depth) {
     asked = nullptr;
     if (!run.open || run.unknown) return;
-    if (run.full() || (colour && wanted() < 2)) run.unknown = true;
+    if (run.full() || !depth || (colour && wanted() < 2)) run.unknown = true;
     else asked = &run;
 }
 void occ_asked() {

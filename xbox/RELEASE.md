@@ -10,7 +10,18 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
 
+## This is the occlusion test build
+- **Occlusion culling (test)** on the Advanced tab is ON here. If things vanish or the ground looks wrong, turn it OFF, look at the same place again, and tell us both.
+- **The whole scene could count as hidden when the memory ran out:** the test for what is hidden was made against an empty depth image. Such tests are left out now.
+
 ## Fixes in this nightly
+- **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
+  every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed
+  black until the next count, up to half a second later. Freed memory now counts as free at once, and the last pictures' images are used again.
+  Not seen on a console yet: tell us if the flashes are gone.
+- **A black scene after such a refusal:** a depth image made late started as "everything is hidden". It now starts as "nothing is in the way".
+- **Things that stayed missing after the memory was full:** a draw whose pipeline there was no memory to make was left out until you started YeetShot again.
+  Now it is made as soon as there is memory. The same goes for data the game wrote into a part of its memory that had no copy yet: it is copied once there is room.
 - **Keeping track of memory the graphics processor wrote when the copy cache is full:** if a new copy replaced an older one while that safety cache was full,
   it stopped tracking writes for that range even after the older copy finished. It now tries again once finished or dropped copies free space.
 - **Textures that run out of memory:** when creating a texture failed with out-of-memory, YeetShot could leave an empty entry behind and keep missing that

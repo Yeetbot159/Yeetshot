@@ -60,8 +60,8 @@ with tempfile.TemporaryDirectory() as d:
 
 draw = re.sub(r"//[^\n]*", "", (D3D / "d3d_draw.cpp").read_text(encoding="utf-8"))
 keyed = draw[draw.index("Pipe* graphics_pipeline_keyed("):]
-found, counted = keyed.index("return it->second.get();"), keyed.index("pipe_variety.made(")
-need(found < counted < keyed.index("pe->job = job_push("), "a pipeline the program has is counted as made")
+found, counted = keyed.index("return pipe_again(it->second.get());"), keyed.index("pipe_variety.made(")
+need(found < counted < keyed.index("pe->job = job_push(pipe_job(pe, "), "a pipeline the program has is counted as made")
 parts = block(draw, "PipeParts pipe_parts(const Fixed& fx, const InputLayout& il, const DXGI_FORMAT rtv[8], UINT nrt, DXGI_FORMAT dsv, int samples)")
 for part in ("rtv", "nrt", "dsv", "samples", "fx.raster", "fx.blend", "fx.depth", "fx.strip_cut", "fx.topology_type", "il.e"):
     need(part in parts, "the count leaves out what a pipeline is keyed by: " + part)

@@ -172,7 +172,7 @@ void draws_list_closing(ID3D12GraphicsCommandList* l);
 /// occ_draw_begin, whether it has a query, and then occ_draw_end
 struct OccRun;
 bool occ_on();
-void occ_ask(OccRun& run, bool colour);
+void occ_ask(OccRun& run, bool colour, bool depth);   // (depth: what it is tested against is the game's)
 void occ_asked();
 bool occ_draw_begin(ID3D12GraphicsCommandList* l);
 void occ_draw_end(ID3D12GraphicsCommandList* l);
@@ -395,6 +395,8 @@ struct Attachment {
 void clear_texture(const nvn_p_clear_tex& c);
 /// (replay_mu) The game cleared a whole depth target to this: what a missing one is read as (d3d_depth_far.h)
 void depth_cleared(float depth);
+/// (replay_mu) Whether there was no room for a render target in the last pictures (d3d_depth_far.h refused_lately)
+bool targets_refused_lately();
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
 /// is drawn), some of its layers, or another level; its own, the whole first level, for none. Each other view is made once
 Attachment target_view(Target* t, const nvn_view* v);

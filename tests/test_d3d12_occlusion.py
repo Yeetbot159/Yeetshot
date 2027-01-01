@@ -9,6 +9,8 @@ vanishes, so a count is handed over only when every draw of the run had a query 
   (d3d_occlusion.cpp occ_ask, occ_asked, cut from the source);
 - the replay's report and the count after it (d3d_replay.cpp report, occ_reported, occ_count, cut from the source): a hidden box reads 0, a
   slot the game or a newer report wrote in the meantime is left alone.
+- a box tested against a depth that may not be the game's (no target, one nothing was written to, a target refused in the last pictures)
+  is not counted: near a console's memory limit the whole scene read as hidden.
 That the GPU counts right is xbox/app/test/test_renderer.cpp's, which draws boxes.
 
 python -I -B tests/test_d3d12_occlusion.py [--cxx g++]
@@ -34,10 +36,18 @@ queries = (D3D / "d3d_occlusion.cpp").read_text(encoding="utf-8")
 cut = {
     "@REPORT@": between(replay, "std::mutex occ_mu;", "void clear_color(Queue& q"),
     "@DEFERRED@": block(replay, "struct Deferred {") + ";",
-    "@ASK@": block(queries, "void occ_ask(OccRun& run, bool colour) {") + "\n" + block(queries, "void occ_asked() {"),
+    "@ASK@": block(queries, "void occ_ask(OccRun& run, bool colour, bool depth) {") + "\n" + block(queries, "void occ_asked() {"),
 }
 
+# (what each draw of the replay says of its depth, and where a target that was refused is noted)
+asks = replay.count("occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());")
+if asks != 2 or replay.count("occ_ask(") != 2:
+    sys.exit("d3d_replay.cpp: a draw's query does not look at whether its depth is the game's")
+if "target_refused_at = targets_now + 1;" not in block((D3D / "d3d_texture.cpp").read_text(encoding="utf-8"), "Target* target_for(const nvn_tex* t) {"):
+    sys.exit("d3d_texture.cpp: a render target that is refused is not noted")
+
 TEST = r'''
+#include "d3d_depth_far.h"
 #include "d3d_occlusion.h"
 #include <algorithm>
 #include <cstdio>
@@ -87,8 +97,8 @@ void send(uint64_t each, bool done = true) {
 }
 bool take(uint64_t* q) { return ring.take([] { return gpu_done; }, q); }
 /// One draw of a queue's run, as the replay and draw_one have it. has_query: it is drawn the usual way
-void draw(OccRun& run, bool colour = false, bool has_query = true) {
-    occ_ask(run, colour);
+void draw(OccRun& run, bool colour = false, bool has_query = true, bool depth = true) {
+    occ_ask(run, colour, depth);
     uint64_t q = 0;
     if (asked && has_query && take(&q)) asked->took(q), asked = nullptr;
     occ_asked();
@@ -158,6 +168,18 @@ int main() {
     NEED(memory[0] == 4096);
     level = 2, q.occ.reset(), draw(q.occ, true), reports(0), send(0), gpu_passed(), level = 1;
     NEED(memory[0] == 0);
+    // the depth it is tested against may not be the game's: whatever passes says nothing, for the whole run, and with =2 too
+    for (const int when : {1, 2}) {
+        level = when, q.occ.reset(), draw(q.occ, false, true, false), reports(0), send(0), gpu_passed();
+        NEED(memory[0] == 4096);
+        q.occ.reset(), draw(q.occ), draw(q.occ, false, true, false), draw(q.occ), reports(0), send(0), gpu_passed();
+        NEED(memory[0] == 4096);
+        level = 1;
+    }
+    q.occ.reset(), draw(q.occ), reports(0), send(0), gpu_passed();
+    NEED(memory[0] == 0);      // (and the next one is counted again)
+    NEED(!refused_lately(0, 0) && !refused_lately(0, 1000));           // (none was refused yet)
+    NEED(refused_lately(101, 100) && refused_lately(101, 103) && !refused_lately(101, 104));   // (at present 100)
     // a report ends the run: what is drawn before the next reset is no run's, and a second report does not know its count
     q.occ.reset(), draw(q.occ), reports(0), draw(q.occ), reports(16), send(0), gpu_passed();
     NEED(memory[0] == 0 && memory[2] == 4096);

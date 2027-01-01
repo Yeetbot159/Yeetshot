@@ -697,7 +697,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         DrawArgs a;
         a.prim = d.prim, a.first = d.first, a.count = d.count, a.base_instance = d.base_instance, a.instances = d.instances;
         diag_draws(q.color, q.depth);
-        occ_ask(q.occ, q.s.chmask.mask != 0);
+        occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());
         if (!draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
         occ_asked();
         break;
@@ -711,7 +711,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         a.prim = d.prim, a.indexed = true, a.itype = d.itype, a.count = d.count, a.base_vertex = d.base_vertex;
         a.base_instance = d.base_instance, a.instances = d.instances, a.ibuf = d.ibuf;
         diag_draws(q.color, q.depth);
-        occ_ask(q.occ, q.s.chmask.mask != 0);
+        occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());
         if (!draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
         occ_asked();
         break;

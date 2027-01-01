@@ -519,6 +519,7 @@ void dump_note(const Target* t) {
 // kPoolPresents presents at most, the oldest let go first past the most
 namespace {
 D3D12_RESOURCE_ALLOCATION_INFO allocation_of(const D3D12_RESOURCE_DESC& rd);   // (with the sampled textures')
+void pool_gone(uint64_t bytes);          // (its memory is not in use any more: memory_room)
 constexpr uint64_t kPoolPresents = 60;   // (as replaced_unused on a PC: a shape a few presents apart is taken again)
 struct Pooled {
     D3D12_RESOURCE_DESC asked{};
@@ -550,12 +551,14 @@ uint64_t pool_most() {
     return (uint64_t)std::max(0, ab ? host->ab_value("RX_D3D12_TARGET_POOL_MB", mb) : mb) << 20;
 }
 
-/// (replay_mu) the pooled resources past most, or kept kPoolPresents presents, let go: the oldest first
-void pool_trim(uint64_t most) {
+/// (replay_mu) the pooled resources past most, or kept so many presents, let go: the oldest first
+void pool_trim(uint64_t most, uint64_t presents = kPoolPresents) {
     size_t n = 0;
-    while (n < pool.size() && (pool_bytes > most || pool[n]->pooled_at + kPoolPresents <= targets_now))
-        pool_bytes -= std::min(pool_bytes, pool[n]->bytes), n++;
+    uint64_t gone = 0;
+    while (n < pool.size() && (pool_bytes > most || pool[n]->pooled_at + presents <= targets_now))
+        gone += pool[n]->bytes, pool_bytes -= std::min(pool_bytes, pool[n]->bytes), n++;
     pool.erase(pool.begin(), pool.begin() + (ptrdiff_t)n);
+    if (gone) pool_gone(gone);
     n = 0;
     while (n < ints_pool.size() && (!most || ints_pool.size() - n > kIntsKept || ints_pool[n]->kept_at + kPoolPresents <= targets_now)) n++;
     ints_pool.erase(ints_pool.begin(), ints_pool.begin() + (ptrdiff_t)n);
@@ -598,8 +601,11 @@ void ints_settle(Target* t) {
 /// (replay_mu, target_free: the GPU is past its last use) a dead target's resource kept for the next target asked of its
 /// description and format; left with the target (let go with it) when the pool is off
 void pool_put(Target& y) {
-    const uint64_t most = pool_most();
-    if (!y.res || dev.lost || y.bytes > most) return pool_trim(most);
+    const uint64_t most = pressure_pool_keep(memory_level(), pool_most());
+    if (!y.res || dev.lost || y.bytes > most) {
+        if (y.res) y.res.reset(), pool_gone(y.bytes);   // (now, not with the target a few lines on: its memory counts as gone from here)
+        return pool_trim(most);
+    }
     auto p = std::make_unique<Pooled>();
     p->asked = y.asked, p->format = y.format;
     p->res.p = y.res.p, y.res.p = nullptr;   // (the reference moves: Ref is not copied)
@@ -711,6 +717,14 @@ void depth_lost(uint64_t gpu) {
 }
 }  // namespace
 void depth_cleared(float depth) { depth_far.cleared(depth); }
+static uint64_t target_refused_at = 0;   // (replay_mu) the presents counted as one was last refused, and 1; 0: none yet
+bool targets_refused_lately() { return refused_lately(target_refused_at, targets_now); }
+/// What a depth target just made at this address holds: 0, or the farthest depth when there was no room for it a moment ago. The game's
+/// clear went nowhere then, and over a 0, the nearest, nothing of the scene is drawn: black but for what has no depth
+static float depth_begins(uint64_t gpu) {
+    static const bool on = env_int("RX_D3D12_DEPTH_FAR", 1) != 0;
+    return on && depth_far.one() && depth_far.was_refused(gpu) ? 1.0f : 0.0f;
+}
 
 /// (replay_mu) Whether t, just made, is one that is made again for every frame (Target::habit)
 bool target_habit(const Target& t) {
@@ -836,7 +850,8 @@ Target* target_for(const nvn_tex* t) {
     const bool pooled = pool_take(rd, format, *x);
     if (!pooled)
         if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target", true)) {
-            if (depth) depth_lost(t->gpu);
+            if (depth) depth_lost(t->gpu), depth_far.refused(t->gpu);
+            target_refused_at = targets_now + 1;
             return nullptr;
         }
     HRESULT hr = pooled ? S_OK : E_FAIL;
@@ -899,7 +914,7 @@ Target* target_for(const nvn_tex* t) {
         if (c) target_state(x.get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);   // (a pooled one from where its last target left it)
         if (c)
             c->ClearDepthStencilView(x->view, (D3D12_CLEAR_FLAGS)(D3D12_CLEAR_FLAG_DEPTH | (stencil ? D3D12_CLEAR_FLAG_STENCIL : 0)),
-                                     0.0f, 0, 0, nullptr);
+                                     depth_begins(t->gpu), 0, 0, nullptr);
     } else {
         if (!rtv_heap.alloc(&x->view)) return nullptr;
         D3D12_RENDER_TARGET_VIEW_DESC rv{};
@@ -3096,7 +3111,8 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
         for (const auto& x : at) all.push_back(x.get()), widest = std::max(widest, x->size);
     std::sort(all.begin(), all.end(), [](const Target* a, const Target* b) { return a->gpu < b->gpu; });
     for (Target* y : all) {
-        if (y->levels != 1 || target_slices(y->d) != 1 || !y->size || y->used_present >= now) continue;
+        if (!y->size || y->used_present >= now) continue;
+        const bool single = y->levels == 1 && target_slices(y->d) == 1;
         // (the timeline's value at the present after its last use; one older than the 64 kept: the oldest kept, later still)
         const uint64_t need = now - y->used_present < 63 ? signaled_at[(y->used_present + 1) % 64] : signaled_at[(now - 62) % 64];
         if (done < need) continue;
@@ -3110,8 +3126,8 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
             const Target* x = *j;
             if (x == y || x->written_present <= y->used_present) continue;
             if (x->gpu == lo) {
-                over = long_unused;
-            } else {
+                over = long_unused && (single || x->size >= y->size);
+            } else if (single) {
                 shifted.add(x->gpu, x->gpu + x->size, x->written_present);
                 over = shifted.an_eighth();
             }
@@ -3189,6 +3205,7 @@ void console_count() {
     if (uint64_t (*const ask)() = console_bytes.load(std::memory_order_acquire)) memory.count(MemoryCount::kConsole, ask);
 }
 void own_count() { memory.count(MemoryCount::kOwn, private_commit_bytes); }
+void pool_gone(uint64_t bytes) { memory.gone(bytes); }
 std::atomic<bool> own_wanted{false};                      // (memory_room: hard_limit_level's thread counts at once)
 
 /// The heaps' memory that was freed and is kept for the next allocation, given back to the system: a shader's conversion frees
@@ -3291,6 +3308,7 @@ bool memory_there(size_t bytes, int ms) {
         return p && VirtualFree(p, 0, MEM_RELEASE);
     };
     if (there()) return true;
+    if (ms <= 0) return false;   // (only asked: pipe_again)
     static std::atomic<int> told{0};
     if (told++ < 16)
         logf("d3d12: the system has no %zu MB left for a shader, %llu MB in use: waited for up to %.1f s", bytes >> 20,
@@ -3328,10 +3346,10 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
     if (dev.lost) return false;   // (nothing is made any more: 46,000 copies were tried and counted in a player's log, issue 29)
     // (jobs_running is asked only where it matters. The targets' part counts there too: without it textures filled that part first)
     const int making = memory.fits(bytes + ((kCompilerMb + kTargetsMb) << 20), limit) ? 0 : jobs_running();
-    limit = pressure_room_mb(hard_limit_mb(), making, target) << 20;
+    limit = pressure_room_mb(hard_limit_mb(), making, target, bytes) << 20;
     hard_limit_level();   // (its thread counts from the first call on)
     if (!memory.fits(bytes, limit)) {
-        pool_trim(0);   // (the resources kept for the next targets first)
+        pool_trim(target ? 0 : pressure_pool_keep(2, pool_most()));   // (the resources kept for the next targets first; a texture leaves the last pictures' to those)
         static int64_t own_at = 0, console_at = 0;
         const int64_t now = work_clock();
         if (!console_at || now - console_at > 5'000'000) console_at = now, console_count();
@@ -3418,7 +3436,7 @@ void textures_frame(int64_t present) {
         signaled_at[p % 64] = dev.signaled;
     recorded = tex_now;
     const int hlevel = hard_limit_level();
-    pool_trim(hlevel >= 2 ? 0 : pool_most());   // (the pooled resources kept kPoolPresents let go; near the limit, all of them)
+    pool_trim(pressure_pool_keep(hlevel, pool_most()), pressure_pool_presents(hlevel, kPoolPresents));   // (the pooled resources kept kPoolPresents let go; near the limit, all but the last pictures')
     tex_heaps_trim();         // (the placed textures' ranges the GPU is past back, the empty heaps but one let go)
     if (dev.fence) targets_dead(tex_now, dev.fence->GetCompletedValue(), signaled_at);
     static Ref<IDXGIAdapter3> a3;
@@ -3632,10 +3650,6 @@ void targets_pressure(int64_t present) {
     uint64_t priv_mb = 0;
     const int hlevel = hard_limit_level(&priv_mb);
     if (keep || dump_dir() || (hlevel < 2 && now % (env_int("RX_D3D12_VRAM_BUDGET_MB", 0) > 0 ? 4 : 10))) return;
-    if (hlevel >= 2 && !pool.empty()) {
-        pool_bytes = 0;
-        pool.clear();
-    }
     static Ref<IDXGIAdapter3> a3;
     if (!a3 && (!dev.adapter || FAILED(dev.adapter->QueryInterface(IID_PPV_ARGS(a3.put()))))) return;
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
@@ -3646,6 +3660,7 @@ void targets_pressure(int64_t present) {
     const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const uint64_t stale_idle_presents = hlevel >= 3 ? 120 : (hlevel == 2 ? 180 : (hlevel == 1 ? 300 : (cap_mb > 0 ? 600 : 0)));
     const uint64_t soft = released_soft(hlevel);   // (the console, some 400 MB before its limit: these alone, however much video memory there is)
+    const uint64_t console_idle = released_console(memory_limit_mb(), hlevel);
     static std::vector<Target*> gone;
     gone.clear();
     for (const auto& [addr, at] : targets)
@@ -3653,6 +3668,10 @@ void targets_pressure(int64_t present) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
             const bool fin_idle = released_idle(x->released_present, x->used_present, now);
             if (soft && fin_idle && now >= (uint64_t)x->released_present + soft && !target_bound(x.get())) {
+                gone.push_back(x.get());
+                continue;
+            }
+            if (console_idle && fin_idle && now >= (uint64_t)x->released_present + console_idle && !target_bound(x.get())) {
                 gone.push_back(x.get());
                 continue;
             }
