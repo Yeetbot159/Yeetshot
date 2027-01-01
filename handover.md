@@ -79,6 +79,8 @@ from the game.
     and on the CPU where that is refused (`d3d_astc_room.h`, `astc_room`, `astc_has_room`; `test_d3d12_astc_room.py`). A PC keeps its 32 MB.
   - Guest memory's page table had 8 MB for NVN's virtual pools, where no pool opens in place: 32 MB now (`d3d_pages.h`). Everything that writes entries must go through `kPagesWindows`: GPU work marks virtual
     pools too, and would write past the end (`test_d3d12_page_table.py` has a page after the table that can't be written). The shaders are the same (stamp).
+  - Looked at and left alone: the pipelines Precompile holds until the game asks. In players' logs all 4,076 added 246 MB (271 to 517), and letting slow ones go freed next to nothing, so they do not by
+    themselves explain the Series X that does not start with all of them; its log is still needed. The shaders' code is 9 to 45 MB. The console's rings are small already.
   - New log line every minute, `mem: of it in allocations under 1 MB ...`: in the 78-minute Series S log some 680 MB of the process's own memory have no name; the next log says whether it is many small
     pieces or a few large ones. That log also shows no leak: 4,900 MB after one minute, 5,069 after 78; it is the start that is too high.
 - **All 15 open pull requests reviewed; ten merged** (the owner's word). Which ones, and why four wait, is in "Where things stand". None of them has run on a console.
