@@ -27,9 +27,12 @@ PROGRAM = r'''
 #define NEED(c) do { if (!(c)) return printf("FAIL line %d: %s\n", __LINE__, #c), 1; } while (0)
 /* PRODUCTION */
 using namespace d3d;
-static bool full = false;
+static bool full = false, xess = false;
+static int retries = 0;
 namespace d3d {
 bool temporal_full_scale() { return full; }
+bool temporal_xess_runs() { return xess; }
+void temporal_retry() { retries++; }
 void logf(const char*, ...) {}
 }
 static const MkwVkHost the_host{[](uint32_t* w, uint32_t* h) { *w = 1280, *h = 720; }};
@@ -66,6 +69,22 @@ int main() {
     full = false;
     NEED(scale(6, 4) == 5000 && options_upscaler_off());
     NEED(scale(0, 4) == 5000 && !options_upscaler_off());
+    // Intel XeSS, chosen in the menu: its own steps, and its Native AA the full size; where it does not run, the game's own draws
+    NEED(!options_xess() && scale(7, 6) == 5000 && options_xess() && !options_xess_native() && !options_fsr3());
+    xess = true;
+    NEED(scale(7, 6) == 3333 && st.render_size[6][0] && st.render_size[6][0] < st.render_size[4][0]);
+    NEED(scale(8, 4) == 10000 && options_xess() && options_xess_native() && st.render_size[4][0] == 1280);
+    NEED(scale(0, 4) == 5000 && !options_xess() && !options_xess_native() && !options_xess_never());
+    // an upscaler that failed is tried again when its row or the size changes, and not for another row's change
+    retries = 0;
+    static LsSettings each[4];   // (a snapshot each, as the game side makes them)
+    each[0] = a, each[0].dlss = 3, each[0].resolution = 4;
+    each[1] = each[0], each[1].resolution = 3;
+    each[2] = each[1], each[2].dlss = 7;
+    each[3] = each[2], each[3].game_aa = 1;
+    NEED(settings_taken(&each[0]) && settings_taken(&each[1]) && retries == 2);
+    NEED(settings_taken(&each[2]) && retries == 3 && settings_taken(&each[3]) && retries == 3);
+    NEED(settings_taken(&b));
     b.game_aa = 1;
     NEED(game_aa_off());
     puts("PASS: Render resolution and Upscaler on Direct3D 12");
@@ -84,10 +103,13 @@ def main():
         raise SystemExit("RED: the status leaves dynres_scale at 0: the 3D is drawn at full size whatever Render resolution says")
     if "options_upscaler_off" in (d3d / "d3d_menu_stubs.cpp").read_text(encoding="utf-8"):
         raise SystemExit("RED: the Upscaler row reads as Off whatever it says: no edge smoothing")
+    capabilities = block((d3d / "d3d_api.cpp").read_text(encoding="utf-8"), "int api_capabilities(LsCapabilities* out) {")
+    if "temporal_probe();" not in capabilities:
+        raise SystemExit("RED: nothing looks for Intel XeSS, so the menu never offers it")
     source = (d3d / "d3d_settings.cpp").read_text(encoding="utf-8")
     source = re.sub(r'#include "d3d_(?:internal|temporal)\.h"', "", source)   # (Direct3D's headers: the stand-ins above)
     declared = ("struct MkwVkHost { void (*output_picture)(uint32_t* width, uint32_t* height); };\n"
-                "namespace d3d { bool temporal_full_scale(); void logf(const char*, ...); }\n")
+                "namespace d3d { bool temporal_full_scale(); bool temporal_xess_runs(); void temporal_retry(); void logf(const char*, ...); }\n")
     with tempfile.TemporaryDirectory(prefix="longshot-d3d12-res-") as tmp:
         src, exe = Path(tmp) / "t.cpp", Path(tmp) / "t.exe"
         src.write_text(PROGRAM.replace("/* PRODUCTION */", declared + source), encoding="utf-8")

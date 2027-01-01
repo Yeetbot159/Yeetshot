@@ -232,6 +232,7 @@ int api_capabilities(LsCapabilities* out) {
     *out = LsCapabilities{};
     out->size = sizeof(LsCapabilities);
     out->layout = LS_CAPS_LAYOUT;
+    temporal_probe();   // (XeSS: looked for the first time the menu asks; offered from the answer on, the generation then another)
     const bool fsr3 = fsr3_state() != 3, xess = temporal_xess_runs(), made = fsr3 && fsr3fi_state() != 3;
     out->generation = 1 + fsr3 + 2 * xess + 4 * made;
     out->has = (fsr3 ? (uint32_t)LS_CAP_FSR3 : 0u) | (xess ? (uint32_t)LS_CAP_XESS | (uint32_t)LS_CAP_XESS_AA : 0u) |

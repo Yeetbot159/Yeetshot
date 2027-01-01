@@ -9,6 +9,7 @@
 #include "d3d_options.h"
 #include "d3d_settings.h"
 #include "d3d_temporal.h"
+#include "../vk/xess_rules.h"
 
 namespace mkwvk {
 extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp)
@@ -23,8 +24,9 @@ std::atomic<const LsSettings*> settings_at{nullptr};
 int settings_taken(const LsSettings* now) {
     if (!now || now->size != sizeof(LsSettings) || now->layout != LS_SETTINGS_LAYOUT) return 0;
     const LsSettings* before = settings_at.exchange(now, std::memory_order_acq_rel);   // (valid for the run: vk_api.h settings_apply)
+    if (before && (before->dlss != now->dlss || before->resolution != now->resolution)) temporal_retry();   // (as on Vulkan)
     if (!before || before->dlss != now->dlss || before->resolution != now->resolution || before->game_aa != now->game_aa) {
-        const int share = settings_scale(*now);
+        const int share = settings_scale(*now, temporal_xess_runs());
         logf("d3d12: settings: the 3D at %d.%02d %% of the output (Render resolution %d, Upscaler %d)%s; the game's own "
              "anti-aliasing %s",
              share / 100, share % 100, (int)now->resolution, (int)now->dlss,
@@ -43,6 +45,21 @@ bool game_aa_off() {
 uint32_t settings_anisotropy() {
     const LsSettings* s = settings_now();
     return s ? anisotropy_times(s->anisotropic_filtering) : 0;
+}
+
+/// RX_VK_XESS, as the Vulkan back end reads it (vk/xess_rules.h env_mode): -1 the row chooses, 0 no XeSS, 1 XeSS, 2 and up its Native AA
+static int xess_env() {
+    static const int env = mkwvk::xess_rules::env_mode(getenv("RX_VK_XESS"));
+    return env;
+}
+bool options_xess_never() { return xess_env() == 0; }
+bool options_xess() {
+    const LsSettings* s = settings_now();
+    return xess_env() >= 0 ? xess_env() > 0 : s && ur::is_xess(s->dlss);
+}
+bool options_xess_native() {
+    const LsSettings* s = settings_now();
+    return xess_env() >= 0 ? xess_env() > 1 : s && s->dlss == ur::XESS_AA;
 }
 
 bool options_fsr3() {
@@ -86,13 +103,13 @@ void settings_status(LsRendererStatus* out) {
         return;
     }
     out->dynres = 0;
-    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s);
+    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s, temporal_xess_runs());
     static_assert(LS_RES_VALUES == ur::kValues, "LsRendererStatus.render_size: one per Render resolution value");
     uint32_t ow = 0, oh = 0;
     if (mkwvk::host && mkwvk::host->output_picture) mkwvk::host->output_picture(&ow, &oh);
     for (int v = 0; v < LS_RES_VALUES; v++) {   // (the row's notes: the 3D's size at each value)
         uint32_t w = 0, h = 0;
-        ur::render_size(upscaler_here(s->dlss), v, ow, oh, w, h);
+        ur::render_size(upscaler_here(s->dlss, temporal_xess_runs()), v, ow, oh, w, h);
         out->render_size[v][0] = (uint16_t)std::min(w, 65535u), out->render_size[v][1] = (uint16_t)std::min(h, 65535u);
     }
 }

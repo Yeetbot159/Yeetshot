@@ -213,7 +213,7 @@ namespace {
 /// only once the chain is on, which takes here's 1 first)
 void probe_now() {
     const bool ok = xess_probe();
-    if (ok) xess_prebuild();
+    if (ok && options_xess()) xess_prebuild();   // (not for a menu that asks what to offer: a context takes video memory)
     here.store(ok ? 1 : 2);
 }
 
@@ -221,7 +221,7 @@ void probe_now() {
 
 void temporal_probe() {
     int expected = -1;
-    if (!here.compare_exchange_strong(expected, 0)) return;
+    if (options_xess_never() || !here.compare_exchange_strong(expected, 0)) return;
     std::thread(probe_now).detach();
 }
 

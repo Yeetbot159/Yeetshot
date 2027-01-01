@@ -61,6 +61,11 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12, a PC: Intel XeSS can be chosen in the menu again. Not tried with Intel's library.**
+  - Since the old renderer rows went (`d3d_menu_stubs.cpp`), `options_xess` always said no and nothing asked `temporal_probe`, so the row never offered XeSS, and `RX_VK_XESS` did nothing. Both now follow the settings (`d3d_settings.cpp`), and `api_capabilities` asks for the library once. XeSS has its own Render resolution steps, its Native AA the full size.
+  - `temporal_retry` had no caller either: an upscaler that failed stayed out for the whole run. The Upscaler and Render resolution rows call it, as on Vulkan.
+  - Test: `test_d3d12_render_resolution.py` (g++ and clang++). XeSS Frame Generation and XeLL still have no row here.
+  - **Next:** a PC with `libxess.dll` beside the game and `RX_D3D12=1`: choose Intel XeSS, then its Native AA, then another upscaler.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
