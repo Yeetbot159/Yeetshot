@@ -1999,8 +1999,11 @@ uint64_t inplace_words(uint64_t bytes, uint64_t avail) {
     return std::max<uint64_t>(std::min<uint64_t>(std::min(n, avail) / 4, 1ull << 27), 1);
 }
 
-/// The bytes of a binding of n that its pool must hold in one piece: a bare pointer's size is a guess far past its buffer
-uint64_t bind_need(uint64_t n, bool bare, bool written) { return !bare ? n : written ? std::min(n, kBareWritten) : 1; }
+/// The bytes of a binding of n that its pool must hold in one piece: a bare pointer's size is a guess far past its buffer. One a
+/// shader only reads is read anywhere up to there (storage_bare): kBareNeed, as much of it as there is room for
+uint64_t bind_need(uint64_t n, bool bare, bool written) {
+    return !bare ? n : written ? std::min(n, kBareWritten) : kBareNeed | n;
+}
 
 /// The range of guest memory storage_view binds in place for element k of descriptor d, [lo, hi); false: none in place
 bool inplace_range(const State& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k, uint64_t* lo,
