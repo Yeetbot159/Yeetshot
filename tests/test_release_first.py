@@ -1,5 +1,6 @@
 """A release has the machines before the pull requests' checks (scripts/ci/release_first.py, .github/workflows/release-first.yml): which
-checks are cancelled for it, which are started again after it, and that the workflow is the one that does it. Nothing is asked of GitHub.
+checks are cancelled for it, which are started again after it, and that the workflow is the one that does it. And the game-free checks run for a
+pull request that is ready for review, not for a draft (.github/workflows/checks.yml). Nothing is asked of GitHub.
 
     python -I -B tests/test_release_first.py
 """
@@ -20,8 +21,8 @@ def need(ok, why):
         raise SystemExit("FAIL: " + why)
 
 
-def check(i, status, conclusion=None, sha="a", event="pull_request", at="2027-01-02T11:00:00Z"):
-    return {"id": i, "status": status, "conclusion": conclusion, "head_sha": sha, "event": event, "updated_at": at}
+def check(i, status, conclusion=None, sha="a", event="pull_request", at="2027-01-02T11:00:00Z", made="2027-01-02T10:00:00Z"):
+    return {"id": i, "status": status, "conclusion": conclusion, "head_sha": sha, "event": event, "updated_at": at, "created_at": made}
 
 
 def release(status, event="workflow_dispatch", sha="r"):
@@ -45,9 +46,11 @@ ended = [check(10, "completed", "cancelled"),
          check(15, "completed", "cancelled", "d", at="2026-12-20T00:00:00Z"),
          check(16, "completed", "cancelled", "e", event="push"),
          check(17, "queued", None, "f"),
-         check(19, "completed", "cancelled", "g"), check(18, "completed", "success", "g")]
-heads = {"a", "b", "c", "d", "e", "f", "g"}
+         check(19, "completed", "cancelled", "g"), check(18, "completed", "success", "g"),
+         check(20, "completed", "cancelled", "h", made="2027-01-01T19:02:00Z")]               # (from before drafts had none)
+heads = {**dict.fromkeys("abcdefg", True), "h": True}
 need(rf.to_start([], ended, heads, NOW) == [10, 19], f"started again: {rf.to_start([], ended, heads, NOW)}, not 10 and 19 alone")
+need(rf.to_start([], ended, {**heads, "h": False}, NOW) == [10, 19, 20], "one that is ready for review is not started again")
 need(rf.to_start([release("queued")], ended, heads, NOW) == [], "checks are started again while the next release is built")
 
 flow = (ROOT / ".github/workflows/release-first.yml").read_text(encoding="utf-8")
@@ -59,4 +62,10 @@ need("types: [requested, completed]" in flow, "the workflow does not start as a 
 # (it may cancel and start runs: it takes no code and no text of a pull request's)
 need("permissions: {}" in flow and "contents: write" not in flow, "the workflow may do more than it has to")
 need("head_sha" not in flow and "head_branch" not in flow and "ref:" not in flow, "the workflow takes something of the run it follows")
+
+checks = (ROOT / ".github/workflows/checks.yml").read_text(encoding="utf-8")
+types = re.search(r"  pull_request:\n(?:    .*\n)*?    types: \[(.*?)\]", checks)
+need(types and {"opened", "synchronize", "reopened", "ready_for_review"} <= set(types[1].split(", ")), "a draft marked ready is not checked")
+job = re.search(r"\n  tests:\n(?:    .*\n|\n)*", checks)[0]
+need(re.search(r"^    if: github.event_name != 'pull_request' \|\| !github.event.pull_request.draft$", job, re.M), "the game-free checks run for a draft")
 print("a release has the machines before the pull requests' checks, which are started again after it")

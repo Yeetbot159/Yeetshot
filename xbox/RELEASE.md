@@ -11,6 +11,11 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
 
 ## Fixes in this nightly
+- **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
+  every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed
+  black until the next count, up to half a second later. Freed memory now counts as free at once, and the last pictures' images are used again.
+  Not seen on a console yet: tell us if the flashes are gone.
+- **A black scene after such a refusal:** a depth image made late started as "everything is hidden". It now starts as "nothing is in the way".
 - **Things that stayed missing after the memory was full:** a draw whose pipeline there was no memory to make was left out until you started YeetShot again.
   Now it is made as soon as there is memory. The same goes for data the game wrote into a part of its memory that had no copy yet: it is copied once there is room.
 - **Keeping track of memory the graphics processor wrote when the copy cache is full:** if a new copy replaced an older one while that safety cache was full,

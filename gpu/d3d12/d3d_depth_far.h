@@ -7,6 +7,7 @@
 #pragma once
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace d3d {
 
@@ -23,7 +24,13 @@ public:
         return lost_.insert_or_assign(gpu, gen).second;
     }
     /// A render target is made at it
-    void made(uint64_t gpu) { lost_.erase(gpu); }
+    void made(uint64_t gpu) { lost_.erase(gpu), refused_.erase(gpu); }
+    /// There was no room for one: what the game cleared there meanwhile is not in the one made next (d3d_texture.cpp depth_begins)
+    void refused(uint64_t gpu) {
+        if (refused_.size() >= kMost) refused_.clear();
+        refused_.insert(gpu);
+    }
+    bool was_refused(uint64_t gpu) const { return refused_.count(gpu) != 0; }
     /// Whether one is missing there, and since which generation
     bool missing(uint64_t gpu, uint32_t* gen) const {
         const auto it = lost_.find(gpu);
@@ -35,6 +42,7 @@ private:
     static constexpr size_t kMost = 4096;
     bool seen_ = false, far_is_one_ = false;
     std::unordered_map<uint64_t, uint32_t> lost_;
+    std::unordered_set<uint64_t> refused_;
 };
 
 }  // namespace d3d

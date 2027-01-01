@@ -4,11 +4,11 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 20:10 UTC)
+## Where things stand (2027-01-01, 19:55 UTC)
 - Branch `xbox-series-5gb` is the default branch. Merged safe PRs `#62`, `#63`, `#64`, `#69` (FSR 3.1 mip LOD bias), and `#74` (Xbox trigger rumble when direct rumble is on); fixed 4 CI test failures (`a382baaf`); guarded `committed_end()` and `pool_open()` in `gpu/d3d12/d3d_memory.cpp` against reading `PAGE_NOACCESS`/`PAGE_GUARD` committed spans (`cd328ff4`); wired **Save my pipeline list** in the in-game Insert menu (`Developer` tab) for D3D12 & Xbox (`356bc07e`); fixed the Series S `v4.4.0.197` `XBSC_XS.dll+0x9f5a0` OOM crash (`523fa9ff`); added zero-quality-loss memory reductions (`RX_D3D12_COPY_SKIP_ZERO` threshold lowered from 16 MB to 4 MB, finalized idle RT eviction at level 0 on memory-limited consoles via `released_console()`, idle RT recycle pool trimmed to 16 MB at level 1, and full-overwrite multi-mip/array target eviction in `targets_dead()`); and added the **Log storage** (`External (USB)` / `Internal`) option on the launcher's Advanced tab routing `launcher.log`, `longshot_log.txt`, `build.log`, and `crash_reports/`.
 - Separate test branch `xbox-occlusion-test` (`553d89f8`): re-synced with `xbox-series-5gb` (`523fa9ff`, including the `XBSC_XS.dll+0x9f5a0` OOM fix, in-game pipeline list export, `PAGE_NOACCESS` guard, widened UWP crash VEH, and `<cstdint>` fix), added lost-device/null guards in `gpu/d3d12/d3d_occlusion.cpp`, and dispatched a fresh non-nightly `Longshot-xbox-test` build (`xbox-nightly` untouched).
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
-- Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). Nightly run `53185669599` (#202, `a6879ed3`: the memory reductions and the Log storage option) was being built at 20:00 UTC; the one after it has the two fixes of the newest log entry. `xbox/RELEASE.md` stays at `v4.4.1.0`.
+- Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). **4.4.0.202** (`a6879ed3`, run `53185669599`: the memory reductions and the Log storage option) is out since 19:42 UTC, 4 assets; the one after it (run #203, `6a3eba4d`) has the two fixes of the newest log entry. `xbox/RELEASE.md` stays at `v4.4.1.0`.
 - **Console confirmations so far:**
   - Owner's `v4.4.0.193` Series S logs confirmed the handle-table fix (`handle tables: 6 of 384 elements are the game's`; feedback copies dropped from up to `17,314` in 5 s to `4–56` in 5 s).
   - Owner's `v4.4.0.197` Series S logs confirmed **zero-block skipping** (`open_pool 0x1068740000 (149 MB): split into 33 runs (81 MB opened, 0 MB holes left uncommitted, 68.4 MB zeros skipped, 0.0 MB pad-commit)`), **UWP `launcher_crash_veh`** (`15:24:12 CRASH: exception 0xc0000005 (write 0x0) at XBSC_XS.dll+0x9f5a0`), and **58.1 FPS** (`8,656` frames, peak `4,355 MB` of `5,120 MB`, 0 crashes) on the second run once shaders were cached. Visual confirmation of water and all other 4.3.0+ fixes is still pending. Never say a fix works before a tester has confirmed it.
@@ -19,6 +19,8 @@ from the game.
 | What | Known | Next step |
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
+| Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `no room for a render target` should be rare |
+| White, black or stretched ground tiles, a white bridge (the owner's videos) | In main too, so not the occlusion culling alone. Likely large pipelines that never begin near the limit | A log of such a run; whether the ground is right with Occlusion culling OFF |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
 | Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.185 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
 | Optimised copies made before 4.3.0.185 can hold wrong textures | Fixed in the tool (`bntx_mipdrop2.py`); a copy stays as it was made. Whether it explains the green cubes, the water or the white screen is **not** known: which of the game's files hold several textures can't be checked without the game | Ask testers with wrong textures for `optimised` in the ROMFS line of their log, and to make the copy again from the original, then Build |
@@ -49,7 +51,8 @@ from the game.
   workspace, the launcher's tests, and the renderer built and run on Windows' software device. It publishes nothing. A check that fails on purpose goes in its `KNOWN`, with why.
 - **Releases come before the pull requests' checks** (`.github/workflows/release-first.yml`, `scripts/ci/release_first.py`): as a release or a nightly is asked for, the
   checks of pull requests are cancelled, and started again by themselves once none is built. A cancelled check on a pull request is no failure of it. The checks of a push to
-  this branch go on.
+  this branch go on. **A draft gets no game-free checks** (the three `tests` jobs of `checks.yml`), only the Rust and the Windows one: they run as it is marked ready for review,
+  and for each push from then on.
 - **A renderer file's compile errors show here** with MinGW and a clone of microsoft/DirectX-Headers (`$H` its `include`): `x86_64-w64-mingw32-g++ -std=c++20 -fsyntax-only -w -fpermissive
   -I $H -I $H/directx -I gpu/d3d12 -I gpu -I gpu/vk -I gpu/vk/compat -I host -I . gpu/d3d12/<file>.cpp`. Errors about `rpcndr.h`, `assert_reports_` and
   `operator|(D3D12_RESOURCE_STATES` are the headers', not ours. The nightly is still the real build. `d3d_draw.cpp` needs `-I gpu/compat -I gpu/third_party/suyu
@@ -70,10 +73,21 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Black flashes (main): the cause in the code, fixed; not seen on a console.** The owner sent videos of the occlusion test build on a Series S, without logs.
+  - Seen: the 3D scene goes black for 0.18 to 0.4 s with the HUD still there, again and again. Square ground tiles are white, black or stretched, a bridge is white, a town is white for a while
+    after it loaded (113 shaders being made). Hundreds of draws left out per the overlay. White ground was in a video of a main build on 31 December too.
+  - Cause, from the code and an older log (303,855 targets refused, most of 0.1 MB, at 4,948 MB in use): with less than 150 MB left the pool of dead render targets was emptied at every present,
+    so each picture's targets were made again, each was added to `MemoryCount`, and **nothing took the ones let go off it** until the next count. In the new test 3,059 of 3,600 are refused
+    with 100 MB free. Now `MemoryCount::gone`, a pool of 32 MB and 3 presents at level 2 and above (`pressure_pool_keep`), and targets up to 1 MB may go to the limit itself while a pipeline is made.
+  - Found on the way: a depth target refused and then made in the same picture began as 0, the nearest, as the game's clear in between had gone nowhere: nothing of the scene passes the depth test.
+    It begins as the farthest now (`depth_begins`).
+  - Tests: `test_d3d12_target_churn.py` (new), `test_d3d12_depth_far.py`, both compilers, three deliberate breaks caught. `test_lifter` and the 117 checks that need the headers (`RX_CPM`) pass here.
+  - **Not solved: the white ground.** Likely its colour pipelines are large and never begin: at 4,948 MB only those up to some 92 KB of DXIL may (`pressure_holds`), and up to 246 waited in an older log.
+    A log of such a run tells: `large pipelines wait for memory`, `no room for a render target`, `left out`.
 - **Releases before the pull requests' checks; what was put off for want of memory is made after all; all commits since `fbcde479` read.**
   - The owner asked that releases always go first on GitHub. Nightly #202 had waited 13 minutes behind some ten pull requests' checks. GitHub has no priority for jobs, so
     `release-first.yml` cancels the pull requests' checks as a release is asked for and starts them again after it. It takes effect from its own push on; its own job still needs one
-    free machine. The night's run without anything new to build stops nothing. New check: `test_release_first.py`.
+    free machine. Seen at work with nightlies #202 and #203: ten checks made room within a minute, and seven were started again. The night's run without anything new to build stops nothing. New check: `test_release_first.py`.
   - Reading the newest commits: a pipeline skipped by `pipeline_memory()` (`523fa9ff`) ended as made, without a pipeline, so **what draws with it was missing until the app was
     started again**. It is now made when something asks for it, a second later at the earliest and while there is room (`d3d_draw.cpp` `pipe_job`, `pipe_again`; `SkippedPipelines` in
     `d3d_retry.h`). The log's line is now `pipeline is put off: no N MB free for the driver's compiler`.

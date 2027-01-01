@@ -8,6 +8,7 @@ name: Checks
 on:
   pull_request:
     branches: [xbox-series-5gb]
+    types: [opened, synchronize, reopened, ready_for_review]   # (the last: a draft's game-free checks run as it is marked ready)
   push:
     branches: [xbox-series-5gb]
     paths-ignore: [handover.md]   # (written several times a day, and no check reads what it says)
@@ -28,6 +29,8 @@ jobs:
   # skipped)
   tests:
     name: Game-free checks (${{ matrix.shard }})
+    # (not for a draft, three machines for each of its pushes: once it is ready for review)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     container: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b   # (scripts/linux/checks.Dockerfile's)
     timeout-minutes: 90
