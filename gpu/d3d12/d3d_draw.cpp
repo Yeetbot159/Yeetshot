@@ -5405,6 +5405,22 @@ ID3D12CommandSignature* draw_args_signature(const Program& p, bool indexed);
 void draw_args_issue(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan, const Program& p);
 }  // namespace
 
+/// (replay_mu) The exposure the game's last pass over the scene brightens it by (its fragment stage's c3 + 0x38), for the look at the
+/// picture: white with a huge one, the game measured the scene wrong; white with the usual one, the light itself is (RX_VK_EXPOSURE_LOG's word)
+static void exposure_look(const State& s, const Program& p) {
+    static std::unordered_map<uint64_t, bool> known;   // (by the program's number: only the frames looked at ask)
+    const auto [it, fresh] = known.try_emplace(s.prog.serial, false);
+    if (fresh) it->second = program_has_code(s, 0x73320e720a317817ull);
+    if (!it->second) return;
+    for (const Stage& st : p.stages)
+        if (st.nvn_stage == 1) {
+            const uint32_t w = stage_cbuf_word(s, st, 3, 0x38);
+            float f;
+            std::memcpy(&f, &w, 4);
+            picture_watch_exposure(f);
+        }
+}
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -5427,6 +5443,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (p->mesh) return left(st_other, "a mesh program's draw that is no mesh draw");
+    if (picture_watch_looks()) exposure_look(s, *p);
     if (program_hung(p->key)) return left(st_other, "it hung the GPU in an earlier run");
     const CrumbFor crumb("a draw", p->key);
     static const char* const only_draw_key = getenv("RX_D3D12_ONLY_DRAW_KEY");

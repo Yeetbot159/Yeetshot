@@ -725,6 +725,10 @@ uint32_t vmap_generation();   // changes with every mapping of a virtual pool's 
 // ---- d3d_picture_watch.cpp: is the picture white, black or no number, and where on its way? ----
 /// (replay_mu, once the game's upscale is drawn) The scene it took and what came of it, in a frame to look at
 void picture_watch_scene(const nvn_tex& scene, const nvn_tex& upscaled);
+bool picture_watch_looks();                      // (replay_mu) whether this frame is looked at
+void picture_watch_exposure(float exposure);     // what the game's last pass brightens it by
+/// (replay_mu) Whether a pool's parts stayed apart for want of room in the last seconds while a shader reads on past one (pool_widen)
+bool pools_read_short();
 /// (replay_mu, a present, the lists open) What is shown: src's w x h texels at x, y
 void picture_watch_shown(Target* src, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 /// (replay_mu, a present, its lists sent: the GPU is past them at `value`) The looks that are done, told where something is wrong

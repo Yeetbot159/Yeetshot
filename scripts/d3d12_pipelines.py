@@ -7,7 +7,7 @@ pipelines_to_share.txt (gpu/d3d12/d3d_drawshare.h says how it is written), and p
 
     python -I scripts/d3d12_pipelines.py read <file>...        what each holds, and what is wrong with it
     python -I scripts/d3d12_pipelines.py add <name> <file>...  the files' pipelines put with <name>'s
-    python -I scripts/d3d12_pipelines.py gather                the .txt files attached to the issue's comments put with their
+    python -I scripts/d3d12_pipelines.py gather                the .txt files attached to the issue and its comments put with their
                                                                writers' (each package is built after it; text in the comment itself
                                                                is taken too; GITHUB_TOKEN is used where it is set; reading needs none)
     python -I scripts/d3d12_pipelines.py merge --out <file>    every source as one text, what most players sent first: xbox/app/build.ps1
@@ -33,6 +33,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "assets" / "pipeline_states" / "d3d12"
 REPO, ISSUE = "Yeetbot159/Yeetshot", 60
+ISSUES = (ISSUE, 83)   # (and the reports players put their file in instead)
 SEEN, HIDDEN, ELEMENTS = 98, 20, 97   # (words of a table's row: d3d_drawshare.h)
 EACH_MOST, MOST, PART = 8000, 12000, 2048   # (a player's, the package's, one part's pipelines)
 TEXT_MOST = 2 << 20
@@ -255,7 +256,12 @@ def fetch(url, most, token=None):
 
 
 def comments_of(issue, fetch=fetch):
+    """The issue's own text, as its first comment, then its comments"""
     token = os.environ.get("GITHUB_TOKEN")
+    try:
+        yield json.loads(fetch(f"https://api.github.com/repos/{REPO}/issues/{issue}", 32 << 20, token))
+    except (OSError, Bad) as e:
+        print(f"issue {issue}: its text was not read: {e}")
     for page in range(1, 51):
         some = json.loads(fetch(f"https://api.github.com/repos/{REPO}/issues/{issue}/comments?per_page=100&page={page}", 32 << 20, token))
         yield from some
@@ -272,7 +278,8 @@ def gather(folder, issue, fetch=fetch):
         if user.get("type") != "User" or not NAME.fullmatch(name):
             continue
         texts = [body]
-        for url in re.findall(r"https://github\.com/user-attachments/files/\d+/[\w.-]+\.txt", body)[:8]:
+        urls = dict.fromkeys(re.findall(r"https://github\.com/user-attachments/files/\d+/[\w.-]+\.txt", body))
+        for url in sorted(urls, key=lambda u: "pipelines" not in u)[:8]:   # (a report has its logs there too)
             try:
                 texts.append(fetch(url, TEXT_MOST).decode("utf-8", "replace"))
             except (OSError, Bad) as e:
@@ -289,6 +296,16 @@ def gather(folder, issue, fetch=fetch):
     return new
 
 
+def gather_all(folder, issues, fetch=fetch):
+    new = 0
+    for issue in issues:
+        try:
+            new += gather(folder, issue, fetch)
+        except (OSError, Bad) as e:
+            print(f"issue {issue} was not read: {e}")
+    return new
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--dir", type=Path, default=SOURCES)
@@ -297,7 +314,7 @@ def main():
     add = does.add_parser("add")
     add.add_argument("name")
     add.add_argument("files", nargs="+", type=Path)
-    does.add_parser("gather").add_argument("--issue", type=int, default=ISSUE)
+    does.add_parser("gather").add_argument("--issue", type=int, nargs="+", default=ISSUES)
     does.add_parser("merge").add_argument("--out", type=Path, required=True)
     does.add_parser("check")
     a = p.parse_args()
@@ -312,7 +329,7 @@ def main():
             print(f"{a.name}: {source_add(a.dir, a.name, states)} new")
         return 1 if bad else 0
     if a.does == "gather":
-        print(f"{gather(a.dir, a.issue)} new pipelines")
+        print(f"{gather_all(a.dir, a.issue)} new pipelines")
     if a.does == "merge":
         states = merged(a.dir)
         said = f"{len(states)} pipelines of {len(list(a.dir.glob('*.txt')))} players"

@@ -8,6 +8,7 @@ with stand-ins for Direct3D:
 - a black flash in the midst of a picture is told as it is over, with what was left out before it and in it; a fade, a menu or a dark
   place is none;
 - a look reads nine places inside the part that is shown, each into a place of its own, and only once the GPU is past it.
+- a white picture's line has the game's exposure, now and while there was a picture, and whether shaders' pointer reads are cut short.
 And the present and every way the game's upscale is drawn call it. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_picture_watch.py [--cxx g++]
@@ -126,6 +127,10 @@ void logf(const char* f, ...) { char b[600]; va_list v; va_start(v, f); vsnprint
 Target* held[2]{};
 std::string left_now;
 std::string left_out_lately() { return left_now; }
+bool read_short = false;
+bool pools_read_short() { return read_short; }
+bool picture_watch_looks();
+void picture_watch_exposure(float);
 Target* target_held(const nvn_tex* t) { return held[t->id]; }
 void picture_watch_scene(const nvn_tex&, const nvn_tex&);
 void picture_watch_shown(Target*, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -207,10 +212,12 @@ int main(int argc, char**) {
     s.e5 = true, held[0] = &s, held[1] = &u;
     uint64_t value = 0;
     int64_t number = 0;
+    float exposure = 2.5f;
     std::map<uint64_t, std::vector<std::function<void()>>> sent;
     const auto frame = [&](int64_t ms, uint64_t behind) {   // (the GPU is `behind` presents late)
         clock_now += ms * 1'000'000, number++, value++;
         looked.clear(), written.clear();
+        if (picture_watch_looks() && !std::isnan(exposure)) picture_watch_exposure(exposure);
         picture_watch_scene(scene, up);
         picture_watch_shown(&o, 320, 180, 640, 360);
         sent[value] = std::move(list), list.clear();
@@ -240,6 +247,19 @@ int main(int argc, char**) {
     o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080);
     for (int i = 0; i < 40; i++) frame(2500, 0);
     NEED(lines.size() == 2 && lines[1].find("there again") != std::string::npos);
+    // (white again, and why: the brightness the game chose, beside the one it had; the pools cut short)
+    lines.clear(), exposure = 9000, read_short = true;
+    o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFFFFFFFF);
+    for (int i = 0; i < 40; i++) frame(2500, 0);
+    NEED(lines.size() == 1 && lines[0].find("; the game's exposure is 9e+03, and was 2.5 with a picture; what shaders read through a pointer is cut short") != std::string::npos);
+    o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080), exposure = 2.5f, read_short = false;
+    for (int i = 0; i < 40; i++) frame(2500, 0);
+    lines.clear(), exposure = NAN;   // (its last pass was not drawn)
+    o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFFFFFFFF);
+    for (int i = 0; i < 40; i++) frame(2500, 0);
+    NEED(lines.size() == 1 && lines[0].find("; the game's exposure is not known, and was 2.5 with a picture") != std::string::npos && lines[0].find("cut short") == std::string::npos);
+    o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080);
+    for (int i = 0; i < 40; i++) frame(2500, 0);
     Target lost = made(DXGI_FORMAT_R11G11B10_FLOAT, 853, 480, 0);   // (a flash of the scene, the HUD's picture still there)
     lines.clear(), left_now = "2 no pipeline";
     for (int i = 0; i < 12; i++) frame(50, 2);
@@ -266,4 +286,9 @@ with tempfile.TemporaryDirectory() as d:
         need(r.returncode == 0 and "ok" in r.stdout, f"the picture {arg}: " + r.stdout + r.stderr)
 need("left_lately.note(why)" in block(source("d3d_draw.cpp"), "bool left(std::atomic<int64_t>& counter, const char* why) {"),
      "a flash's line can't say what was left out")
+draw = block(source("d3d_draw.cpp"), "static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {")
+need("if (picture_watch_looks()) exposure_look(s, *p);" in draw, "no draw tells the look the game's exposure")
+need("0x73320e720a317817ull" in source("d3d_draw.cpp"), "the game's last pass is not known by its code")
+widen = block(source("d3d_memory.cpp"), "void pool_widen(Opened& o, uint64_t gpu, uint64_t to) {")
+need("if (!done) read_short_at = now;" in widen, "a pool whose parts stay apart is not told to the look")
 print("PASS: the log says when the picture is white, black or no number, and where it became so")

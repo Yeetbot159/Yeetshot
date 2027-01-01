@@ -2795,6 +2795,12 @@ void program_wait(const Program& p) {
     work_add(kWorkWaitProgram, work_clock() - t0);
 }
 
+bool program_has_code(const State& s, uint64_t key) {   // stamp:
+    std::lock_guard<std::mutex> lk(shader_mu);   // stamp:
+    const std::vector<Code>& of = codes_of(s);   // stamp:
+    return std::any_of(of.begin(), of.end(), [key](const Code& c) { return c.key == key; });   // stamp:
+}   // stamp:
+
 void program_released(const nvn_prog* p) {
     if (!p) return;
     std::lock_guard<std::mutex> lk(shader_mu);

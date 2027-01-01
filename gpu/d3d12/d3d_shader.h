@@ -133,6 +133,8 @@ MadeAhead stage_ahead(const Program& p, const Stage& st);
 /// color_types: the render targets' Shader::AttributeType (Float, SignedInt, UnsignedInt), for the fragment outputs. failed: null
 /// for a program that does not translate, that program is put there (what its front end found of it is whole)
 const Program* program_for(const State& s, bool compute, const uint8_t color_types[8], const Program** failed = nullptr);
+/// Whether the bound program has the stage whose code has this key (the Vulkan back end's program_code_keys)
+bool program_has_code(const State& s, uint64_t key);   // stamp:
 /// (rings_line) RX_D3D12_MEMOS' counts since the last call: programs found in the memo, asked; answers found, asked
 void memo_counts(int64_t out[4]);
 void program_released(const nvn_prog* p);

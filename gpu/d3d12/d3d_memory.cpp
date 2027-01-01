@@ -731,6 +731,8 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     return opened_it;
 }
 
+int64_t read_short_at = 0;   // (replay_mu; work_clock: when pool_widen last found no room, pools_read_short)
+
 /// (replay_mu) A shader reads a split pool from gpu on up to `to` through a pointer whose size nobody knows (kBareNeed): one
 /// buffer made of the part gpu is in and all there are up to there. A view reaches no further than its buffer, and past it a shader
 /// reads 0. The game's froxel fog finds its light probes up to ~130 MB past such a pointer and takes an overbright constant where
@@ -763,6 +765,7 @@ void pool_widen(Opened& o, uint64_t gpu, uint64_t to) {
     const bool room = !limit || used + (needs >> 20) + kSpareMb <= limit;
     const uint64_t had = at ? at->hi - gpu : 0;   // (at goes with part_open)
     const bool done = room && part_open(o, a, b, hr, &added);
+    if (!done) read_short_at = now;
     static int told, refused;
     if (done ? told++ < 32 : refused++ < 16)
         logf("d3d12: pool %#llx (%llu MB): a shader reads on from %#llx through a pointer, past the %.1f MB of its part: %zu parts %s "
@@ -1461,6 +1464,8 @@ void pools_fill() {
 }
 
 }  // namespace
+
+bool pools_read_short() { return read_short_at && work_clock() - read_short_at < 5'000'000'000; }
 
 void pools_present(int64_t number) {
     pools_fill();

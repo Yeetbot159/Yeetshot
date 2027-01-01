@@ -108,6 +108,7 @@ struct Device {
 };
 struct { Device* dev = new Device; uint64_t signaled = 0; bool lost = false; } dev;
 uint64_t limit_mb = 0;
+int64_t read_short_at = 0;
 uint64_t memory_limit_mb() { return limit_mb; }
 uint64_t process_memory_mb() { return in_use >> 20; }
 uint64_t committed_bytes_in(uint64_t, uint64_t) { return 0; }
@@ -378,11 +379,13 @@ int main() {
     limit_mb = (in_use >> 20) + 40;
     CHECK(reads(fbase + 8192) == there(fbase + 8192));
     CHECK(opened[fbase]->split && opened[fbase]->subs.size() == 3 && !reads(far_probe));
+    CHECK(read_short_at);   // (the look at a white picture is told)
+    read_short_at = 0;
     limit_mb = 0;
     CHECK(!reads(far_probe));
     clock_ns += 3'000'000'000;
     CHECK(reads(near_probe) == there(near_probe) && reads(far_probe) == there(far_probe) && there(far_probe));
-    CHECK(opened[fbase]->subs.size() == 1 && retired.size() == 1);
+    CHECK(opened[fbase]->subs.size() == 1 && retired.size() == 1 && !read_short_at);
     close();
     // once: no draw after it copies anything, and what comes to be past the parts there were is in the room past them
     const int64_t f_copied = copied;

@@ -171,9 +171,14 @@ with tempfile.TemporaryDirectory() as d:
 
     def fetch(url, most, token=None):
         asked.append(url)
+        if "/issues/404" in url:
+            raise OSError("404")
         if "/comments?" in url:
             page = int(url.rsplit("=", 1)[1])
             return json.dumps(comments[(page - 1) * 100:page * 100]).encode()
+        if url.endswith("/issues/83"):   # (a report with its file in its own text, after more others than are read)
+            others = " ".join(f"https://github.com/user-attachments/files/{n}/crash_{n}.txt" for n in range(100, 120))
+            return json.dumps(comment(83, "eve", others + " " + link.format(1))).encode()
         if url not in files:
             raise OSError("404")
         return files[url].encode()
@@ -182,6 +187,9 @@ with tempfile.TemporaryDirectory() as d:
     need(tool.gather(kept, 60, fetch) == 1300 and sorted(f.name for f in kept.iterdir()) == ["Bob-2.txt", "ann.txt"], "the issue's files are taken in wrongly")
     need(not any("example.org" in u for u in asked) and sum("/comments?" in u for u in asked) == 2, "another address was asked, or not every comment was read")
     need(tool.gather(kept, 60, fetch) == 0, "taken in again, they are new again")
+    need(tool.gather(d / "report", 83, fetch) == 2200 and (d / "report" / "eve.txt").exists(), "a file in an issue's own text is not taken in")
+    need(tool.ISSUES[0] == tool.ISSUE and 83 in tool.ISSUES, "a report players put their file in is not read")
+    need(tool.gather_all(d / "all", (404, 60), fetch) == 1300, "an issue that can't be read keeps the others out")
     all_of = tool.merged(kept)
     need(len(all_of) == 1000 and set(all_of) == set(states[:1000]) and set(all_of[:300]) == set(states[600:900]), "what both players sent does not come first")
     need(tool.read(tool.write(all_of))[0] == all_of, "the merged list does not read")
