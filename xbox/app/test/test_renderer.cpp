@@ -16,7 +16,9 @@
 #include <dxgi1_6.h>
 #include <dxguids/dxguids.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +29,7 @@
 #include <vector>
 
 #include "../../../gpu/d3d12/d3d_prepare_api.h"
+#include "../../../gpu/vk/ui_draw.h"
 #include "../../../gpu/vk/vk_api.h"
 #include "../dcomp_shim.h"
 #include "../modules.h"
@@ -115,6 +118,31 @@ int64_t now_ns() {
     return int64_t(double(a.QuadPart) / double(f.QuadPart) * 1e9);
 }
 
+// (the game's overlays: one quad over the picture's last corner, of 50 % linear grey, a plain one or a gradient between two of it)
+std::atomic<int> menu{0};   // (0 none, 1 plain, 2 a gradient)
+const MkwUiFrame* ui_present(const MkwUiInput*, uint32_t w, uint32_t h, MkwUiOutput*) {
+    static MkwUiQuad quad;
+    static MkwUiClip clip;
+    static MkwUiBatch batch;
+    static MkwUiFrame f;
+    if (!menu) return nullptr;
+    const float right = float(w), bottom = float(h);
+    quad = {}, clip = {}, batch = {};
+    const float box[4] = {right - 64, bottom - 64, right, bottom}, grey[4] = {0.5f, 0.5f, 0.5f, 1};
+    memcpy(quad.rect, box, sizeof box), memcpy(quad.color, grey, sizeof grey);
+    clip.rect[2] = clip.round[2] = right, clip.rect[3] = clip.round[3] = bottom;
+    if (menu == 2) {
+        quad.kind = MKW_UI_QUAD_GRADIENT, memcpy(quad.border_color, grey, sizeof grey);
+        quad.uv[0] = right - 32, quad.uv[1] = bottom - 32, quad.uv[2] = quad.uv[3] = 64;
+    }
+    batch.kind = MKW_UI_BATCH_QUADS, batch.count = 1;
+    f = {};
+    static uint64_t serial;
+    f.version = MKW_UI_VERSION, f.width = w, f.height = h, f.serial = ++serial;
+    f.quads = &quad, f.nquads = 1, f.clips = &clip, f.nclips = 1, f.batches = &batch, f.nbatches = 1;
+    return &f;
+}
+
 MkwVkHost make_host() {
     MkwVkHost h{};   // (what is not here is null: the renderer asks before it calls)
     h.version = MKWVK_API_VERSION;
@@ -135,6 +163,7 @@ MkwVkHost make_host() {
     h.gpu_pools = gpu_pools;
     h.maps_generation = h.vmap_generation = [] { return uint32_t(1); };
     h.options_path = [] { return ""; };
+    h.ui_present = ui_present;
     return h;
 }
 
@@ -222,6 +251,40 @@ HRESULT STDMETHODCALLTYPE my_present(IDXGISwapChain3* s, UINT sync, UINT flags) 
     if (FAILED(hr)) printf("Present(%u, %#x) failed: %#lx\n", sync, flags, (unsigned long)hr), failures++;
     else presents++;
     return hr;
+}
+
+// ---- HDR10: a TV as the app answers for it (dcomp_shim.h), and the colours the swapchain is given ----
+std::atomic<int> tv{int(lx::dcomp::HdrScreen::offered)}, tv_wanted{-1};
+lx::dcomp::HdrScreen tv_asked(int want) { return tv_wanted = want, lx::dcomp::HdrScreen(tv.load()); }
+std::atomic<int> colours{DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709}, colours_asked{0};
+std::atomic<bool> colours_refused{false};
+// (not passed on: whether DXGI takes them is this machine's matter)
+HRESULT(STDMETHODCALLTYPE* real_colours)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE);
+HRESULT STDMETHODCALLTYPE my_colours(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE c) {
+    colours_asked++;
+    if (colours_refused && c != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709) return DXGI_ERROR_UNSUPPORTED;
+    return colours = c, S_OK;
+}
+double pq(double nits) {   // (SMPTE ST 2084)
+    const double l = pow(std::clamp(nits / 10000, 0.0, 1.0), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * l) / (1 + 18.6875 * l), 78.84375);
+}
+// An sRGB colour (0 to 1) as the HDR row's Expanded shows it, in 10 bits: to light, its highlights (past 60 % of white) up to the
+// peak, Rec. 2020's colours, the peak the limit
+uint32_t expanded(double r, double g, double b, double white, double peak) {
+    const auto light = [](double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); };
+    r = light(r), g = light(g), b = light(b);
+    const double over = std::clamp((0.2126 * r + 0.7152 * g + 0.0722 * b - 0.6) / 0.4, 0.0, 1.0), up = white * (1 + (peak / white - 1) * over * over);
+    double wide[3] = {(0.6274 * r + 0.3293 * g + 0.0433 * b) * up, (0.0691 * r + 0.9195 * g + 0.0114 * b) * up, (0.0164 * r + 0.0880 * g + 0.8956 * b) * up};
+    const double y = 0.2627 * wide[0] + 0.6780 * wide[1] + 0.0593 * wide[2], down = y > peak ? peak / y : 1;
+    uint32_t to = 3u << 30;
+    for (int i = 0; i < 3; i++) to |= uint32_t(pq(wide[i] * down) * 1023 + 0.5) << (10 * i);
+    return to;
+}
+bool near_(uint32_t a, uint32_t b, int by) {   // (two 10-bit colours)
+    for (int i = 0; i < 30; i += 10)
+        if (abs(int(a >> i & 1023) - int(b >> i & 1023)) > by) return false;
+    return true;
 }
 
 // (--own-swapchain: what the renderer asks of a composition swapchain and nothing else; the buffers are textures)
@@ -319,6 +382,7 @@ HRESULT STDMETHODCALLTYPE my_composition(IDXGIFactory6* f, IUnknown* q, const DX
         IDXGISwapChain3* s3 = nullptr;
         NEED(SUCCEEDED((*to)->QueryInterface(IID_PPV_ARGS(&s3))));
         patch(s3, 8, my_present, &real_present);
+        patch(s3, 38, my_colours, &real_colours);   // (SetColorSpace1)
         s3->Release();
     }
     return hr;
@@ -553,6 +617,7 @@ int main(int argc, char** argv) {
     lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
     lx::modules::set_win32(no_desktop);
     lx::dcomp::set_show(show);
+    lx::dcomp::set_display_hdr(tv_asked);
 
     const std::string kept = std::string(argv[1]) + "\\cache", list = std::string(argv[1]) + "\\longshot_shaders.bin";
     CreateDirectoryA(kept.c_str(), nullptr);
@@ -990,7 +1055,103 @@ int main(int argc, char** argv) {
             NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
             if (again == 1) printf("frame generation: a smaller picture's images made once\n");
             else printf("FAILED: frame generation: a smaller picture's images made %d times in 12 frames\n", again), failures++;
+
+            // HDR10 with it: the made frame goes through the same pass as the game's (the scene 0x40, 0xFF, 0, the HUD red)
+            static LsSettings bright = rows[3];
+            bright.hdr = 1, bright.hdr_paper_white = 200, bright.hdr_peak_brightness = 1000, bright.hdr_contrast = 100;
+            tv = int(lx::dcomp::HdrScreen::on);
+            CHECK(s.r->settings_apply(&bright, &bright) == 1);
+            int was = 0;
+            for (int go = 0; go < 4; go++) {
+                was = presents;
+                s.r->nvn_submit_q(&hud_handle, 1, 1);
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            }
+            const uint32_t scene = expanded(0x40 / 255.0, 1, 0, 200, 1000), red_ = expanded(1, 0, 0, 200, 1000);
+            const bool both = presents == was + 2 && near_(before_pixel[0], scene, 6) && near_(last_pixel[0], scene, 6) &&
+                              near_(before_pixel[1], red_, 6) && near_(last_pixel[1], red_, 6);
+            if (both) printf("frame generation in HDR10: a made frame %08x %08x, the game's %08x %08x\n", before_pixel[0], before_pixel[1], last_pixel[0], last_pixel[1]);
+            else printf("FAILED: frame generation in HDR10: %d presents, the made frame shows %08x and %08x, the game's %08x and %08x, not %08x and %08x\n",
+                        presents - was, before_pixel[0], before_pixel[1], last_pixel[0], last_pixel[1], scene, red_), failures++;
+            CHECK(s.r->settings_apply(&rows[3], &rows[3]) == 1);
         }
+    }
+    // the HDR row: the picture SDR until the TV is in its HDR10 mode, then Expanded with the overlays at the paper white, and SDR again
+    // for a TV that leaves it, a swapchain that refuses the colours (asked once, until the row was Off) and the row's Off
+    {
+        using Tv = lx::dcomp::HdrScreen;
+        static LsSettings rows[8]{};   // (read for the rest of the run)
+        int k = 0;
+        const nvn_tex t = texture(kPool, 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        const auto row = [&](int hdr, int white, int peak) {
+            LsSettings& now = rows[k++];
+            now.size = sizeof now, now.layout = LS_SETTINGS_LAYOUT, now.hdr = hdr;
+            now.hdr_paper_white = white, now.hdr_peak_brightness = peak, now.hdr_contrast = 100;
+            CHECK(s.r->settings_apply(&now, &now) == 1);
+        };
+        // a frame cleared to a colour (0 to 255 each). hdr: what it must be shown as; why: the status's line
+        const auto frame = [&](const char* what, int r_, int g_, int b_, bool hdr, int white, int peak, int why) {
+            Commands c;
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &t;
+            c.add(NOP_SET_RT, rt);
+            c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {r_ / 255.0f, g_ / 255.0f, b_ / 255.0f, 1.0f}});
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_present(&t, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            const uint32_t sdr = uint32_t(r_) | uint32_t(g_) << 8 | uint32_t(b_) << 16 | 0xFF000000u;
+            const uint32_t want = hdr ? expanded(r_ / 255.0, g_ / 255.0, b_ / 255.0, white, peak) : sdr;
+            const uint32_t over = uint32_t(pq(0.5 * white) * 1023 + 0.5), grey = over | over << 10 | over << 20;
+            const bool middle = hdr ? near_(last_pixel[0], want, 1) : last_pixel[0] == want;
+            // (the overlays' colours have 8 bits a channel, some 4 of 1023 here)
+            const bool corner = !menu ? last_pixel[1] == last_pixel[0] : hdr ? near_(last_pixel[1], grey, 5) : abs(int(last_pixel[1] & 255) - 188) <= 1;
+            LsRendererStatus st{};
+            const bool told = s.r->renderer_status(&st) == 1 && st.hdr_sdr_why == why && !st.hdr_native && !!(st.render_state & HOS_RENDER_HDR) == hdr;
+            const bool format = last_desc.Format == (hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM) &&
+                                colours == (hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+            if (middle && corner && told && format) printf("HDR10: %s: %08x %08x\n", what, last_pixel[0], last_pixel[1]);
+            else printf("FAILED: HDR10: %s: %08x and %08x, not %08x and (the overlay's) %08x; the swapchain's format %d, colours %d; the status %s (%d)\n", what,
+                        last_pixel[0], last_pixel[1], want, grey, int(last_desc.Format), int(colours), told ? "right" : "wrong", st.hdr_sdr_why), failures++;
+        };
+        tv = int(Tv::offered);
+        row(0, 200, 1000);
+        frame("the row Off", 255, 255, 255, false, 200, 1000, 0);
+        CHECK(tv_wanted == 0);
+        const int asked_before = colours_asked;
+        row(1, 200, 1000), tv = int(Tv::asked);
+        frame("the TV asked", 255, 255, 255, false, 200, 1000, 0);
+        CHECK(tv_wanted == 1 && colours_asked == asked_before);
+        LsCapabilities caps{};
+        CHECK(s.r->capabilities(&caps) == 1 && (caps.has & LS_CAP_HDR));
+        tv = int(Tv::on);
+        frame("white", 255, 255, 255, true, 200, 1000, 0);
+        frame("mid grey", 128, 128, 128, true, 200, 1000, 0);
+        frame("red", 255, 0, 0, true, 200, 1000, 0);
+        frame("black", 0, 0, 0, true, 200, 1000, 0);
+        row(1, 100, 600);
+        frame("white at 100 and 600 nits", 255, 255, 255, true, 100, 600, 0);
+        menu = 1, frame("an overlay", 128, 128, 128, true, 100, 600, 0);
+        menu = 2, frame("an overlay's gradient", 128, 128, 128, true, 100, 600, 0);
+        tv = int(Tv::refused);
+        menu = 1, frame("an overlay, the TV out of it", 128, 128, 128, false, 100, 600, 4);
+        menu = 0, tv = int(Tv::on), colours_refused = true;
+        frame("the colours refused", 255, 255, 255, false, 100, 600, 4);
+        colours_refused = false;
+        const int asked_then = colours_asked;
+        frame("not asked again", 255, 255, 255, false, 100, 600, 4);
+        CHECK(colours_asked == asked_then && tv_wanted == 0);
+        row(0, 100, 600);
+        frame("the row Off again", 255, 255, 255, false, 100, 600, 0);
+        row(2, 100, 600);
+        frame("Native, shown as Expanded", 255, 255, 255, true, 100, 600, 0);
+        row(0, 100, 600);
+        frame("and Off", 255, 255, 255, false, 100, 600, 0);
+        tv = int(Tv::none), frame("a TV without it", 255, 255, 255, false, 100, 600, 0);
+        CHECK(s.r->capabilities(&caps) == 1 && !(caps.has & LS_CAP_HDR));
     }
     int64_t shown = 0, draws = 0;
     int w = 0, h = 0;

@@ -236,7 +236,7 @@ def translator_headers(spirv_headers):
 def own_headers(spirv_headers):
     """What the back end's objects depend on besides their sources: this folder's headers, the seam's and the shared ones they
     include, the vendored ones, and the translator's"""
-    out = [os.path.join(HERE, f) for f in os.listdir(HERE) if f.endswith(".h")]
+    out = [os.path.join(HERE, f) for f in os.listdir(HERE) if f.endswith((".h", ".inc"))]
     out += tree(os.path.join(HERE, "shaders"))   # (back_diff_comp_spv.h)
     out += [os.path.join(VK, f) for f in ("vk_api.h", "vk_present_rect.h", "switches.h", "switches.def", "vk_paths.h",
                                           "hold_gpu.h", "page_table_census.h", "auto_settings.h", "xess_rules.h",
@@ -250,6 +250,7 @@ def own_headers(spirv_headers):
     out += tree(ZSTD) + tree(os.path.join(ROOT, "third_party", "stb"))
     out.append(os.path.join(VK, "shaders", "movie_upscale_comp_spv.h"))   # (d3d_draw.cpp's upscale stand-in)
     out += [os.path.join(VK, "shaders", f) for f in ("fixed_share_upscale_comp_spv.h", "sharpen_comp_spv.h")]   # (d3d_upscale.cpp's)
+    out.append(os.path.join(VK, "shaders", "hdr_encode_comp_spv.h"))   # (d3d_hdr.cpp's)
     out += [os.path.join(VK, "shaders", f) for f in ("dlss_prep_comp_spv.h", "dlss_out_comp_spv.h")]   # (d3d_temporal.cpp's)
     out += [os.path.join(VK, "shaders", f) for f in os.listdir(os.path.join(VK, "shaders")) if f.startswith("fsr3_")]   # (d3d_fsr3.cpp's)
     out += [os.path.join(GPU, "render", f) for f in ("rx_nvn.h", "nvn_api.h")]

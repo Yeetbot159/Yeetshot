@@ -1,9 +1,10 @@
 // (longshot) The Direct3D 12 back end's window: a flip-model swapchain, the presented texture copied into it, and the control
 // bridge's frame counts and shots (host/control.c). M1 (docs/d3d12.md, section 10): the swapchain's buffers take the presented
-// picture's size and format and DXGI stretches them to the window; the scaling pass (black bars, the aspect ratio, HDR) comes
+// picture's size and format and DXGI stretches them to the window; the scaling pass (black bars, the aspect ratio) comes
 // with the first shaders (M2).
 #include "d3d_draw.h"
 #include "d3d_framegen.h"
+#include "d3d_hdr.h"
 #include "d3d_options.h"
 #include "d3d_recorder.h"
 #include "d3d_ui.h"
@@ -55,6 +56,7 @@ Ref<IDXGISwapChain3>& swap = *new Ref<IDXGISwapChain3>;
 HANDLE waitable;
 UINT sw_w, sw_h;
 DXGI_FORMAT sw_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+bool sw_hdr;   // (its colours are HDR10's: d3d_hdr.cpp)
 Ref<ID3D12Resource> buffers[kMaxBuffers];
 D3D12_CPU_DESCRIPTOR_HANDLE buffer_views[kMaxBuffers];
 UINT latency_set;   // (the frame latency the swapchain was given)
@@ -281,9 +283,10 @@ bool swap_make(UINT w, UINT h) {
     return buffers_get();
 }
 
-// (replay_mu) the buffers in another size or format: with the GPU done with them
-bool swap_resize(UINT w, UINT h, DXGI_FORMAT f) {
+// (replay_mu) the buffers in another size, format or colours: with the GPU done with them
+bool swap_resize(UINT w, UINT h, DXGI_FORMAT f, bool hdr) {
     gpu_wait(cmd_flush());
+    rec::settle();   // (the recorder holds a buffer until it made its view: a second resize in one present failed on it)
     for (auto& b : buffers) b.reset();
     if (!device_ok(swap->ResizeBuffers(swap_buffers(), w, h, f, swap_flags(xefg_proxy())), "IDXGISwapChain::ResizeBuffers")) {
         buffers_get();   // (as they were: the overlays, and the next picture's try, have buffers)
@@ -291,6 +294,7 @@ bool swap_resize(UINT w, UINT h, DXGI_FORMAT f) {
     }
     sw_w = w, sw_h = h, sw_format = f;
     logf("d3d12: the swapchain's buffers are %ux%u now (DXGI format %d)", w, h, (int)f);
+    sw_hdr = hdr_colours(swap.get(), hdr) && hdr;   // (after each ResizeBuffers)
     menu_swapchain_made();
     return buffers_get();
 }
@@ -594,11 +598,18 @@ static bool present_between(pass_image::Image& im, const mkwvk::PresentSourceRec
     const UINT i = swap->GetCurrentBackBufferIndex();
     ID3D12GraphicsCommandList* c = cmd();
     if (!c || !buffers[i]) return false;
-    std::vector<D3D12_RESOURCE_BARRIER> b;
-    pass_image::to(im, D3D12_RESOURCE_STATE_COPY_SOURCE, b), pass_image::flush_barriers(c, b);
-    barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
-    c->CopyResource(buffers[i].get(), im.res.get()), list_copied();
-    barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+    const auto state = [&](D3D12_RESOURCE_STATES to) {
+        std::vector<D3D12_RESOURCE_BARRIER> b;
+        if (ID3D12GraphicsCommandList* l = cmd()) pass_image::to(im, to, b), pass_image::flush_barriers(l, b);
+    };
+    if (sw_hdr) {
+        if (!hdr_draw({im.res.get(), im.format, 0, 0, im.width, im.height, state}, buffers[i].get())) return false;
+    } else {
+        state(D3D12_RESOURCE_STATE_COPY_SOURCE);
+        barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
+        c->CopyResource(buffers[i].get(), im.res.get()), list_copied();
+        barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+    }
     menu_frame(buffers[i].get(), buffer_views[i], sw_format, sw_w, sw_h, r.w, r.h);
     const uint64_t gpu = cmd_flush();
     rec::settle();
@@ -668,8 +679,15 @@ void present(const nvn_tex* t, const int crop[4]) {
         int64_t blocked = 0;    // (the time the frame's presents waited)
         ID3D12Resource* drawn_over = nullptr;   // (RX_D3D12_SHOT_MENU: the buffer the picture and the overlays went to)
         if (swap && !dev.lost) {
-            if (picture && (r.w != sw_w || r.h != sw_h || family != sw_format)) swap_resize(r.w, r.h, family);
-            const bool shown = picture && r.w == sw_w && r.h == sw_h && family == sw_format;
+            // (the HDR row: the picture drawn into an HDR10 swapchain, d3d_hdr.cpp; else copied into one of its own format. Without a
+            // picture the swapchain stays as it is)
+            bool hdr = hdr_present(swap.get(), uwp, xefg_proxy(), picture ? r.w : 0, picture ? r.h : 0);
+            const auto fits = [&] {
+                return r.w == sw_w && r.h == sw_h && hdr == sw_hdr && (hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : family) == sw_format;
+            };
+            if (picture && !fits() && swap_resize(r.w, r.h, hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : family, hdr) && hdr && !sw_hdr)
+                hdr = false, swap_resize(r.w, r.h, family, false);   // (HDR10's colours were refused: SDR from this picture on)
+            const bool shown = picture && fits();
             // (frame generation: the frame half way between the one before and this one is presented first, d3d_framegen.cpp)
             if (pass_image::Image* const half = framegen_frame(shown ? src : nullptr, r, number - 1, &pace)) {
                 between = present_between(*half, r, pace.made, &blocked);
@@ -677,8 +695,12 @@ void present(const nvn_tex* t, const int crop[4]) {
             }
             const UINT i = swap->GetCurrentBackBufferIndex();
             ID3D12GraphicsCommandList* c = cmd();
-            if (c && buffers[i]) {
-                if (shown) {
+            const bool drawn = shown && sw_hdr && c && buffers[i] &&
+                               hdr_draw({src->res.get(), family, r.x, r.y, r.w, r.h, [src](D3D12_RESOURCE_STATES to) { target_state(src, to); }},
+                                        buffers[i].get());
+            if (drawn) c = cmd();   // (its views may have sent the list on)
+            if (c && buffers[i] && !drawn) {
+                if (shown && !sw_hdr) {
                     target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
                     barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
                     D3D12_TEXTURE_COPY_LOCATION to{}, from{};

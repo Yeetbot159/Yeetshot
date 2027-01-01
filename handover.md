@@ -118,6 +118,13 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **HDR10 out on Direct3D 12: the HDR row's Expanded. Off at the start; not run in the game, on a real GPU or on a TV.**
+  The Vulkan back end's pass over the finished picture, into a 10-bit swapchain (`gpu/d3d12/d3d_hdr.cpp`); made frames too, and the menu at the
+  paper white. The app asks the TV for its HDR10 mode (`xbox/app/platform.cpp`, `hdr_mode.h`), through its `dcomp.dll`, so no game has to be built
+  again. It keeps one image while on (8 MB at 1920x1080), none while off. Checked: `tests/test_d3d12_hdr.py`, and the renderer test's pictures in
+  HDR10 (`test_renderer.cpp`: a stand-in TV and swapchain). For a console: does the log list HDR10 modes (`HDR: the TV is at ...`)? If it says 0
+  on an HDR TV, the package may need the `hevcPlayback` capability, which also changes the app's memory, so it is left out until somebody knows.
+  Also `gpu/d3d12/build.py` now builds the overlays' painter again when its `.inc` changes: it did not.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

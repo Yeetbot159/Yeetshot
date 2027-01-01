@@ -15,6 +15,7 @@ namespace longshot_xbox::dcomp {
 namespace {
 
 std::atomic<Show> g_show{nullptr};
+std::atomic<DisplayHdr> g_display_hdr{nullptr};
 
 // (COM objects by hand: a vtable of dcomp.h's slots, IUnknown's three first. The slots Dozen does not call answer
 // E_NOTIMPL; on x64 one calling convention serves every signature)
@@ -159,9 +160,15 @@ HRESULT WINAPI DCompositionCreateDevice(IUnknown*, REFIID, void** out) {
     return S_OK;
 }
 
+int WINAPI LongshotDisplayHdr(int want) {
+    const DisplayHdr ask = g_display_hdr.load();
+    return int(ask ? ask(want) : HdrScreen::none);
+}
+
 }  // namespace
 
 void set_show(Show show) { g_show = show; }
+void set_display_hdr(DisplayHdr ask) { g_display_hdr = ask; }
 
 bool presented(IUnknown* swapchain) {
     IDXGISwapChain* s = nullptr;
@@ -193,6 +200,7 @@ int create_vk_surface(void* instance, void* surface_out) {
 
 void* lookup(const char* name) {
     if (name && !strcmp(name, "DCompositionCreateDevice")) return (void*)DCompositionCreateDevice;
+    if (name && !strcmp(name, "LongshotDisplayHdr")) return (void*)LongshotDisplayHdr;
     return nullptr;
 }
 

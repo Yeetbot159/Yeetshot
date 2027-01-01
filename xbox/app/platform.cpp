@@ -22,9 +22,11 @@
 #include <mutex>
 #include <new>
 #include <optional>
+#include <vector>
 
 #include "dcomp_shim.h"
 #include "gamepad_keys.h"
+#include "hdr_mode.h"
 #include "speakers.h"
 #include "waited_call.h"
 
@@ -150,6 +152,67 @@ void log_kept(const char* utf8) {
     if (!utf8) return;
     log_line(utf8);
     if (g_log) g_log(utf8);
+}
+
+// ---- HDR10 on the TV, as the renderer wants it (dcomp_shim.h HdrScreen, hdr_mode.h) ----
+namespace wgdc = winrt::Windows::Graphics::Display::Core;
+hdr::Screen g_hdr;
+
+hdr::Mode hdr_mode(const wgdc::HdmiDisplayMode& m) {
+    return {m.ResolutionWidthInRawPixels(), m.ResolutionHeightInRawPixels(), m.RefreshRate(),
+            m.ColorSpace() == wgdc::HdmiDisplayColorSpace::BT2020, m.IsSmpte2084Supported()};
+}
+// (the TV's HDR10 mode of the size and refresh it has now; null: none. The window's thread, as the next)
+wgdc::HdmiDisplayMode hdr_find(const wgdc::HdmiDisplayInformation& hdmi, bool say) {
+    const auto now = hdmi ? hdmi.GetCurrentDisplayMode() : nullptr;
+    if (!now) return nullptr;
+    std::vector<wgdc::HdmiDisplayMode> modes;
+    std::vector<hdr::Mode> plain;
+    int of_hdr = 0;
+    for (const auto& m : hdmi.GetSupportedDisplayModes()) modes.push_back(m), plain.push_back(hdr_mode(m)), of_hdr += plain.back().bt2020 && plain.back().pq;
+    const hdr::Mode is = hdr_mode(now);
+    const int at = hdr::pick(plain, is);
+    if (say) {
+        char line[200];
+        std::snprintf(line, sizeof line, "HDR: the TV is at %ux%u, %.3f Hz; the console lists %zu modes, %d of them HDR10%s", is.width, is.height,
+                      is.hz, modes.size(), of_hdr, at < 0 ? ", none of this size and refresh" : "");
+        log_kept(line);
+    }
+    return at < 0 ? nullptr : modes[size_t(at)];
+}
+// (asks the console for what is wanted now, and does not wait for the TV: that can take seconds)
+void hdr_ask() {
+    using winrt::Windows::Foundation::AsyncStatus;
+    const bool on = g_hdr.wanted();
+    const int number = g_hdr.asked(on ? hdr::HdrScreen::asked : hdr::HdrScreen::offered);
+    try {
+        const auto hdmi = wgdc::HdmiDisplayInformation::GetForCurrentView();
+        if (!on) {
+            if (hdmi) hdmi.SetDefaultDisplayModeAsync();
+            return log_kept("HDR: the TV is given its own mode back");
+        }
+        const auto mode = hdr_find(hdmi, true);
+        if (!mode) return void(g_hdr.ended(number, hdr::HdrScreen::none));
+        hdmi.RequestSetCurrentDisplayModeAsync(mode, wgdc::HdmiDisplayHdrOption::Eotf2084).Completed([number](const auto& op, AsyncStatus s) {
+            bool there = false;
+            try { there = s == AsyncStatus::Completed && op.GetResults(); } catch (...) {}
+            if (g_hdr.ended(number, there ? hdr::HdrScreen::on : hdr::HdrScreen::refused))
+                log_kept(there ? "HDR: the TV is in its HDR10 mode" : "HDR: the console refused the TV's HDR10 mode");
+        });
+    } catch (winrt::hresult_error const& e) {
+        char line[96];
+        std::snprintf(line, sizeof line, "HDR: the TV could not be asked (0x%08X)", unsigned(e.code().value));
+        if (g_hdr.ended(number, hdr::HdrScreen::refused)) log_kept(line);
+    } catch (...) { g_hdr.ended(number, hdr::HdrScreen::refused); }
+}
+void hdr_post() {
+    try {
+        if (g_window) g_window.Dispatcher().RunAsync(CoreDispatcherPriority::Normal, [] { hdr_ask(); });
+    } catch (...) {}
+}
+hdr::HdrScreen display_hdr(int want) {
+    if (want >= 0 && g_hdr.want(want != 0)) hdr_post();
+    return g_hdr.now();
 }
 
 void message(const char* title, const char* utf8) {
@@ -391,8 +454,12 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
         const double scale = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
         const auto b = window.Bounds();
         if (const int w = int(b.Width * scale), h = int(b.Height * scale); w > 0 && h > 0) g_width = w, g_height = h;
+        // (whether the HDR row has anything to offer on this TV. Nothing is asked of it yet)
+        const bool hdr10 = hdr_find(winrt::Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView(), false) != nullptr;
+        g_hdr.asked(hdr10 ? hdr::HdrScreen::offered : hdr::HdrScreen::none);
         return true;
     });
+    dcomp::set_display_hdr(display_hdr);
     g_table.version = LONGSHOT_UWP_PLATFORM_VERSION;
     g_table.window_size = window_size;
     g_table.refresh_mhz = refresh_mhz;
@@ -440,8 +507,14 @@ void platform_on_suspend() {
     for (auto& k : g_keys) k = 0;                               // (and a button let go meanwhile sends no event)
     push(LONGSHOT_UWP_EV_SUSPEND);
 }
-void platform_on_resume() { push(LONGSHOT_UWP_EV_RESUME); }
-void platform_on_close(bool again) { push(LONGSHOT_UWP_EV_CLOSE, again ? 1 : 0); }
+void platform_on_resume() {
+    if (g_hdr.wanted()) hdr_post();   // (another app, or the console's own pages, may have had the TV in another mode meanwhile)
+    push(LONGSHOT_UWP_EV_RESUME);
+}
+void platform_on_close(bool again) {
+    if (g_hdr.close()) hdr_post();   // (the TV's own mode again, for what the console shows next)
+    push(LONGSHOT_UWP_EV_CLOSE, again ? 1 : 0);
+}
 void platform_window(winrt::Windows::UI::Core::CoreWindow const& window) { g_window = window; }
 void platform_restart() {
     using winrt::Windows::ApplicationModel::Core::AppRestartFailureReason;

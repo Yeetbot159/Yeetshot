@@ -2,6 +2,7 @@
 // same shared source, with D3D12 textures and upload. The game side now owns the Insert menu and the mods' UI; this
 // file draws the list it makes (gpu/vk/ui_draw.h) over the swapchain buffer. The GPU half is in d3d_ui_paint_gpu.inc.
 #include "d3d_ui_paint.h"
+#include "d3d_hdr.h"   // (hdr_white)
 #include "d3d_recorder.h"
 
 #include <algorithm>

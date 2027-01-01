@@ -17,6 +17,7 @@
 #include "d3d_framegen.h"
 #include "d3d_fsr3.h"
 #include "d3d_fsr3fi.h"
+#include "d3d_hdr.h"
 #include "d3d_temporal.h"
 #include "d3d_ui.h"
 
@@ -226,16 +227,16 @@ int api_output_trial_publish(uint64_t, void (*)(void*, uint64_t), void*) { retur
 void api_nvn_present_trial(const nvn_tex*, const int[4], uint64_t) {}
 int api_settings_apply(const LsSettings* now, const LsSettings*) { return settings_taken(now); }   // (1: the snapshot taken)
 int api_capabilities(LsCapabilities* out) {
-    // (what the menu offers: AMD FSR 3.1 unless its passes were refused, Intel XeSS where its library is. The rest stays 0: no first
-    // start's choices, no sizes and no Auto (this PC) from here)
+    // (what the menu offers: AMD FSR 3.1 unless its passes were refused, Intel XeSS where its library is, HDR where the
+    // display has it. The rest stays 0: no first start's choices, no sizes and no Auto (this PC) from here)
     if (!out || !dev.dev) return 0;
     *out = LsCapabilities{};
     out->size = sizeof(LsCapabilities);
     out->layout = LS_CAPS_LAYOUT;
-    const bool fsr3 = fsr3_state() != 3, xess = temporal_xess_runs(), made = fsr3 && fsr3fi_state() != 3;
-    out->generation = 1 + fsr3 + 2 * xess + 4 * made;
+    const bool fsr3 = fsr3_state() != 3, xess = temporal_xess_runs(), made = fsr3 && fsr3fi_state() != 3, hdr = hdr_offered();
+    out->generation = 1 + fsr3 + 2 * xess + 4 * made + 8 * hdr;
     out->has = (fsr3 ? (uint32_t)LS_CAP_FSR3 : 0u) | (xess ? (uint32_t)LS_CAP_XESS | (uint32_t)LS_CAP_XESS_AA : 0u) |
-               (made ? (uint32_t)LS_CAP_FSR3_FG | (uint32_t)LS_CAP_FRAMEGEN : 0u);
+               (made ? (uint32_t)LS_CAP_FSR3_FG | (uint32_t)LS_CAP_FRAMEGEN : 0u) | (hdr ? (uint32_t)LS_CAP_HDR : 0u);
     out->framegen_most = made ? 1 : 0;
     out->vendor = dev.vendor;
     out->auto_preset_off = 1;
@@ -255,6 +256,7 @@ int api_renderer_status(LsRendererStatus* out) {
     out->render_state = mkwvk::ui_modal() ? HOS_RENDER_MENU_OPEN : 0;
     if (const LsSettings* s = settings_now()) out->fg_running = (uint8_t)std::clamp((int)s->frame_generation, 0, 2);
     out->fg_maker = framegen_making() ? 3 : 0;   // (vk_framegen.h FgMaker: FSR 3.1)
+    hdr_status(out);
     settings_status(out);   // (the 3D's scale: the Render resolution and Upscaler rows)
     return 1;
 }
