@@ -61,6 +61,9 @@ block(text["d3d_draw.cpp"], "bool texture_view(").index(told[0][1])
 module = text["d3d_texture_packs.cpp"]
 order(block(module, "PackImage* next_image(uint32_t* side) {"), "next_image", "decoded_bytes >= most().decoded", "packs::side_now(", "if (!*side) return nullptr;",
       "packs::one_more(images.bytes(), most())", "return nullptr;")
+thread = block(module, "void decode_thread() {")
+if "img->" in thread[thread.index("if (said"):]:
+    sys.exit("decode_thread: an image is read after the lock is let go, when the replay may have freed it")
 order(block(module, "bool texture_made(PackImage& img) {"), "texture_made", "memory_room(", "CreateCommittedResource(")
 
 with tempfile.TemporaryDirectory() as d:

@@ -4,7 +4,9 @@ and a clear of some color channels is drawn.
 They cleared the whole target whatever the scissor was, and those of some channels were left out. gpu/d3d12/d3d_clear_rect.h is run here: the scissor of a target at the game's size
 and of one held smaller (RX_D3D12_MAX_RT_DIM), one partly or wholly outside, one without a size (all of the target); and what a clear does
 with it: nothing, a part, or the whole with no rectangle. Then the source: both clears ask, and the clear of a part of a depth is not
-kept as the depth the target was cleared to. No GPU, driver or game file; xbox/app/test/test_renderer.cpp looks at the pixels.
+kept as the depth the target was cleared to. A masked clear whose pipeline
+has no memory left for the driver's compiler is left out, and asked for again by the next one. No GPU, driver or game file;
+xbox/app/test/test_renderer.cpp looks at the pixels.
 
 python -I -B tests/test_d3d12_clear_rect.py [--cxx g++]
 """
@@ -27,6 +29,13 @@ replay = (ROOT / "gpu/d3d12/d3d_replay.cpp").read_text(encoding="utf-8")
 CUT = (block(replay, "ClearPart clear_cut(const Queue& q, const Attachment& a, D3D12_RECT& r) {") + "\n" +
        block(replay, "void clear_color(Queue& q, const nvn_p_clear_color& c) {") + "\n" +
        block(replay, "void clear_ds(Queue& q, const nvn_p_clear_ds& c) {"))
+
+# (the pipeline of a masked clear: the memory is asked for before the clear is noted as tried)
+masked = block((ROOT / "gpu/d3d12/d3d_draw.cpp").read_text(encoding="utf-8"),
+               "bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r) {")
+asked, noted, made = (masked.find(s) for s in ("!memory_there(pipeline_bytes(", "made.try_emplace(", "CreateGraphicsPipelineState("))
+if not 0 < asked < noted < made:
+    raise SystemExit("FAILED: clear_color_masked makes its pipeline without asking for the memory first, or remembers that there was none")
 
 PROGRAM = r"""
 #include "d3d_clear_rect.h"

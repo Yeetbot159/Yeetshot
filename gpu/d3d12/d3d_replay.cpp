@@ -616,7 +616,9 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
     case NOP_REPORT_COUNTER:
         if (const auto* c = payload<nvn_p_counter>(h)) {
             homes_stream_write(c->addr, 16, "a counter's report");
+            const size_t before = p.retire->ops.size();
             occ_reported(q, *p.retire, *c, report(*c));
+            if (gpu_copies_on() && p.retire->ops.size() > before) late.add(p.value, c->addr, 8);   // (its count comes late)
         }
         break;
     case NOP_RESET_COUNTER:
@@ -732,6 +734,10 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
             }
             diag_pass(Pass::copies);
             if (auto b = copy_t2b(*c, q.s.copy_stride)) {
+                if (gpu_copies_on()) {   // (late too: no copy of the GPU's may overtake it)
+                    uint64_t dst = 0, size = 0;
+                    texels_range(*b, &dst, &size), late.add(p.value, dst, size);
+                }
                 p.retire->ops.push_back({Deferred::texels, 0, c->buf, 0, nullptr, p.retire->texels.size()});
                 p.retire->texels.push_back(std::move(b));
             }

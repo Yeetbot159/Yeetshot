@@ -34,7 +34,7 @@ a = p.parse_args()
 replay = (D3D / "d3d_replay.cpp").read_text(encoding="utf-8")
 queries = (D3D / "d3d_occlusion.cpp").read_text(encoding="utf-8")
 cut = {
-    "@REPORT@": between(replay, "std::mutex occ_mu;", "void clear_color(Queue& q"),
+    "@REPORT@": between(replay, "std::mutex occ_mu;", "/// The part of a bound target that the game's clear reaches"),
     "@DEFERRED@": block(replay, "struct Deferred {") + ";",
     "@ASK@": block(queries, "void occ_ask(OccRun& run, bool colour, bool depth) {") + "\n" + block(queries, "void occ_asked() {"),
 }

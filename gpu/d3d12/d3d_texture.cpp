@@ -3038,8 +3038,8 @@ std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride) {
     bd.Width = r.held(), bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1, bd.SampleDesc.Count = 1;
     bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     ID3D12GraphicsCommandList* c = cmd();
-    if (!c || FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                      IID_PPV_ARGS(b->buf.put()))))
+    if (!c || !memory_room(bd.Width, "a texture-to-buffer copy") ||
+        FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(b->buf.put()))))
         return left_out("no memory for a texture-to-buffer copy");
     name_object(b->buf.get(), "a texture-to-buffer copy's texels");
     h.state(D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -3061,8 +3061,10 @@ std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride) {
     return b;
 }
 
+void texels_range(const TexelsBack& b, uint64_t* dst, uint64_t* size) { *dst = b.rows.dst, *size = b.rows.span(); }
+
 void texels_back(TexelsBack& b, uint64_t* dst, uint64_t* size) {
-    *dst = b.rows.dst, *size = b.rows.span();
+    texels_range(b, dst, size);
     void* p = nullptr;
     const D3D12_RANGE all{0, (SIZE_T)b.rows.held()}, none{0, 0};
     if (dev.lost || FAILED(b.buf->Map(0, &all, &p)) || !p) return;

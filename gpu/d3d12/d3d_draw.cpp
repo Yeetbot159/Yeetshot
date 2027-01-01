@@ -6458,13 +6458,16 @@ bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], cons
     const int kind = type == (uint8_t)Shader::AttributeType::UnsignedInt ? 1 : type == (uint8_t)Shader::AttributeType::SignedInt ? 2 : 0;
     ClearStage& fs = fragment[kind];
     if (!vertex.ready("vertex stage", CLEAR_VERT_SPV, sizeof CLEAR_VERT_SPV / 4, 0)) return false;
-    if (!(kind == 1   ? fs.ready("unsigned stage", CLEAR_U_FRAG_SPV, sizeof CLEAR_U_FRAG_SPV / 4, 4)
-          : kind == 2 ? fs.ready("signed stage", CLEAR_I_FRAG_SPV, sizeof CLEAR_I_FRAG_SPV / 4, 4)
-                      : fs.ready("fragment stage", CLEAR_F_FRAG_SPV, sizeof CLEAR_F_FRAG_SPV / 4, 4)))
+    if (!(kind == 1   ? fs.ready("unsigned stage", CLEAR_U_FRAG_SPV, sizeof CLEAR_U_FRAG_SPV / 4, 1)
+          : kind == 2 ? fs.ready("signed stage", CLEAR_I_FRAG_SPV, sizeof CLEAR_I_FRAG_SPV / 4, 1)
+                      : fs.ready("fragment stage", CLEAR_F_FRAG_SPV, sizeof CLEAR_F_FRAG_SPV / 4, 1)))
         return false;
     const UINT samples = (UINT)std::max(a.t->d.samples, 1);
     static std::unordered_map<uint64_t, Ref<ID3D12PipelineState>> made;   // (by format, samples and mask; null: the driver did not make it)
-    const auto [it, first] = made.try_emplace((uint64_t)a.format << 32 | samples << 8 | (uint32_t)mask);
+    const uint64_t key = (uint64_t)a.format << 32 | samples << 8 | (uint32_t)mask;
+    // (none left for the driver's compiler: it closes the app. This clear is left out, the next one asks again)
+    if (!made.count(key) && !memory_there(pipeline_bytes(vertex.p.stages[0].dxil.size() + fs.p.stages[0].dxil.size()), 0)) return false;
+    const auto [it, first] = made.try_emplace(key);
     if (first) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
         d.pRootSignature = root_graphics.get();

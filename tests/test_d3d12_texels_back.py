@@ -2,7 +2,9 @@
 
 Direct3D puts the rows into its buffer 256 bytes apart or a multiple of it, and each image at a multiple of 512. The game's rows follow
 each other, or lie its stride apart; what is between them is not the copy's and stays as it is. A 3-component format is held with 4 and
-loses the fourth. Every byte of the game's buffer is looked at, one before and one past it too. No GPU, driver or game file. That the
+loses the fourth. Every byte of the game's buffer is looked at, one before and one past it too. A copy with no
+memory for its buffer is left out; and with RX_D3D12_GPU_COPIES no copy of the GPU's overtakes what the CPU writes late. No GPU, driver or
+game file. That the
 GPU copies the right texels is xbox/app/test/test_renderer.cpp's.
 
 python -I -B tests/test_d3d12_texels_back.py [--cxx g++]
@@ -10,13 +12,27 @@ python -I -B tests/test_d3d12_texels_back.py [--cxx g++]
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from srccut import block  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--cxx", default="g++")
 a = p.parse_args()
+
+texture, replay = ((ROOT / "gpu/d3d12" / f).read_text(encoding="utf-8") for f in ("d3d_texture.cpp", "d3d_replay.cpp"))
+copy = texture[texture.index("a texture-to-buffer copy's stride is shorter than its rows"):]
+if not 0 < copy.find("!memory_room(bd.Width") < copy.find("CreateCommittedResource("):
+    raise SystemExit("FAILED: a texture-to-buffer copy makes its buffer without asking for the memory")
+ops = block(replay, "void op(Queue& q, Pending& p, const nvn_op_hdr* h) {")
+for what, begin, late in (("a texture's rows", "case NOP_COPY_T2B:", "late.add(p.value, dst, size)"), ("a report's count", "case NOP_REPORT_COUNTER:", "late.add(p.value, c->addr, 8)")):
+    part = ops[ops.index(begin):]
+    if late not in part[:part.index("break;")]:
+        raise SystemExit(f"FAILED: {what}, written late by the CPU, can be overtaken by a copy of the GPU's (RX_D3D12_GPU_COPIES)")
 
 PROGRAM = r"""
 #include "d3d_texels_back.h"

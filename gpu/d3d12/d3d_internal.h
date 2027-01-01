@@ -516,6 +516,7 @@ void copy_b2t(const nvn_p_copy_bt& p, int64_t stride);
 /// memory once the GPU passed the open list (d3d_texels_back.h); null for a copy left out
 struct TexelsBack;
 std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride);
+void texels_range(const TexelsBack& b, uint64_t* dst, uint64_t* size);   // (the game's bytes it will write within)
 void texels_back(TexelsBack& b, uint64_t* dst, uint64_t* size);   // (the retire thread; dst, size: the game's bytes it wrote within)
 /// (replay_mu) A texture's region into another's: a copy, or a multisampled one resolved (scaled or converting: left out)
 void copy_t2t(const nvn_p_copy_tt& p);

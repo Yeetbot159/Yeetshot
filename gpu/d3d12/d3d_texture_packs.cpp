@@ -159,6 +159,7 @@ void decode_thread() {
         int said = 0;
         const packs::Chain::Level top = ok ? chain.levels[0] : packs::Chain::Level{};
         const uint64_t bytes = chain.px.size();
+        const char *const name = img->name, *const mod = img->mod;   // (once it is decoded the replay may let it go: packs_frame)
         {
             std::lock_guard lk(packs_mu);
             if (ok) {
@@ -177,8 +178,8 @@ void decode_thread() {
             }
         }
         if (said && (said <= 8 || said % 100 == 0))
-            logf("d3d12: texture packs: %s from %s: %ux%u, held at %ux%u in %s: %.1f MB with its levels (%d so far)", img->name ? img->name : "?",
-                 img->mod ? img->mod : "?", size[0], size[1], top.w, top.h, top.row == top.w * 4 ? "RGBA8" : "blocks", (double)bytes / 1048576.0, said);
+            logf("d3d12: texture packs: %s from %s: %ux%u, held at %ux%u in %s: %.1f MB with its levels (%d so far)", name ? name : "?",
+                 mod ? mod : "?", size[0], size[1], top.w, top.h, top.row == top.w * 4 ? "RGBA8" : "blocks", (double)bytes / 1048576.0, said);
     }
 }
 
