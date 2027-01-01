@@ -1484,6 +1484,9 @@ Settings renderer_settings(const GamePlace& at) {
         const fs::path cache = lx::shader_cache_folder(local_folder);
         fs::create_directories(cache, ec);
         put(L"RX_D3D12_CACHE_DIR", fs::is_directory(cache, ec) ? cache.c_str() : nullptr);
+        const fs::path share_dir = !at.drive.empty() ? at.drive / "Longshot" : local_folder;
+        fs::create_directories(share_dir, ec);
+        put(L"RX_D3D12_SHARE_DIR", fs::is_directory(share_dir, ec) ? share_dir.c_str() : nullptr);
         S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
                (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +

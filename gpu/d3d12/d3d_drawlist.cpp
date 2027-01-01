@@ -448,4 +448,53 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     return PrepareEnd::kDone;
 }
 
+bool draw_share_export(const char* from, std::string* out_path, size_t* out_fresh) {
+    if (out_path) out_path->clear();
+    if (out_fresh) *out_fresh = 0;
+    std::string noted_bytes;
+    {
+        std::lock_guard<std::mutex> g(notes_mu);
+        const std::string src = cache_file("longshot_d3d12_draws.bin");
+        if (FILE* f = fopen(src.c_str(), "rb")) {
+            char buf[65536];
+            for (size_t n; noted_bytes.size() < (32u << 20) && (n = fread(buf, 1, sizeof buf, f)) > 0;) noted_bytes.append(buf, n);
+            fclose(f);
+        }
+    }
+    std::unordered_set<uint64_t> there;
+    for (const DrawState& s : shared_read()) there.insert(drawshare::name_of(s));
+    std::vector<DrawState> fresh;
+    for (const DrawState& s : drawshare::noted(noted_bytes))
+        if (!there.count(drawshare::name_of(s))) fresh.push_back(s);
+    if (fresh.empty()) {
+        logf("d3d12: shared pipelines: no new pipelines to share yet");
+        return false;
+    }
+    const std::string label = from && *from ? std::string(from) : std::string("D3D12");
+    const std::string text = std::to_string(fresh.size()) + " pipelines of " + label + "\n" + drawshare::part(fresh.data(), fresh.size());
+    std::string target;
+    if (const char* dir = getenv("RX_D3D12_SHARE_DIR"); dir && *dir) {
+        target = dir;
+        if (!target.empty() && target.back() != '\\' && target.back() != '/') target += '\\';
+        target += "pipelines_to_share.txt";
+    } else {
+        target = cache_file("pipelines_to_share.txt");
+    }
+    FILE* f = fopen(target.c_str(), "wb");
+    if (!f) {
+        logf("d3d12: shared pipelines: could not write %s", target.c_str());
+        return false;
+    }
+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size() && !fflush(f);
+    fclose(f);
+    if (!ok) {
+        logf("d3d12: shared pipelines: short write to %s", target.c_str());
+        return false;
+    }
+    if (out_path) *out_path = target;
+    if (out_fresh) *out_fresh = fresh.size();
+    logf("d3d12: shared pipelines: wrote %zu pipelines to %s", fresh.size(), target.c_str());
+    return true;
+}
+
 }  // namespace d3d
