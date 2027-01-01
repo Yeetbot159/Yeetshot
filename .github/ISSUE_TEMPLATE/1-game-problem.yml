@@ -1,0 +1,84 @@
+name: Game problem
+description: A crash, freeze, wrong graphics, low frame rate, sound or controls while playing
+title: "Game: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you: reports from real consoles are what this port needs most. Please try the [newest release](https://github.com/Yeetbot159/Yeetshot/releases) first and search the [open issues](https://github.com/Yeetbot159/Yeetshot/issues); if yours is there, add to it. English, please.
+
+        **Never attach game files, `romfs` or `exefs` folders, the built game, saves or a crash dump (`.dmp`): they hold the game's data.**
+  - type: dropdown
+    id: machine
+    attributes:
+      label: What you play on
+      options:
+        - Xbox Series X
+        - Xbox Series S
+        - Windows PC, Direct3D 12
+        - Windows PC, Vulkan
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: YeetShot version
+      description: As the launcher shows it. Say so if it is a nightly.
+      placeholder: 4.4.0.194 (nightly)
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem
+      options:
+        - It closes or crashes
+        - It stands still or the picture stays black or white
+        - Graphics (missing, black or wrong-coloured things, flicker)
+        - Low frame rate or stutter
+        - Sound
+        - Controls
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game, and how long you had played
+      placeholder: Hyrule Field, walking towards the castle, after about 40 minutes
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, what you expected, and the steps to get there. Does it happen every time?
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: Mode (Auto, Series S, Series X), the Graphics tab's rows you changed, whether you used Optimise ROMFS (and with which version), and whether you pressed Precompile first. On a PC, your graphics card and driver too.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Logs
+      description: From the `Longshot` folder of your USB drive, `launcher.log` and `longshot_log.txt`. If you started the game again since, `longshot_log_previous.txt` too. They hold no game files, but they name the folders on your drive, so look through them first.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or video
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open issues for it.
+          required: true
+        - label: I'm not attaching game files, the built game, saves or a crash dump.
+          required: true
