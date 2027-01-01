@@ -4,12 +4,13 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 11:57 UTC)
+## Where things stand (2027-01-01, 14:18 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
 - Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). Previous nightly was **4.4.0.196** (`ddd07622`, run `53124917120`, CodeFloe `53127056604`, website `53127056605`, `3769 pipelines of 2 players in longshot_d3d12_pipelines.txt`). Carries Batch 6 (`nn_os_sync.c` NULL guards & `UnlinkMultiWaitHolder` lock order), the Series S `v4.4.0.193` log fixes, Xbox UWP crash capture for issue 61, and the owner's 3,769 shared pipelines. `xbox/RELEASE.md` stays at `v4.4.1.0`.
 - **Console confirmations so far:** Owner's `v4.4.0.193` Series S logs confirmed the handle-table fix in logs (`handle tables: 6 of 384 elements are the game's`; feedback copies dropped from up to `17,314` in 5 s to `4–56` in 5 s). Visual confirmation of water and all other 4.3.0+ fixes is still pending. Never say a fix works before a tester has confirmed it.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines. Issue 60 was updated after 4.4.0.194 picked up 3,269 pipelines from `cainhofilho2018-blip`. Issue 61 was updated (comment `8279173313`) pointing `aaronm702563-ctrl` at nightly `v4.4.0.196` for low-level Xbox UWP crash capture and full logs.
+- **Open external PRs for the owner to review (left untouched):** `brushesm` opened 13 mergeable PRs against `xbox-series-5gb` at `12:59Z–13:04Z` — 3 ready for review (`#62` tests, `#63` CI checks, `#64` docs/templates) and 10 drafts (`#65`–`#74` D3D12/Xbox features).
 
 ## Open
 | What | Known | Next step |
@@ -61,6 +62,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Issue Watch Checks #5–#7.**
+  - Check #5 (`10:18:19Z`): 0 new issues; `#61` had known tester reply `8276947889` and owner reply `8278524662`.
+  - Check #6 (`12:18:10Z`): 0 new issues, 0 new external comments (only our `#61` comment `8279173313`).
+  - Check #7 (`14:18:10Z`): 0 new issues, 0 new issue comments; `brushesm` opened 13 mergeable PRs against `xbox-series-5gb` (`#62`–`#64` ready for review, `#65`–`#74` drafts). Left untouched for the owner to review.
 - **Batch 6: `host/nn_os_sync.c` NULL guards and `UnlinkMultiWaitHolder` lock race.**
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
