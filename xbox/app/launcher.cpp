@@ -1306,11 +1306,11 @@ LONG CALLBACK launcher_crash_veh(EXCEPTION_POINTERS* info) {
     if (!info || !info->ExceptionRecord || !info->ContextRecord || !S.file_now[0]) return EXCEPTION_CONTINUE_SEARCH;
     const EXCEPTION_RECORD* rec = info->ExceptionRecord;
     const DWORD code = rec->ExceptionCode;
-    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000094 && code != 0xC0000096 && code != 0xC00000FD &&
-        code != 0xC0000374 && code != 0xC0000409)
+    if (code != 0xC0000005 && code != 0xC0000006 && code != 0xC000001D && code != 0xC0000094 && code != 0xC0000096 &&
+        code != 0xC00000FD && code != 0xC0000374 && code != 0xC0000409 && code != 0xC0000602 && code != 0x80000003)
         return EXCEPTION_CONTINUE_SEARCH;
     static std::atomic<int> seen{0};
-    if (seen.fetch_add(1, std::memory_order_relaxed) >= 4) return EXCEPTION_CONTINUE_SEARCH;
+    if (seen.fetch_add(1, std::memory_order_relaxed) >= 16) return EXCEPTION_CONTINUE_SEARCH;
     const uint64_t rip = info->ContextRecord->Rip;
     const uint64_t rsp = info->ContextRecord->Rsp;
     const char* op = "fault";
@@ -1484,6 +1484,9 @@ Settings renderer_settings(const GamePlace& at) {
         const fs::path cache = lx::shader_cache_folder(local_folder);
         fs::create_directories(cache, ec);
         put(L"RX_D3D12_CACHE_DIR", fs::is_directory(cache, ec) ? cache.c_str() : nullptr);
+        const fs::path share_dir = !at.drive.empty() ? at.drive / "Longshot" : local_folder;
+        fs::create_directories(share_dir, ec);
+        put(L"RX_D3D12_SHARE_DIR", fs::is_directory(share_dir, ec) ? share_dir.c_str() : nullptr);
         S.note("D3D12 <5 GB profile: " + tuning.output_res + ", " +
                (tuning.vram_budget_mb > 0 ? std::to_string(tuning.vram_budget_mb) + " MB" : std::string("Auto")) +
                " VRAM / " + std::to_string(tuning.tex_budget_mb) + " MB tex, RT " + std::to_string(tuning.max_rt_dim) +

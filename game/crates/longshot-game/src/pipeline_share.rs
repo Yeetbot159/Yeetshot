@@ -353,6 +353,25 @@ fn values(facts: &LsPipelineList, list: &[u8], pipelines: u64) -> [String; 8] {
     ]
 }
 
+/// Counts pipelines in a D3D12 `YSP1 <count> <crc>` share file (`pipelines_to_share.txt`).
+fn ysp1_count(bytes: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut count: Option<u64> = None;
+    let mut ended = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line == "YSP1 end" {
+            ended = true;
+        } else if let Some(rest) = line.strip_prefix("YSP1 ") {
+            let n: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            if n > 0 {
+                count = Some(count.unwrap_or(0).saturating_add(n));
+            }
+        }
+    }
+    if ended { count } else { None }
+}
+
 /// The whole of a press, on its worker: the zip written, then the clipboard, the folder and the issue. `false`: not
 /// saved (the log says why).
 fn save() -> bool {
@@ -360,7 +379,25 @@ fn save() -> bool {
         host_sys::log::info("menu: Save my pipeline list: the renderer has no list");
         return false;
     };
-    let list = std::fs::read(c_text(&facts.path)).ok();
+    let path_str = c_text(&facts.path);
+    let list = std::fs::read(&path_str).ok();
+    if let Some(bytes) = list.as_deref()
+        && let Some(pipelines) = ysp1_count(bytes)
+    {
+        let headless = host_sys::paths::switch("HOS_HEADLESS").is_some_and(|v| v != "0");
+        let name = "pipelines_to_share.txt";
+        let served = crate::builder_link::save_download(name, bytes, !headless);
+        let folder = match &served {
+            Some(Some(saved)) => saved.words(),
+            Some(None) => {
+                host_sys::log::info(&format!("menu: Save my pipeline list: {name} could not be written"));
+                return false;
+            }
+            None => Path::new(&path_str).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
+        };
+        host_sys::log::info(&format!("menu: Save my pipeline list: {name}, {pipelines} pipelines, in {folder}"));
+        return true;
+    }
     let pipelines = match check_list(list.as_deref()) {
         Ok(n) => n,
         Err(why) => {

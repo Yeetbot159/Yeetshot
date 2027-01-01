@@ -195,6 +195,10 @@ for name, text in (("build.ps1", build), ("package.ps1", (ROOT / "xbox/app/test/
 step = flow[flow.index("Take in the pipelines players shared"):flow.index("Build the launcher + pack + sign")]
 need("continue-on-error: true" in step and "d3d12_pipelines.py gather" in step, "a bad file ends the build, or none is taken in")
 need(f"issues/{tool.ISSUE}\"" in (ROOT / "xbox/app/share_pipelines.h").read_text(encoding="utf-8"), "the app and the script name different issues")
+need("draw_share_export" in (ROOT / "gpu/d3d12/d3d_drawlist.cpp").read_text(encoding="utf-8"), "d3d_drawlist.cpp missing draw_share_export")
+need("api_pipeline_list" in (ROOT / "gpu/d3d12/d3d_api.cpp").read_text(encoding="utf-8"), "d3d_api.cpp missing api_pipeline_list")
+need("RX_D3D12_SHARE_DIR" in (ROOT / "xbox/app/launcher.cpp").read_text(encoding="utf-8"), "launcher.cpp missing RX_D3D12_SHARE_DIR")
+need("ysp1_count" in (ROOT / "game/crates/longshot-game/src/pipeline_share.rs").read_text(encoding="utf-8"), "pipeline_share.rs missing ysp1_count")
 for at in sorted(tool.SOURCES.glob("*.txt")):
     tool.source_read(at)
 print("PASS: pipelines go from a console's file through the issue into the package, and nothing else does")

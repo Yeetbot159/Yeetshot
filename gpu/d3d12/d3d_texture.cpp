@@ -3303,9 +3303,11 @@ bool memory_there(size_t bytes, int ms) {
     return false;
 }
 
-void pipeline_memory(size_t dxil) {
+bool pipeline_memory(size_t dxil) {
     static PipelineWaits waits;
-    waits.ended(memory_there(pipeline_bytes(dxil), waits.next()));
+    const bool there = memory_there(pipeline_bytes(dxil), waits.next());
+    waits.ended(there);
+    return there;
 }
 
 int memory_level() { return hard_limit_level(); }
