@@ -1306,11 +1306,11 @@ LONG CALLBACK launcher_crash_veh(EXCEPTION_POINTERS* info) {
     if (!info || !info->ExceptionRecord || !info->ContextRecord || !S.file_now[0]) return EXCEPTION_CONTINUE_SEARCH;
     const EXCEPTION_RECORD* rec = info->ExceptionRecord;
     const DWORD code = rec->ExceptionCode;
-    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000094 && code != 0xC0000096 && code != 0xC00000FD &&
-        code != 0xC0000374 && code != 0xC0000409)
+    if (code != 0xC0000005 && code != 0xC0000006 && code != 0xC000001D && code != 0xC0000094 && code != 0xC0000096 &&
+        code != 0xC00000FD && code != 0xC0000374 && code != 0xC0000409 && code != 0xC0000602 && code != 0x80000003)
         return EXCEPTION_CONTINUE_SEARCH;
     static std::atomic<int> seen{0};
-    if (seen.fetch_add(1, std::memory_order_relaxed) >= 4) return EXCEPTION_CONTINUE_SEARCH;
+    if (seen.fetch_add(1, std::memory_order_relaxed) >= 16) return EXCEPTION_CONTINUE_SEARCH;
     const uint64_t rip = info->ContextRecord->Rip;
     const uint64_t rsp = info->ContextRecord->Rsp;
     const char* op = "fault";
