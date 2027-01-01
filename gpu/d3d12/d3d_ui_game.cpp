@@ -25,6 +25,7 @@
 #include "d3d_ui.h"
 #include "d3d_ui_paint.h"
 #include "d3d_internal.h"
+#include "d3d_settings.h"   // (language_letters)
 #include "ui_draw.h"
 
 #include <algorithm>
@@ -506,14 +507,10 @@ void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
     }
 }
 
-/// The game's own menu font from the player's files, handed to the UI's fallbacks once (Libertinus is the game side's own)
-void tell_fonts() {
-    if (fonts_told || !host->ui_font) return;
-    fonts_told = true;
-    const char* off = getenv("RX_VK_UI_GAME_FONT");   // (0: Libertinus whatever the game's files have, as the menu)
-    if ((off && *off == '0') || !host->romfs_read) return;
-    game_font::Reader reader;
-    const bool open = reader.open([](const std::string& rel, std::vector<unsigned char>& out) {
+/// The game's fonts opened, from the player's files (through the host); false without them
+bool open_fonts(game_font::Reader& reader) {
+    if (!host->romfs_read) return false;
+    return reader.open([](const std::string& rel, std::vector<unsigned char>& out) {
         size_t n = 0;
         uint8_t* b = host->romfs_read(rel.c_str(), &n, 256u << 20);
         if (!b) return false;
@@ -521,12 +518,33 @@ void tell_fonts() {
         host->romfs_free(b);
         return !out.empty();
     });
+}
+
+/// The game's own menu font, handed to the UI's fallbacks once (Libertinus is the game side's own)
+void tell_fonts() {
+    if (fonts_told || !host->ui_font) return;
+    fonts_told = true;
+    const char* off = getenv("RX_VK_UI_GAME_FONT");   // (0: Libertinus whatever the game's files have, as the menu)
+    if ((off && *off == '0') || !host->romfs_read) return;
+    game_font::Reader reader;
+    const bool open = open_fonts(reader);
     int given = 0;
     for (const char* name : {"ClarimoUDPE-Regular", "ClarimoUDPE-DemiBold", "CetraDisplayPro-Medium"}) {
         const std::vector<unsigned char> bytes = open ? reader.read(name) : std::vector<unsigned char>{};
         if (!bytes.empty()) host->ui_font(bytes.data(), bytes.size()), given++;   // (copied: in memory only, never written)
     }
     logf("d3d12: UI: %d of the game's menu fonts given to the UI%s", given, given ? "" : " (its files have none: Libertinus alone)");
+}
+
+/// A menu in Chinese, Japanese or Korean: its letters (d3d_lang.cpp), the game's own font for them where Windows' can't be read
+void tell_letters() {
+    if (!host->ui_font) return;
+    d3d::language_letters(
+        [](const char* name) {
+            game_font::Reader reader;   // (opened for this font alone: once a language at most)
+            return open_fonts(reader) ? reader.read_script(name) : std::vector<unsigned char>{};
+        },
+        [](const unsigned char* bytes, size_t size) { host->ui_font(bytes, size); });
 }
 
 void utf8_put(std::string& out, uint32_t c) {
@@ -655,6 +673,7 @@ void ui_tick() {
     begin_present(front);
     struct DropUntaken { ~DropUntaken() { drop_untaken_keys(); } } drop_at_end;
     tell_fonts();
+    tell_letters();
     if (const int theme = (host->game_setting_get ? host->game_setting_get("menu_theme") : 0); theme_told != theme && host->ui_theme) host->ui_theme(theme), theme_told = theme;
     const uint32_t last = asked.load(std::memory_order_relaxed);
     MkwUiInput in{};

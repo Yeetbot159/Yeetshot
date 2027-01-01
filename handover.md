@@ -191,7 +191,11 @@ from the game.
 - **The menu's language on Direct3D 12 (branch `krzysztof/menu-language`): the menu and the mods' texts follow the game's language on the Xbox, where they were in English.**
   - The Game language and Menu language rows have their choices too. `gpu/vk/vk_lang.cpp` is built into this renderer; `d3d_lang.cpp` fills the status and the lists.
   - Tested: `test_d3d12_language.py`, and the language's changes in `xbox/app/test/test_renderer.cpp`.
-  - **Not tested:** in the game or on a console, where it is not known whether an app can read the system's Chinese, Japanese and Korean fonts.
+  - A menu in Chinese, Japanese or Korean only where its letters can be drawn: by Windows' font, else by the game's own for Chinese and Korean. Otherwise it
+    stays in English, and the log has `no font with the letters of ... can be read here`. So no menu is unreadable, whatever an Xbox app may read.
+  - Memory: a game font is taken once a language, up to 24 MB, kept three times by the game side, and only with room for it. Windows' own, where they can be read,
+    are read by the game side as before (all four, about 70 MB): now also when the page with the Language rows is opened, whose names have those letters.
+  - **Not tested:** in the game or on a console: which of the two fonts is there, and the game's fonts' letters (the check's fonts are made up).
 - **Four checks that failed on GitHub now and then, whatever the change, are steady (branch `krzysztof/steady-checks`).**
   - The six `test_cloth_*`: on a processor with AVX10, clang 18's warning about `-march=native` itself is left out (`tests/compiler_command.py` `native`).
   - `gen-shaders` `only_a_glslang_of_the_pinned_version_is_taken`: "Text file busy", while another test's program was being started. Its stand-in is waited for.
