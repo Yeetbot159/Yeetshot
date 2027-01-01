@@ -267,7 +267,18 @@ int api_turf_stats(MkwVkTurfStats*) { return 0; }
 int api_shot_full(const char*, void (*)(void*, int64_t, int), void*) { return 0; }
 int api_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns) { return frame_samples(out, cap, since_ns); }
 int api_nvn_skip_tail_wait(uint64_t, uint64_t) { return -1; }   // (-1: the caller waits as before)
-int api_pipeline_list(LsPipelineList*) { return 0; }
+int api_pipeline_list(LsPipelineList* out) {
+    if (!out || out->size < sizeof(LsPipelineList)) return 0;
+    std::string path;
+    size_t fresh = 0;
+    if (!draw_share_export(description.c_str(), &path, &fresh)) return 0;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->layout = LS_CAPS_LAYOUT;
+    std::snprintf(out->path, sizeof out->path, "%s", path.c_str());
+    std::snprintf(out->device, sizeof out->device, "%s", description.c_str());
+    return 1;
+}
 int api_display_refresh_mhz() { return present_refresh_mhz(); }
 
 const MkwVkRenderer table = {

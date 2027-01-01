@@ -717,6 +717,7 @@ void present_anchor();         // (replay_mu) the counters' timestamps are scale
 int64_t draws_skipped();
 int64_t draws_recorded();   // (draws seen in the op stream, drawn or not: frame_info)
 int64_t dispatches_recorded();   // (dispatches recorded, not left out: the FPS counter's Dev line Dispatches)
+bool draw_share_export(const char* from, std::string* out_path, size_t* out_fresh);   // (Save my pipeline list in the menu)
 
 void submit(const uint64_t* handles, int n, uint64_t queue);
 uint64_t fence_now();

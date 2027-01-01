@@ -69,7 +69,7 @@ void occ_asked() {
 }
 
 bool occ_draw_begin(ID3D12GraphicsCommandList* l) {
-    if (!asked || !ring.take([] { return dev.fence->GetCompletedValue(); }, &open_query)) return false;
+    if (!asked || !heap || !dev.fence || dev.lost || !ring.take([] { return dev.fence->GetCompletedValue(); }, &open_query)) return false;
     asked->took(open_query);
     asked = nullptr;
     l->BeginQuery(heap.get(), D3D12_QUERY_TYPE_OCCLUSION, (UINT)(open_query % kOccQueries));
@@ -80,7 +80,7 @@ void occ_draw_end(ID3D12GraphicsCommandList* l) {
 }
 
 void occ_list_closing(ID3D12GraphicsCommandList* l, uint64_t value) {
-    if (!heap) return;
+    if (!heap || !counts || dev.lost) return;
     ring.list_ends(value, [&](uint64_t slot, uint64_t n) {
         l->ResolveQueryData(heap.get(), D3D12_QUERY_TYPE_OCCLUSION, (UINT)slot, (UINT)n, counts.get(), slot * 8);
     });
