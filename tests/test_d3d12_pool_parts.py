@@ -68,7 +68,7 @@ constexpr HRESULT S_OK = 0, E_OUTOFMEMORY = (HRESULT)0x8007000e;
 #define FAILED(hr) ((hr) < 0)
 #define SUCCEEDED(hr) ((hr) >= 0)
 #define IID_PPV_ARGS(x) x
-enum { MEM_COMMIT = 0x1000, MEM_RESERVE = 0x2000, MEM_FREE = 0x10000 };
+enum { MEM_COMMIT = 0x1000, MEM_RESERVE = 0x2000, MEM_FREE = 0x10000, PAGE_NOACCESS = 0x01, PAGE_READWRITE = 0x04, PAGE_GUARD = 0x100 };
 enum { D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_STATE_COMMON };
 enum { D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER = 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS = 2 };
 struct D3D12_RANGE { size_t a, b; };
@@ -110,14 +110,15 @@ struct Host {
     uint64_t guest_size() { return WINDOW; }
     uint32_t maps_generation() { return 1; }
 } the_host, *host = &the_host;
-struct MEMORY_BASIC_INFORMATION { void* BaseAddress; size_t RegionSize; DWORD State; };
+struct MEMORY_BASIC_INFORMATION { void* BaseAddress; size_t RegionSize; DWORD State; DWORD Protect; };
 int asked_system = 0;
 size_t VirtualQuery(const void* p, MEMORY_BASIC_INFORMATION* mi, size_t n) {
     asked_system++;
     const uint64_t from = ((const uint8_t*)p - guest) / 4096;
     uint64_t to = from;
     while (to < committed.size() && committed[to] == committed[from]) to++;
-    mi->BaseAddress = guest + from * 4096, mi->RegionSize = (to - from) * 4096, mi->State = committed[from] ? MEM_COMMIT : MEM_RESERVE;
+    mi->BaseAddress = guest + from * 4096, mi->RegionSize = (to - from) * 4096,
+    mi->State = committed[from] ? MEM_COMMIT : MEM_RESERVE, mi->Protect = committed[from] ? PAGE_READWRITE : 0;
     return n;
 }
 uint64_t guest_held(const uint8_t* p, uint64_t n, bool* held) {

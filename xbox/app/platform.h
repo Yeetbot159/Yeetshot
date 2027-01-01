@@ -21,6 +21,9 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
 // Where the game's `log` lines go beside the debugger: its status, once a minute (host/uwp/display_uwp.c). Before platform_init
 void platform_set_log(std::function<void(const std::string&)> log);
 
+/// (any thread) All four motors of a controller, 0 to 65535: the grips' and the triggers' (modules.h set_motors)
+void platform_motors(uint32_t user_index, uint16_t left, uint16_t right, uint16_t left_trigger, uint16_t right_trigger);
+
 // The window's thread: what the game must hear.
 void platform_on_key(unsigned vk, bool down);
 void platform_on_char(uint32_t code_point);
