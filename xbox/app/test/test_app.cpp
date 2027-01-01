@@ -625,6 +625,10 @@ static void test_crash_report() {
     CHECK(lost.why == Why::driver && lost.line == "d3d12: device lost: the device was removed", "a driver that stopped comes before what it broke");
     CHECK(why("", "YeetShot ended itself. FATAL: abort()\n" + start).why == Why::unknown, "the crash of a game before is not this one's");
     CHECK(why("", start + "YeetShot ended itself. FATAL: abort()\n").why == Why::error, "the launcher's last words count");
+    const auto lcrash = why("", start + "23:12:58  CRASH: exception 0xc0000005 (read 0x0) at longshot_d3d12.dll+0x1234 (tid 9, rip 0x1 rsp 0x2)\n");
+    CHECK(lcrash.why == Why::error && lcrash.line.find("CRASH: exception 0xc0000005") != std::string::npos &&
+              lcrash.line.find("longshot_d3d12.dll+0x1234") != std::string::npos,
+          "a launcher VEH CRASH line counts for the current run");
     CHECK(why("[hos x] FATAL: " + std::string(900, 'a')).line.size() == 220, "a long line is cut");
 
     const fs::path dir = fs::temp_directory_path() / "longshot-crash-reports";
