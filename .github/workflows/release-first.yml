@@ -1,0 +1,37 @@
+name: Releases before pull requests
+
+# A release (Xbox Release, PC Release) has the machines before the pull requests' checks: as one is asked for, the checks that wait or run
+# are cancelled, and once none is built any more they are started again by themselves. GitHub has no priority for jobs, only the order they
+# were asked for in (scripts/ci/release_first.py). The checks of this branch's own pushes are left alone.
+#
+# It runs as the default branch has it, whatever a pull request changes, and takes nothing of a pull request's: no code, no text.
+on:
+  workflow_run:
+    workflows: ["Xbox Release", "PC Release", "Checks"]
+    types: [requested, completed]
+
+permissions: {}
+
+jobs:
+  order:
+    # (of the checks only a pull request's new one counts, in case a release is being built: the others' starts and ends take no machine)
+    if: >-
+      github.event.workflow_run.name != 'Checks' ||
+      (github.event.action == 'requested' && github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write         # (cancel a run, start it again)
+      contents: read
+      pull-requests: read    # (which are open, and at which commit)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: ${{ github.event.action == 'completed' && 'Start the waiting checks again' || 'Make room for the release' }}
+        run: python3 -I -B scripts/ci/release_first.py "$WHAT"
+        env:
+          WHAT: ${{ github.event.action == 'completed' && 'give-back' || 'make-room' }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

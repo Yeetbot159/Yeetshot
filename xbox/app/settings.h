@@ -17,6 +17,7 @@ struct AppSettings {
     std::string exefs;
     std::string legacy_game;  // (launcher.ini's old game= line: one folder whose romfs/ and exefs/ were used)
     std::string build_storage = "external";  // "external": the ROMFS drive (USB); "internal": the app's local storage (console internal drive)
+    std::string log_storage = "external";    // "external": Longshot\ on the ROMFS drive (USB); "internal": Longshot\ in the app's local storage
 
     // The game's own settings the launcher offers too; empty: as set in the game, and nothing is written for them (profiles.h
     // game_settings). Reset defaults leaves them.
@@ -39,6 +40,8 @@ struct AppSettings {
     bool skip_movies = false;  // (the Rumble row, OFF: the vibration thread is not started. The key is the older launchers')
     bool reclaim_zero = true;
     bool split_sparse = true;
+    bool ground_tiles = false;       // RX_D3D12_DRAWN_WRITE_BACK (a test: not confirmed on a console)
+    bool occlusion_queries = false;  // RX_D3D12_OCC_QUERIES (a test: objects may vanish; not confirmed on a console)
     bool vram_log = false;
 };
 

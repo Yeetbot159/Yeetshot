@@ -27,6 +27,7 @@
 
 #include "d3d_dxil_features.h"
 #include "d3d_draw.h"
+#include "d3d_clear_rect.h"
 #include "d3d_drawlist.h"
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
@@ -38,6 +39,7 @@
 #include "d3d_retry.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
+#include "d3d_draw_indirect.h"
 #include "d3d_upscale.h"
 #include "d3d_draw_depths.h"
 #include "d3d_handle_table.h"
@@ -49,6 +51,10 @@
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
 
+#include "../vk/shaders/clear_f_frag_spv.h"      // (clear_color_masked's shaders, the Vulkan back end's)
+#include "../vk/shaders/clear_i_frag_spv.h"
+#include "../vk/shaders/clear_u_frag_spv.h"
+#include "../vk/shaders/clear_vert_spv.h"
 #include "../vk/shaders/movie_upscale_comp_spv.h"   // (upscale_stub's shaders, the Vulkan back end's)
 #include "../vk/shaders/taau_upscale_comp_spv.h"
 #include "../vk/host_shaders/astc_decoder_comp_spv.h"   // (astc_decode's, the Vulkan back end's decoder)
@@ -62,7 +68,7 @@
 #include "shaders/fragment_resolve_2d_overwrite_test_comp_spv.h"  // (the 2D blend-off resolve)
 #include "shaders/fragment_resolve_2d_add_test_comp_spv.h"        // (the 2D additive resolve)
 #include "shaders/fragment_resolve_2d_array_overwrite_test_comp_spv.h"  // (the 2D-array / cubemap blend-off resolve)
-#include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
+#include "d3d_pages.h"
 
 #include <algorithm>
 #include <atomic>
@@ -95,6 +101,7 @@ constexpr uint64_t kStorageBytes = 64ull << 20;   // the storage ring: storage b
 constexpr uint64_t kStorageCap = 1ull << 20;      // (a storage buffer's snapshot, at most)
 constexpr uint64_t kBounceBytes = 128ull << 20;   // the bounce ring, in VRAM (was 256 MB: halved; the bounce is rarely used)
 constexpr uint64_t kHomesBelow = 1ull << 40;      // (a home's range: below NVN's virtual pools, whose pages move)
+static_assert(kPagesEnd == kHomesBelow);   // (inplace_buffer opens no pool from there on)
 // (the save bounces ~43 MB a frame: in 32 MB the replay waited for the GPU twice a frame, ~20 ms, CPU and GPU in turn)
 // (storage_bare) a bare pointer's binding: to its pool's end, at most 1 MB when written, else as far as a raw view reaches (2^27
 // words) for a table's entry and 8 MB for a pointer argument, as the Vulkan back end binds them
@@ -526,9 +533,10 @@ bool logging_now() {
     frame_info(&p, nullptr, nullptr, nullptr);
     return p == log_frame();
 }
-WhyCount left_whys;   // (left_out_why)
+WhyCount left_whys;     // (left_out_why)
+WhyCount left_lately;   // (left_out_lately)
 bool left(std::atomic<int64_t>& counter, const char* why) {
-    counter++, left_whys.note(why);
+    counter++, left_whys.note(why), left_lately.note(why);
     left_why = why;
     return false;
 }
@@ -833,11 +841,12 @@ bool setup() {
     // Guest memory's page table (gpu/vk/vk_memory.cpp memory_guest_pages; page_table_census.h's two windows): a 4 KB page's entry
     // is Mesa's pointer into a view of the pool opened in place that holds it (page_view); 0: none, and the shader reads 0 as
     // before. In the GPU upload heap, zeroed as it is made; d3d_memory.cpp writes a pool's entries when it opens, and they go back
-    // to 0 when it closes, once the game freed it and nothing in flight reads them (pools_present). RX_D3D12_NO_FOLLOW=1: no table
+    // to 0 when it closes, once the game freed it and nothing in flight reads them (pools_present). Without the entries of the last
+    // window, NVN's virtual pools: none of those opens in place here, and a raw view reads 0 past its end. RX_D3D12_NO_FOLLOW=1: no table
     if (storage.size && !env_on("RX_D3D12_NO_FOLLOW")) {
         const D3D12_HEAP_PROPERTIES gp = shared_heap();
         D3D12_RESOURCE_DESC pd = rd;
-        pd.Width = mkwvk::kPageTableEntries * 8;
+        pd.Width = kPagesHeld * 8;
         pd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (SUCCEEDED(dev.dev->CreateCommittedResource(&gp, D3D12_HEAP_FLAG_NONE, &pd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                        IID_PPV_ARGS(pages_buf.put()))) &&
@@ -849,7 +858,7 @@ bool setup() {
             u.Buffer.NumElements = (UINT)(pd.Width / 4);
             u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
             view_uav(pages_buf.get(), nullptr, &u, {view_cpu.ptr + (SIZE_T)kPagesView * view_step});
-            pages_shadow_bytes = mkwvk::kPageTableEntries * 8;
+            pages_shadow_bytes = kPagesHeld * 8;
             pages_shadow = static_cast<uint64_t*>(VirtualAlloc(nullptr, (SIZE_T)pages_shadow_bytes, MEM_RESERVE, PAGE_READWRITE));
             pages_shadow_committed_bytes = 0;
             if (!pages_shadow)
@@ -1253,7 +1262,7 @@ bool texture_view(const State&, uint32_t h, const Shader::TextureDescriptor& d, 
     uint32_t level = 0, levels = 0;
     view_levels((uint32_t)std::max<int64_t>(t.d.levels, 1), has_view ? &v : nullptr, &level, &levels);
     *several = levels > 1;
-    const bool ok = texture_srv(&t, has_view ? &v : nullptr, srv_dimension(d.type, d.is_multisample), at, dlog ? -1 : id, version);
+    const bool ok = texture_srv(&t, has_view ? &v : nullptr, srv_dimension(d.type, d.is_multisample), at, dlog ? -1 : id, version, true);
     if (dlog) {
         char b[128];
         snprintf(b, sizeof b, " tex %#llx %ux%u fmt %#x%s %s;", (unsigned long long)t.gpu, t.d.width, t.d.height, (unsigned)t.d.format,
@@ -3365,6 +3374,8 @@ struct Pipe {
     bool late = false;                   // (replay_mu) waited for as long as may be, and not made: not waited for again
     Ref<ID3D12PipelineState> pso;        // (null: the device refused it)
     D3D12_INPUT_ELEMENT_DESC e[16]{};    // (a graphics pipeline's input elements, for the worker)
+    std::function<bool()> make;          // (only while it is skipped, there was no memory to make it: pipe_again)
+    int64_t skipped_at = 0;              // (when; both are its job's until that is done)
 };
 std::unordered_map<uint64_t, std::unique_ptr<Pipe>> pipelines;   // (replay_mu) by state key
 
@@ -3632,6 +3643,24 @@ void pipe_keep(const std::vector<Stage>* sv, const Fixed& fx, const InputLayout&
     std::memcpy(&a.fx, &fx, sizeof fx);
 }
 
+/// The job that makes pe. make: false where there was no memory for it, which is no refusal of the device's: kept for pipe_again
+std::function<void()> pipe_job(Pipe* pe, std::function<bool()> make) {
+    return [pe, make = std::move(make)] {
+        if (!make()) pe->make = make, pe->skipped_at = work_clock();
+    };
+}
+/// (replay_mu) pe, which something draws with: made after all when it was skipped for want of memory and there is some now. It stayed
+/// without a pipeline, and what draws with it was missing until the app was started again
+Pipe* pipe_again(Pipe* pe) {
+    if (!job_done(pe->job) || !pe->make) return pe;
+    static SkippedPipelines skipped;
+    if (!skipped.again(pe->skipped_at, work_clock(), [pe] { return memory_level() < 3 && memory_there(pipeline_bytes(pe->bytes), 0); })) return pe;
+    std::function<bool()> make = std::exchange(pe->make, nullptr);
+    pe->late = false;
+    pe->job = job_push(pipe_job(pe, std::move(make)), false, pe->program, pe->bytes <= kSmallPipe, pe->bytes);
+    return pe;
+}
+
 /// graphics_pipeline's: the pipeline by its state key, from the map or made
 Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const Fixed& fx, const InputLayout& il,
                               const DXGI_FORMAT rtv[8], UINT nrt, DXGI_FORMAT dsv, int samples) {
@@ -3647,7 +3676,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     key = hash_of(nrt, key);
     key = hash_of(dsv, key);
     key = hash_of(samples, key);
-    if (const auto it = pipelines.find(key); it != pipelines.end()) return it->second.get();
+    if (const auto it = pipelines.find(key); it != pipelines.end()) return pipe_again(it->second.get());
     pipe_variety.made(hash_of(&sv, 1), pipe_parts(fx, il, rtv, nrt, dsv, samples));
     auto made = std::make_unique<Pipe>();
     Pipe* pe = made.get();
@@ -3673,7 +3702,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     // (whether its stages read the guest's memory by address, each such read being in its shader twice: for the log below)
     const bool reads_guest = std::any_of(sv.begin(), sv.end(), [](const Stage& st) { return st.info.uses_global_memory; });
     if (!program_endless(pkey) && !shaders_stopped(pkey, d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength))
-        pe->job = job_push([pe, d, pkey, reads_guest] {
+        pe->job = job_push(pipe_job(pe, [pe, d, pkey, reads_guest] {
         const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3682,9 +3711,9 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (!pipeline_memory(pe->bytes)) {   // (no room left for the driver's compiler: it writes null and closes the app)
             static std::atomic<int> told{0};
             if (told++ < 16)
-                logf("d3d12: draws: program %016llx's pipeline skipped: no %zu MB free for the driver's compiler",
+                logf("d3d12: draws: program %016llx's pipeline is put off: no %zu MB free for the driver's compiler",
                      (unsigned long long)pkey, pipeline_bytes(pe->bytes) >> 20);
-            return;
+            return false;
         }
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
@@ -3716,7 +3745,8 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                 debug_messages();
             }
         }
-    }, false, pkey, pe->bytes <= kSmallPipe, pe->bytes);
+        return true;
+    }), false, pkey, pe->bytes <= kSmallPipe, pe->bytes);
     pipelines.emplace(key, std::move(made));
     return pe;
 }
@@ -3731,7 +3761,7 @@ Pipe* graphics_pipeline(const Program& p, const Fixed& fx, const InputLayout& il
     const bool memo = memos_now.load(std::memory_order_relaxed) & 8;
     if (memo) {
         st_pipes_asked++;
-        if (Pipe* pe = pipe_asked(&sv, fx, il, rtv, nrt, dsv, samples)) return st_pipes_memo++, pe;
+        if (Pipe* pe = pipe_asked(&sv, fx, il, rtv, nrt, dsv, samples)) return st_pipes_memo++, pipe_again(pe);
     }
     Pipe* const pe = graphics_pipeline_keyed(sv, p.key, fx, il, rtv, nrt, dsv, samples);
     if (memo) pipe_keep(&sv, fx, il, rtv, nrt, dsv, samples, pe);
@@ -3767,7 +3797,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
              (size_t)d.CS.BytecodeLength, most_kb);
         return made;
     }
-    pe->job = job_push([pe, d, key, nvn_stage] {
+    pe->job = job_push(pipe_job(pe, [pe, d, key, nvn_stage] {
         const Waiting why("the driver makes the compute pipeline of program", key);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3775,9 +3805,9 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         if (!pipeline_memory(pe->bytes)) {   // (no room left for the driver's compiler: it writes null and closes the app)
             static std::atomic<int> told{0};
             if (told++ < 16)
-                logf("d3d12: dispatches: program %016llx (NVN stage %d) pipeline skipped: no %zu MB free for the driver's compiler",
+                logf("d3d12: dispatches: program %016llx (NVN stage %d) pipeline is put off: no %zu MB free for the driver's compiler",
                      (unsigned long long)key, nvn_stage, pipeline_bytes(pe->bytes) >> 20);
-            return;
+            return false;
         }
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
@@ -3806,7 +3836,8 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                 debug_messages();
             }
         }
-    }, urgent, key, pe->bytes <= kSmallPipe, pe->bytes);
+        return true;
+    }), urgent, key, pe->bytes <= kSmallPipe, pe->bytes);
     return made;
 }
 
@@ -3816,7 +3847,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
 /// not made yet, whose job then goes ahead of the jobs queued when urgent, as the caller's own would have
 Pipe* stage_pipeline(const Stage& st, uint64_t key, bool urgent = false, bool* fresh = nullptr) {
     if (fresh) *fresh = false;
-    if (const auto it = compute_pipelines.find(&st); it != compute_pipelines.end()) return it->second.get();
+    if (const auto it = compute_pipelines.find(&st); it != compute_pipelines.end()) return pipe_again(it->second.get());
     std::unique_ptr<Pipe> made;
     {
         std::lock_guard<std::mutex> g(early_mu);
@@ -4280,8 +4311,17 @@ bool geometry_in_place(const State& s, const DrawArgs& a, uint32_t streams, uint
         const uint32_t unit = a.itype == 1 ? 2 : a.itype == 2 ? 4 : 0;
         if (!unit || !a.ibuf || a.count <= 0 || (a.ibuf & (unit - 1))) return false;
         if (unit == 4 ? restart != ~0u : restart < 0xFFFFu) return false;   // (the copy would change some: upload_scanned)
-        const uint64_t bytes = (uint64_t)a.count * unit;
-        if (bytes > UINT32_MAX || !where(a.ibuf, bytes, &ibv->BufferLocation)) return false;
+        uint64_t bytes = (uint64_t)a.count * unit;
+        if (a.indirect) {   // (how many indices only the GPU knows: to the end of the pool, as the Vulkan back end binds it, and no mirror.
+            // Of a pool opened in parts kIndexRoom is asked for, not all of it: an index past what is open reads as 0)
+            uint64_t at = 0, avail = 0;
+            ID3D12Resource* r = inplace_buffer(a.ibuf, &at, &avail, indirect::kIndexRoom);
+            if (!r || avail < unit) return false;
+            bytes = std::min<uint64_t>(avail, UINT32_MAX) / unit * unit;
+            ibv->BufferLocation = r->GetGPUVirtualAddress() + at, pools->add(r), sysmem_reads++;
+        } else if (bytes > UINT32_MAX || !where(a.ibuf, bytes, &ibv->BufferLocation)) {
+            return false;
+        }
         ibv->SizeInBytes = (UINT)bytes;
         ibv->Format = unit == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT;
     }
@@ -4547,13 +4587,7 @@ void targets_set(ID3D12GraphicsCommandList* l, const S& s, const DrawTargets& g,
     const uint32_t pwidth = (scale_rt && scale_rt->phys_w) ? scale_rt->phys_w : width;
     const uint32_t pheight = (scale_rt && scale_rt->phys_h) ? scale_rt->phys_h : height;
     const float zn = std::clamp(s.depth_near, 0.0f, 1.0f), zf = std::clamp(s.depth_far, 0.0f, 1.0f);
-    D3D12_RECT r{0, 0, (LONG)pwidth, (LONG)pheight};
-    if (s.scissor[2] > 0 && s.scissor[3] > 0) {
-        r.left = std::max<LONG>(0, (LONG)(s.scissor[0] * sx));
-        r.top = std::max<LONG>(0, (LONG)(s.scissor[1] * sy));
-        r.right = std::max<LONG>(r.left, std::min<LONG>((LONG)((s.scissor[0] + s.scissor[2]) * sx + 0.5f), (LONG)pwidth));
-        r.bottom = std::max<LONG>(r.top, std::min<LONG>((LONG)((s.scissor[1] + s.scissor[3]) * sy + 0.5f), (LONG)pheight));
-    }
+    const D3D12_RECT r = scissor_rect<D3D12_RECT>(s.scissor, sx, sy, pwidth, pheight);
     for (int i = 0; i < 16; i++) {
         float x = s.viewport[i][0], y = s.viewport[i][1], w = s.viewport[i][2], h = s.viewport[i][3];
         if (w == 0.0f && h == 0.0f) x = 0, y = 0, w = (float)width, h = (float)height;
@@ -4866,7 +4900,7 @@ uint64_t* page_table_shadow() { return pages_cpu && pages_shadow ? pages_shadow 
 
 void page_table_shadow_commit(uint64_t first, uint64_t count) {
     if (!pages_shadow || !count) return;
-    const uint64_t end = std::min<uint64_t>(first + count, mkwvk::kPageTableEntries);
+    const uint64_t end = std::min<uint64_t>(first + count, kPagesHeld);
     if (first >= end) return;
     constexpr uint64_t kAlign = 1ull << 16;   // (64 KB chunks)
     uint8_t* const base = reinterpret_cast<uint8_t*>(pages_shadow);
@@ -4885,13 +4919,13 @@ void page_table_shadow_commit(uint64_t first, uint64_t count) {
 }
 
 bool page_table_shadow_committed(uint64_t index, uint64_t* end_index) {
-    if (!pages_shadow || index >= mkwvk::kPageTableEntries) return false;
+    if (!pages_shadow || index >= kPagesHeld) return false;
     MEMORY_BASIC_INFORMATION mi{};
     uint8_t* const q = reinterpret_cast<uint8_t*>(pages_shadow) + index * 8;
     if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi) return false;
     const uint64_t r_end = (uint64_t)((reinterpret_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize) -
                                       reinterpret_cast<uint8_t*>(pages_shadow)) / 8;
-    if (end_index) *end_index = std::min<uint64_t>(std::max<uint64_t>(r_end, index + 1), mkwvk::kPageTableEntries);
+    if (end_index) *end_index = std::min<uint64_t>(std::max<uint64_t>(r_end, index + 1), kPagesHeld);
     return mi.State == MEM_COMMIT;
 }
 
@@ -4903,7 +4937,7 @@ bool page_table_shadow_committed(uint64_t index, uint64_t* end_index) {
 void mirror_pages_range(uint64_t lo, uint64_t hi) {
     if (!mirror_pages_cpu || lo >= hi) return;
     lo &= ~0xFFFull, hi = (hi + 0xFFF) & ~0xFFFull;
-    for (const mkwvk::PageWindow& w : mkwvk::kPageWindows) {
+    for (const mkwvk::PageWindow& w : kPagesWindows) {
         const uint64_t a0 = std::max(lo, w.base), a1 = std::min(hi, w.base + w.bytes);
         if (a0 >= a1) continue;
         auto g = gpu_pages.upper_bound(a0);   // (the marks: the one that holds a0, if any, then those after it)
@@ -5363,6 +5397,14 @@ struct ColourLeft {
 };
 }  // namespace
 
+namespace {
+// (below, with the indirect ring)
+const char* draw_args_why(const DrawArgs& a, indirect::Plan* plan);
+bool draw_args_take(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan);
+ID3D12CommandSignature* draw_args_signature(const Program& p, bool indexed);
+void draw_args_issue(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan, const Program& p);
+}  // namespace
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -5373,11 +5415,14 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     // (what it draws, and whether into colour or the depth alone: a depth with no colour comes out white, d3d_draw_depths.h)
     static const bool depths_held = env_int("RX_D3D12_DRAW_DEPTH_HOLD", 1) != 0;
-    const uint64_t thing = depths_held && a.indexed && !s.raster_discard
+    const uint64_t thing = depths_held && a.indexed && !a.indirect && !s.raster_discard
                                ? draw_thing(tg.ds, s.vbuf[0].address, a.ibuf, a.first, a.count, a.base_vertex) : 0;
     bool colours = false;
     for (UINT i = 0; i < tg.nrt && i < 8; i++) colours |= tg.ct[i] && (s.chmask.mask >> (4 * i) & 0xF);
     ColourLeft ends{colours ? thing : 0};
+    indirect::Plan plan;
+    if (a.indirect)
+        if (const char* why = draw_args_why(a, &plan)) return left(st_other, why);
     // the program, the topology, the pipeline
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
@@ -5513,6 +5558,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     int drawn_as = a.prim;
     if (!topology_of(a.prim, &topology, &drawn_as)) return left(st_other, "its primitive");
     const bool converted = prim_converted(a.prim, drawn_as);
+    if (a.indirect && converted) return left(st_other, "an indirect draw of a primitive whose indices are made here");
+    if (a.indirect && narrow_group) return left(st_other, "an indirect draw that needs the compute rasteriser");
+    if (a.indirect && !draw_args_signature(*p, a.indexed)) return left(st_other, "the driver can't give an indirect draw its base vertex");
     const bool indexed = a.indexed || converted;
     // (the index buffer D3D12 reads: 16-bit for the game's 8- and 16-bit indices, 32-bit for its 32-bit ones and the made ones)
     const bool wide = converted || a.itype == 2;
@@ -5546,7 +5594,11 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     D3D12_VERTEX_BUFFER_VIEW vbv[16]{};
     GeometryPools pools;
     const int64_t sysmem_before = sysmem_reads;
+    // (an indirect draw's may be anywhere in its pools, so what the GPU wrote goes back into them first)
+    if (a.indirect && !live.v.empty())
+        if (ID3D12GraphicsCommandList* l = cmd()) live_back_all(l);
     bool in_place = !converted && geometry_in_place(s, a, il.streams, restart, &ibv, vbv, &pools);
+    if (a.indirect && !in_place) return left(st_other, "an indirect draw whose indices or vertices can't be read in place");
     thread_local std::vector<uint32_t> indices, made;   // (kept: a draw whose indices are read or made allocates nothing)
     indices.clear(), made.clear();
     const std::vector<uint32_t>& draw_indices = converted ? made : indices;
@@ -5586,7 +5638,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         explicit DrawBounce(const Program* p) { bounce_draw = p; }
         ~DrawBounce() { bounce_draw = nullptr, live_settle(recorded); }
     } draw_bounce(no_draw_bounce || !homes_on() ? nullptr : p);
-    live_prepare(s, *p, 0, 0);
+    live_prepare(s, *p, a.indirect, plan.span());
+    // (before the take, which then begins a list after these copies: copy_split)
+    if (a.indirect && !draw_args_take(cmd(), a, plan)) return left(st_other, "its indirect arguments could not be copied");
     bool global = false;
     for (const Stage& st : p->stages) global |= st.info.uses_global_memory;
     // (whether it samples the level of its depth target it tests against, or a colour target at the level it draws into:
@@ -5606,7 +5660,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         if (taken && !pools.still_read()) {   // (its own views took a pool another way: its geometry copied after all)
             in_place = false;
             st_geo_given_up++;
-            if (const char* why = read_geometry()) {
+            if (const char* why = a.indirect ? "an indirect draw that writes where its indices or vertices are" : read_geometry()) {
                 draw_depth = nullptr, draw_colour.n = 0;
                 return left(st_other, why);
             }
@@ -5695,7 +5749,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                  (unsigned long long)(tg.ds ? tg.ds->gpu : 0));
     }
     Pipe* resolve_pe = resolve_pipeline_for(resolve_kind, is_compute_resolve_array(tg.ct[0]));
-    const bool want_compute_only = auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe;
+    const bool want_compute_only = !a.indirect && auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe;
 
     // the commands
     ID3D12GraphicsCommandList* l = cmd();
@@ -5801,7 +5855,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (count_blocks && !blocks_copied) blocks_copy(l, 0);
     draw_bounce.recorded = true;
     if (indexed) l->IASetIndexBuffer(&ibv);
-    bool so_want_now = so_capture_want(*p);
+    bool so_want_now = !a.indirect && so_capture_want(*p);
     const auto capture_so = [&] {
         SoCaptureDraw sc{l,
                          p,
@@ -5822,7 +5876,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     static const char* const compute_only_env = getenv("RX_D3D12_COMPUTE_ONLY");
     static const bool so_full_env = env_on("RX_D3D12_SO_FULL");
     bool compute_only = false;
-    if (compute_only_env) {
+    if (compute_only_env && !a.indirect) {
         compute_only = strtoull(compute_only_env, nullptr, 16) == p->key && (so_want_now || geom_ready || so_pending_key == p->key) &&
                        wrap_want && wrap_ct_ok &&
                        so_full_env && resolve_kind != 0 && resolve_pe;
@@ -5899,10 +5953,18 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     }
     if (!compute_only) {
         if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
-        if (indexed)
+        // (the game's occlusion query, if it asks about this draw: d3d_occlusion.cpp. None when a stream or an input of it reads
+        // nothing: it is not where the game has it, and its count would hide what it stands for)
+        bool streams_there = !il.constant;
+        for (int j = 0; j < 16; j++) streams_there &= !(il.streams >> j & 1) || vbv[j].BufferLocation;
+        const bool query = streams_there && occ_draw_begin(l);
+        if (a.indirect)
+            draw_args_issue(l, a, plan, *p);
+        else if (indexed)
             l->DrawIndexedInstanced((UINT)index_count, (UINT)a.instances, 0, (INT)(base - first_vertex), (UINT)a.base_instance);
         else
             l->DrawInstanced((UINT)a.count, (UINT)a.instances, (UINT)(a.first - first_vertex), (UINT)a.base_instance);
+        if (query) occ_draw_end(l);
     }
     if (so_want_now) {
         capture_so();
@@ -6379,6 +6441,83 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
     return true;
 }
 
+namespace {
+/// A masked clear's stages, translated once: the triangle over the whole target, and what writes the color as the target's kind takes it
+struct ClearStage {
+    Program p;
+    bool tried = false, ok = false;
+    bool ready(const char* what, const uint32_t* spv, size_t words, int nvn_stage) {
+        if (tried) return ok;
+        tried = true;
+        std::string why;
+        ok = builtin_program(spv, words, p, why, nvn_stage);
+        if (!ok) logf("d3d12: the masked clears' %s does not translate: %s; they are left out", what, why.c_str());
+        return ok;
+    }
+};
+}  // namespace
+
+// doc: docs/d3d12.md#2-the-replay
+bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r) {
+    static_assert(NVN_CLEAR_COLOR_MASK_RGBA == 15 && D3D12_COLOR_WRITE_ENABLE_ALL == 15);   // (the same bits, red first)
+    if (!setup()) return false;
+    static ClearStage vertex, fragment[3];
+    const uint8_t type = color_type(a.format);
+    const int kind = type == (uint8_t)Shader::AttributeType::UnsignedInt ? 1 : type == (uint8_t)Shader::AttributeType::SignedInt ? 2 : 0;
+    ClearStage& fs = fragment[kind];
+    if (!vertex.ready("vertex stage", CLEAR_VERT_SPV, sizeof CLEAR_VERT_SPV / 4, 0)) return false;
+    if (!(kind == 1   ? fs.ready("unsigned stage", CLEAR_U_FRAG_SPV, sizeof CLEAR_U_FRAG_SPV / 4, 1)
+          : kind == 2 ? fs.ready("signed stage", CLEAR_I_FRAG_SPV, sizeof CLEAR_I_FRAG_SPV / 4, 1)
+                      : fs.ready("fragment stage", CLEAR_F_FRAG_SPV, sizeof CLEAR_F_FRAG_SPV / 4, 1)))
+        return false;
+    const UINT samples = (UINT)std::max(a.t->d.samples, 1);
+    static std::unordered_map<uint64_t, Ref<ID3D12PipelineState>> made;   // (by format, samples and mask; null: the driver did not make it)
+    const uint64_t key = (uint64_t)a.format << 32 | samples << 8 | (uint32_t)mask;
+    // (none left for the driver's compiler: it closes the app. This clear is left out, the next one asks again)
+    if (!made.count(key) && !memory_there(pipeline_bytes(vertex.p.stages[0].dxil.size() + fs.p.stages[0].dxil.size()), 0)) return false;
+    const auto [it, first] = made.try_emplace(key);
+    if (first) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = root_graphics.get();
+        d.VS = {vertex.p.stages[0].dxil.data(), vertex.p.stages[0].dxil.size()};
+        d.PS = {fs.p.stages[0].dxil.data(), fs.p.stages[0].dxil.size()};
+        d.BlendState.RenderTarget[0].RenderTargetWriteMask = (UINT8)mask;
+        d.SampleMask = ~0u;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID, d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.NumRenderTargets = 1, d.RTVFormats[0] = a.format;
+        d.SampleDesc.Count = samples;
+        const Waiting in("a masked clear");
+        if (!device_ok(dev.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(it->second.put())), "CreateGraphicsPipelineState (a masked clear)"))
+            debug_messages();
+    }
+    if (!it->second) return false;
+    target_level_state(a.t, a.level, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return false;
+    a.t->drawn = true, a.t->e5 = false;
+    target_rendered(a.t);
+    set_heaps(l);
+    if (graphics_root_at != flushes) {
+        graphics_root_use(l);
+        graphics_root_at = flushes;
+    }
+    set_pso(l, it->second.get());
+    set_topology(l, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    l->OMSetRenderTargets(1, &a.view, FALSE, nullptr);
+    const D3D12_VIEWPORT v{0, 0, (float)std::max<LONG>(r.right, 1), (float)std::max<LONG>(r.bottom, 1), 0, 1};   // (the triangle covers it)
+    l->RSSetViewports(1, &v);
+    l->RSSetScissorRects(1, &r);
+    bound_targets.list = ~0ull;   // (the next draw binds its own again)
+    uint32_t push[kPushWords]{}, runtime[kRuntimeWords]{};
+    std::memcpy(push, rgba, 16);
+    l->SetGraphicsRoot32BitConstants(0, kPushWords, push, 0);
+    l->SetGraphicsRoot32BitConstants(1, kRuntimeWords, runtime, 0);
+    l->DrawInstanced(3, 1, 0, 0);
+    pass_step("a masked clear");
+    return true;
+}
+
 void pass_step(const char* what) {
     static const bool one_by_one = env_on("RX_D3D12_PASS_SYNC");   // (what stops the device, or the process with it, is the last one named)
     if (!one_by_one) return;
@@ -6399,11 +6538,46 @@ namespace {
 struct AstcDecoder {
     Program p;
     Ref<ID3D12PipelineState> pso;
-    Ref<ID3D12Resource> in;   // (kAstcRunBytes of VRAM: a run's blocks, copied from the upload ring, which takes no UAV)
+    Ref<ID3D12Resource> in;   // (VRAM: a run's blocks, copied from the upload ring, which takes no UAV; d3d_astc_room.h has its size)
+    uint64_t bytes = 0;       // (in's size)
+    std::vector<std::pair<uint64_t, ID3D12Resource*>> before;   // (smaller ones, each let go once the GPU passed the list that read it)
     bool tried = false;
 } astc;
 
+
 }  // namespace
+
+/// The decoder's buffer made, or made larger, for a run of `bytes`. false: there is no memory for it
+bool astc_room(uint64_t bytes) {
+    if (!astc.before.empty()) {
+        const uint64_t done = dev.fence->GetCompletedValue();
+        std::erase_if(astc.before, [&](const auto& b) {
+            if (b.first > done) return false;
+            b.second->Release();
+            return true;
+        });
+    }
+    const uint64_t want = astc_room_for(astc.bytes, std::max(bytes, astc.bytes ? 0 : astc_room_first(memory_limit_mb() != 0)));
+    if (want == astc.bytes) return true;
+    Ref<ID3D12Resource> made;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = want;
+    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (!memory_room(want, "the ASTC decoder's blocks") ||
+        !device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(made.put())),
+                   "CreateCommittedResource (the ASTC decoder's blocks)"))
+        return false;
+    name_object(made.get(), "the ASTC decoder's blocks");
+    if (astc.in.get()) astc.before.emplace_back(dev.signaled + 1, astc.in.p);
+    astc.in.p = made.p, made.p = nullptr, astc.bytes = want;
+    return true;
+}
 
 // doc: docs/d3d12.md#83-astc-on-the-gpu
 bool astc_gpu_ready() {
@@ -6426,20 +6600,6 @@ bool astc_gpu_ready() {
              "CPU", st.count[kCbv], st.count[kSrv], st.count[kUav], st.count[kSampler]);
         return false;
     }
-    D3D12_HEAP_PROPERTIES hp{};
-    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
-    D3D12_RESOURCE_DESC rd{};
-    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = kAstcRunBytes;
-    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
-    rd.SampleDesc.Count = 1;
-    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                    IID_PPV_ARGS(astc.in.put())),
-                   "CreateCommittedResource (the ASTC decoder's blocks)"))
-        return false;
-    name_object(astc.in.get(), "the ASTC decoder's blocks");
     D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_compute.get();
     d.CS = {st.dxil.data(), st.dxil.size()};
@@ -6455,7 +6615,7 @@ bool astc_gpu_ready() {
 
 bool astc_decode(ID3D12Resource* res, ID3D12Resource* buf, uint64_t offset, uint64_t bytes, uint32_t layer0, uint32_t layers,
                  const std::vector<AstcLevel>& levels) {
-    if (!astc_gpu_ready() || !bytes || bytes > kAstcRunBytes || !layers) return false;
+    if (!astc_gpu_ready() || !bytes || bytes > kAstcRunBytes || !layers || !astc_room(bytes)) return false;
     ID3D12GraphicsCommandList* l = cmd();
     if (!l) return false;
     diag_aside("the ASTC decoder");
@@ -6968,6 +7128,99 @@ bool dispatch(const State& s) {
              (unsigned long long)dispatch_key, s.grid[0], s.grid[1], s.grid[2]);
     log_long(head + tex);
     return ok;
+}
+
+// doc: docs/d3d12.md#53-buffer-copies-in-the-streams-order
+// ---------------------------------------------------------------- the game's buffer copies and clears (d3d_buffer_copy.h)
+namespace {
+/// Guest memory [lo, hi) as its pool has it: the live copies over it go back, and where it is to be written, the homes over it are given up
+void pool_settled(uint64_t lo, uint64_t hi, bool written) {
+    std::vector<LiveRange> out;
+    live.take_over(lo, hi, &out);
+    bool dirty = false;
+    for (const LiveRange& r : out) dirty |= r.dirty;
+    live_back(dirty ? cmd() : nullptr, out);
+    if (written)
+        for (const uint64_t at : homes.over(lo, hi)) homes.drop(at);
+}
+
+/// record(l, buffer, offset) for each buffer that holds [dst, dst + n): its pool's and, where the pool has one, its VRAM mirror, whose reads
+/// would find the bytes before it. Each is ready to be copied into, and is the shaders' again after it
+template <class F>
+bool buffers_written(uint64_t dst, uint64_t n, F&& record) {
+    uint64_t at = 0, avail = 0;
+    ID3D12Resource* const pool = inplace_buffer(dst, &at, &avail, n);
+    ID3D12GraphicsCommandList* const l = cmd();
+    if (!pool || avail < n || !l) return false;
+    ID3D12Resource* mirror = nullptr;
+    if (const auto it = mirrors.find(pool); it != mirrors.end()) mirror = it->second.buf.get();
+    diag_aside("the game's buffer copies");
+    for (ID3D12Resource* const to : {pool, mirror}) {
+        if (!to) continue;
+        buffer_use(l, to, D3D12_RESOURCE_STATE_COPY_DEST);
+        record(l, to, at);
+        buffer_use(l, to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
+    list_copied();
+    diag_aside_end();
+    return true;
+}
+}  // namespace
+
+bool buffer_copy_gpu(uint64_t dst, uint64_t src, uint64_t n) {
+    using buffer_copy::Held, buffer_copy::Way;
+    if (!n || n > buffer_copy::kMost || !setup()) return false;
+    const Held from = inplace_held(src, src + n), to = inplace_held(dst, dst + n);
+    if (to != Held::All) return false;
+    uint64_t at = 0, avail = 0;
+    ID3D12Resource* source = from == Held::All ? inplace_buffer(src, &at, &avail, n) : nullptr;
+    const Way way = buffer_copy::way(from, to, source && source == inplace_buffer(dst, &avail, &avail, n), src, dst, n);
+    if (way == Way::Cpu || !copy_pools_mark_spare(dst, dst + n)) return false;
+    // (what it takes from a ring first: that may send the open list)
+    uint64_t scratch = 0;
+    if (way == Way::Snapshot) {
+        uint8_t* const q = ring_upload(n, 256, &source, &at);
+        if (!q) return false;
+        ub_read(src, q, n);
+    } else if (way == Way::Scratch && (scratch = bounce.alloc(n, 256)) == kNone) {
+        return false;
+    }
+    if (from == Held::All) pool_settled(src, src + n, false);
+    pool_settled(dst, dst + n, true);
+    ID3D12GraphicsCommandList* const l = cmd();
+    if (!l) return false;
+    if (way != Way::Snapshot) buffer_use(l, source, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (way == Way::Scratch) {
+        buffer_use(l, bounce_buf.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyBufferRegion(bounce_buf.get(), scratch, source, at, n);
+        buffer_use(l, bounce_buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        source = bounce_buf.get(), at = scratch;
+    }
+    const bool made = buffers_written(dst, n, [&](ID3D12GraphicsCommandList* list, ID3D12Resource* into, uint64_t offset) {
+        list->CopyBufferRegion(into, offset, source, at, n);
+    });
+    if (way != Way::Snapshot) buffer_use(l, source, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (as the pools' views take it)
+    // (d3d_unwritten.h: counts nobody wrote are that in the copy too)
+    if (unwritten.holds(src, n, presents_now())) unwritten.left(dst, dst + n, presents_now());
+    else unwritten.written(dst, dst + n);
+    return made;
+}
+
+bool buffer_clear_gpu(uint64_t dst, uint64_t n, uint32_t value) {
+    if (!n || n > buffer_copy::kMost || !setup() || inplace_held(dst, dst + n) != buffer_copy::Held::All) return false;
+    if (!copy_pools_mark_spare(dst, dst + n)) return false;
+    const uint64_t have = buffer_copy::pattern_bytes(n);
+    ID3D12Resource* pattern = nullptr;
+    uint64_t at = 0;
+    uint8_t* const q = ring_upload(have, 256, &pattern, &at);
+    if (!q) return false;
+    for (uint64_t i = 0; i < have; i += 4) std::memcpy(q + i, &value, 4);
+    pool_settled(dst, dst + n, true);
+    const bool made = buffers_written(dst, n, [&](ID3D12GraphicsCommandList* l, ID3D12Resource* into, uint64_t offset) {
+        buffer_copy::pieces(n, have, [&](uint64_t from, uint64_t bytes) { l->CopyBufferRegion(into, offset + from, pattern, at, bytes); });
+    });
+    unwritten.written(dst, dst + n);
+    return made;
 }
 
 bool dispatch_indirect(const State& s, uint64_t addr) {
@@ -8330,6 +8583,7 @@ struct Immediates {
 }  // namespace
 
 void compute_depth_clear(Target* t, uint32_t level, float depth) { compute_depth_clear_impl(t, level, depth); }
+void compute_depth_written(Target* t) { depth_write_seq[t]++; }
 void compute_depth_target_freed(Target* t) { compute_depth_target_freed_impl(t); }
 
 bool mesh_batch_pending = false;
@@ -8816,6 +9070,123 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     return ends.drawn = true;
 }
 
+// doc: docs/d3d12.md#45-indirect-draws
+// ---------------------------------------------------------------- the game's indirect draws (d3d_draw_indirect.h)
+namespace {
+// The records a call's draws are read from, and its count after them. Every call uses the same ones: a copy into them waits for the
+// draws that read them before (their state changes between the two). The draws' numbers go in once, and nothing writes them again
+struct {
+    Ref<ID3D12Resource> records, numbers;   // (numbers: indirect::numbered, in an upload heap)
+    Ref<ID3D12CommandSignature> signature[2][2];   // ([indexed][the runtime data's words set too])
+    bool tried = false, ready = false, numbered = false;
+} ind;
+constexpr uint64_t kCountAt = (uint64_t)indirect::kMostDraws * indirect::kRecordBytes;
+
+bool draw_args_ready() {
+    if (ind.tried) return ind.ready;
+    ind.tried = true;
+    void* at = nullptr;
+    const D3D12_RANGE none{0, 0};
+    if (!make_buffer(ind.records, kCountAt + 256, D3D12_HEAP_TYPE_DEFAULT, "CreateCommittedResource (the indirect draws' records)") ||
+        !make_buffer(ind.numbers, kCountAt, D3D12_HEAP_TYPE_UPLOAD, "CreateCommittedResource (the indirect draws' numbers)") ||
+        !device_ok(ind.numbers->Map(0, &none, &at), "Map (the indirect draws' numbers)"))
+        return false;
+    indirect::numbered(static_cast<uint32_t*>(at), indirect::kMostDraws);
+    ind.numbers->Unmap(0, nullptr);
+    static_assert(offsetof(dxil_spirv_vertex_runtime_data, first_vertex) == 0 && offsetof(dxil_spirv_vertex_runtime_data, base_instance) == 4,
+                  "the two words at indirect::kBase, set together");
+    for (const bool indexed : {false, true}) {
+        D3D12_INDIRECT_ARGUMENT_DESC d[3]{};
+        d[0].Type = d[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+        d[0].Constant.RootParameterIndex = d[1].Constant.RootParameterIndex = 1;   // (the runtime data)
+        d[0].Constant.Num32BitValuesToSet = 2;
+        d[1].Constant.DestOffsetIn32BitValues = offsetof(dxil_spirv_vertex_runtime_data, draw_id) / 4;
+        d[1].Constant.Num32BitValuesToSet = 1;
+        d[2].Type = indexed ? D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED : D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+        D3D12_COMMAND_SIGNATURE_DESC sd{};
+        sd.ByteStride = indirect::kRecordBytes, sd.NumArgumentDescs = 1, sd.pArgumentDescs = d + 2;
+        if (!device_ok(dev.dev->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(ind.signature[indexed][0].put())),
+                       "CreateCommandSignature (indirect draws)"))
+            return debug_messages(), false;
+        sd.NumArgumentDescs = 3, sd.pArgumentDescs = d;
+        const HRESULT hr = dev.dev->CreateCommandSignature(&sd, root_graphics.get(), IID_PPV_ARGS(ind.signature[indexed][1].put()));
+        if (FAILED(hr)) {   // (vkd3d-proton on a driver without VK_EXT_device_generated_commands)
+            ind.signature[indexed][1].reset();
+            logf("d3d12: indirect %s: the driver sets no root constants from their arguments (%#lx): those of programs that read the vertex's "
+                 "or the instance's number are left out", indexed ? "indexed draws" : "draws", (unsigned long)hr);
+        }
+    }
+    return ind.ready = true;
+}
+
+/// The signature a program's indirect draws take: the plain one when no stage reads the runtime data. null: the driver has none
+ID3D12CommandSignature* draw_args_signature(const Program& p, bool indexed) {
+    bool reads = false;
+    for (const Stage& st : p.stages) reads |= st.runtime_data;
+    return ind.signature[indexed][reads].get();
+}
+
+/// (draw_one) What keeps an indirect draw from being drawn, and its plan; null: nothing does
+const char* draw_args_why(const DrawArgs& a, indirect::Plan* plan) {
+    static const bool off = env_on("RX_D3D12_NO_DRAW_INDIRECT");
+    if (off) return "RX_D3D12_NO_DRAW_INDIRECT: an indirect draw";
+    *plan = indirect::plan(a.max, a.stride, a.indexed);
+    if (plan->why) return plan->why;
+    if (!draw_args_ready()) return "no records for indirect draws";
+    uint64_t at = 0, avail = 0;
+    if (!inplace_buffer(a.indirect, &at, &avail, plan->span()) || avail < plan->span()) return "its indirect arguments are in no pool opened in place";
+    if (a.count_addr && (!inplace_buffer(a.count_addr, &at, &avail, 4) || avail < 4)) return "its count is in no pool opened in place";
+    // (counts a dispatch that was left out was to write: d3d_unwritten.h)
+    if (unwritten.holds(a.indirect, plan->span(), presents_now()) || (a.count_addr && unwritten.holds(a.count_addr, 4, presents_now())))
+        return "the dispatch that writes its arguments was left out";
+    return nullptr;
+}
+
+/// (draw_one) The game's arguments and count copied into the records
+bool draw_args_take(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan) {
+    if (!l) return false;
+    const auto from = [&](uint64_t addr, uint64_t bytes, uint64_t* off) -> ID3D12Resource* {
+        uint64_t avail = 0;
+        ID3D12Resource* r = inplace_buffer(addr, off, &avail, bytes);
+        if (!r || avail < bytes) return nullptr;
+        live_source(addr, bytes, &r, off);
+        return r;
+    };
+    uint64_t args_at = 0, count_at = 0;
+    ID3D12Resource* const args = from(a.indirect, plan.span(), &args_at);
+    ID3D12Resource* const count = a.count_addr ? from(a.count_addr, 4, &count_at) : nullptr;
+    if (!args || (a.count_addr && !count)) return false;
+    if (!ind.numbered) {
+        ind.numbered = true;
+        buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyBufferRegion(ind.records.get(), 0, ind.numbers.get(), 0, kCountAt);
+        buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);   // (the copies below come after it)
+    }
+    buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+    buffer_use(l, args, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (uint32_t k = 0; k < plan.draws; k++) {
+        indirect::Copy c[2];
+        indirect::copies(plan, k, c);
+        for (const indirect::Copy& x : c) l->CopyBufferRegion(ind.records.get(), x.to, args, args_at + x.from, x.bytes);
+    }
+    if (count) {
+        buffer_use(l, count, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        l->CopyBufferRegion(ind.records.get(), kCountAt, count, count_at, 4);
+    }
+    list_copied();
+    buffer_use(l, args, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (as the pools' views take them)
+    if (count) buffer_use(l, count, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    return true;
+}
+
+void draw_args_issue(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan, const Program& p) {
+    ID3D12CommandSignature* const sig = draw_args_signature(p, a.indexed);
+    const uint64_t at = sig == ind.signature[a.indexed][0].get() ? indirect::kArgs * 4 : 0;   // (the plain one: from the draw's own words)
+    buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    l->ExecuteIndirect(sig, plan.draws, ind.records.get(), at, a.count_addr ? ind.records.get() : nullptr, a.count_addr ? kCountAt : 0);
+}
+}  // namespace
+
 bool draw_mesh(const State& s, const Attachment color[8], const Attachment& depth, const MeshArgs& m) {
     if (!logging_now()) return mesh_one(s, color, depth, m);
     std::string tex;
@@ -9013,6 +9384,8 @@ void barrier() {
 }
 
 std::string left_out_why() { return left_whys.line(); }
+std::string left_out_lately() { return left_lately.line(); }
+void left_lately_note(const char* why) { left_lately.note(why); }
 std::string pipelines_variety() {
     std::string s = pipe_variety.line();
     if (const int64_t same = st_pipes_same.load(std::memory_order_relaxed); same && !s.empty()) s += "; " + std::to_string(same) + " taken from another program";

@@ -52,6 +52,8 @@ std::filesystem::path original_of(const std::filesystem::path& copy, const std::
 std::filesystem::path work_folder(const std::filesystem::path& drive);   // <drive>\Longshot\work
 std::filesystem::path game_out(const std::filesystem::path& drive);      // <drive>\Longshot\game
 std::filesystem::path module_path(const std::filesystem::path& drive);   // <drive>\Longshot\game\longshot_game.dll
+// Where logs and crash reports are saved: <drive>\Longshot when "external" and a drive is selected, else <local_state>\Longshot
+std::filesystem::path log_folder(const std::filesystem::path& drive, const std::filesystem::path& local_state, const std::string& log_storage);
 
 // Which version of the app built the module: a line in a file beside it, written once a build has finished. The game's own part
 // (its picture's window, the controller, its log) is in the module, so an update of the app changes it only with a new Build.

@@ -22,9 +22,9 @@ void temporal_start();
 /// changes). Read by every draw before it calls temporal_note_scene, and by the host's thread (the jitter) and the menu's
 extern std::atomic<bool> temporal_on;
 
-/// (any thread) Intel's library loaded and an XeSS context made on a thread of its own (xess_probe), and a context made
-/// ahead for the first frame (xess_prebuild), once a run: the menu asks when it shows the Upscaler row, the chain when the
-/// row chooses XeSS. Nothing when asked before
+/// (any thread) Intel's library loaded and an XeSS context made on a thread of its own (xess_probe), and, where XeSS is chosen, a
+/// context made ahead for the first frame (xess_prebuild), once a run: asked for what the menu offers (d3d_api.cpp
+/// api_capabilities), and by the chain when the row chooses XeSS. Nothing when asked before, or with RX_VK_XESS=0
 void temporal_probe();
 
 /// (any thread) XeSS here, as far as is known: -1 not asked yet, 0 being asked (temporal_probe), 1 here, 2 not here

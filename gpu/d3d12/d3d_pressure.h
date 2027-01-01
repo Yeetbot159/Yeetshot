@@ -102,11 +102,24 @@ inline uint64_t pressure_limit_mb(uint64_t limit_mb, int making) {
 /// How far what is made may go: textures and copies to pressure_limit_mb less the targets' part, a render target halfway into what the
 /// compiler is left as well. Some 160,000 targets were refused in three minutes of a Series S's log, at 4,925 MB of 5,024, while one
 /// pipeline after another was made: a black picture, with the game going on (https://github.com/yeetbot159/yeetshot/issues/41)
-inline uint64_t pressure_room_mb(uint64_t limit_mb, int making, bool target) {
+/// A target of kSmallTarget bytes at most goes to the limit itself: 0.1 MB more or less is nothing to the compiler, and the picture
+/// was black without it (303,855 refused in one session, at 4,985 MB with 4,976 allowed)
+constexpr uint64_t kSmallTarget = 1 << 20;
+inline uint64_t pressure_room_mb(uint64_t limit_mb, int making, bool target, uint64_t bytes = ~0ull) {
     const uint64_t room = pressure_limit_mb(limit_mb, making);
+    if (target && bytes <= kSmallTarget) return limit_mb;
     if (target) return room < limit_mb ? room + kCompilerMb / 2 : room;
     return room > 2 * kTargetsMb ? room - kTargetsMb : room;
 }
+/// How many bytes of dead targets' resources are kept for the next ones at a level, and for how many presents. At 2 and above none was:
+/// each of the targets the game makes anew for every picture was let go and made again, some 250 a second, each counted as more
+/// memory until the next count. What the last pictures used is taken again by the next one: its memory is in use either way
+/// (at 1, where nothing is refused yet, 16 MB of them for as long as ever)
+constexpr uint64_t kPoolPressedMb = 32, kPoolPressedPresents = 3;
+inline uint64_t pressure_pool_keep(int level, uint64_t most) {
+    return level >= 2 ? (std::min)(most, kPoolPressedMb << 20) : level == 1 ? (std::min)(most, (uint64_t)16 << 20) : most;
+}
+inline uint64_t pressure_pool_presents(int level, uint64_t presents) { return level >= 2 ? (std::min)(presents, kPoolPressedPresents) : presents; }
 /// How many bytes of sampled textures go, those unused longest first, once something found no room: an eighth of them at each
 /// look, until it fits. In that log 380 MB of them stayed, as they were under what the level lets them keep (384 MB)
 inline uint64_t pressure_textures_go(uint64_t held, bool refused) { return refused ? held / 8 : 0; }
@@ -185,14 +198,35 @@ public:
     /// Series X's player went on, with 4,159 in use, so no target was made any more (https://github.com/yeetbot159/yeetshot/issues/34)
     template <class Ask>
     void count(Of i, Ask&& ask) {
-        std::lock_guard<std::mutex> one(at_[i].counting);
-        const uint64_t before = at_[i].made.load(std::memory_order_relaxed);
+        Count& c = at_[i];
+        std::lock_guard<std::mutex> one(c.counting);
+        uint64_t before = 0;
+        {
+            std::lock_guard<std::mutex> g(c.mu);
+            c.asked = before = c.made.load(std::memory_order_relaxed);
+        }
         const uint64_t bytes = ask();
-        at_[i].bytes.store(bytes, std::memory_order_relaxed);
-        at_[i].made.fetch_sub(before, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> g(c.mu);
+        c.bytes.store(bytes, std::memory_order_relaxed);
+        c.made.fetch_sub(before, std::memory_order_relaxed);
+        c.asked = 0;
     }
     void add(uint64_t bytes) {
-        for (Count& c : at_) c.made.fetch_add(bytes, std::memory_order_relaxed);
+        for (Count& c : at_) {
+            std::lock_guard<std::mutex> g(c.mu);
+            c.made.fetch_add(bytes, std::memory_order_relaxed);
+        }
+    }
+    /// So many bytes that were added are let go. Only what was made since the last count is taken back: a count never reads less than
+    /// it last said, and what a count that runs now may have seen stays until it ends. Without it a picture's targets, let go and made
+    /// again, were counted once more for each time: memory that is not in use refused the next ones until the next count, up to half a
+    /// second of a black picture
+    void gone(uint64_t bytes) {
+        for (Count& c : at_) {
+            std::lock_guard<std::mutex> g(c.mu);
+            const uint64_t made = c.made.load(std::memory_order_relaxed), spare = made - (std::min)(made, c.asked);
+            c.made.fetch_sub((std::min)(bytes, spare), std::memory_order_relaxed);
+        }
     }
     uint64_t now() const { return (std::max)(of(kOwn), of(kConsole)); }
     /// One count with what was made since; 0 when it does not say
@@ -203,7 +237,8 @@ public:
 private:
     struct Count {
         std::atomic<uint64_t> bytes{0}, made{0};
-        std::mutex counting;
+        std::mutex counting, mu;   // (mu: made and asked together, held for a few instructions)
+        uint64_t asked = 0;        // (mu) what a count that runs now takes back as it ends
     } at_[2];
     static uint64_t sum(const Count& c) {
         const uint64_t bytes = c.bytes.load(std::memory_order_relaxed);

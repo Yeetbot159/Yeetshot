@@ -5,7 +5,7 @@ said nothing. Checked here, on host/uwp/uwp_log.h compiled as it is:
 - which of the game's lines the launcher's log gets: a lost device, a renderer that did not start, Direct3D's failures, the first
   picture, out of memory, a crash; each kind a few times at most, and none of the rest;
 - what the committed memory is, on host/mkw_glue.c's hos_memory_map_say with an address space of the test's own: the guest window's
-  parts, the largest allocations beside it, and what has no address;
+  parts, the largest allocations beside it, all of them by size, and what has no address;
 and in the sources, that the game opens the file before its main and every line passes the filter.
 
 python -I -B tests/test_xbox_game_log.py   (CC: the compiler, else clang or gcc)
@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
-from srccut import block  # noqa: E402
+from srccut import between, block  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -163,7 +163,8 @@ int main(void) {
     static const char *const want[] = {
         "guest window 1246 MB committed", "image 50 MB, system 96 MB, heap 700/6000 MB, above-heap 400 MB, other 0 MB",
         "2600 MB committed in all, 343 MB of it with no address here",
-        "outside the guest window 1011 MB; largest: 7000000000 900 MB, 200000000000 111 MB, 0 0 MB"};
+        "outside the guest window 1011 MB; largest: 7000000000 900 MB, 200000000000 111 MB, 0 0 MB",
+        "of 1 to 4 MB 0 MB (0), of 4 to 16 MB 0 MB (0), larger 1011 MB (2)"};
     hos_memory_map_say();
     for (size_t i = 0; i < sizeof want / sizeof *want; i++)
         if (!strstr(said, want[i])) return printf("FAIL: \"%s\" is not in:\n%s", want[i], said), 1;
@@ -187,7 +188,7 @@ if "void hos_memory_map_say(void) {" not in read("host/mkw_glue.c"):
     raise SystemExit("FAIL: the console's log gives one figure for all the memory in use, and not what it is")
 with tempfile.TemporaryDirectory() as tmp:
     source, program = Path(tmp) / "map.c", Path(tmp) / "map.exe"
-    source.write_text(MAP.replace("@SAY@", block(read("host/mkw_glue.c"), "void hos_memory_map_say(void) {")), encoding="utf-8")
+    source.write_text(MAP.replace("@SAY@", between(read("host/mkw_glue.c"), "typedef struct { uint64_t bytes[4]; unsigned n[4]; } MemorySizes;", "/* (with the renderer's mem: lines)")), encoding="utf-8")
     subprocess.run([cc, "-Wall", "-O1", str(source), "-o", str(program)], check=True)
     if subprocess.run([str(program)]).returncode:
         raise SystemExit(1)

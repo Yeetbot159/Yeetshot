@@ -9,6 +9,7 @@
 // the ones the host checks for null (host/rx_backend.c). Intel XeSS's (d3d_temporal.cpp) answers the host's camera jitter, and
 // with its Native AA the 3D's scale.
 #include "d3d_draw.h"
+#include "d3d_effects.h"
 #include "d3d_ends.h"
 #include "d3d_options.h"
 #include "d3d_prepare.h"
@@ -232,8 +233,12 @@ int api_capabilities(LsCapabilities* out) {
     *out = LsCapabilities{};
     out->size = sizeof(LsCapabilities);
     out->layout = LS_CAPS_LAYOUT;
+    temporal_probe();   // (XeSS: looked for the first time the menu asks; offered from the answer on, the generation then another)
     const bool fsr3 = fsr3_state() != 3, xess = temporal_xess_runs(), made = fsr3 && fsr3fi_state() != 3;
-    out->generation = 1 + fsr3 + 2 * xess + 4 * made;
+    // (the display's refresh: the Frame generation rows' hints and Visual FPS target's choices go by it. In the generation too: a
+    // display that changes its mode has the rows read again)
+    out->refresh_mhz = (uint32_t)std::max(0, present_refresh_mhz());
+    out->generation = 1 + fsr3 + 2 * xess + 4 * made + ((uint64_t)out->refresh_mhz << 8);
     out->has = (fsr3 ? (uint32_t)LS_CAP_FSR3 : 0u) | (xess ? (uint32_t)LS_CAP_XESS | (uint32_t)LS_CAP_XESS_AA : 0u) |
                (made ? (uint32_t)LS_CAP_FSR3_FG | (uint32_t)LS_CAP_FRAMEGEN : 0u);
     out->framegen_most = made ? 1 : 0;
@@ -255,16 +260,24 @@ int api_renderer_status(LsRendererStatus* out) {
     out->render_state = mkwvk::ui_modal() ? HOS_RENDER_MENU_OPEN : 0;
     if (const LsSettings* s = settings_now()) out->fg_running = (uint8_t)std::clamp((int)s->frame_generation, 0, 2);
     out->fg_maker = framegen_making() ? 3 : 0;   // (vk_framegen.h FgMaker: FSR 3.1)
+    static_assert((int)mkwvk::upscaler_rows::FAMILY_FSR == LS_RUNNING_FSR && (int)mkwvk::upscaler_rows::FAMILY_XESS == LS_RUNNING_XESS);
+    out->upscaler = (uint8_t)mkwvk::upscaler_rows::family(temporal_drawing());   // (LS_RUNNING_*: the About page's line)
     settings_status(out);   // (the 3D's scale: the Render resolution and Upscaler rows)
     return 1;
 }
-int api_renderer_action(const LsRendererAction*) { return 0; }
-int api_renderer_effects(const char*, LsEffectStatus*, int) { return 0; }
+// (of the game's actions, the player's switch of a mod's effect in the Mods tab: key the mod's id, value the effect's place)
+int api_renderer_action(const LsRendererAction* a) {
+    if (!a || a->size != sizeof(LsRendererAction) || a->layout != LS_CAPS_LAYOUT) return -2;
+    if (a->kind != LS_ACTION_EFFECT || !a->key || !*a->key) return 0;
+    return effects_player(a->key, a->value, a->on != 0) ? 1 : -2;
+}
+int api_renderer_effects(const char* mod, LsEffectStatus* out, int cap) { return effects_of(mod, out, cap); }
 int api_output_preview(int, uint32_t, uint32_t) { return 0; }
 int api_startup_view(LsStartupView*) { return 0; }
 int api_frame_stats(LsFrameStats* out, int detail) { return frame_stats(out, detail); }
 int api_turf_stats(MkwVkTurfStats*) { return 0; }
-int api_shot_full(const char*, void (*)(void*, int64_t, int), void*) { return 0; }
+/// (a mod's gfx.screenshot) The control bridge's are already the picture at its own size, without Longshot's overlays
+int api_shot_full(const char* path, void (*done)(void* ctx, int64_t present, int ok), void* ctx) { return shot(path, -1, done, ctx); }
 int api_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns) { return frame_samples(out, cap, since_ns); }
 int api_nvn_skip_tail_wait(uint64_t, uint64_t) { return -1; }   // (-1: the caller waits as before)
 int api_pipeline_list(LsPipelineList* out) {

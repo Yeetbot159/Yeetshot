@@ -774,6 +774,9 @@ upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own 
    storage is still what was uploaded (`pack_storage_unchanged`); one written since is looked up at its next upload. A
    texture the GPU wrote keeps the game's content. A decode thread that does not start is tried again 5 s on. Recipes stay the start's, so a pack with one waits for the next start.
 
+The Direct3D 12 back end keeps rules 1 to 6 and 8 in `gpu/d3d12/d3d_texture_packs.cpp`; it looks a texture up when a draw takes it rather than at its
+upload, and on a console its images have a ceiling of their own ([docs/d3d12.md 8.16](../../d3d12.md#816-texture-packs)).
+
 ## Screen effects
 
 Script mods' own fragment shaders over the picture (`longshot/gfx`, the Modding API spec's 10.3; an author reads

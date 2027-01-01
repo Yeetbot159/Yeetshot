@@ -10,7 +10,8 @@ namespace d3d {
 /// Vulkan instead (F1 of the port's review)
 bool draw_path_ready();
 
-/// A draw as the op stream gives it (NOP_DRAW, NOP_DRAW_IDX)
+/// A draw as the op stream gives it (NOP_DRAW, NOP_DRAW_IDX). indirect: NOP_DRAW_INDIRECT's, whose counts and bases the GPU reads there, from
+/// max records stride apart, as many as the word at count_addr says when there is one (count and instances are then 1 here)
 struct DrawArgs {
     int prim = 0;          // NVNdrawPrimitive
     bool indexed = false;
@@ -18,6 +19,8 @@ struct DrawArgs {
     int first = 0, count = 0;
     int base_vertex = 0, base_instance = 0, instances = 1;
     uint64_t ibuf = 0;     // the index buffer's GPU address
+    uint64_t indirect = 0, count_addr = 0;
+    int max = 0, stride = 0;
 };
 
 /// A mesh draw as the op stream gives it (NOP_DRAW_MESH, nvn_p_draw_mesh). kind 0: direct, x the first task workgroup and y the
@@ -85,6 +88,9 @@ std::function<void()> draw_log_after();
 void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64_t* other);
 /// (the presents' line) those left out since the last call, by reason; empty: none
 std::string left_out_why();
+/// The same since its own last call: what a look at the picture was made without (d3d_picture_watch.cpp)
+std::string left_out_lately();
+void left_lately_note(const char* why);   // (any thread; a literal) something more that line is to say
 /// (replay_mu) How many pipelines the draws took so far, of how many programs, and why more than one each (d3d_pipe_variety.h); empty: no
 /// more than at the last call
 std::string pipelines_variety();

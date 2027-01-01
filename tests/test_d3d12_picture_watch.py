@@ -5,6 +5,8 @@ with stand-ins for Direct3D:
 - texels of every format the scene and the picture have are read as the numbers they are;
 - white and black are eight texels of nine, one NaN or infinity is enough to be no number;
 - a fade or a loading screen is not told, what stays is, once, and that it is over; the lines a run are few;
+- a black flash in the midst of a picture is told as it is over, with what was left out before it and in it; a fade, a menu or a dark
+  place is none;
 - a look reads nine places inside the part that is shown, each into a place of its own, and only once the GPU is past it.
 And the present and every way the game's upscale is drawn call it. No GPU, driver or game file:
 
@@ -122,6 +124,8 @@ int64_t work_clock() { return clock_now; }
 std::vector<std::string> lines;
 void logf(const char* f, ...) { char b[600]; va_list v; va_start(v, f); vsnprintf(b, sizeof b, f, v); va_end(v); lines.push_back(b); }
 Target* held[2]{};
+std::string left_now;
+std::string left_out_lately() { return left_now; }
 Target* target_held(const nvn_tex* t) { return held[t->id]; }
 void picture_watch_scene(const nvn_tex&, const nvn_tex&);
 void picture_watch_shown(Target*, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -168,6 +172,35 @@ int main(int argc, char**) {
         for (int i = 0; i < 100; i++) told += !look(good, good, black, 3).empty(), look(good, good, good, 3);
         NEED(told == (size_t)PictureWatch::kMost && !look(good, good, white, 3).empty());   // (black ones leave the white ones theirs)
     }
+    {   // a flash: black for a moment, in the midst of a picture
+        FlashWatch w;
+        constexpr int64_t kMs = 1'000'000;
+        int64_t ms = 0, at = 0;
+        auto lit = nine({0.3f, 0.2f, 0.1f}), navi = nine({0, 0, 0}), dim = lit;
+        navi[4] = {5, 5, 9}, navi[1] = {0.5f, 0.5f, 0.9f};                                                       // (Navi's glow is still there)
+        for (int i = 0; i < 5; i++) dim[(size_t)i] = {0, 0, 0};
+        NEED(look_of(navi).seen == Seen::picture && look_of(navi).dark == 7 && look_of(lit).dark == 0);
+        const auto look = [&](const std::array<Texel, kLooks>& t, int n, const char* left) {
+            std::string got; for (int i = 0; i < n; i++) got += w.saw(look_of(t), look_of(lit), at += 3, (ms += 100) * kMs, left); return got; };
+        NEED(look(navi, 5, "").empty() && look(lit, 1, "").empty() && look(navi, 2, "").empty() && look(lit, 1, "").empty());   // (no picture yet to speak of)
+        NEED(look(lit, 9, "4 no pipeline").empty() && look(navi, 5, "4 no pipeline, 90 no target").empty());
+        const std::string is = look(lit, 1, "4 no pipeline");
+        NEED(is.find("the 3D scene was black for 500 ms from present 57 on, in the midst of a picture. Left out at the last look before it: 4 no pipeline; "
+                     "at its first: 4 no pipeline, 90 no target") == 0);
+        NEED(look(lit, 9, "").empty() && look(dim, 3, "").empty() && look(navi, 3, "").empty() && look(lit, 4, "").empty());   // (a fade: half of it dark before)
+        NEED(look(navi, 30, "").empty() && look(lit, 9, "").empty());                                            // (3 s: PictureWatch's to tell)
+        NEED(look(navi, 1, "").empty() && look(lit, 1, "").find("before it: nothing; at its first: nothing") != std::string::npos);
+        // (no 3D scene known, the upscaler Off: the picture shown speaks for it; a menu, where there was one: none)
+        FlashWatch o;
+        const Look none{};
+        for (int i = 0; i < 9; i++) NEED(o.saw(none, look_of(lit), i, (i + 1) * 100 * kMs, "").empty());
+        NEED(o.saw(none, look_of(navi), 9, 1000 * kMs, "").empty() && !o.saw(none, look_of(lit), 10, 1100 * kMs, "").empty());
+        for (int i = 0; i < 9; i++) o.saw(look_of(lit), look_of(lit), i, (i + 20) * 100 * kMs, "");
+        NEED(o.saw(none, look_of(navi), 30, 3000 * kMs, "").empty() && o.saw(none, look_of(lit), 31, 3100 * kMs, "").empty());
+        size_t told = 0;
+        for (int i = 0; i < 100; i++) look(lit, 5, ""), look(navi, 2, ""), told += !look(lit, 1, "").empty();
+        NEED(told + 2 == (size_t)FlashWatch::kMost);
+    }
     const nvn_tex scene{0}, up{1};
     Target s = made(DXGI_FORMAT_R11G11B10_FLOAT, 853, 480, 256u | 128u << 9 | 16u << 27), u = made(DXGI_FORMAT_R11G11B10_FLOAT, 1280, 720, 0x3C0u | 0x3C0u << 11 | 0x1E0u << 22),
            o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFFFFFFFF);
@@ -195,7 +228,7 @@ int main(int argc, char**) {
     NEED(frame(16, 2) == 27 && frame(16, 2) == 0);   // (nine of each, one frame of many)
     size_t looks = 0;
     for (int i = 0; i < 1000; i++) looks += frame(20, 2) != 0;
-    NEED(looks >= 9 && looks <= 11 && buffers_made == 1);
+    NEED(looks >= 180 && looks <= 200 && buffers_made == 1);   // (ten a second of 50 pictures)
     NEED(lines.size() == 1 && lines[0].find("d3d12: the picture is white since present 2: the 3D scene a picture (1 0.5 0), upscaled white (1 1 1), on the screen white (1 1 1)") == 0);
     for (size_t n = 0; n != 27;) {
         n = frame(500, 2);
@@ -207,6 +240,15 @@ int main(int argc, char**) {
     o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080);
     for (int i = 0; i < 40; i++) frame(2500, 0);
     NEED(lines.size() == 2 && lines[1].find("there again") != std::string::npos);
+    Target lost = made(DXGI_FORMAT_R11G11B10_FLOAT, 853, 480, 0);   // (a flash of the scene, the HUD's picture still there)
+    lines.clear(), left_now = "2 no pipeline";
+    for (int i = 0; i < 12; i++) frame(50, 2);
+    held[0] = &lost, left_now = "700 no target";
+    for (int i = 0; i < 10; i++) frame(50, 2);
+    held[0] = &s, left_now = "";
+    for (int i = 0; i < 12; i++) frame(50, 2);
+    NEED(lines.size() == 1 && lines[0].find("d3d12: the 3D scene was black for 500 ms") == 0);
+    NEED(lines[0].find("before it: 2 no pipeline; at its first: 700 no target") != std::string::npos);
     o.format = DXGI_FORMAT_R8_UNORM, s.d.samples = 4, held[1] = nullptr;   // (nothing here that is read)
     for (int i = 0; i < 9; i++) NEED(frame(2500, 0) == 0);
     dev.lost = true;
@@ -222,4 +264,6 @@ with tempfile.TemporaryDirectory() as d:
     for arg in ([], ["off"]):
         r = subprocess.run([str(exe), *arg], capture_output=True, text=True, timeout=60)
         need(r.returncode == 0 and "ok" in r.stdout, f"the picture {arg}: " + r.stdout + r.stderr)
+need("left_lately.note(why)" in block(source("d3d_draw.cpp"), "bool left(std::atomic<int64_t>& counter, const char* why) {"),
+     "a flash's line can't say what was left out")
 print("PASS: the log says when the picture is white, black or no number, and where it became so")
