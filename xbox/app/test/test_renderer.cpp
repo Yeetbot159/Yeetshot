@@ -388,8 +388,9 @@ void* no_desktop(const char* name) {   // (host/uwp/win32_uwp.c's: no window is 
 }
 
 int window_w = 1920, window_h = 1080;
+std::atomic<int> window_mhz{60000};
 MkwVkWindow window{MKWVK_WINDOW_VERSION, [](void*, void*, void*) { return 0; },
-                   [](void*, int* w, int* h) { *w = window_w, *h = window_h; }, nullptr, [](void*) { return 60000; },
+                   [](void*, int* w, int* h) { *w = window_w, *h = window_h; }, nullptr, [](void*) { return window_mhz.load(); },
                    [](void*, int* w, int* h) { *w = window_w, *h = window_h; }};
 
 void set_env(const char* name, const char* value) {
@@ -913,6 +914,10 @@ int main(int argc, char** argv) {
             if (!k) continue;
             rows[2] = rows[1], rows[2].dlss = 3;
             CHECK(s.r->settings_apply(&rows[2], &rows[2]) == 1);
+            {
+                LsRendererStatus now{};
+                CHECK(s.r->renderer_status(&now) == 1 && now.upscaler == LS_RUNNING_NONE);   // (the stand-in so far: no vendor's)
+            }
             bool ready = false, refused = false;
             for (int go = 0; go < 1500 && !ready && !refused; go++) {
                 s.r->nvn_submit_q(&handle, 1, 1);
@@ -925,7 +930,16 @@ int main(int argc, char** argv) {
                     refused |= l.find("AMD FSR 3.1 does not run here") != std::string::npos;
                 }
             }
+            // (what the menu reads: the engine that draws, and the display's refresh, read again when it changes)
+            LsRendererStatus runs{};
+            CHECK(s.r->renderer_status(&runs) == 1 && runs.upscaler == (ready ? LS_RUNNING_FSR : LS_RUNNING_NONE));
             LsCapabilities caps{};
+            CHECK(s.r->capabilities(&caps) == 1 && caps.refresh_mhz == 60000);
+            const uint64_t before = caps.generation;
+            CHECK(s.r->capabilities(&caps) == 1 && caps.generation == before);
+            window_mhz = 119880;
+            CHECK(s.r->capabilities(&caps) == 1 && caps.refresh_mhz == 119880 && caps.generation != before);
+            window_mhz = 60000;
             const bool offered = s.r->capabilities(&caps) == 1 && caps.size == sizeof caps && (caps.has & LS_CAP_FSR3);
             if (ready && offered) printf("AMD FSR 3.1: ready\n");
             else printf("FAILED: AMD FSR 3.1: %s, %s\n", ready ? "ready" : refused ? "refused" : "no answer", offered ? "offered" : "not offered"), failures++;
