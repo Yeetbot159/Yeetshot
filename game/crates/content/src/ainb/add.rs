@@ -1083,7 +1083,7 @@ impl Adding<'_> {
         what: &str,
         shown: &str,
     ) -> Result<(), AddError> {
-        for pk in 0..3 {
+        for (pk, members) in c.p.iter().enumerate() {
             let given = match pk {
                 0 => params,
                 1 => inputs,
@@ -1098,7 +1098,7 @@ impl Adding<'_> {
                 let arr_len = if pk == 0 { self.m.imm[arr_index].len() } else { self.m.io[arr_index].len() };
                 let first = (arr_len / sz) as u32;
                 let mut count = 0u32;
-                for p in c.p[pk].iter().filter(|p| p.t == t) {
+                for p in members.iter().filter(|p| p.t == t) {
                     let e = self.member_entry(pk, t, p, given, what, shown)?;
                     let arr = if pk == 0 { &mut self.m.imm[arr_index] } else { &mut self.m.io[arr_index] };
                     arr.extend_from_slice(&e[..sz]);

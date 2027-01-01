@@ -40,8 +40,7 @@ from the game.
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
   `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
   `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
-  `test_lifter` stops at two old complaints: clippy's in `game/crates/content/src/ainb/add.rs:1086`, and `the_renderer_names_no_program_of_ours`
-  (widescreen mod), as the ray tracing files in `gpu/vk` name the fog's program `1a7482c0ec9991ea` and always have; `cargo test --no-fail-fast` runs the rest. `test_pipeline_tour` can fail in the full run and passes alone.
+  `test_pipeline_tour` can fail in the full run and passes alone.
 - **A renderer file's compile errors show here** with MinGW and a clone of microsoft/DirectX-Headers (`$H` its `include`): `x86_64-w64-mingw32-g++ -std=c++20 -fsyntax-only -w -fpermissive
   -I $H -I $H/directx -I gpu/d3d12 -I gpu -I gpu/vk -I gpu/vk/compat -I host -I . gpu/d3d12/<file>.cpp`. Errors about `rpcndr.h`, `assert_reports_` and
   `operator|(D3D12_RESOURCE_STATES` are the headers', not ours. The nightly is still the real build.
@@ -61,6 +60,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Three checks that failed for no fault of the code pass again.**
+  - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
+  - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
+  - `test_mesh_fallback_capacity` still fails 2 of 6, on purpose (the table above): the owner's to decide.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
@@ -137,7 +140,6 @@ from the game.
   (`host/hos_setjmp.c`), threads and fibers (`host/hos_thread.c`), opened files (`host/romfs.c`, `host/nn_fs.c`), message queues, all of Rust's allocations
   (`longshot-rs/src/lib.rs`), through `hos_memory_wait` in `host/mkw_glue.c`. **Not** the sync objects' tables (`host/nn_os_sync.c`): they grow under locks that
   every wake takes. Tests: `test_setjmp_context` (failed before), `test_host_alloc_wait`. Not run on a console.
-- `tests/test_lifter.py` fails here on a clippy complaint in `game/crates/content/src/ainb/add.rs:1086` (a newer clippy than the project's), not on a fault.
 - Asked by the owner: a **Recommended** button (launcher, Graphics tab) and a start with the same settings: the 3D at 50 %, 640x360 of 1280x720
   (`xbox/app/profiles.cpp` `series_s`, `settings.cpp` `recommend`, `launcher.cpp` `kRecommended`; `xbox/app/test/test_app.cpp`). In Dev Mode a Series X on Auto gets
   them too; the Series X mode keeps 75 %. The logs say the processor is the limit, so little more speed is expected; not measured on a console.

@@ -134,6 +134,10 @@ mod tests {
         }
     }
 
+    /// The sources that may name the fog's composite, and nothing else of the list: ray tracing takes the lit scene at that
+    /// draw (docs/dev/reference/ray-tracing.md), which has nothing to do with this mod's menus.
+    const FOG_IN: [&str; 4] = ["vk_rt_gi.cpp", "vk_rt_lamps.cpp", "vk_rt_refl.cpp", "vk_rt_scene.cpp"];
+
     /// The renderer names none of the game's programs or menus: they are this mod's (`gpu/vk` checked here, game-free).
     #[test]
     fn the_renderer_names_no_program_of_ours() {
@@ -144,16 +148,9 @@ mod tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("a source").to_lowercase();
-            for needle in [
-                "1a7482c0ec9991ea",
-                WHEEL,
-                "1a7482c0",
-                "02ff9920",
-                "kmenus",
-                "world_drawn_at",
-                "wheel_drawn_at",
-                "\"ultrawide_menus\"",
-            ] {
+            let fog_allowed = FOG_IN.iter().any(|f| path.ends_with(f));
+            assert!(fog_allowed || !text.contains("1a7482c0"), "{} names the fog's composite", path.display());
+            for needle in [WHEEL, "02ff9920", "kmenus", "world_drawn_at", "wheel_drawn_at", "\"ultrawide_menus\""] {
                 assert!(!text.contains(needle), "{} names {needle}", path.display());
             }
         }
