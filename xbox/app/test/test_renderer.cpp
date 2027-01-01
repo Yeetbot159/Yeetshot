@@ -27,6 +27,8 @@
 #include <vector>
 
 #include "../../../gpu/d3d12/d3d_prepare_api.h"
+#include "../../../game/game.h"
+#include "../../../gpu/vk/texture_pack.h"
 #include "../../../gpu/vk/vk_api.h"
 #include "../dcomp_shim.h"
 #include "../modules.h"
@@ -103,7 +105,15 @@ int gpu_write(uint64_t at, const void* from, uint64_t n) {
     if (!p || avail < n) return 0;
     return memcpy(p, from, size_t(n)), 1;
 }
-int64_t collect_written(uint32_t** pages) { return *pages = nullptr, 0; }
+std::vector<uint32_t> touched;   // (the pages the game's CPU wrote since the last collection, where a check says so)
+int64_t collect_written(uint32_t** pages) {
+    *pages = nullptr;
+    if (touched.empty()) return 0;
+    const size_t n = touched.size();
+    *pages = static_cast<uint32_t*>(malloc(n * 4));
+    memcpy(*pages, touched.data(), n * 4), touched.clear();
+    return int64_t(n);
+}
 int64_t collect_written_in(const uint64_t (*)[2], int, uint32_t** pages) { return *pages = nullptr, 0; }
 int gpu_pools(uint64_t (*to)[2], int max) {
     if (max > 0) to[0][0] = kPool, to[0][1] = kPoolSize;
@@ -125,6 +135,21 @@ struct Told {
 };
 std::mutex told_mu;
 std::map<uint64_t, Told> told;   // (what the renderer made of each, its last word)
+
+// ---- texture packs, as the game side gives them (game.h game_texture_replacement): made-up images for made-up textures ----
+struct PackRow {
+    uint64_t hash, signature, size;
+    uint32_t id;
+};
+struct PackPicture {
+    uint32_t w, h;
+    std::vector<uint32_t> px;
+};
+std::mutex packs_mu;
+std::vector<PackRow> pack_rows;
+std::map<uint32_t, PackPicture> pack_pictures;
+std::atomic<uint64_t> pack_generation{0};
+std::atomic<int> pack_decodes{0}, pack_given{0};
 
 MkwVkHost make_host() {
     MkwVkHost h{};   // (what is not here is null: the renderer asks before it calls)
@@ -152,6 +177,24 @@ MkwVkHost make_host() {
         told[id] = {state, us, why ? why : ""};
     };
     h.wide_sides = [](MkwVkWideSides* out) { *out = {}, out->world = world_drawn; };
+    h.game_texture_replacements_generation = [] { return pack_generation.load(); };
+    h.game_texture_replacement = [](int i, GameTextureReplacement* out) {
+        std::lock_guard g(packs_mu);
+        if (size_t(i) >= pack_rows.size()) return 0;
+        const PackRow& r = pack_rows[size_t(i)];
+        *out = {}, out->hash = r.hash, out->signature = r.signature, out->size = r.size, out->id = r.id, out->name = "Tex/Made:Up", out->mod_id = "a/pack";
+        return 1;
+    };
+    h.game_texture_replacement_image = [](uint32_t id, uint32_t most, uint32_t* w, uint32_t* hi) -> void* {
+        std::lock_guard g(packs_mu);
+        pack_decodes++;
+        const auto it = pack_pictures.find(id);
+        if (it == pack_pictures.end() || it->second.w > most || it->second.h > most) return nullptr;
+        *w = it->second.w, *hi = it->second.h, pack_given++;
+        void* const p = malloc(it->second.px.size() * 4);
+        return memcpy(p, it->second.px.data(), it->second.px.size() * 4);
+    };
+    h.game_texture_replacement_free = [](void* p) { free(p), pack_given--; };
     return h;
 }
 
@@ -1281,6 +1324,196 @@ int main(int argc, char** argv) {
         is("its GPU time", timed && state(1).us > 0);
         show({});
         is("none again", plain());
+    }
+    // texture packs: an image stands for a texture the game samples, known by its bytes alone. A compute shader fetches the texture's texels
+    // at a level into an image, and two parts of that are shown
+    {
+        namespace tp = mkwvk::texture_pack;
+        const auto program = [&](uint32_t level) {
+            const uint32_t code[] = {0x00027919, 0, 0x00002100, 0x000fe200,               // S2R R2, SR_TID.X
+                                     0x00037919, 0, 0x00002200, 0x000fe200,               // S2R R3, SR_TID.Y
+                                     0x00087802, level, 0x00000f00, 0x000fe200,           // MOV R8, level
+                                     0x02047b66, 0x30800808, 0x059e0f06, 0x001fc200,      // TLD.LL.2D R4, R6, texture 0, [R2, R3], R8
+                                     0x02007b9b, 0x60804804, 0x00100f00, 0x000fe200,      // SUST.P.2D.RGBA image 0, [R2], R4
+                                     0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+            MadeUp m(15);
+            const uint32_t bytes = sizeof code, side = 16;
+            for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+            memcpy(m.control + 0x5c, &side, 4);
+            const uint64_t at = kPool + 0x3b00000 + level * 0x2000;
+            memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, code, sizeof code);
+            nvn_prog prog{};
+            prog.magic = 1, prog.nstage = 1, prog.serial = 4500 + level;
+            prog.sd[0] = {at + 0x1000, at};
+            return prog;
+        };
+        const nvn_prog level0 = program(0), level1 = program(1);
+        const nvn_tex image = texture(kPool + 0x110000, 16, 16, NVN_FORMAT_RGBA8, ++serial);
+        const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        s.r->nvn_register_texture(700, &image, nullptr);
+        struct Part {
+            int x, y;
+        };
+        // (the picture's middle shows 4 x 4 texels from `a`, its last corner those from `b`)
+        const auto copy_shown = [&](Commands& c, const nvn_tex& from, Part a, Part b) {
+            nvn_p_copy_tt x{};
+            x.src = &from, x.dst = &shown, x.sr = {a.x, a.y, 0, 4, 4, 1}, x.dr = {0, 0, 0, 1200, 600, 1};
+            c.add(NOP_COPY_T2T, x);
+            x.sr = {b.x, b.y, 0, 4, 4, 1}, x.dr = {1200, 600, 0, 80, 120, 1};
+            c.add(NOP_COPY_T2T, x);
+        };
+        const auto go = [&](Commands& c) {
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_submit_q(&handle, 1, 1), s.r->nvn_present(&shown, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+        };
+        const auto fetch = [&](Commands& c, int id, const nvn_prog& prog) {
+            nvn_p_bind_handles t{}, i{};
+            t.stage = i.stage = 5, t.n = i.n = 1, t.h[0] = uint32_t(id), i.h[0] = 700;
+            c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+            c.add(NOP_BIND_TEX, t), c.add(NOP_BIND_IMG, i);
+            c.add(NOP_DISPATCH, nvn_p_dispatch{1, 1, 1, 0});
+        };
+        const auto sampled = [&](int id, const nvn_prog& prog, Part a, Part b) {
+            Commands c;
+            fetch(c, id, prog), copy_shown(c, image, a, b), go(c);
+        };
+        const auto near_to = [](uint32_t a, uint32_t b) {
+            for (int c = 0; c < 24; c += 8)
+                if (abs(int(a >> c & 255) - int(b >> c & 255)) > 1) return false;
+            return true;
+        };
+        // (an image may take some frames: decoded on a thread, then given to the GPU)
+        const auto until = [&](const char* what, uint32_t a, uint32_t b, auto&& draw, int frames = 200) {
+            for (int k = 0; k < frames; k++) {
+                draw();
+                if (near_to(last_pixel[0], a) && near_to(last_pixel[1], b)) return void(printf("texture packs: %s: %08x and %08x\n", what, last_pixel[0], last_pixel[1]));
+                Sleep(5);
+            }
+            printf("FAILED: texture packs: %s shows %08x and %08x, not %08x and %08x\n", what, last_pixel[0], last_pixel[1], a, b), failures++;
+        };
+        // (each bytes of its own: a texture is nothing else to a pack)
+        const auto fill = [&](const nvn_tex& t, uint32_t colour) {
+            for (uint64_t k = 0; k < t.L.size / 4; k++) memcpy(guest + t.gpu + k * 4, &colour, 4);
+        };
+        const auto row = [&](const nvn_tex& t, uint32_t id) {
+            const uint8_t* const p = guest + t.gpu;
+            return PackRow{tp::full_hash(t.L.size, [&](uint64_t at, uint64_t) { return p + at; }),
+                           tp::sample_signature(t.L.size, [&](uint64_t at, uint8_t* to) { return memcpy(to, p + at, 64), true; }), t.L.size, id};
+        };
+        const auto give = [&](std::vector<PackRow> rows) {
+            std::lock_guard g(packs_mu);
+            pack_rows = std::move(rows), pack_generation++;
+        };
+        // (an image of cells of 8 x 8 texels, each a colour the blocks hold as it is)
+        const auto cell = [](uint32_t x, uint32_t y) {
+            constexpr uint32_t r[4] = {0x21, 0x42, 0x84, 0xC6}, g[4] = {0x20, 0x41, 0x82, 0xC3};
+            return r[x & 3] | g[y & 3] << 8 | 0xFFFF0000u;
+        };
+        const auto cells = [&](uint32_t w, uint32_t h) {
+            PackPicture p{w, h, std::vector<uint32_t>(size_t(w) * h)};
+            for (uint32_t y = 0; y < h; y++)
+                for (uint32_t x = 0; x < w; x++) p.px[size_t(y) * w + x] = cell(x / 8, y / 8);
+            return p;
+        };
+        const uint32_t own = 0xFF204060, own2 = 0xFF602040, own3 = 0xFF804020, own4 = 0xFF305070, blank = 0xFF000000;
+        const nvn_tex plain = texture(kPool + 0x120000, 16, 16, NVN_FORMAT_RGBA8, ++serial), light = texture(kPool + 0x130000, 16, 16, NVN_FORMAT_RGBA8_SRGB, ++serial);
+        nvn_tex turned = texture(kPool + 0x140000, 16, 16, NVN_FORMAT_RGBA8, ++serial);
+        turned.d.swizzle_r = NVN_TEXTURE_SWIZZLE_B, turned.d.swizzle_b = NVN_TEXTURE_SWIZZLE_R;
+        fill(plain, own), fill(light, own2), fill(turned, own3);
+        s.r->nvn_register_texture(701, &plain, nullptr), s.r->nvn_register_texture(702, &light, nullptr), s.r->nvn_register_texture(703, &turned, nullptr);
+        const auto swapped = [](uint32_t c) { return (c & 0xFF00FF00) | (c >> 16 & 255) | (c & 255) << 16; };
+        const Part a{2, 2}, b{10, 10}, right{4, 0}, down{0, 4};
+        until("none on", own, own, [&] { sampled(701, level0, a, b); });
+        until("none on, a texture of one level", blank, blank, [&] { sampled(701, level1, a, b); });
+        CHECK(!pack_decodes);
+        {
+            std::lock_guard g(packs_mu);
+            pack_pictures[1] = cells(32, 32), pack_pictures[3] = cells(30, 30), pack_pictures[4] = cells(16, 2048);
+            pack_pictures[6] = {64, 64, std::vector<uint32_t>(64 * 64, 0xFF426542)};
+            pack_pictures[2] = {64, 64, std::vector<uint32_t>(64 * 64, 0xFFBD8242)};   // (sRGB codes: as light 0x82, 0x39 and 0x0E)
+        }
+        give({row(plain, 1), row(light, 2), row(turned, 3)});
+        until("one on", cell(0, 0), cell(1, 1), [&] { sampled(701, level0, a, b); });
+        until("its second level", cell(1, 0), cell(0, 1), [&] { sampled(701, level1, right, down); });
+        until("of an sRGB texture", 0xFF82390E, 0xFF82390E, [&] { sampled(702, level0, a, b); });
+        until("no whole blocks, by the game's swizzle", swapped(cell(0, 0)), swapped(cell(1, 1)), [&] { sampled(703, level0, a, b); });
+        until("a copy of the texture has the game's own", own, own, [&] {
+            Commands c;
+            fetch(c, 701, level0), copy_shown(c, plain, a, b), go(c);
+        });
+        until("and it is sampled as the pack's still", cell(0, 0), cell(1, 1), [&] { sampled(701, level0, a, b); }, 1);
+        CHECK(pack_decodes == 3 && !pack_given);   // (each once, and given back)
+        // (the CPU writes other bytes there, and then the first again: known by its bytes, at once)
+        fill(plain, own4), touched.push_back(uint32_t(plain.gpu >> 12));
+        until("its bytes are others now", own4, own4, [&] { sampled(701, level0, a, b); }, 1);
+        fill(plain, own), touched.push_back(uint32_t(plain.gpu >> 12));
+        until("and the same again", cell(0, 0), cell(1, 1), [&] { sampled(701, level0, a, b); }, 3);
+        CHECK(pack_decodes == 3);
+        // (the GPU writes one: it is the game's content from then on)
+        until("the GPU copied into it", swapped(own2), swapped(own3), [&] {
+            Commands c;
+            nvn_p_copy_tt x{};
+            x.src = &image, x.dst = &turned, x.sr = x.dr = {0, 0, 0, 8, 8, 1};
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &image;
+            c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {0x40 / 255.0f, 0x20 / 255.0f, 0x60 / 255.0f, 1.0f}});
+            c.add(NOP_COPY_T2T, x);
+            fetch(c, 703, level0), copy_shown(c, image, a, b), go(c);
+        }, 3);
+        give({row(plain, 6), row(light, 2)});
+        until("another image for it", 0xFF426542, 0xFF426542, [&] { sampled(701, level0, a, b); });
+        give({row(light, 2)});
+        until("the pack without it", own, own, [&] { sampled(701, level0, a, b); });
+        until("and the other still on", 0xFF82390E, 0xFF82390E, [&] { sampled(702, level0, a, b); });
+        give({row(plain, 4), row(light, 2)});
+        until("another pack's image, too tall for a console", cell(0, 0), cell(0, 1), [&] { sampled(701, level0, {0, 0}, {0, 4}); });
+        give({});
+        until("all of them off", own, own, [&] { sampled(701, level0, a, b); });
+        bool halved = false;
+        {
+            std::lock_guard g(said_mu);
+            for (const std::string& l : said) halved |= l.find("16x2048, held at 8x1024 in blocks") != std::string::npos;
+        }
+        CHECK(halved && !pack_given);
+        // (more images than a console has room for: the ones past it stay the game's own, and get theirs once the others are not drawn)
+        constexpr int kMany = 24, kFirst = 710;
+        constexpr double kEach = 1022.0 * 1022 * 4 * 4 / 3 / 1048576;   // (MB, with its levels: no whole blocks, so as it is)
+        std::vector<nvn_tex> many;
+        std::vector<PackRow> rows;
+        {
+            std::lock_guard g(packs_mu);
+            pack_pictures[5] = cells(1022, 1022);
+            for (uint32_t i = 0; i < kMany; i++) pack_pictures[100 + i] = pack_pictures[5];
+        }
+        const auto own_of = [](int i) { return 0xFF000000u | uint32_t(0x10 + i * 8) << 16 | 0x7030; };
+        for (int i = 0; i < kMany; i++) {
+            many.push_back(texture(kPool + 0x150000 + uint64_t(i) * 0x10000, 16, 16, NVN_FORMAT_RGBA8, ++serial));
+            fill(many.back(), own_of(i)), rows.push_back(row(many.back(), 100 + uint32_t(i)));
+        }
+        for (int i = 0; i < kMany; i++) s.r->nvn_register_texture(kFirst + i, &many[size_t(i)], nullptr);
+        give(rows);
+        const auto draw = [&](int from, int to) {   // (each of them drawn, the last one shown)
+            Commands c;
+            for (int i = from; i < to; i++) fetch(c, kFirst + i, level0);
+            copy_shown(c, image, a, b), go(c);
+        };
+        const int before = pack_decodes;
+        for (int k = 0; k < 100; k++) draw(0, kMany), Sleep(5);
+        int with = 0;
+        for (int i = 0; i < kMany; i++) {
+            draw(i, i + 1);
+            const bool has = near_to(last_pixel[0], cell(0, 0)) && near_to(last_pixel[1], cell(1, 1)), none = near_to(last_pixel[0], own_of(i)) && near_to(last_pixel[1], own_of(i));
+            CHECK(has != none);
+            with += has;
+        }
+        printf("texture packs: %d of %d images of %.1f MB held: %.0f MB\n", with, kMany, kEach, with * kEach);
+        CHECK(with >= 12 && with * kEach <= 96 && pack_decodes - before == with && !pack_given);
+        until("one more than there was room for, the others not drawn for a while", cell(0, 0), cell(1, 1), [&] { draw(kMany - 1, kMany); }, 300);
+        give({});
+        until("all of them off again", own_of(0), own_of(0), [&] { draw(0, 1); });
     }
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right

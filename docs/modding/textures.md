@@ -110,6 +110,10 @@ normal map, `_Rgh` roughness, `_AO` ambient occlusion.
   as BC, with the file's own levels, needs an upload path of its own in the renderer: later.)
 - **Any size.** The image does not need the game texture's size or shape: the renderer samples it in its place, with its
   own full chain of mip levels made from your image. Keep the aspect ratio of the texture you replace, or it is stretched.
+- **On an Xbox, smaller.** The game and your images share 5 GB there: an image over 4096 on a side is not read, one over 1024
+  is drawn at the first halving of it that fits (1024 at most), and all the images in use together take at most 96 MB, about
+  65 to 135 of 1024 x 1024; past that the other textures stay the game's own. Make the sides multiples of 4: the image is then held
+  compressed, in a quarter to an eighth of the memory.
 - **The channels are the texture's channels.** Red, green, blue and alpha go where the game's texture has them, and the
   game reads them as it reads its own: a normal map's X and Y in red and green as the game's normal map has them, a
   single-channel texture (roughness, a mask) in red. Look at the game's own texture (on your own PC) to see which channels
@@ -145,7 +149,9 @@ RomFS mod) changes what the texture is: a pack's image then replaces that mod's 
   start with a pack, or the first after the game's files changed;
 - `texture packs: <mod>: <image>: <why> (the game's own texture is drawn)`: the PNG could not be read;
 
-and while the game runs, `vk: texture packs: texture #... : <file>:<name> from <mod>` for the first textures replaced.
+and while the game runs, `vk: texture packs: texture #... : <file>:<name> from <mod>` for the first textures replaced
+(`d3d12: texture packs: texture ...` with Direct3D 12, as on an Xbox, where `their images take all of the 96 MB they may` says that there is no
+room for more).
 A change of the packs logs `vk: texture packs: <n> textures are replaced when the game uploads them` again.
 
 The texture is recognised by its bytes, which is checked against the game's file when it is uploaded. That the two are the

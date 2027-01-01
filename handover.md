@@ -158,6 +158,11 @@ from the game.
   - Tested: `test_d3d12_effects.py`, `test_d3d12_effects_shaders.py`, and the two mods' own shaders in `xbox/app/test/test_renderer.cpp` (software device).
   - **Not tested:** in the game, on a real GPU, on a console. What the CRT filters cost a Series S is not known: after 60 frames the log says it (`takes ... ms of GPU time a frame`).
   - Open: `gfx.effect` and `gfx.programs.afterDraw` are not drawn on Direct3D 12; their mods are told so. The ReShade preset row (`gpu/vk/reshade`) does nothing there either.
+- **Texture packs on Direct3D 12 (branch `krzysztof/texture-packs`): a pack's images are drawn on the Xbox too.**
+  - `gpu/d3d12/d3d_texture_packs.cpp`, its rules in `d3d_texture_packs_plan.h`, `docs/d3d12.md` section 8.16. Looked up by bytes when a draw takes a texture; `RX_VK_TEX_PACKS=0` draws the game's own.
+  - Memory: on a console 96 MB at most for all the images (`RX_D3D12_TEX_PACKS_MB`), no side over 1024, in blocks; one is decoded only with the room for it. No pack on: nothing runs.
+  - Tested: `test_d3d12_texture_packs.py`, and made-up images in `xbox/app/test/test_renderer.cpp` (software device), with more of them than the ceiling holds.
+  - **Not tested:** in the game with a real pack, on a real GPU, on a console. Spike S5 (is what the game uploads the file's bytes) is as open here as on Vulkan.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
