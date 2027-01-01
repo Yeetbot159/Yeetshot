@@ -424,6 +424,7 @@ struct DrawColour {
 extern DrawColour draw_colour;
 void target_state(Target* t, D3D12_RESOURCE_STATES to);   // transition barriers on the open list: all its levels
 void compute_depth_clear(Target* t, uint32_t level, float depth);   // (d3d_draw.cpp) the compute rasteriser's depth copy
+void compute_depth_written(Target* t);   // (d3d_draw.cpp) part of it was cleared: the copy is no longer its depth
 void compute_depth_target_freed(Target* t);
 /// The same for `count` of its levels from `first` (all their layers): the others keep theirs. Asks for the open list only when
 /// a level's state changes (a mesh batch waiting stays so)

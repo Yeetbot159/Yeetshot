@@ -27,6 +27,7 @@
 
 #include "d3d_dxil_features.h"
 #include "d3d_draw.h"
+#include "d3d_clear_rect.h"
 #include "d3d_drawlist.h"
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
@@ -4528,13 +4529,7 @@ void targets_set(ID3D12GraphicsCommandList* l, const S& s, const DrawTargets& g,
     const uint32_t pwidth = (scale_rt && scale_rt->phys_w) ? scale_rt->phys_w : width;
     const uint32_t pheight = (scale_rt && scale_rt->phys_h) ? scale_rt->phys_h : height;
     const float zn = std::clamp(s.depth_near, 0.0f, 1.0f), zf = std::clamp(s.depth_far, 0.0f, 1.0f);
-    D3D12_RECT r{0, 0, (LONG)pwidth, (LONG)pheight};
-    if (s.scissor[2] > 0 && s.scissor[3] > 0) {
-        r.left = std::max<LONG>(0, (LONG)(s.scissor[0] * sx));
-        r.top = std::max<LONG>(0, (LONG)(s.scissor[1] * sy));
-        r.right = std::max<LONG>(r.left, std::min<LONG>((LONG)((s.scissor[0] + s.scissor[2]) * sx + 0.5f), (LONG)pwidth));
-        r.bottom = std::max<LONG>(r.top, std::min<LONG>((LONG)((s.scissor[1] + s.scissor[3]) * sy + 0.5f), (LONG)pheight));
-    }
+    const D3D12_RECT r = scissor_rect<D3D12_RECT>(s.scissor, sx, sy, pwidth, pheight);
     for (int i = 0; i < 16; i++) {
         float x = s.viewport[i][0], y = s.viewport[i][1], w = s.viewport[i][2], h = s.viewport[i][3];
         if (w == 0.0f && h == 0.0f) x = 0, y = 0, w = (float)width, h = (float)height;
@@ -8304,6 +8299,7 @@ struct Immediates {
 }  // namespace
 
 void compute_depth_clear(Target* t, uint32_t level, float depth) { compute_depth_clear_impl(t, level, depth); }
+void compute_depth_written(Target* t) { depth_write_seq[t]++; }
 void compute_depth_target_freed(Target* t) { compute_depth_target_freed_impl(t); }
 
 bool mesh_batch_pending = false;

@@ -61,6 +61,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12: a clear of the bound targets is cut by the scissor; it cleared all of them. Not tried in the game.**
+  - `gpu/d3d12/d3d_clear_rect.h` (the draws take their scissor from it too), `d3d_replay.cpp` (`clear_cut`). Off with `RX_D3D12_NO_CLEAR_SCISSOR=1`.
+  - Tests: `test_d3d12_clear_rect.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` looks at the pixels, with the real DLL under Wine (vkd3d-proton 2.14.1 on llvmpipe).
+  - **Next:** a run in the game, looking for a target that is no longer cleared whole.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
