@@ -86,11 +86,13 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
-- **Three checks that failed on GitHub now and then, whatever the change, are steady (branch `krzysztof/steady-checks`).**
+- **Four checks that failed on GitHub now and then, whatever the change, are steady (branch `krzysztof/steady-checks`).**
   - The six `test_cloth_*`: on a processor with AVX10, clang 18's warning about `-march=native` itself is left out (`tests/compiler_command.py` `native`).
   - `gen-shaders` `only_a_glslang_of_the_pinned_version_is_taken`: "Text file busy", while another test's program was being started. Its stand-in is waited for.
   - `the_menu_passes_its_tests`: two time limits of 2 ms were held against one measurement; over the limit, it is measured again now, five times at
     most, and the least counts, as for the other limits. The limits are the same.
+  - `build-driver` `the_game_runs_with_the_saves_held_and_waits_for_an_edit_of_them`: a fault of the builder's. The lock on the saves was let go by
+    closing its file, which a program started at that moment still had; it is unlocked now (`builder/crates/build-core/src/lock.rs`).
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
