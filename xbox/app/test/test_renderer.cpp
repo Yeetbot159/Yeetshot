@@ -1009,6 +1009,7 @@ int main(int argc, char** argv) {
         {
             std::lock_guard g(packs_mu);
             pack_pictures[1] = cells(32, 32), pack_pictures[3] = cells(30, 30), pack_pictures[4] = cells(16, 2048);
+            pack_pictures[6] = {64, 64, std::vector<uint32_t>(64 * 64, 0xFF426542)};
             pack_pictures[2] = {64, 64, std::vector<uint32_t>(64 * 64, 0xFFBD8242)};   // (sRGB codes: as light 0x82, 0x39 and 0x0E)
         }
         give({row(plain, 1), row(light, 2), row(turned, 3)});
@@ -1039,6 +1040,8 @@ int main(int argc, char** argv) {
             c.add(NOP_COPY_T2T, x);
             fetch(c, 703, level0), copy_shown(c, image, a, b), go(c);
         }, 3);
+        give({row(plain, 6), row(light, 2)});
+        until("another image for it", 0xFF426542, 0xFF426542, [&] { sampled(701, level0, a, b); });
         give({row(light, 2)});
         until("the pack without it", own, own, [&] { sampled(701, level0, a, b); });
         until("and the other still on", 0xFF82390E, 0xFF82390E, [&] { sampled(702, level0, a, b); });
