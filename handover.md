@@ -147,6 +147,10 @@ from the game.
 - **What the menu reads on Direct3D 12 (branch `krzysztof/menu-facts`): the display's refresh and the upscaler that runs.**
   - The frame generation rows give their advice by the refresh, Visual FPS target ends at it and names it, and the About page shows the vendor's line of the upscaler in use.
   - Tested: `test_d3d12_menu_status.py`, and the values in `xbox/app/test/test_renderer.cpp`. **Not tested:** in the game or on a console.
+- **Mods' screenshots on Direct3D 12 (branch `krzysztof/mod-screenshots`): `gfx.screenshot` writes its file on the Xbox instead of answering null.**
+  - It takes the control bridge's shots' way (`gpu/d3d12/d3d_shot.h`), which now keeps one copy of the picture at most and asks for its room under the limit; asking takes no lock of the replay's.
+  - Tested: `test_d3d12_shot.py`, and 24 shots in 24 frames in `xbox/app/test/test_renderer.cpp` (software device).
+  - **Not tested:** in the game, with a mod, on a console. Once `krzysztof/screen-effects` is merged too, a shot has to be taken after the output effects, as on Vulkan: it is the picture before them now.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
