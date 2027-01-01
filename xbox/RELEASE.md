@@ -24,6 +24,10 @@ None of these was seen on a console yet.
 - **The Insert menu knows your screen's refresh rate and which upscaler runs**; on a PC with an Intel card XeSS can be chosen again.
 - **Draws whose size the GPU works out itself** are drawn. No log has shown the game using one yet.
 
+## Memory
+- **About 36 MB less in use on a console:** the texture decoder kept 32 MB for good and now begins with 4, and a table of addresses lost 8 MB that were never used.
+- `longshot_log.txt` says every minute how much memory is held in small, middle and large pieces, to find what else can go.
+
 ## Fixes in this nightly
 - **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
   every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed

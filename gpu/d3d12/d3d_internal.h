@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "d3d_astc_room.h"
 #include "d3d_buffer_copy.h"
 #include "../vk/vk_api.h"
 #include "d3d_feed_copy.h"
@@ -209,10 +210,10 @@ struct AstcLevel {
     /// decoder's sRGB mode: endpoints widened as (v << 8) | 0x80, not v * 257)
     uint32_t push[11]{};
 };
-constexpr uint64_t kAstcRunBytes = 32ull << 20;   // (the most blocks astc_decode takes at once: its buffer in VRAM)
 /// (d3d_draw.cpp, replay_mu) Whether ASTC textures are decoded on the GPU: the decoder translated, its pipeline and buffer
 /// made, at the first call. RX_D3D12_ASTC_CPU=1: no, they are decoded on the CPU (docs/d3d12.md section 8.3)
 bool astc_gpu_ready();
+bool astc_room(uint64_t bytes);
 /// (d3d_draw.cpp, replay_mu) `bytes` of ASTC blocks (kAstcRunBytes at most) at `offset` of the upload ring's `buf`: a run of
 /// `layers` layers of a texture's storage as the game laid it out, decoded into those layers of res from `layer0`, each of
 /// `levels` (res is RGBA8, made with unordered access, in UNORDERED_ACCESS). false: no decoder, or no views. Taking views may

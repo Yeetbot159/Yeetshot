@@ -65,7 +65,7 @@
 #include "shaders/fragment_resolve_2d_overwrite_test_comp_spv.h"  // (the 2D blend-off resolve)
 #include "shaders/fragment_resolve_2d_add_test_comp_spv.h"        // (the 2D additive resolve)
 #include "shaders/fragment_resolve_2d_array_overwrite_test_comp_spv.h"  // (the 2D-array / cubemap blend-off resolve)
-#include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
+#include "d3d_pages.h"
 
 #include <algorithm>
 #include <atomic>
@@ -98,6 +98,7 @@ constexpr uint64_t kStorageBytes = 64ull << 20;   // the storage ring: storage b
 constexpr uint64_t kStorageCap = 1ull << 20;      // (a storage buffer's snapshot, at most)
 constexpr uint64_t kBounceBytes = 128ull << 20;   // the bounce ring, in VRAM (was 256 MB: halved; the bounce is rarely used)
 constexpr uint64_t kHomesBelow = 1ull << 40;      // (a home's range: below NVN's virtual pools, whose pages move)
+static_assert(kPagesEnd == kHomesBelow);   // (inplace_buffer opens no pool from there on)
 // (the save bounces ~43 MB a frame: in 32 MB the replay waited for the GPU twice a frame, ~20 ms, CPU and GPU in turn)
 // (storage_bare) a bare pointer's binding: to its pool's end, at most 1 MB when written, else as far as a raw view reaches (2^27
 // words) for a table's entry and 8 MB for a pointer argument, as the Vulkan back end binds them
@@ -837,11 +838,12 @@ bool setup() {
     // Guest memory's page table (gpu/vk/vk_memory.cpp memory_guest_pages; page_table_census.h's two windows): a 4 KB page's entry
     // is Mesa's pointer into a view of the pool opened in place that holds it (page_view); 0: none, and the shader reads 0 as
     // before. In the GPU upload heap, zeroed as it is made; d3d_memory.cpp writes a pool's entries when it opens, and they go back
-    // to 0 when it closes, once the game freed it and nothing in flight reads them (pools_present). RX_D3D12_NO_FOLLOW=1: no table
+    // to 0 when it closes, once the game freed it and nothing in flight reads them (pools_present). Without the entries of the last
+    // window, NVN's virtual pools: none of those opens in place here, and a raw view reads 0 past its end. RX_D3D12_NO_FOLLOW=1: no table
     if (storage.size && !env_on("RX_D3D12_NO_FOLLOW")) {
         const D3D12_HEAP_PROPERTIES gp = shared_heap();
         D3D12_RESOURCE_DESC pd = rd;
-        pd.Width = mkwvk::kPageTableEntries * 8;
+        pd.Width = kPagesHeld * 8;
         pd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (SUCCEEDED(dev.dev->CreateCommittedResource(&gp, D3D12_HEAP_FLAG_NONE, &pd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                        IID_PPV_ARGS(pages_buf.put()))) &&
@@ -853,7 +855,7 @@ bool setup() {
             u.Buffer.NumElements = (UINT)(pd.Width / 4);
             u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
             view_uav(pages_buf.get(), nullptr, &u, {view_cpu.ptr + (SIZE_T)kPagesView * view_step});
-            pages_shadow_bytes = mkwvk::kPageTableEntries * 8;
+            pages_shadow_bytes = kPagesHeld * 8;
             pages_shadow = static_cast<uint64_t*>(VirtualAlloc(nullptr, (SIZE_T)pages_shadow_bytes, MEM_RESERVE, PAGE_READWRITE));
             pages_shadow_committed_bytes = 0;
             if (!pages_shadow)
@@ -4895,7 +4897,7 @@ uint64_t* page_table_shadow() { return pages_cpu && pages_shadow ? pages_shadow 
 
 void page_table_shadow_commit(uint64_t first, uint64_t count) {
     if (!pages_shadow || !count) return;
-    const uint64_t end = std::min<uint64_t>(first + count, mkwvk::kPageTableEntries);
+    const uint64_t end = std::min<uint64_t>(first + count, kPagesHeld);
     if (first >= end) return;
     constexpr uint64_t kAlign = 1ull << 16;   // (64 KB chunks)
     uint8_t* const base = reinterpret_cast<uint8_t*>(pages_shadow);
@@ -4914,13 +4916,13 @@ void page_table_shadow_commit(uint64_t first, uint64_t count) {
 }
 
 bool page_table_shadow_committed(uint64_t index, uint64_t* end_index) {
-    if (!pages_shadow || index >= mkwvk::kPageTableEntries) return false;
+    if (!pages_shadow || index >= kPagesHeld) return false;
     MEMORY_BASIC_INFORMATION mi{};
     uint8_t* const q = reinterpret_cast<uint8_t*>(pages_shadow) + index * 8;
     if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi) return false;
     const uint64_t r_end = (uint64_t)((reinterpret_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize) -
                                       reinterpret_cast<uint8_t*>(pages_shadow)) / 8;
-    if (end_index) *end_index = std::min<uint64_t>(std::max<uint64_t>(r_end, index + 1), mkwvk::kPageTableEntries);
+    if (end_index) *end_index = std::min<uint64_t>(std::max<uint64_t>(r_end, index + 1), kPagesHeld);
     return mi.State == MEM_COMMIT;
 }
 
@@ -4932,7 +4934,7 @@ bool page_table_shadow_committed(uint64_t index, uint64_t* end_index) {
 void mirror_pages_range(uint64_t lo, uint64_t hi) {
     if (!mirror_pages_cpu || lo >= hi) return;
     lo &= ~0xFFFull, hi = (hi + 0xFFF) & ~0xFFFull;
-    for (const mkwvk::PageWindow& w : mkwvk::kPageWindows) {
+    for (const mkwvk::PageWindow& w : kPagesWindows) {
         const uint64_t a0 = std::max(lo, w.base), a1 = std::min(hi, w.base + w.bytes);
         if (a0 >= a1) continue;
         auto g = gpu_pages.upper_bound(a0);   // (the marks: the one that holds a0, if any, then those after it)
@@ -6526,11 +6528,46 @@ namespace {
 struct AstcDecoder {
     Program p;
     Ref<ID3D12PipelineState> pso;
-    Ref<ID3D12Resource> in;   // (kAstcRunBytes of VRAM: a run's blocks, copied from the upload ring, which takes no UAV)
+    Ref<ID3D12Resource> in;   // (VRAM: a run's blocks, copied from the upload ring, which takes no UAV; d3d_astc_room.h has its size)
+    uint64_t bytes = 0;       // (in's size)
+    std::vector<std::pair<uint64_t, ID3D12Resource*>> before;   // (smaller ones, each let go once the GPU passed the list that read it)
     bool tried = false;
 } astc;
 
+
 }  // namespace
+
+/// The decoder's buffer made, or made larger, for a run of `bytes`. false: there is no memory for it
+bool astc_room(uint64_t bytes) {
+    if (!astc.before.empty()) {
+        const uint64_t done = dev.fence->GetCompletedValue();
+        std::erase_if(astc.before, [&](const auto& b) {
+            if (b.first > done) return false;
+            b.second->Release();
+            return true;
+        });
+    }
+    const uint64_t want = astc_room_for(astc.bytes, std::max(bytes, astc.bytes ? 0 : astc_room_first(memory_limit_mb() != 0)));
+    if (want == astc.bytes) return true;
+    Ref<ID3D12Resource> made;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = want;
+    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (!memory_room(want, "the ASTC decoder's blocks") ||
+        !device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(made.put())),
+                   "CreateCommittedResource (the ASTC decoder's blocks)"))
+        return false;
+    name_object(made.get(), "the ASTC decoder's blocks");
+    if (astc.in.get()) astc.before.emplace_back(dev.signaled + 1, astc.in.p);
+    astc.in.p = made.p, made.p = nullptr, astc.bytes = want;
+    return true;
+}
 
 // doc: docs/d3d12.md#83-astc-on-the-gpu
 bool astc_gpu_ready() {
@@ -6553,20 +6590,6 @@ bool astc_gpu_ready() {
              "CPU", st.count[kCbv], st.count[kSrv], st.count[kUav], st.count[kSampler]);
         return false;
     }
-    D3D12_HEAP_PROPERTIES hp{};
-    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
-    D3D12_RESOURCE_DESC rd{};
-    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = kAstcRunBytes;
-    rd.Height = 1, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
-    rd.SampleDesc.Count = 1;
-    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                    IID_PPV_ARGS(astc.in.put())),
-                   "CreateCommittedResource (the ASTC decoder's blocks)"))
-        return false;
-    name_object(astc.in.get(), "the ASTC decoder's blocks");
     D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_compute.get();
     d.CS = {st.dxil.data(), st.dxil.size()};
@@ -6582,7 +6605,7 @@ bool astc_gpu_ready() {
 
 bool astc_decode(ID3D12Resource* res, ID3D12Resource* buf, uint64_t offset, uint64_t bytes, uint32_t layer0, uint32_t layers,
                  const std::vector<AstcLevel>& levels) {
-    if (!astc_gpu_ready() || !bytes || bytes > kAstcRunBytes || !layers) return false;
+    if (!astc_gpu_ready() || !bytes || bytes > kAstcRunBytes || !layers || !astc_room(bytes)) return false;
     ID3D12GraphicsCommandList* l = cmd();
     if (!l) return false;
     diag_aside("the ASTC decoder");

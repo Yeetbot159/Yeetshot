@@ -1690,6 +1690,20 @@ bool astc_fits(const nvn_texdesc& d, const nvn_texlayout& L, uint32_t levels, ui
     return chain && chain <= kAstcRunBytes && stride >= chain && stride <= 0xFFFFFFFFull;
 }
 
+/// Whether the GPU's decoder has the memory for a texture's largest run of layers now (astc_room). Without it the CPU decodes the texture, into the same
+/// texels: near a console's limit it would else be missing, and its storage copied again at each draw
+bool astc_has_room(const Tex& x) {
+    int bw = 1, bh = 1;
+    const int bpb = host->fmt_bpb(x.d.format, &bw, &bh);
+    uint64_t chain = 0;
+    for (uint32_t level = 0; level < x.levels; level++) {
+        const LevelGeo g = level_geo(x.d, bw, bh, bpb, level);
+        chain = std::max(chain, g.offset + g.swizzled);
+    }
+    const uint64_t stride = astc_stride(x.L, x.layers, chain);
+    return astc_room((uint64_t)(astc_layers_a_run(chain, stride, x.layers, memory_limit_mb() != 0) - 1) * stride + chain);
+}
+
 /// (tex_refresh) A texture's ASTC blocks decoded on the GPU (docs/d3d12.md section 8.3): its storage copied as the game laid it
 /// out into the upload ring, a run of layers at a time (kAstcRunBytes at most), and each level of the run's layers decoded into
 /// the texture (astc_decode), which is in UNORDERED_ACCESS. false: the ring had no room, or no views were taken
@@ -1729,7 +1743,7 @@ bool upload_astc(Tex* x) {
         push[8] = g.tw, push[9] = g.th;
         push[10] = x->d.format >= 0x87 && x->d.format <= 0x94;   // (the NVN ASTC formats' sRGB half: vk_texture.cpp astc_nvn_srgb)
     }
-    const uint32_t per_run = (uint32_t)std::clamp<uint64_t>((kAstcRunBytes - chain) / stride + 1, 1, x->layers);
+    const uint32_t per_run = astc_layers_a_run(chain, stride, x->layers, memory_limit_mb() != 0);
     std::vector<uint8_t> scratch;
     for (uint32_t layer0 = 0; layer0 < x->layers; layer0 += per_run) {
         const uint32_t n = std::min(per_run, x->layers - layer0);
@@ -2165,7 +2179,7 @@ bool tex_refresh(Tex* x) {
     // (a new committed one of all-zero storage: the resource is zero already. The 12288 x 12288 D16 shadow map's 288 MB, fresh
     // and zero, are more than the upload ring holds. One placed in a heap holds what was there before it: always written)
     if (!x->zeros && (x->uploaded || x->heap >= 0 || !storage_all_zero(x->gpu, x->L.size))) {
-        if (x->astc_gpu) {
+        if (x->astc_gpu && astc_has_room(*x)) {
             transition(x->res.get(), x->state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (!upload_astc(x)) return false;
         } else {

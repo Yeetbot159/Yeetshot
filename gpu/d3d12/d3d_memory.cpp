@@ -8,7 +8,7 @@
 #include "d3d_pressure.h"
 #include "d3d_zero_sweep.h"
 
-#include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
+#include "d3d_pages.h"
 #include "../vk/retired_give_back.h"   // (when a retired pool closes: as the Vulkan back end's retired imports go back)
 
 #include <algorithm>
@@ -504,7 +504,7 @@ void pages_map_span(ID3D12Resource* buf, uint64_t olo, uint64_t ohi, std::vector
             if (!told) told = true, logf("d3d12: the page table has no view left for pool %#llx: pointers into it read 0", (unsigned long long)lo);
             return;
         }
-        for (const mkwvk::PageWindow& w : mkwvk::kPageWindows) {
+        for (const mkwvk::PageWindow& w : kPagesWindows) {
             const uint64_t a0 = std::max(c0, w.base), a1 = std::min(c1, w.base + w.bytes);
             if (a0 >= a1) continue;
             const uint64_t first = w.first + ((a0 - w.base) >> 12), count = (a1 - a0 + 0xFFF) >> 12;
@@ -533,7 +533,7 @@ void pages_unmap_span(uint64_t olo, uint64_t ohi, const std::vector<int64_t>& vi
     uint64_t* const t = page_table();
     uint64_t* const shadow = page_table_shadow();
     if (!t || !shadow) return;
-    for (const mkwvk::PageWindow& w : mkwvk::kPageWindows) {
+    for (const mkwvk::PageWindow& w : kPagesWindows) {
         const uint64_t a0 = std::max(olo, w.base), a1 = std::min(ohi, w.base + w.bytes);
         if (a0 >= a1) continue;
         const uint64_t first = w.first + ((a0 - w.base) >> 12), count = (a1 - a0) >> 12;
