@@ -1250,7 +1250,7 @@ bool texture_view(const State&, uint32_t h, const Shader::TextureDescriptor& d, 
     uint32_t level = 0, levels = 0;
     view_levels((uint32_t)std::max<int64_t>(t.d.levels, 1), has_view ? &v : nullptr, &level, &levels);
     *several = levels > 1;
-    const bool ok = texture_srv(&t, has_view ? &v : nullptr, srv_dimension(d.type, d.is_multisample), at, dlog ? -1 : id, version);
+    const bool ok = texture_srv(&t, has_view ? &v : nullptr, srv_dimension(d.type, d.is_multisample), at, dlog ? -1 : id, version, true);
     if (dlog) {
         char b[128];
         snprintf(b, sizeof b, " tex %#llx %ux%u fmt %#x%s %s;", (unsigned long long)t.gpu, t.d.width, t.d.height, (unsigned)t.d.format,

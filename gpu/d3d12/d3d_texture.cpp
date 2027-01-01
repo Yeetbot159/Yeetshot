@@ -27,6 +27,8 @@
 #include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
+#include "d3d_texture_packs.h"
+#include "d3d_texture_packs_plan.h"
 #include "shaders/scaled_copy_comp_spv.h"
 
 #include <span>
@@ -1411,6 +1413,8 @@ struct Tex {
     uint64_t used_frame = 0;   // (the presents counted when a draw, a copy or an upload last took it: textures_frame's age)
     SrvCache srvs;             // (its SRVs made so far)
     std::vector<std::unique_ptr<FlatCopy>> flats;
+    uint32_t uploads = 0;      // (how many there were: what a texture pack's image stands for is looked up after each)
+    PackUse pack;              // (the texture pack's image that stands for it where a draw samples it: d3d_texture_packs.h)
     int32_t heap = -1;         // (placed: its heap in tex_heaps, its range `span` bytes at `at`, `align` aligned; -1: committed)
     uint64_t at = 0, span = 0, align = 0;
     uint64_t moved_at = 0;     // (the timeline's value of the list that copied it where it is, tex_move: let go once past it)
@@ -2150,6 +2154,7 @@ bool tex_refresh(Tex* x) {
     x->upload_gen = x->checked_gen = gen;
     x->mapping = storage_mapping(x->gpu, x->L.size);
     x->vmap_seen = vmap_generation();
+    x->uploads++;
     st_uploads++;
     return true;
 }
@@ -2382,10 +2387,33 @@ Tex* blocks_take(Target* y, const nvn_tex* t, const SampleFormat& f, std::unique
     y->blocks_taken = y->writes;
     return x;
 }
+
+// doc: docs/d3d12.md#816-texture-packs
+/// (texture_srv, for a draw) An SRV at `at` of the texture pack's image that stands for x, for a view of the whole of it in a format 8
+/// bits a channel stand for: the game's swizzle, but no swap of R and B, which is for how the game's own texels are held. false: none,
+/// or its image is not on the GPU yet; the game's own is sampled then
+bool pack_srv(Tex* x, const nvn_tex* t, const nvn_view* v, SampleFormat vf, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    if (x->gpu_wrote) {   // (the GPU's content)
+        pack_let_go(x->pack);
+        return false;
+    }
+    if (t->d.target != NVN_TEXTURE_TARGET_2D && t->d.target != NVN_TEXTURE_TARGET_2D_ARRAY) return false;
+    if (dim != D3D12_SRV_DIMENSION_TEXTURE2D && dim != D3D12_SRV_DIMENSION_TEXTURE2DARRAY) return false;
+    const bool whole = (!v || !v->set_levels || (!v->base_level && (!v->nlevels || v->nlevels >= x->levels))) && (!v || !v->set_layers || !v->min_layer);
+    const packs::PackFormat is = packs::pack_format(x->f.view, x->f.alpha_one), as = packs::pack_format(vf.view, vf.alpha_one);
+    if (x->layers != 1 || t->d.samples > 1 || !whole || !as.kind) return false;
+    SrvCache* views = nullptr;
+    int held = 0;
+    ID3D12Resource* const res =
+        pack_image(x->pack, {x->gpu, x->L.size, x->uploads, is.kind, is.channels, t->d.width, t->d.height, (int)t->d.format}, &views, &held);
+    if (!res) return false;
+    vf.swap_rb = false;
+    return make_srv(res, packs::view_format((packs::Held)held, as.kind == 2), packs::pack_mapping(mapping(t->d, v, vf), as.channels), nullptr, dim, at, views);
+}
 }  // namespace
 
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,
-                 uint32_t version) {
+                 uint32_t version, bool drawn) {
     if (!t || !t->gpu || t->d.target == NVN_TEXTURE_TARGET_BUFFER || dev.lost) return false;
     if (t->d.format == NVN_FORMAT_RGB9E5F) {   // (what a shader stored as RGB9E5 is kept in an R11G11B10F target: texture_uav)
         nvn_tex kept = *t;
@@ -2520,6 +2548,7 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
     if (!x || !x->res) return false;
     tex_used(x);
     if (!tex_refresh(x)) return false;
+    if (drawn && packs_on() && pack_srv(x, t, v, vf, dim, at)) return true;
     transition(x->res.get(), x->state, kSampled);
     if (flat_wanted(t, v, dim) &&
         flat_srv(x->res.get(), nullptr, x, x->gpu_wrote + x->upload_gen * 0x9e3779b97f4a7c15ull, x->flats, vf.view, map, v, dim, at))
@@ -3417,6 +3446,7 @@ void textures_frame(int64_t present) {
     recorded = tex_now;
     const int hlevel = hard_limit_level();
     pool_trim(hlevel >= 2 ? 0 : pool_most());   // (the pooled resources kept kPoolPresents let go; near the limit, all of them)
+    packs_frame(hlevel);      // (the texture packs' images: decoded ones to the GPU, those nothing uses let go)
     tex_heaps_trim();         // (the placed textures' ranges the GPU is past back, the empty heaps but one let go)
     if (dev.fence) targets_dead(tex_now, dev.fence->GetCompletedValue(), signaled_at);
     static Ref<IDXGIAdapter3> a3;
@@ -3450,7 +3480,8 @@ void textures_frame(int64_t present) {
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
     tex_compact(look, hlevel >= 1 || (known && local.CurrentUsage > eff_budget / 10 * 9));   // (the heaps' free bytes given back, section 8.7)
     if (!budget || !look) return;
-    uint64_t over = tex_bytes > budget ? tex_bytes - budget / 16 * 15 : 0;
+    const uint64_t held = tex_bytes + packs_held();   // (the texture packs' images with them)
+    uint64_t over = held > budget ? held - budget / 16 * 15 : 0;
     bool pressed = hlevel >= 1;
     if (known) {
         // (what tex_compact gives back of the heaps' free bytes is not counted: letting more textures go for it gives no more
@@ -3515,7 +3546,7 @@ std::string textures_line() {
              (unsigned long long)(tex_heap_bytes() >> 20),
              (unsigned long long)(tex_heaps_free() >> 20), (long long)st_tex_heaps_made, (long long)st_tex_heaps_gone,
              (long long)st_tex_moved, (long long)(st_tex_moved_bytes >> 20), (long long)st_tex_drained);
-    return b;
+    return b + packs_line();
 }
 
 std::string targets_line() {

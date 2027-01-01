@@ -441,9 +441,10 @@ uint32_t format_bytes(DXGI_FORMAT f);   // bytes per pixel of the formats a pres
 /// is one of its size and format family, else a texture of its own, uploaded from guest memory when new or written since. false:
 /// none (a null view goes there)
 /// id, version: the texture id and its registration's version (texture_version) t and v are of, when a draw's handle names them:
-/// what RX_D3D12_MEMOS & 4 keeps what was found by
+/// what RX_D3D12_MEMOS & 4 keeps what was found by. drawn: a shader of the game's samples it: a texture pack's image may stand for it
+/// (d3d_texture_packs.h), where a copy or a pass of the renderer's own takes the game's texels
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id = -1,
-                 uint32_t version = 0);
+                 uint32_t version = 0, bool drawn = false);
 void srv_memo_counts(int64_t out[2]);   // (replay_mu, rings_line) texture_srv's memo since the last call: found, asked
 /// (replay_mu) An SRV at `at` of a depth target's depth (its first level and layer: the R32_FLOAT or R24_UNORM_X8 view of its
 /// format), the target left in a shader resource state until a draw binds it again. false: not a depth target it can view
