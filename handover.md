@@ -61,6 +61,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12: a clear of some color channels is made; it was left out. Not tried in the game.**
+  - `d3d_draw.cpp` (`clear_color_masked`: one triangle, its pipeline by format, samples and mask, made on its first use), `d3d_shader.cpp` (`builtin_program` takes a vertex or a fragment stage too; the shader stamp is the same, so no shader is made again). Off with `RX_D3D12_NO_MASKED_CLEARS=1`. The replay's line still counts them (`masked clears`).
+  - Tests: as the scissor's below. **On llvmpipe run the renderer test with `LP_PERF=no_rast_linear`**: its fast path for whole tiles reads this shader's constants as 0, and the middle pixel is wrong; with the path off the same DLL passes.
+  - **Next:** a run in the game with the line's count of masked clears above 0. A target of integers gets the color's bits, as in the Vulkan back end (the host records no integer clear).
 - **Direct3D 12: a clear of the bound targets is cut by the scissor; it cleared all of them. Not tried in the game.**
   - `gpu/d3d12/d3d_clear_rect.h` (the draws take their scissor from it too), `d3d_replay.cpp` (`clear_cut`). Off with `RX_D3D12_NO_CLEAR_SCISSOR=1`.
   - Tests: `test_d3d12_clear_rect.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` looks at the pixels, with the real DLL under Wine (vkd3d-proton 2.14.1 on llvmpipe).

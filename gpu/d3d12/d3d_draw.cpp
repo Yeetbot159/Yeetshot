@@ -49,6 +49,10 @@
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
 
+#include "../vk/shaders/clear_f_frag_spv.h"      // (clear_color_masked's shaders, the Vulkan back end's)
+#include "../vk/shaders/clear_i_frag_spv.h"
+#include "../vk/shaders/clear_u_frag_spv.h"
+#include "../vk/shaders/clear_vert_spv.h"
 #include "../vk/shaders/movie_upscale_comp_spv.h"   // (upscale_stub's shaders, the Vulkan back end's)
 #include "../vk/shaders/taau_upscale_comp_spv.h"
 #include "../vk/host_shaders/astc_decoder_comp_spv.h"   // (astc_decode's, the Vulkan back end's decoder)
@@ -6349,6 +6353,80 @@ bool builtin_dispatch(BuiltinPass* b, const std::function<bool(const D3D12_CPU_D
     u.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     l->ResourceBarrier(1, &u);
     pass_step(b->name.c_str());
+    return true;
+}
+
+namespace {
+/// A masked clear's stages, translated once: the triangle over the whole target, and what writes the color as the target's kind takes it
+struct ClearStage {
+    Program p;
+    bool tried = false, ok = false;
+    bool ready(const char* what, const uint32_t* spv, size_t words, int nvn_stage) {
+        if (tried) return ok;
+        tried = true;
+        std::string why;
+        ok = builtin_program(spv, words, p, why, nvn_stage);
+        if (!ok) logf("d3d12: the masked clears' %s does not translate: %s; they are left out", what, why.c_str());
+        return ok;
+    }
+};
+}  // namespace
+
+// doc: docs/d3d12.md#2-the-replay
+bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r) {
+    static_assert(NVN_CLEAR_COLOR_MASK_RGBA == 15 && D3D12_COLOR_WRITE_ENABLE_ALL == 15);   // (the same bits, red first)
+    if (!setup()) return false;
+    static ClearStage vertex, fragment[3];
+    const uint8_t type = color_type(a.format);
+    const int kind = type == (uint8_t)Shader::AttributeType::UnsignedInt ? 1 : type == (uint8_t)Shader::AttributeType::SignedInt ? 2 : 0;
+    ClearStage& fs = fragment[kind];
+    if (!vertex.ready("vertex stage", CLEAR_VERT_SPV, sizeof CLEAR_VERT_SPV / 4, 0)) return false;
+    if (!(kind == 1   ? fs.ready("unsigned stage", CLEAR_U_FRAG_SPV, sizeof CLEAR_U_FRAG_SPV / 4, 4)
+          : kind == 2 ? fs.ready("signed stage", CLEAR_I_FRAG_SPV, sizeof CLEAR_I_FRAG_SPV / 4, 4)
+                      : fs.ready("fragment stage", CLEAR_F_FRAG_SPV, sizeof CLEAR_F_FRAG_SPV / 4, 4)))
+        return false;
+    const UINT samples = (UINT)std::max(a.t->d.samples, 1);
+    static std::unordered_map<uint64_t, Ref<ID3D12PipelineState>> made;   // (by format, samples and mask; null: the driver did not make it)
+    const auto [it, first] = made.try_emplace((uint64_t)a.format << 32 | samples << 8 | (uint32_t)mask);
+    if (first) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = root_graphics.get();
+        d.VS = {vertex.p.stages[0].dxil.data(), vertex.p.stages[0].dxil.size()};
+        d.PS = {fs.p.stages[0].dxil.data(), fs.p.stages[0].dxil.size()};
+        d.BlendState.RenderTarget[0].RenderTargetWriteMask = (UINT8)mask;
+        d.SampleMask = ~0u;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID, d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.NumRenderTargets = 1, d.RTVFormats[0] = a.format;
+        d.SampleDesc.Count = samples;
+        const Waiting in("a masked clear");
+        if (!device_ok(dev.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(it->second.put())), "CreateGraphicsPipelineState (a masked clear)"))
+            debug_messages();
+    }
+    if (!it->second) return false;
+    target_level_state(a.t, a.level, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return false;
+    a.t->drawn = true, a.t->e5 = false;
+    target_rendered(a.t);
+    set_heaps(l);
+    if (graphics_root_at != flushes) {
+        graphics_root_use(l);
+        graphics_root_at = flushes;
+    }
+    set_pso(l, it->second.get());
+    set_topology(l, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    l->OMSetRenderTargets(1, &a.view, FALSE, nullptr);
+    const D3D12_VIEWPORT v{0, 0, (float)std::max<LONG>(r.right, 1), (float)std::max<LONG>(r.bottom, 1), 0, 1};   // (the triangle covers it)
+    l->RSSetViewports(1, &v);
+    l->RSSetScissorRects(1, &r);
+    bound_targets.list = ~0ull;   // (the next draw binds its own again)
+    uint32_t push[kPushWords]{}, runtime[kRuntimeWords]{};
+    std::memcpy(push, rgba, 16);
+    l->SetGraphicsRoot32BitConstants(0, kPushWords, push, 0);
+    l->SetGraphicsRoot32BitConstants(1, kRuntimeWords, runtime, 0);
+    l->DrawInstanced(3, 1, 0, 0);
+    pass_step("a masked clear");
     return true;
 }
 

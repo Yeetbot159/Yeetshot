@@ -1,6 +1,7 @@
-"""Direct3D 12: the game's clears of its bound targets are cut by the scissor, as its draws are and as the Vulkan back end's clears.
+"""Direct3D 12: the game's clears of its bound targets are cut by the scissor, as its draws are and as the Vulkan back end's clears,
+and a clear of some color channels is drawn.
 
-They cleared the whole target whatever the scissor was. gpu/d3d12/d3d_clear_rect.h is run here: the scissor of a target at the game's size
+They cleared the whole target whatever the scissor was, and those of some channels were left out. gpu/d3d12/d3d_clear_rect.h is run here: the scissor of a target at the game's size
 and of one held smaller (RX_D3D12_MAX_RT_DIM), one partly or wholly outside, one without a size (all of the target); and what a clear does
 with it: nothing, a part, or the whole with no rectangle. Then the source: both clears ask, and the clear of a part of a depth is not
 kept as the depth the target was cleared to. No GPU, driver or game file; xbox/app/test/test_renderer.cpp looks at the pixels.
@@ -60,8 +61,7 @@ void target_rendered(Target*) { did += " written"; }
 void compute_depth_clear(Target*, uint32_t, float) { did += " copy cleared"; }
 void compute_depth_written(Target*) { did += " copy old"; }
 void depth_cleared(float) { did += " depth known"; }
-long long masked_clears;
-bool clear_masked(const Attachment&, int, const float*, const D3D12_RECT&) { return true; }
+bool clear_color_masked(const Attachment&, int mask, const float*, const D3D12_RECT& r) { return did += " mask " + std::to_string(mask), rect = r, true; }
 @CUT@
 
 int main(int argc, char**) {
@@ -74,6 +74,8 @@ int main(int argc, char**) {
     if (argc > 1) {   // (RX_D3D12_NO_CLEAR_SCISSOR)
         color(8, 4, 16, 8);
         NEED(did == " state written whole");
+        did.clear(), clear_color(q, {2, 7, {}});
+        NEED(did.empty());   // (RX_D3D12_NO_MASKED_CLEARS)
         return 0;
     }
     const int32_t part[4] = {10, 20, 30, 40}, none[4] = {10, 20, 0, 40}, out[4] = {-5, -6, 20, 20}, past[4] = {100, 0, 10, 10};
@@ -106,6 +108,14 @@ int main(int argc, char**) {
     did.clear(), q.s.scissor[1] = 0, clear_ds(q, {1, 0, 0, 255});
     NEED(did == " state written part");   // (the stencil alone: the depth is as it was)
     did.clear(), clear_ds(q, {1, 0, 0, 0});
+    NEED(did.empty());
+    // some channels: the same rectangle, drawn; none: nothing
+    c = {};
+    did.clear(), q.s.scissor[0] = 8, q.s.scissor[1] = 4, q.s.scissor[2] = 16, q.s.scissor[3] = 8, clear_color(q, {2, 7, {}});
+    NEED(did == " mask 7" && is(rect, 8, 4, 24, 12));
+    did.clear(), q.s.scissor[2] = 0, clear_color(q, {2, 8, {}});
+    NEED(did == " mask 8" && is(rect, 0, 0, 64, 32));
+    did.clear(), clear_color(q, {2, 0, {}});
     NEED(did.empty());
     q.render_enabled = false, color(0, 0, 0, 0);
     NEED(did.empty());

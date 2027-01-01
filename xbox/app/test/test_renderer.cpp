@@ -667,7 +667,11 @@ int main(int argc, char** argv) {
          {std::tuple{nvn_p_scissor{600, 300, 100, 100}, 15, 0xFF00FF00u, 0xFF0000FFu, "cut by the scissor"},
           {nvn_p_scissor{600, 300, 2000, 2000}, 15, 0xFF00FF00u, 0xFF00FF00u, "a scissor past the edge"},
           {nvn_p_scissor{1280, 0, 8, 8}, 15, 0xFF0000FFu, 0xFF0000FFu, "a scissor outside"},
-          {nvn_p_scissor{0, 0, 0, 0}, 15, 0xFF00FF00u, 0xFF00FF00u, "no scissor"}}) {
+          {nvn_p_scissor{0, 0, 0, 0}, 15, 0xFF00FF00u, 0xFF00FF00u, "no scissor"},
+          {nvn_p_scissor{600, 300, 100, 100}, 2, 0xFF00FFFFu, 0xFF0000FFu, "of green, cut by the scissor"},
+          {nvn_p_scissor{0, 0, 0, 0}, 1 | 8, 0xFF000000u, 0xFF000000u, "of red and alpha"},
+          {nvn_p_scissor{0, 0, 0, 0}, 4, 0xFF0000FFu, 0xFF0000FFu, "of blue"},
+          {nvn_p_scissor{0, 0, 0, 0}, 0, 0xFF0000FFu, 0xFF0000FFu, "of no channel"}}) {
         const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
         Commands c;
         nvn_p_set_rt rt{};

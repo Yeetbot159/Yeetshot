@@ -2427,17 +2427,18 @@ Shader::AttributeType attribute_type_of(uint32_t vattr) {
     }
 }
 
-bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::string& why) {
+bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::string& why, int nvn_stage) {   // stamp: bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::string& why) {
     std::vector<uint32_t> w(spirv, spirv + words);
     p = Program{};
-    p.compute = true;
+    p.compute = nvn_stage == 5;   // stamp: p.compute = true;
     p.stages.resize(1);
     Stage& st = p.stages[0];
-    st.nvn_stage = 5;
+    st.nvn_stage = nvn_stage;   // stamp: st.nvn_stage = 5;
     Rebound rb;
     if (!rebind(w, rb, why)) return false;
     std::memcpy(st.count, rb.count, sizeof st.count);
-    return to_dxil(w, DXIL_SPIRV_SHADER_COMPUTE, st, why);
+    const dxil_spirv_shader_stage as = nvn_stage == 5 ? DXIL_SPIRV_SHADER_COMPUTE : nvn_stage == 0 ? DXIL_SPIRV_SHADER_VERTEX : DXIL_SPIRV_SHADER_FRAGMENT;   // stamp:
+    return to_dxil(w, as, st, why);   // stamp: return to_dxil(w, DXIL_SPIRV_SHADER_COMPUTE, st, why);
 }
 
 uint32_t stage_cbuf_word(const State& s, const Stage& st, uint32_t index, uint32_t offset) {

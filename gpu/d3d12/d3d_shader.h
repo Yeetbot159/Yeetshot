@@ -138,7 +138,8 @@ void memo_counts(int64_t out[4]);
 void program_released(const nvn_prog* p);
 /// A compute program of the back end's own from its SPIR-V (gpu/vk/shaders): registers by class as the game's stages get them,
 /// from 0 in each class's space (a combined texture's sampler at its texture's number), the push block as theirs
-bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::string& why);
+// (nvn_stage: 5; or 0 and 4, a vertex and a fragment stage of its own, each a program of one stage)
+bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::string& why, int nvn_stage = 5);   // stamp: bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::string& why);
 /// A word of a stage's constant bank: c0 / c2 the driver's banks, c1 its own constants, c3.. its uniform buffers
 uint32_t stage_cbuf_word(const State& s, const Stage& st, uint32_t index, uint32_t offset);
 /// The handle a texture or image descriptor names for element k: its constant words, or its handle program's
