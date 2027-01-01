@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 01:38 UTC)
+## Where things stand (2027-01-01, 01:59 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
-- Nightly: **4.4.0.191** (`03a73a4c`, run `53067906776`), all 6 jobs passed, 4 assets checked; copied to CodeFloe (`53070227712`) and website updated (`53070227714`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
+- Nightly: **4.4.0.192** (`5e174472`, run `53070421827`), all 6 jobs passed, 4 assets checked; copied to CodeFloe (`53072329056`) and website updated (`53072329026`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
 
@@ -60,6 +60,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Nightly 4.4.0.192 verified; Batch 5 `pool_grow` locking and `folder_bytes` error-check fixes.**
+  - Nightly `v4.4.0.192` (`5e174472`, run `53070421827`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,447 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53072329056`) and website (`53072329026`) succeeded.
+  - `gpu/d3d12/d3d_memory.cpp`: move the `gone->subs` erase loop inside `std::unique_lock lk(opened_mu)` in `pool_grow()` so it cannot race with `pool_spans()`. Test: `test_d3d12_pool_parts.py` (added lock-order check, verified with break-on-purpose check).
+  - `xbox/app/game_files.cpp`: check `error_code` after `it->file_size(e2)` in `folder_bytes()` so unreadable files do not add `uintmax_t(-1)`. Tests: `xbox/app/test/test_app.cpp` (`all passed`) and MinGW syntax check on `d3d_memory.cpp`.
 - **Nightly 4.4.0.191 verified; Batch 4 video shutdown/OOM and `nvdrv` locking/bounds fixes.**
   - Nightly `v4.4.0.191` (`03a73a4c`, run `53067906776`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,320,855 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53070227712`) and website (`53070227714`) succeeded.
   - `host/nn_video.c`: unregister image pools (`FinalizeDecoderImagePool`) and decoders (`dec_finalize`) from `host_objs` before freeing/stopping; switch `dec_init_sized` from unchecked `calloc` to `hos_xcalloc`; only call `HOS_WRITTEN` in `ReadDecoderOutputImageRgba`/`Nv12` when at least one row was copied; bounds-check `seen[idx]` under `HOS_VIDEO_LOG`.

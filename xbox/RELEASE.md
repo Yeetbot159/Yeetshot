@@ -26,6 +26,8 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
   their image pools from the lookup table before freeing them, only mark guest memory written when rows were actually copied, and guard a debug log array index.
 - **Graphics driver handle locking and range checks:** `nvdrv.c` now locks handle lookups and frees across concurrent calls, skips empty sorting/copying when no
   GPU ranges exist, and checks for integer overflow/underflow in GPU remap and buffer-mapping requests.
+- **Split memory pool locking and folder size check:** `pool_grow()` now updates a split pool's part list while holding `opened_mu`, and `folder_bytes()` ignores
+  files whose size cannot be read instead of adding an error value.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,

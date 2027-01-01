@@ -95,7 +95,10 @@ std::uintmax_t folder_bytes(const fs::path& p) {
     for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
          it.increment(ec)) {
         std::error_code e2;
-        if (it->is_regular_file(e2)) n += it->file_size(e2);
+        if (it->is_regular_file(e2)) {
+            const std::uintmax_t size = it->file_size(e2);
+            if (!e2) n += size;
+        }
     }
     return n;
 }

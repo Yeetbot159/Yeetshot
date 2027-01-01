@@ -667,14 +667,14 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
         // (the runs it takes the place of, as a pool of their own that the game freed: they close as one does)
         auto gone = std::make_unique<Opened>();
         gone->split = true, gone->lo = a, gone->hi = b, gone->pool_lo = ~0ull;
-        for (auto it = o.subs.begin(); it != o.subs.end();) {
-            if ((*it)->lo >= a && (*it)->hi <= b) gone->subs.push_back(std::move(*it)), it = o.subs.erase(it);
-            else ++it;
-        }
         // (a copy's: the pool's own pages, as the rest of its end blocks may be another pool's)
         const bool copy = copy_pools();
         pages_map_span(r->buf.get(), a, b, r->views, copy ? std::max(a, o.pool_lo) : a, copy ? std::min(b, o.pool_hi) : b);
         std::unique_lock lk(opened_mu);
+        for (auto it = o.subs.begin(); it != o.subs.end();) {
+            if ((*it)->lo >= a && (*it)->hi <= b) gone->subs.push_back(std::move(*it)), it = o.subs.erase(it);
+            else ++it;
+        }
         cover.add(a, b, 1);
         const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
         o.subs.insert(at, std::move(r));

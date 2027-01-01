@@ -291,9 +291,14 @@ int main() {
 }
 """
 state = between(SRC, "struct SubRun {", "std::atomic<bool> copies_on{false};")
+pool_grow_src = block(SRC, "bool pool_grow(Opened& o")
+lock_at = pool_grow_src.index("std::unique_lock lk(opened_mu);", pool_grow_src.index("pages_map_span("))
+erase_at = pool_grow_src.index("o.subs.erase(it)")
+if erase_at < lock_at:
+    raise SystemExit("pool_grow erases from o.subs before taking opened_mu")
 code = "\n".join([
     block(SRC, "void copy_add(uint64_t lo"), block(SRC, "std::unique_ptr<SubRun> run_open("), block(SRC, "uint64_t committed_end(uint64_t lo"),
-    block(SRC, "bool pool_grow(Opened& o"), block(SRC, "Opened* open_pool(uint64_t lo, uint64_t hi) {"),
+    pool_grow_src, block(SRC, "Opened* open_pool(uint64_t lo, uint64_t hi) {"),
     block(SRC, "ID3D12Resource* inplace_buffer(uint64_t gpu"), block(SRC, "void pools_fill() {")])
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
