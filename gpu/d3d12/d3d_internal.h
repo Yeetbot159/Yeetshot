@@ -28,6 +28,7 @@
 #include "d3d_astc_room.h"
 #include "d3d_buffer_copy.h"
 #include "../vk/vk_api.h"
+#include "d3d_drawn_back.h"
 #include "d3d_feed_copy.h"
 
 namespace d3d {
@@ -368,6 +369,9 @@ struct Target {
     uint32_t phys_w = 0, phys_h = 0;
     uint64_t used_present = 0;            // (the presents counted when it was last bound, drawn into, cleared, presented, stored to or sampled)
     uint64_t written_present = 0;         // (the presents counted when a draw, a clear, a store or a copy last wrote it)
+    DrawnSpan span;                       // (the same, as its write-back into the game's memory goes by it: target_drew)
+    uint32_t span_gen = 0;                // (and the memory generation then: what the CPU wrote since stays)
+    uint64_t layer_size = 0;              // (from an array's layer to the next in its storage)
     int64_t released_present = -1;        // (the presents counted when the game finalized its texture, targets_pressure; -1: not)
     std::vector<std::pair<uint64_t, D3D12_CPU_DESCRIPTOR_HANDLE>> views;   // (target_view's others, by format and layers)
     std::vector<std::pair<SIZE_T, D3D12_CPU_DESCRIPTOR_HANDLE>> read_only;  // (a depth target's read-only DSVs, by the view each twins)

@@ -343,6 +343,7 @@ SW(RX_D3D12_DEPTH_KEY, diag, string, "every one", "The one program (key, hex) wh
 SW(RX_D3D12_DEPTH_KEYS, diag, string, "every one", "The programs (keys, hex) whose depth it resolves.")
 SW(RX_D3D12_DEPTH_ONE_TRI, diag, bool, "off", "The compute rasteriser draws one triangle a dispatch for depth-tested draws.")
 SW(RX_D3D12_DEPTH_PER_TRIANGLE, diag, bool, "off", "The compute rasteriser tests depth a triangle at a time.")
+SW(RX_D3D12_DRAWN_WRITE_BACK, attempt, bool, "off: a small texture with levels that the GPU drew is in video memory alone", "=1 writes it into the game's memory two frames later, as on Vulkan, and takes what the game moves there afterwards.")
 SW(RX_D3D12_DRAWS_AHEAD, tune, int, "0", "Precompile makes the pipelines of the draws play asked for, and for this many minutes those the players' lists name (30 in the console package; 0: neither).")
 SW(RX_D3D12_DRAW_DEPTH_HOLD, kill, bool, "on: a thing's depth alone is not drawn while its colour draw is left out", "=0 draws it: the thing comes out white.")
 SW(RX_D3D12_DRAW_ORDER_KEY, diag, string, "off", "Logs the order of the draws of the frame after this program's (key, hex) first draw.")

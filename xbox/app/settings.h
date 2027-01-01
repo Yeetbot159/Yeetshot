@@ -40,6 +40,7 @@ struct AppSettings {
     bool skip_movies = false;  // (the Rumble row, OFF: the vibration thread is not started. The key is the older launchers')
     bool reclaim_zero = true;
     bool split_sparse = true;
+    bool ground_tiles = false;       // RX_D3D12_DRAWN_WRITE_BACK (a test: not confirmed on a console)
     bool occlusion_queries = false;  // RX_D3D12_OCC_QUERIES (a test: objects may vanish; not confirmed on a console)
     bool vram_log = false;
 };
