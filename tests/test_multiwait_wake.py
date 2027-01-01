@@ -63,6 +63,7 @@ typedef unsigned long DWORD;
 static LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
 static LONG InterlockedDecrement(volatile LONG *p) { return --*p; }
 static int64_t hos_now_ns(void) { static int64_t t = 1000; return t += 100000; }   /* (0.1 ms a call: timed waits end) */
+static void hos_fatal(void *c, const char *fmt, ...) { (void)c; (void)fmt; exit(3); }
 /* (scheduling points and blocking waits: counted when a lock is held; a sleep there never ends in this fixture) */
 static int sched_locked;
 static void (*on_sleep)(void);
