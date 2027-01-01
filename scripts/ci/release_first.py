@@ -14,6 +14,9 @@ RELEASES = ("release.yml", "pc-release.yml")
 CHECKS = "checks.yml"
 GOING = ("queued", "in_progress", "waiting", "pending", "requested")
 BACK_DAYS = 2   # (checks cancelled longer ago stay so)
+# (a run started again goes by the checks.yml it was made with: from before this, it runs the game-free checks for a draft too. Of no use
+# BACK_DAYS later)
+DRAFT_RULE = "2027-01-01T19:50:00Z"
 
 
 def builds(release, nightly):
@@ -30,8 +33,8 @@ def to_cancel(going, checks):
 
 
 def to_start(going, checks, heads, now):
-    """The ids of the checks to start again: none while a release is built. heads: the commits the open pull requests are at. Of each
-    commit its newest run counts: one that passed, failed or runs already is left alone."""
+    """The ids of the checks to start again: none while a release is built. heads: the commit each open pull request is at, and whether
+    it is a draft. Of each commit its newest run counts: one that passed, failed or runs already is left alone."""
     if going:
         return []
     since = (now - datetime.timedelta(days=BACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -41,7 +44,8 @@ def to_start(going, checks, heads, now):
             if c["head_sha"] not in newest or c["id"] > newest[c["head_sha"]]["id"]:
                 newest[c["head_sha"]] = c
     return sorted(c["id"] for c in newest.values()
-                  if c["status"] == "completed" and c["conclusion"] == "cancelled" and c["updated_at"] >= since)
+                  if c["status"] == "completed" and c["conclusion"] == "cancelled" and c["updated_at"] >= since
+                  and not (heads[c["head_sha"]] and c["created_at"] < DRAFT_RULE))
 
 
 def gh(path, post=False):
@@ -82,7 +86,7 @@ def main(what):
     # (a cancelled run takes a moment to end, and a release that had nothing to build ends at once: looked at twice)
     for wait in (0, 90):
         time.sleep(wait)
-        heads = {p["head"]["sha"] for p in gh("repos/{owner}/{repo}/pulls?state=open&per_page=100")}
+        heads = {p["head"]["sha"]: p["draft"] for p in gh("repos/{owner}/{repo}/pulls?state=open&per_page=100")}
         ids = to_start(going(), runs(CHECKS), heads, datetime.datetime.now(datetime.timezone.utc))
         each(ids, "rerun", "started again")
 
