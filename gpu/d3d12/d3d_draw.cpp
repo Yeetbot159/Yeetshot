@@ -44,6 +44,7 @@
 #include "d3d_mesh_lists.h"
 #include "d3d_pipe_variety.h"
 #include "d3d_whys.h"
+#include "d3d_actor_motion.h"
 #include "../vk/upscale_route.h"
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
@@ -51,6 +52,8 @@
 #include "../vk/shaders/movie_upscale_comp_spv.h"   // (upscale_stub's shaders, the Vulkan back end's)
 #include "../vk/shaders/taau_upscale_comp_spv.h"
 #include "../vk/host_shaders/astc_decoder_comp_spv.h"   // (astc_decode's, the Vulkan back end's decoder)
+#include "shaders/actor_motion_frag_spv.h"   // (d3d_actor_motion_gpu.inc's)
+#include "shaders/actor_motion_vert_spv.h"
 #include "shaders/back_diff_comp_spv.h"                 // (back_diffs')
 #include "shaders/fragment_raster_test_comp_spv.h"      // (the diagnostic fragment rasteriser pass)
 #include "shaders/fragment_bin_test_comp_spv.h"         // (its triangle-to-tile binning pass)
@@ -5948,6 +5951,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
     st_drawn++;
+    // (what moves by itself, for the upscaler: d3d_temporal.cpp draws its own motion)
+    if (temporal_on && a.indexed && a.prim == NVN_DRAW_PRIMITIVE_TRIANGLES && a.instances == 1 && tg.nrt && tg.ct[0] && tg.ds && !tg.ds_level)
+        temporal_note_actor(s, a, tg.rtv[0], tg.width, tg.height, tg.ds);
     return ends.drawn = true;
 }
 
@@ -6363,6 +6369,10 @@ void pass_step(const char* what) {
     logf("d3d12: pass: %s", what);
     gpu_wait(cmd_flush());
 }
+
+// ---------------------------------------------------------------- the upscalers' actor motion
+
+#include "d3d_actor_motion_gpu.inc"
 
 // ---------------------------------------------------------------- ASTC decoded on the GPU
 

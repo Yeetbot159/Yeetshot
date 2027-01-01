@@ -115,6 +115,7 @@ int64_t now_ns() {
     return int64_t(double(a.QuadPart) / double(f.QuadPart) * 1e9);
 }
 
+std::atomic<int> depth_minus_w{0};   // (the clip space's depth: 0 to 1, or the game's own -1 to 1)
 MkwVkHost make_host() {
     MkwVkHost h{};   // (what is not here is null: the renderer asks before it calls)
     h.version = MKWVK_API_VERSION;
@@ -131,7 +132,7 @@ MkwVkHost make_host() {
     h.now_ns = now_ns;
     h.tex_level_offset = nvn_tex_level_offset, h.fmt_bpb = nvn_fmt_bpb, h.tex_level_tiles = nvn_tex_level_tiles;
     h.tex_linear_stride = nvn_tex_linear_stride;
-    h.depth_minus_w = [] { return 0; };
+    h.depth_minus_w = [] { return int(depth_minus_w); };
     h.gpu_pools = gpu_pools;
     h.maps_generation = h.vmap_generation = [] { return uint32_t(1); };
     h.options_path = [] { return ""; };
@@ -862,7 +863,7 @@ int main(int argc, char** argv) {
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {
-        static LsSettings rows[4]{};   // (read for the rest of the run)
+        static LsSettings rows[5]{};   // (read for the rest of the run)
         const uint8_t none[16]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
         MadeUp m(1);
         const uint32_t bytes = sizeof none;
@@ -990,6 +991,170 @@ int main(int argc, char** argv) {
             NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
             if (again == 1) printf("frame generation: a smaller picture's images made once\n");
             else printf("FAILED: frame generation: a smaller picture's images made %d times in 12 frames\n", again), failures++;
+
+            // actor motion: a skinned quad drawn into the scene's upper left quarter, in every other frame 8 pixels right and 4 down of
+            // where it was by its bones and its origin, the camera still. The motion is looked at in the picture's place
+            // (RX_VK_DLSS_DEBUG=motion: its size in red and green over 16 pixels, the depth in blue): at the quad and beside it.
+            // Each kind of weights and joints the game's models have; and a quad behind the scene's depth, which has the camera's: none
+            {
+                const uint32_t place[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                                          0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                                          0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+                const uint32_t white[] = {0x00007802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R0, 1
+                                          0x00017802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R1, 1
+                                          0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
+                                          0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
+                                          0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+                const uint64_t base = kPool + 0x3700000, camera = base + 0x10000, object = base + 0x11000, palette = base + 0x12000;
+                nvn_prog drawn_with{};
+                drawn_with.magic = 1, drawn_with.nstage = 2, drawn_with.serial = 6000;
+                const auto stage = [&](int k, uint32_t type, const uint32_t* code, uint32_t n) {
+                    MadeUp v(0);
+                    uint8_t b[0x80 + sizeof white]{};
+                    const uint32_t header = (type == 5 ? 2 : 1) | 3 << 5 | type << 10, size = 0x80 + n, all = 15;
+                    memcpy(b, &header, 4), memcpy(b + 0x80, code, n);
+                    if (type == 5) memcpy(b + 0x48, &all, 4);   // (it writes target 0's four channels)
+                    for (const int o : {0x38, 0x40, 0x44}) memcpy(v.control + o, &size, 4);
+                    memset(v.control + 0x56, 0, sizeof v.control - 0x56);
+                    const uint16_t which = uint16_t(k);
+                    memcpy(v.control + 0x56, &which, 2);
+                    const uint64_t here = base + uint64_t(k) * 0x4000;
+                    memcpy(guest + here, v.control, sizeof v.control), memcpy(guest + here + 0x1000, b, sizeof b);
+                    drawn_with.sd[k] = {here + 0x1000, here};
+                };
+                stage(0, 1, place, sizeof place), stage(1, 5, white, sizeof white);
+                float block[0x230 / 4]{};
+                const float near_z = 0.1f, far_z = 1000, size[2] = {640, 360};
+                for (int k = 0; k < 4; k++) block[0x30 / 4 + k * 5] = 1;   // (the view-projection: none, so the world is the clip space)
+                block[0x70 / 4] = 1, block[0x84 / 4] = 16.0f / 9, block[0x98 / 4] = -(far_z + near_z) / (far_z - near_z);
+                block[0x9c / 4] = -2 * far_z * near_z / (far_z - near_z), block[0xa8 / 4] = -1;
+                memcpy(&block[0x120 / 4], size, sizeof size), memcpy(guest + camera, block, sizeof block);
+                struct Way {
+                    int position, weights[2], joints[2];
+                    bool hidden;
+                    const char* what;
+                };
+                constexpr int kNone = 0;
+                const Way ways[] = {
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, false, "four bones"},
+                    {NVN_FORMAT_RGBA16F, {NVN_FORMAT_RGBA8, NVN_FORMAT_R8}, {NVN_FORMAT_RGBA8UI, NVN_FORMAT_R16UI}, false, "five bones"},
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RG8, kNone}, {NVN_FORMAT_RG8UI, kNone}, false, "two bones"},
+                    {NVN_FORMAT_RGB32F, {kNone, kNone}, {NVN_FORMAT_R8UI, kNone}, false, "one bone"},
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, true, "hidden"}};
+                constexpr uint32_t kStride = 40, kJunk = 2;
+                constexpr float kHere = 0.5f;   // (its depth in the clip space: 0.75 in the target)
+                float gather[std::size(ways)][5]{};   // (each influence's weight, and its joint)
+                int joint_of[5] = {5, 2, 7, 1, 6};
+                for (size_t k = 0; k < std::size(ways); k++) {   // (all written before the first is drawn: no host says here what the CPU writes later)
+                    const Way& way = ways[k];
+                    const uint8_t four[5] = {51, 26, 51, 102, 25}, pair[2] = {153, 102};
+                    const int n = way.weights[1] ? 5 : way.weights[0] == NVN_FORMAT_RGBA8 ? 4 : way.weights[0] ? 2 : 1;
+                    uint8_t* const at_ = guest + base + 0x20000 + k * 0x1000;
+                    memset(at_, 0x3F, kJunk * kStride);
+                    for (int v = 0; v < 4; v++) {
+                        uint8_t* const q = at_ + (kJunk + uint32_t(v)) * kStride;
+                        memset(q, 0, kStride);
+                        const float xyz[3] = {v == 1 || v == 2 ? -0.125f : -0.875f, v >= 2 ? 0.875f : 0.125f, kHere};
+                        if (way.position == NVN_FORMAT_RGB32F) memcpy(q, xyz, 12);
+                        else
+                            for (int c = 0; c < 4; c++) {
+                                uint32_t bits;
+                                const float f = c < 3 ? xyz[c] : 1;
+                                memcpy(&bits, &f, 4);
+                                const uint16_t half = uint16_t((bits >> 16 & 0x8000) | (((bits >> 23 & 255) - 112) << 10) | (bits >> 13 & 1023));
+                                memcpy(q + c * 2, &half, 2);
+                            }
+                        for (int b = 0; b < n; b++) {   // (weights at 12, joints at 16; the fifth's at 25 and 26; a pair's at 13 and 17, a lone joint at 19)
+                            const uint8_t w = n == 2 ? pair[b] : n == 1 ? 255 : n == 4 && b == 1 ? 51 : four[b];
+                            const uint16_t j = uint16_t(joint_of[b]);
+                            gather[k][b] = w / 255.0f;
+                            if (b == 4) q[25] = w, memcpy(q + 26, &j, 2);
+                            else if (n == 2) q[13 + b] = w, q[17 + b] = uint8_t(j);
+                            else if (n == 1) q[19] = uint8_t(j);
+                            else if (way.joints[0] == NVN_FORMAT_RGBA16UI) q[12 + b] = w, memcpy(q + 16 + b * 2, &j, 2);
+                            else q[12 + b] = w, q[16 + b] = uint8_t(j);
+                        }
+                    }
+                    const uint16_t index[6] = {0, 1, 2, 0, 2, 3};
+                    memcpy(at_ + 0x800, index, sizeof index);
+                }
+                rows[4] = rows[2];
+                CHECK(s.r->settings_apply(&rows[4], &rows[4]) == 1);
+                set_env("RX_VK_DLSS_DEBUG", "motion"), depth_minus_w = 1;
+                const nvn_tex scene = texture(kPool + (44u << 20), 640, 360, NVN_FORMAT_R11G11B10F, ++serial);
+                const nvn_tex scene_depth = texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial);
+                for (size_t k = 0; k < std::size(ways); k++) {
+                    const Way& way = ways[k];
+                    const uint64_t at_ = base + 0x20000 + k * 0x1000;
+                    Commands c;
+                    nvn_p_set_rt rt{};
+                    rt.n = 1, rt.color[0] = &scene, rt.depth = &scene_depth;
+                    c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {0, 0, 0, 1}});
+                    c.add(NOP_CLEAR_DS, nvn_p_clear_ds{way.hidden ? 0.5f : 1.0f, 1, 0, 0});
+                    c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 640, 360}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 640, 360});
+                    c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+                    const auto state = [&c](int kind, const auto& st) {
+                        nvn_p_bind_state b{};
+                        b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+                        c.add(NOP_BIND_STATE, b);
+                    };
+                    nvn_poly_st filled{};
+                    filled.mode = NVN_POLYGON_MODE_FILL;
+                    nvn_ds_st tested{};
+                    tested.dt = 1, tested.dw = 1, tested.df = NVN_DEPTH_FUNC_LESS;
+                    state(4, filled), state(5, tested), state(2, nvn_chmask_st{15});
+                    const int n = way.weights[1] ? 5 : way.weights[0] == NVN_FORMAT_RGBA8 ? 4 : way.weights[0] ? 2 : 1;
+                    const int formats[8] = {way.position, 0, 0, 0, way.weights[0], way.weights[1], way.joints[0], way.joints[1]};
+                    const uint32_t offsets[8] = {0, 0, 0, 0, n == 2 ? 13u : 12u, 25, n == 2 ? 17u : n == 1 ? 19u : 16u, 26};
+                    nvn_p_bind_vattr va{0, 8, {}};
+                    for (int i_ = 0; i_ < 8; i_++) {
+                        nvn_va_st one{};
+                        one.fmt = uint32_t(formats[i_]), one.offset = offsets[i_];
+                        memcpy(&va.st[i_], &one, 4);
+                    }
+                    nvn_p_bind_vbuf vb{};
+                    vb.n = 1, vb.r[0].address = at_, vb.r[0].size = (kJunk + 4) * kStride;
+                    c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{kStride, 0}}}), c.add(NOP_BIND_VBUF, vb);
+                    for (const auto& [index, from, bytes_] : {std::tuple{0, camera, uint64_t(sizeof block)}, {1, object, uint64_t(0x100)}, {3, palette, uint64_t(16 * 48)}}) {
+                        nvn_p_bind_buf b{};
+                        b.stage = 0, b.index = index, b.addr = from, b.size = bytes_;
+                        c.add(NOP_BIND_UBO, b);
+                    }
+                    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&drawn_with, 3});
+                    c.add(NOP_DRAW_IDX, nvn_p_draw_idx{NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 6, int(kJunk), 0, 1, at_ + 0x800});
+                    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+                    c.add(NOP_BIND_TEX, t), c.add(NOP_BIND_IMG, i);
+                    c.add(NOP_DISPATCH, nvn_p_dispatch{160, 90, 1, 0});
+                    c.add(NOP_COPY_T2T, x);   // (the upscaled picture's first quarter: its middle is the quad's, its corner the picture's middle)
+                    c.end();
+                    const uint64_t moved = uint64_t(uintptr_t(c.bytes.data()));
+                    const uint32_t depth_seen = way.hidden ? 64 : 143, want = way.hidden ? depth_seen << 16 : 64 | 16 << 8 | depth_seen << 16;
+                    const uint32_t beside = way.hidden ? depth_seen << 16 : 255u << 16;
+                    const auto near_by = [](uint32_t got, uint32_t wanted) {
+                        for (int b = 0; b < 24; b += 8)
+                            if (abs(int(got >> b & 255) - int(wanted >> b & 255)) > 6) return false;
+                        return true;
+                    };
+                    bool ok = false;
+                    for (int go = 0; go < 60 && (go < 16 || !ok); go++) {   // (the first time its pipelines are made on another thread)
+                        const float step[2] = {go & 1 ? 16.0f / 640 : 0, go & 1 ? 8.0f / 360 : 0};   // (8 pixels, and 4)
+                        float origin[3] = {step[0] / 4, step[1] / 4, 0}, all = 0, bones[16][12]{};
+                        for (int b = 0; b < n; b++) all += gather[k][b] * float(b + 1);
+                        for (auto& m3 : bones) m3[0] = m3[5] = m3[10] = 1, m3[3] = 9;   // (one no vertex uses: far off)
+                        for (int b = 0; b < n; b++)
+                            for (int a = 0; a < 2; a++) bones[joint_of[b]][a * 4 + 3] = step[a] * 0.75f * float(b + 1) / all;
+                        memcpy(guest + object + 0x40, origin, sizeof origin), memcpy(guest + palette, bones, sizeof bones);
+                        if (go >= 16) Sleep(20);
+                        s.r->nvn_submit_q(&moved, 1, 1), s.r->nvn_present(&shown, crop);
+                        NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                        ok = near_by(last_pixel[0], want) && near_by(last_pixel[1], beside);
+                    }
+                    printf("%sactor motion, %s: %08x at it, %08x beside it", ok ? "" : "FAILED: ", way.what, last_pixel[0], last_pixel[1]);
+                    if (ok) printf("\n");
+                    else printf(", not %06x and %06x\n", want, beside), failures++;
+                }
+                lx::modules::set_env(L"RX_VK_DLSS_DEBUG", nullptr), depth_minus_w = 0;
+            }
         }
     }
     int64_t shown = 0, draws = 0;

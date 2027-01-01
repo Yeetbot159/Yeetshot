@@ -71,6 +71,12 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **Characters have their own motion for the upscalers in the Direct3D 12 renderer** (branch `krzysztof/character-motion`, **not run in the game**, on Windows, on a real GPU or on a console).
+  - AMD FSR 3.1, XeSS and both frame generations had the camera's motion alone, so what moves by itself left a trail. The scene's skinned draws are now
+    kept with their poses and drawn again into the motion image (`d3d_actor_motion.h`, `d3d_actor_motion_gpu.inc`, [the page](docs/d3d12.md#9-upscaling)), by the Vulkan back end's rules. `RX_D3D12_NO_ACTOR_MOTION=1`: as before.
+  - Tests: `test_d3d12_actor_motion.py` and `test_d3d12_actor_motion_shaders.py` (new), and in `xbox/app/test/test_renderer.cpp` a skinned quad of each
+    vertex format, and one hidden behind the scene, whose motion is looked at in the picture (software renderer, geometry in place and copied).
+  - To look at in the game: Link running and a horse with AMD FSR 3.1, with the switch and without; the log's `actor motion` lines; what it costs in a town.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

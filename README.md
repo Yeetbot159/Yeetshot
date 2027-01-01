@@ -204,7 +204,7 @@ The defaults are chosen for 5 GB. Change one thing at a time. **Y** puts them al
 | Row | Default | What it does |
 |---|---|---|
 | **Output res** | 1280x720 | The size of the picture, up to 2048x1152. The biggest cost of all the rows here |
-| **Upscaler** | As set in the game | New in 4.1.0. **AMD FSR 1** is the lightest. **AMD FSR 3.1** also uses the frames before, for finer detail and calmer edges: about 40 MB more, and moving characters can leave a faint trail |
+| **Upscaler** | As set in the game | New in 4.1.0. **AMD FSR 1** is the lightest. **AMD FSR 3.1** also uses the frames before, for finer detail and calmer edges: about 40 MB more. Moving things can leave a faint trail |
 | **Frame generation** | As set in the game (off) | New in 4.1.0. AMD FSR 3.1 shows a made frame between each two of the game's, so motion looks smoother. The game runs no faster and buttons answer a little later. About 65 MB more |
 | **Shadow res** | 1024 px | Up to 2048. Higher is crisper |
 | **RT pool** | Auto | The game's memory for render targets. 305 MB is known to crash in Castle Town |

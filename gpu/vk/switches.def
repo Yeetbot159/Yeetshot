@@ -411,6 +411,7 @@ SW(RX_D3D12_MIRROR_MB, tune, int, "1536 (128 with RX_D3D12_LEAN_MEMORY)", "The M
 SW(RX_D3D12_MIRROR_PAGES, kill, bool, "on: the page table's entries lead to the copies", "=0 to system memory.")
 SW(RX_D3D12_NORMAL_GUEST_KEY, diag, string, "none", "The programs (keys, hex) drawn the usual way where the compute rasteriser would take them.")
 SW(RX_D3D12_NO_16BIT, kill, bool, "off: 16-bit shader operations where the GPU has them", "=1 uses none.")
+SW(RX_D3D12_NO_ACTOR_MOTION, kill, bool, "off: characters have their own motion for the upscaler", "=1 gives it the camera's motion alone.")
 SW(RX_D3D12_NO_ATOMIC_BOUNCE, kill, bool, "off: atomics run on a copy in video memory", "=1 runs them in place.")
 SW(RX_D3D12_NO_BANK_CACHE, kill, bool, "off: a constant bank's copy is used again", "=1 copies it for each draw.")
 SW(RX_D3D12_NO_CASTING, kill, bool, "off: relaxed format casts where the driver has them", "=1 uses none.")
