@@ -988,8 +988,8 @@ int main(int argc, char** argv) {
         const uint32_t base = rgb(200, 60, 40), patch = rgb(40, 160, 220), base_deutan = rgb(197, 45, 142), patch_deutan = rgb(47, 162, 207),
                        base_tritan = rgb(198, 63, 40);
         const nvn_tex t = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
-        const nvn_tex small = texture(kPool + (40u << 20), 64, 64, NVN_FORMAT_RGBA8, ++serial);
-        for (uint64_t i = 0; i < small.L.size / 4; i++) memcpy(guest + small.gpu + i * 4, &patch, 4);
+        const nvn_tex patched = texture(kPool + (40u << 20), 64, 64, NVN_FORMAT_RGBA8, ++serial);
+        for (uint64_t i = 0; i < patched.L.size / 4; i++) memcpy(guest + patched.gpu + i * 4, &patch, 4);
         const auto present = [&](const int (&crop)[4]) {
             Commands c;
             nvn_p_set_rt rt{};
@@ -997,7 +997,7 @@ int main(int argc, char** argv) {
             c.add(NOP_SET_RT, rt);
             c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {200 / 255.0f, 60 / 255.0f, 40 / 255.0f, 1.0f}});
             nvn_p_copy_tt x{};
-            x.src = &small, x.dst = &t, x.sr = {0, 0, 0, 64, 64, 1}, x.dr = {1280 - 64, 720 - 64, 0, 64, 64, 1};
+            x.src = &patched, x.dst = &t, x.sr = {0, 0, 0, 64, 64, 1}, x.dr = {1280 - 64, 720 - 64, 0, 64, 64, 1};
             c.add(NOP_COPY_T2T, x);
             c.end();
             const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
