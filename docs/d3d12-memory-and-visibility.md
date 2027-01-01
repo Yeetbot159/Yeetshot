@@ -119,9 +119,8 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   (`xbox/app/test/test_renderer.cpp`), and on a Series S by the owner, whose pictures had faults that are not explained yet. A wrong 0 is an object that
   vanishes. Without the switch every report says "in view", so the game's occlusion culling cannot cull, and more
   geometry is drawn than the Vulkan path draws. What it saves was not measured.
-* **Texture-to-buffer copies are left out** (`d3d_texture.cpp` `copy_t2b`, `skipped(6, ...)`): counted and logged, and the
-  600-present summary reports them (`copies: N made, M left out`), but nothing is copied. A feature that reads such a buffer, a
-  thumbnail for one, reads stale data. The Vulkan path makes them (`gpu/vk/vk_xfer.cpp`). It needs a readback into the game's memory.
+* **Texture-to-buffer copies are made since this page was first written** ([its page](d3d12.md#817-a-texture-copied-into-a-buffer)), not
+  tried in the game yet. What is still left out is named there and in the log (`skipped(6, ...)`).
 * **Scaled texture copies are made since this page was first written**, by a compute pass (`scaled_copy`, `shaders/scaled_copy.comp`),
   but only from one 2D colour image into another. Those of a volume, of several layers, of multisampled, depth, integer or compressed
   formats, and copies between formats of other families, are still left out (`skipped(7, ...)`, the reason in the log).

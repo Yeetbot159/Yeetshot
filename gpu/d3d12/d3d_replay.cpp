@@ -71,7 +71,7 @@ namespace {
 
 // A memory operation of the GPU's timeline, done on the CPU once the GPU passed the work before it
 struct Deferred {
-    enum Kind : uint8_t { write32, add32, write, copy, fill, count, touch } kind;   // (touch: the GPU wrote it)
+    enum Kind : uint8_t { write32, add32, write, copy, fill, count, touch, texels } kind;   // (touch: the GPU wrote it)
     uint32_t value;        // (count) the run's queries: how many, from src on; size is its report's time
     uint64_t dst, size;
     const uint8_t* data;   // (write) the record's bytes: alive until the value they belong to counts as replayed
@@ -83,6 +83,7 @@ struct Retire {
     uint64_t gpu = 0;     // the GPU timeline value that ends its work and all work before it
     bool ready = false;   // (retire_mu) replayed to its end: one stopped at a wait is not
     std::vector<Deferred> ops;
+    std::vector<std::shared_ptr<TexelsBack>> texels;   // (Deferred::texels' src: which of these)
     std::vector<std::function<void()>> after;   // (once the GPU got there and ops are done: shots)
 };
 
@@ -727,10 +728,13 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         if (const auto* c = payload<nvn_p_copy_bt>(h)) {
             if (draw_log_on()) {
                 char b[160];
-                logf("d3d12: copy texture %s -> buffer %#llx (left out)", tex_name(c->tex, b, sizeof b), (unsigned long long)c->buf);
+                logf("d3d12: copy texture %s -> buffer %#llx", tex_name(c->tex, b, sizeof b), (unsigned long long)c->buf);
             }
             diag_pass(Pass::copies);
-            copy_t2b(*c);
+            if (auto b = copy_t2b(*c, q.s.copy_stride)) {
+                p.retire->ops.push_back({Deferred::texels, 0, c->buf, 0, nullptr, p.retire->texels.size()});
+                p.retire->texels.push_back(std::move(b));
+            }
         }
         break;
     case NOP_COPY_T2T:
@@ -1067,6 +1071,12 @@ void apply(const Retire& r) {
             if (occ_count(d)) cbuf_retired_write(d.dst, 8);
             continue;   // (its size is no size)
         case Deferred::touch: memory_touch(d.dst, d.dst + d.size); break;
+        case Deferred::texels: {
+            uint64_t dst = 0, size = 0;
+            texels_back(*r.texels[(size_t)d.src], &dst, &size);
+            cbuf_retired_write(dst, size);
+            continue;
+        }
         }
         // (the draws recorded meanwhile read guest memory as it is: their lists' uniform copies over these bytes are made
         // again. Not a uniform update's: its overlay showed them its bytes since its op, until this write put them there)
