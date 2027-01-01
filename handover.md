@@ -61,6 +61,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Batch 6: `host/nn_os_sync.c` NULL guards and `UnlinkMultiWaitHolder` lock race.**
+  - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
+  - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
+  - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
 - **Series S `v4.4.0.193` log fixes, Xbox UWP crash capture for issue #61, and owner's 3,769 shared pipelines.**
   - Read owner's Series S `v4.4.0.193` logs: handle-table fix confirmed in logs (`handle tables: 6 of 384 elements are the game's`, feedback copies `4–56` in 5 s down from up to `17,314`); large copied pool `0x1068744000-0x1071cda000` held `70.8 of 149.6 MB` zeros; both OOM crashes (`00:48` and `00:52`, `5,117 MB`) happened when 3 huge compute pipelines (`102`, `117`, `144 KB`) were compiling/stuck and a 4th (`77–95 KB`) started at level 0 (`pressure_making` ignored `slow` at level 0), plus 5 `refused 60 KB` hits inside `translate_into` at level 3; `build.log` (`v4.3.0.180`) showed `ld.lld` failing try 1 (`Not enough space`) and try 2 (`undefined symbol`) before succeeding on try 3 (`784 MB`, `201s`).
   - `gpu/d3d12/d3d_copy_pools.h`, `gpu/d3d12/d3d_memory.cpp`: skip all-zero 64 KB blocks inside `MEM_COMMIT` spans of `>= 16 MB` copied pools (`RX_D3D12_COPY_SKIP_ZERO`, default `1`), coalescing to at most 64 runs and setting `zero_skipped`/`parts`/`fill_at=hi`; `committed_end(..., skip_zero)` stops read-only binds from re-copying zero tails while CPU writes still open blocks on demand.

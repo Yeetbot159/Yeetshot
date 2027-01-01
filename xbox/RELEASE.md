@@ -37,6 +37,9 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
   (including `pe_loader`-loaded `longshot_game.dll` and `longshot_d3d12.dll`), and the host logs hardware exceptions on UWP without forcing a restart on
   caught exceptions. `pe_loader` also pins the chunk before a vectored exception handler so crash logging stays in memory on stack overflow.
 - **Shared pipelines:** packed 3,769 pipelines from the owner's Series S run (`assets/pipeline_states/d3d12/Yeetbot159.txt`) alongside community pipelines gathered from issue 60.
+- **Sync object table and multi-wait checks:** `insert_locked()`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder` now stop cleanly with an out-of-memory
+  error instead of writing through NULL when table/link growth fails (without waiting while holding sync locks), and `UnlinkMultiWaitHolder` reads `h->mw`
+  under `mw_lock`.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
