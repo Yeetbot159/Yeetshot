@@ -42,8 +42,7 @@ from the game.
   the system's older compiler makes `test_dlss_actor` and `test_gfx_world` fail.
 - **Fail on this Linux machine and mean nothing:** `test_d3d12_warp`, `test_bc_storage_views`, `test_xbox_renderer_start` (need arguments),
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
-  `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
-  `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
+  `test_checks_container`; with g++ alone, `test_cloth_loops` and `test_cloth_step8`.
   `test_pipeline_tour` can fail in the full run and passes alone.
 - **GitHub runs the checks** (`.github/workflows/checks.yml`) on each pull request and push: every game-free check but the known failures it names, the Rust
   workspace, the launcher's tests, and the renderer built and run on Windows' software device. It publishes nothing. A check that fails on purpose goes in its `KNOWN`, with why.
@@ -87,6 +86,11 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **Three checks that failed on GitHub now and then, whatever the change, are steady (branch `krzysztof/steady-checks`).**
+  - The six `test_cloth_*`: on a processor with AVX10, clang 18's warning about `-march=native` itself is left out (`tests/compiler_command.py` `native`).
+  - `gen-shaders` `only_a_glslang_of_the_pinned_version_is_taken`: "Text file busy", while another test's program was being started. Its stand-in is waited for.
+  - `the_menu_passes_its_tests`: two time limits of 2 ms were held against one measurement; over the limit, it is measured again now, five times at
+    most, and the least counts, as for the other limits. The limits are the same.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

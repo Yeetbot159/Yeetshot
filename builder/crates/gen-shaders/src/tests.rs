@@ -94,6 +94,16 @@ fn made_up_tree(root: &Path, version: &str) -> PathBuf {
     let glslang = root.join("glslang");
     fs::write(&glslang, script).unwrap();
     fs::set_permissions(&glslang, fs::Permissions::from_mode(0o755)).unwrap();
+    // (a program another test starts meanwhile holds this file open for writing until it is that program: "Text file busy" up to
+    // then. Once it ran, nothing can have it open for writing any more)
+    for _ in 0..1000 {
+        match std::process::Command::new(&glslang).arg("--version").output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            _ => break,
+        }
+    }
     glslang
 }
 
@@ -143,7 +153,7 @@ fn only_a_glslang_of_the_pinned_version_is_taken() {
     assert_eq!(pinned_of(root, None, nothing), None);
     let tree = at(root, "toolchain/glslang/bin/glslang");
     fs::create_dir_all(tree.parent().unwrap()).unwrap();
-    fs::copy(&glslang, &tree).unwrap();
+    fs::hard_link(&glslang, &tree).unwrap(); // (not a copy: that would be written, and busy, again)
     assert_eq!(pinned_of(root, None, nothing), Some(tree));
     assert_eq!(pinned_of(root, Some("none".into()), |_| Some(glslang.clone())), None);
     write(root, "tools.lock", "tool glslang 9.9.8 linux-x64 00 1\n");
