@@ -14,6 +14,16 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
 - **Occlusion culling (test)** on the launcher's Advanced tab: the game leaves out what the graphics processor says is hidden, which may be faster. It is not finished:
   things may vanish. If they do, turn it OFF, look at the same place again, and tell us both.
 
+## Also new
+None of these was seen on a console yet.
+- **Pictures the game copies into its own memory** at some changes of scene are really copied now. They were left out before.
+- **Clears stay inside the part of the picture the game names**, and clears of single colours are made. Both were wrong or left out before.
+- **Texture packs work here**: a mod that brings textures of its own is shown with them, held to a small part of the console's memory.
+- **A mod's picture effects work here**: the CRT filter and Colour vision in the Insert menu. Without one on, nothing changes.
+- **A mod's screenshots are written**, one at a time, so they don't fill the memory.
+- **The Insert menu knows your screen's refresh rate and which upscaler runs**; on a PC with an Intel card XeSS can be chosen again.
+- **Draws whose size the GPU works out itself** are drawn. No log has shown the game using one yet.
+
 ## Fixes in this nightly
 - **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
   every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed
