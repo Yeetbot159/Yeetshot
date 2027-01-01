@@ -19,6 +19,8 @@ from the game.
 | What | Known | Next step |
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
+| Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `no room for a render target` should be rare |
+| White, black or stretched ground tiles, a white bridge (the owner's videos) | In main too, so not the occlusion culling alone. Likely large pipelines that never begin near the limit | A log of such a run; whether the ground is right with Occlusion culling OFF |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
 | Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.185 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
 | Optimised copies made before 4.3.0.185 can hold wrong textures | Fixed in the tool (`bntx_mipdrop2.py`); a copy stays as it was made. Whether it explains the green cubes, the water or the white screen is **not** known: which of the game's files hold several textures can't be checked without the game | Ask testers with wrong textures for `optimised` in the ROMFS line of their log, and to make the copy again from the original, then Build |
@@ -71,6 +73,17 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Black flashes (main): the cause in the code, fixed; not seen on a console.** The owner sent videos of the occlusion test build on a Series S, without logs.
+  - Seen: the 3D scene goes black for 0.18 to 0.4 s with the HUD still there, again and again. Square ground tiles are white, black or stretched, a bridge is white, a town is white for a while
+    after it loaded (113 shaders being made). Hundreds of draws left out per the overlay. White ground was in a video of a main build on 31 December too.
+  - Cause, from the code and an older log (303,855 targets refused, most of 0.1 MB, at 4,948 MB in use): with less than 150 MB left the pool of dead render targets was emptied at every present,
+    so each picture's targets were made again, each was added to `MemoryCount`, and **nothing took the ones let go off it** until the next count. In the new test 3,059 of 3,600 are refused
+    with 100 MB free. Now `MemoryCount::gone`, a pool of 32 MB and 3 presents at level 2 and above (`pressure_pool_keep`), and targets up to 1 MB may go to the limit itself while a pipeline is made.
+  - Found on the way: a depth target refused and then made in the same picture began as 0, the nearest, as the game's clear in between had gone nowhere: nothing of the scene passes the depth test.
+    It begins as the farthest now (`depth_begins`).
+  - Tests: `test_d3d12_target_churn.py` (new), `test_d3d12_depth_far.py`, both compilers, three deliberate breaks caught. `test_lifter` and the 117 checks that need the headers (`RX_CPM`) pass here.
+  - **Not solved: the white ground.** Likely its colour pipelines are large and never begin: at 4,948 MB only those up to some 92 KB of DXIL may (`pressure_holds`), and up to 246 waited in an older log.
+    A log of such a run tells: `large pipelines wait for memory`, `no room for a render target`, `left out`.
 - **Releases before the pull requests' checks; what was put off for want of memory is made after all; all commits since `fbcde479` read.**
   - The owner asked that releases always go first on GitHub. Nightly #202 had waited 13 minutes behind some ten pull requests' checks. GitHub has no priority for jobs, so
     `release-first.yml` cancels the pull requests' checks as a release is asked for and starts them again after it. It takes effect from its own push on; its own job still needs one
