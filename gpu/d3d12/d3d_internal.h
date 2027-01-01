@@ -167,6 +167,17 @@ extern bool mesh_batch_pending;
 void mesh_batch_emit();
 /// (cmd_flush, replay_mu) the open list ends: the bounce's live copies go back to their pools on it (d3d_draw.cpp)
 void draws_list_closing(ID3D12GraphicsCommandList* l);
+/// The game's occlusion queries (d3d_occlusion.cpp; RX_D3D12_OCC_QUERIES, off unless set). replay_mu, but for occ_sum. Around a draw the
+/// replay makes: occ_ask before it, for its queue's run, and occ_asked after it. In the draw, around its one draw call:
+/// occ_draw_begin, whether it has a query, and then occ_draw_end
+struct OccRun;
+bool occ_on();
+void occ_ask(OccRun& run, bool colour);
+void occ_asked();
+bool occ_draw_begin(ID3D12GraphicsCommandList* l);
+void occ_draw_end(ID3D12GraphicsCommandList* l);
+void occ_list_closing(ID3D12GraphicsCommandList* l, uint64_t value);   // (cmd_flush) the list ends, as timeline value `value`
+bool occ_sum(uint64_t first, uint64_t n, uint64_t* out);   // (any thread, the GPU past them) the counts together; false: not known
 /// (any thread) Until the GPU passed value: a wait the FPS counter's Breakdown takes as the GPU's (vk_fps.h; in a game's fence
 /// wait, its kind). slot: a wait for ring space, which its caller times into kWorkRingWait and the counter takes from there
 /// (d3d_menu_stubs.cpp slot_wait_ns): not timed here, or it would count twice

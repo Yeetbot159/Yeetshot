@@ -114,15 +114,11 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   `RX_VK_OCC_QUERIES=0`: each report's run of draws gets a real occlusion query, its count is copied
   into host memory or read from the pool), so the game's occlusion culling works there. It also
   implements the copies the game makes of its own textures.
-* **Direct3D 12 has no occlusion-query support at all**: the only query heap it creates is a
-  timestamp heap for timing (`d3d_device.cpp`, `D3D12_QUERY_HEAP_TYPE_TIMESTAMP`), and no `BeginQuery`/
-  `EndQuery`/`ResolveQueryData` is issued for the game's visibility asks. Whatever the game reports as
-  "seen" in a D3D12 run is therefore not the GPU's count: its occlusion culling cannot cull, and more
-  geometry is drawn than the Vulkan path draws. **This is the biggest remaining GPU-work gap between
-  the two back ends.** The port is not done here: it is the Vulkan machinery (~350 lines: the query
-  runs per report, the copies at a recording's end, the pool reads, the queue state) brought onto
-  `d3d12_recorder`/`d3d12_replay`'s command stream, and it was not implemented and verified in the
-  session that wrote this page.
+* **Direct3D 12 has it behind a switch, off by default** ([its page](d3d12.md#44-the-games-occlusion-queries)):
+  `RX_D3D12_OCC_QUERIES=1` gives the game the GPU's counts. It was tried with a made-up game's boxes only
+  (`xbox/app/test/test_renderer.cpp`), not in the game and not on a console, and a wrong 0 is an object that
+  vanishes. Without the switch every report says "in view", so the game's occlusion culling cannot cull, and more
+  geometry is drawn than the Vulkan path draws. What it saves was not measured.
 * **Texture-to-buffer copies are left out** (`d3d_texture.cpp` `copy_t2b`, `skipped(6, ...)`): counted and logged, and the
   600-present summary reports them (`copies: N made, M left out`), but nothing is copied. A feature that reads such a buffer, a
   thumbnail for one, reads stale data. The Vulkan path makes them (`gpu/vk/vk_xfer.cpp`). It needs a readback into the game's memory.

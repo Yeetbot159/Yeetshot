@@ -88,6 +88,10 @@ from the game.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
+- **Direct3D 12: the game's occlusion queries get the GPU's counts with `RX_D3D12_OCC_QUERIES=1`; off by default, not tried in the game.**
+  - `gpu/d3d12/d3d_occlusion.h` (numbers, runs, sums; no Direct3D), `d3d_occlusion.cpp` (the heap, a query a draw, the copy as a list closes), `d3d_replay.cpp` (`occ_reported`, `occ_count`). What is not certain stays 4096, in view.
+  - Tests: `test_d3d12_occlusion.py` (g++ and clang++, the code broken on purpose for each rule); `xbox/app/test/test_renderer.cpp` draws boxes with the real DLL: hidden 0, in view 512 pixels. Run under Wine with vkd3d-proton 2.14.1 on llvmpipe, the shared memory trial off there (vkd3d-proton crashes in it).
+  - **Next:** a run in the game on a PC with `=1`, looking for things that vanish and reading the log's `occlusion queries:` line. Then a launcher row, as a console has no way to set the switch, and only then a default.
 - **Nightlies 4.4.0.193 and 4.4.0.194 verified; first real shared-pipeline attachment gathered on issue #60.**
   - Nightly `v4.4.0.193` (`4a1301d0`, run `53072740153`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,113 bytes); CodeFloe (`53074517789`) and website (`53074517738`) succeeded.
   - Issue Watch Check #1 (`02:18:20Z`): 0 new issues or comments. Check #2 (`04:18:25Z`): comment `8271018844` on issue #60 by `cainhofilho2018-blip` attaching `pipelines_to_share.txt`.
