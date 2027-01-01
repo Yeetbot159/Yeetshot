@@ -717,6 +717,13 @@ void depth_lost(uint64_t gpu) {
 }
 }  // namespace
 void depth_cleared(float depth) { depth_far.cleared(depth); }
+static uint64_t target_refused_at = 0;   // (replay_mu) the presents counted as one was last refused, and 1; 0: none yet
+/// There was no room for a render target, by the count of the memory or by the driver's own word
+static void target_not_made(uint64_t gpu, bool depth) {
+    if (depth) depth_lost(gpu), depth_far.refused(gpu);
+    target_refused_at = targets_now + 1;
+}
+bool targets_refused_lately() { return refused_lately(target_refused_at, targets_now); }
 /// What a depth target just made at this address holds: 0, or the farthest depth when there was no room for it a moment ago. The game's
 /// clear went nowhere then, and over a 0, the nearest, nothing of the scene is drawn: black but for what has no depth
 static float depth_begins(uint64_t gpu) {
@@ -848,7 +855,7 @@ Target* target_for(const nvn_tex* t) {
     const bool pooled = pool_take(rd, format, *x);
     if (!pooled)
         if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target", true)) {
-            if (depth) depth_lost(t->gpu), depth_far.refused(t->gpu);
+            target_not_made(t->gpu, depth);
             return nullptr;
         }
     HRESULT hr = pooled ? S_OK : E_FAIL;
@@ -882,7 +889,10 @@ Target* target_for(const nvn_tex* t) {
         rd.Flags &= ~D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, initial, &cv, IID_PPV_ARGS(x->res.put()));
     }
-    if (!device_ok(hr, "CreateCommittedResource (a render target)")) return nullptr;
+    if (!device_ok(hr, "CreateCommittedResource (a render target)")) {
+        target_not_made(t->gpu, depth);
+        return nullptr;
+    }
     if (!pooled) {   // (a pooled one's are as its last target left them)
 #if defined(_MSC_VER) || !defined(_WIN32)
         const D3D12_RESOURCE_ALLOCATION_INFO ai = dev.dev->GetResourceAllocationInfo(0, 1, &rd);
@@ -899,7 +909,7 @@ Target* target_for(const nvn_tex* t) {
                 (unsigned)t->d.format);
     ID3D12GraphicsCommandList* c = cmd();
     if (depth) {
-        if (!dsv_heap.alloc(&x->view)) return nullptr;
+        if (!dsv_heap.alloc(&x->view)) return target_not_made(t->gpu, depth), nullptr;
         D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
         dv.Format = format;
         if (samples > 1 && array)
@@ -913,7 +923,7 @@ Target* target_for(const nvn_tex* t) {
             c->ClearDepthStencilView(x->view, (D3D12_CLEAR_FLAGS)(D3D12_CLEAR_FLAG_DEPTH | (stencil ? D3D12_CLEAR_FLAG_STENCIL : 0)),
                                      depth_begins(t->gpu), 0, 0, nullptr);
     } else {
-        if (!rtv_heap.alloc(&x->view)) return nullptr;
+        if (!rtv_heap.alloc(&x->view)) return target_not_made(t->gpu, depth), nullptr;
         D3D12_RENDER_TARGET_VIEW_DESC rv{};
         rv.Format = format;
         if (samples > 1 && array)

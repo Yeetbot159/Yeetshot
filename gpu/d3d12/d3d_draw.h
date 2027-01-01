@@ -87,6 +87,7 @@ void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64
 std::string left_out_why();
 /// The same since its own last call: what a look at the picture was made without (d3d_picture_watch.cpp)
 std::string left_out_lately();
+void left_lately_note(const char* why);   // (any thread; a literal) something more that line is to say
 /// (replay_mu) How many pipelines the draws took so far, of how many programs, and why more than one each (d3d_pipe_variety.h); empty: no
 /// more than at the last call
 std::string pipelines_variety();

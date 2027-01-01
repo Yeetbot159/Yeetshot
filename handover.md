@@ -6,7 +6,7 @@ from the game.
 
 ## Where things stand (2027-01-01, 20:15 UTC)
 - Branch `xbox-series-5gb` is the default branch. Merged safe PRs `#62`, `#63`, `#64`, `#69` (FSR 3.1 mip LOD bias), and `#74` (Xbox trigger rumble when direct rumble is on); fixed 4 CI test failures (`a382baaf`); guarded `committed_end()` and `pool_open()` in `gpu/d3d12/d3d_memory.cpp` against reading `PAGE_NOACCESS`/`PAGE_GUARD` committed spans (`cd328ff4`); wired **Save my pipeline list** in the in-game Insert menu (`Developer` tab) for D3D12 & Xbox (`356bc07e`); fixed the Series S `v4.4.0.197` `XBSC_XS.dll+0x9f5a0` OOM crash (`523fa9ff`); added zero-quality-loss memory reductions (`RX_D3D12_COPY_SKIP_ZERO` threshold lowered from 16 MB to 4 MB, finalized idle RT eviction at level 0 on memory-limited consoles via `released_console()`, idle RT recycle pool trimmed to 16 MB at level 1, and full-overwrite multi-mip/array target eviction in `targets_dead()`); and added the **Log storage** (`External (USB)` / `Internal`) option on the launcher's Advanced tab routing `launcher.log`, `longshot_log.txt`, `build.log`, and `crash_reports/`.
-- **Occlusion work goes to `xbox-occlusion-test` only, never to the default branch** (the owner's word). Its newest commit is `c6f15826`: main merged in, and no wrong "hidden" near the memory limit; its build is run #207 (`53193230271`, artifact `Longshot-xbox-test`). Before that (`553d89f8`) it was re-synced with `xbox-series-5gb` (`523fa9ff`, including the `XBSC_XS.dll+0x9f5a0` OOM fix, in-game pipeline list export, `PAGE_NOACCESS` guard, widened UWP crash VEH, and `<cstdint>` fix), added lost-device/null guards in `gpu/d3d12/d3d_occlusion.cpp`, and dispatched a fresh non-nightly `Longshot-xbox-test` build (`xbox-nightly` untouched).
+- **The occlusion culling is on the default branch now, OFF by default** (the owner's word, 1 January, in place of the earlier one that kept it off this branch): `RX_D3D12_OCC_QUERIES`, the launcher's Advanced row **Occlusion culling (test)**. `xbox-occlusion-test` (`c6f15826`, run #207) has it ON and is not needed for more than that.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
 - Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). **4.4.0.202** (`a6879ed3`, run `53185669599`: the memory reductions and the Log storage option) is out since 19:42 UTC, 4 assets; **4.4.0.203** (`6a3eba4d`, run `53189844367`) is out with 4 assets. Run #206 (`53193228028`, `b723c1a9`) was started at 20:13 UTC: the fix of the black flashes and the log line for them (#204 and #205 were stopped for it). `xbox/RELEASE.md` stays at `v4.4.1.0`.
 - **Console confirmations so far:**
@@ -74,6 +74,9 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Occlusion culling is in the default branch, OFF by default** (the owner asked for it). `xbox-occlusion-test` merged in; the launcher's row, the reset and the ini default to OFF.
+  - Found on the way and fixed, for main's black scenes too: only targets our own count of the memory refused were noted. One the **driver** refuses, or with no free view, was not: the depth target
+    made next began as 0, the nearest, and with the culling on all read as hidden. Now `target_not_made` notes every way (`test_d3d12_occlusion.py`, `test_d3d12_depth_far.py`).
 - **The log catches a black flash now** (`FlashWatch` in `d3d_picture_watch.h`), after one more photo and video of the **old** occlusion build (Temple of Time, Series S, no log).
   - Seen: 7 fps, 113 shaders made, 3,452 draws left out, 235 skipped; everything lit blue-white; two flashes of 0.5 s in which the solid scene is black while Navi, sparkles and the HUD
     stay, and the picture is too bright for 2 to 3 s after each (the game's exposure had adapted to the black). That fits a lighting target with no room, which `b6a74775` is for. Not proven.
@@ -82,6 +85,14 @@ from the game.
     (`its program does not translate`, 7,200 in 600 pictures, is the title screen and the menus alone.)
   - The picture is looked at ten times a second instead of every other second. A scene black for 2 s at most, between pictures, is told with what was left out before it and in it.
     Test: `test_d3d12_picture_watch.py`, both compilers, one deliberate break caught. It fixes nothing by itself.
+- **Occlusion test build: whole scene read as hidden near the memory limit; main merged in. Not seen on a console.**
+  - With a depth target refused, the game's clear goes nowhere, and the one made next began as 0, the nearest. No box passes against that, so every report said 0 and the game left those
+    objects out of its next pictures: this build's own way to a black scene. A wrong 0 on a ground tile would also show as depth with no colour, white. Whether the videos' tiles are that is
+    not proven: the tiles were white in a main build too.
+  - Now a report stays "in view" when there is no depth target, it was only just made, or a render target was refused in the last 3 presents (`occ_ask`, `targets_refused_lately`).
+  - This build lacked `a6879ed3`, `6a3eba4d` and main's fix of the black flashes: all merged in. Test: `test_d3d12_occlusion.py`, both compilers.
+  - To compare: the same place with Occlusion culling ON and OFF, and the log's `occlusion queries:` lines. In this build the line of a black flash also says how many reports were hidden and in
+    view (`left_lately_note`): many more hidden in the flash than before it is the culling's own doing.
 - **Black flashes (main): the cause in the code, fixed; not seen on a console.** The owner sent videos of the occlusion test build on a Series S, without logs.
   - Seen: the 3D scene goes black for 0.18 to 0.4 s with the HUD still there, again and again. Square ground tiles are white, black or stretched, a bridge is white, a town is white for a while
     after it loaded (113 shaders being made). Hundreds of draws left out per the overlay. White ground was in a video of a main build on 31 December too.
@@ -144,6 +155,10 @@ from the game.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
+- **Direct3D 12: the game's occlusion queries get the GPU's counts with `RX_D3D12_OCC_QUERIES=1`; off by default, not tried in the game.**
+  - `gpu/d3d12/d3d_occlusion.h` (numbers, runs, sums; no Direct3D), `d3d_occlusion.cpp` (the heap, a query a draw, the copy as a list closes), `d3d_replay.cpp` (`occ_reported`, `occ_count`). What is not certain stays 4096, in view.
+  - Tests: `test_d3d12_occlusion.py` (g++ and clang++, the code broken on purpose for each rule); `xbox/app/test/test_renderer.cpp` draws boxes with the real DLL: hidden 0, in view 512 pixels. Run under Wine with vkd3d-proton 2.14.1 on llvmpipe, the shared memory trial off there (vkd3d-proton crashes in it).
+  - **Next:** a run in the game on a PC with `=1`, looking for things that vanish and reading the log's `occlusion queries:` line. Then a launcher row, as a console has no way to set the switch, and only then a default.
 - **Nightlies 4.4.0.193 and 4.4.0.194 verified; first real shared-pipeline attachment gathered on issue #60.**
   - Nightly `v4.4.0.193` (`4a1301d0`, run `53072740153`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,113 bytes); CodeFloe (`53074517789`) and website (`53074517738`) succeeded.
   - Issue Watch Check #1 (`02:18:20Z`): 0 new issues or comments. Check #2 (`04:18:25Z`): comment `8271018844` on issue #60 by `cainhofilho2018-blip` attaching `pipelines_to_share.txt`.

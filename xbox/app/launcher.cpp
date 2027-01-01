@@ -1478,6 +1478,7 @@ Settings renderer_settings(const GamePlace& at) {
         put(L"RX_D3D12_TEXTURE_BUDGET_MB", widen(std::to_string(tuning.tex_budget_mb)).c_str());
         put(L"RX_D3D12_SPLIT_SPARSE_POOLS", tuning.split_sparse ? L"1" : L"0");
         put(L"RX_D3D12_RECLAIM_ZERO", tuning.reclaim_zero ? L"1" : L"0");
+        put(L"RX_D3D12_OCC_QUERIES", tuning.occlusion_queries ? L"1" : L"0");
         put(L"RX_D3D12_VRAM_LOG", tuning.vram_log ? L"1" : L"0");
         // (HOS_RT_POOL_MB: Auto leaves it unset so the host scales the render-target pool with the output;
         //  a chosen value is passed as it is. RX_D3D12_HARD_LIMIT_MB: the governor's 5 GB ceiling)
@@ -1831,7 +1832,7 @@ void play() {
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
 enum GfxRow { kRecommended, kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
-enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kLogStorage, kSharePipelines, kResetDefaults, kAdvRows };
+enum AdvRow { kSplitSparse, kReclaimZero, kOcclusionQueries, kSkipMovies, kVramLog, kLogStorage, kSharePipelines, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
     return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : kAdvRows;
@@ -2172,6 +2173,7 @@ private:
                 switch (row_) {
                 case kSplitSparse: S.tuning.split_sparse = !S.tuning.split_sparse; break;
                 case kReclaimZero: S.tuning.reclaim_zero = !S.tuning.reclaim_zero; break;
+                case kOcclusionQueries: S.tuning.occlusion_queries = !S.tuning.occlusion_queries; break;
                 case kSkipMovies: S.tuning.skip_movies = !S.tuning.skip_movies; break;
                 case kVramLog: S.tuning.vram_log = !S.tuning.vram_log; break;
                 case kLogStorage: S.tuning.log_storage = S.tuning.log_storage == "internal" ? "external" : "internal"; break;
@@ -2291,6 +2293,7 @@ private:
         return {
             {"Split sparse", t.split_sparse ? "ON" : "OFF", true, t.split_sparse},
             {"Zero reclaim", t.reclaim_zero ? "ON" : "OFF", true, t.reclaim_zero},
+            {"Occlusion culling", t.occlusion_queries ? "ON" : "OFF", true, t.occlusion_queries},
             {"Rumble", t.skip_movies ? "OFF" : "ON", true, !t.skip_movies},
             {"VRAM log", t.vram_log ? "ON" : "OFF", true, t.vram_log},
             {"Log storage", std::string("<  ") + (t.log_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
@@ -2426,6 +2429,9 @@ private:
             case kReclaimZero:
                 return {"Zero-pool reclamation", "When ON (RX_D3D12_RECLAIM_ZERO=1), decommits 100%-zero large non-opened "
                                                  "GPU-only pools on scene loads (~320 MB saved per load)."};
+            case kOcclusionQueries:
+                return {"Occlusion culling (test)", "OFF unless you turn it ON (RX_D3D12_OCC_QUERIES=1): the game then leaves out what the GPU "
+                                                    "says is hidden, which may be faster. Turn it OFF again if objects vanish."};
             case kSkipMovies:
                 return {"Rumble", "OFF does not start the game's vibration thread (HOS_SKIP_THREAD_NAMES), which saves a "
                                   "little memory and CPU time. The controller does not rumble then."};

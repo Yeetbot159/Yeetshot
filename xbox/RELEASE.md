@@ -10,6 +10,10 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
 
+## New, and off until you turn it on
+- **Occlusion culling (test)** on the launcher's Advanced tab: the game leaves out what the graphics processor says is hidden, which may be faster. It is not finished:
+  things may vanish. If they do, turn it OFF, look at the same place again, and tell us both.
+
 ## Fixes in this nightly
 - **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
   every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed

@@ -11,6 +11,7 @@
 //    the work before it, by the retire thread, in fence order; then the fence value counts as replayed. Counter reports and
 //    render conditions are read and written in stream order, as the Vulkan back end does (the game gates clears with them).
 #include "d3d_draw.h"
+#include "d3d_occlusion.h"
 #include "d3d_stall.h"
 
 #include "../vk/hold_gpu.h"   // (the Vulkan back end's rule for queues stopped past hold_ms: overdue)
@@ -69,8 +70,8 @@ namespace {
 
 // A memory operation of the GPU's timeline, done on the CPU once the GPU passed the work before it
 struct Deferred {
-    enum Kind : uint8_t { write32, add32, write, copy, fill } kind;
-    uint32_t value;
+    enum Kind : uint8_t { write32, add32, write, copy, fill, count } kind;
+    uint32_t value;        // (count) the run's queries: how many, from src on; size is its report's time
     uint64_t dst, size;
     const uint8_t* data;   // (write) the record's bytes: alive until the value they belong to counts as replayed
     uint64_t src;          // (copy) the source's GPU address
@@ -101,6 +102,7 @@ struct Queue {
     Attachment color[8] = {};     // NOP_SET_RT's, through the game's views of them
     Attachment depth;
     State s;                      // what its draws read: the bindings and the fixed-function state
+    OccRun occ;                   // the draws the game counts now (RX_D3D12_OCC_QUERIES)
 };
 
 std::unordered_map<uint64_t, Queue> queues;      // (replay_mu) by the host's queue (its nvn_queue's address; 0: nvn_submit)
@@ -204,16 +206,59 @@ void copy_memory(uint64_t dst, uint64_t src, uint64_t size) {
 // NOP_REPORT_COUNTER): SetRenderEnableConditional reads these words at replay time, and the game gates clears with them.
 // doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 4: GPU timestamps drive dynamic resolution)
 // (the GPU's time as the game measures it: from the frame's present on, at a tenth of the real clock, as the Vulkan back end's
-// default; in counter ticks, 19.2 MHz. Every samples-passed count is 4096: everything visible)
-void report(const nvn_p_counter& c) {
+// default; in counter ticks, 19.2 MHz. Every samples-passed count is 4096: everything visible, until the GPU's own count is written
+// over it: occ_count, RX_D3D12_OCC_QUERIES)
+std::mutex occ_mu;   // (a report's slot: the replay's "visible" and the retire thread's count, one at a time)
+struct OccStats {
+    int64_t counts = 0, hidden = 0, unknown = 0, stale = 0, said_at = 0, every = 10'000'000'000;
+} occ_stats;   // (occ_mu)
+uint64_t report(const nvn_p_counter& c) {
     const bool flag_written = (c.type & NVN_COUNTER_WRITTEN) != 0;
     const bool samples = (uint32_t)c.type == NVN_COUNTER_TYPE_SAMPLES_PASSED;
     uint64_t ns = host->ticks() * 32;
     const uint64_t base = std::min(ns, ts_anchor_ns ? ts_anchor_ns : ns);
     ns = base + (ns - base) / 10;
     const uint64_t rec[2] = {samples ? 4096ull : 0ull, ns * 12 / 625};
+    std::lock_guard<std::mutex> g(occ_mu);
     if (flag_written) host->gpu_write(c.addr + 8, rec + 1, 8);
     else host->gpu_write(c.addr, rec, sizeof rec);
+    return rec[1];
+}
+/// A samples-passed report ends its queue's run: its count goes over the "visible" once the GPU passed the submit's work, in the
+/// timeline's order and before the game hears that the submit is done (apply)
+void occ_reported(Queue& q, Retire& r, const nvn_p_counter& c, uint64_t time) {
+    if ((uint32_t)c.type != NVN_COUNTER_TYPE_SAMPLES_PASSED || !q.occ.open) return;
+    if (q.occ.counted() && !(c.type & NVN_COUNTER_WRITTEN)) {
+        r.ops.push_back({Deferred::count, q.occ.n, c.addr, time, nullptr, q.occ.first});
+    } else if (q.occ.n || q.occ.unknown) {
+        std::lock_guard<std::mutex> g(occ_mu);
+        occ_stats.unknown++;
+    }
+    q.occ = {};
+}
+/// (the retire thread) a run's count into its report, unless the slot holds something newer; false when it was not written
+bool occ_count(const Deferred& d) {
+    uint64_t sum = 0, now[2] = {};
+    const bool known = occ_sum(d.src, d.value, &sum);
+    std::lock_guard<std::mutex> g(occ_mu);
+    bool written = false;
+    if (known) {
+        host->gpu_read(d.dst, now, sizeof now);
+        if ((written = occ_slot_waits(now, d.size))) host->gpu_write(d.dst, &sum, 8);
+    }
+    OccStats& st = occ_stats;
+    (written ? st.counts : known ? st.stale : st.unknown)++;
+    st.hidden += written && !sum;
+    if (written) left_lately_note(sum ? "occlusion reports in view" : "occlusion reports hidden");   // (a black flash's line)
+    const int64_t t = host->now_ns();
+    if (!st.said_at) st.said_at = t;
+    if (t - st.said_at >= st.every) {   // (after 10 s, then less and less often)
+        logf("d3d12: occlusion queries: %lld reports counted, %lld of them hidden (0); %lld left visible, their count not known; %lld "
+             "written anew before their count came",
+             (long long)st.counts, (long long)st.hidden, (long long)st.unknown, (long long)st.stale);
+        st = {.said_at = t, .every = std::min<int64_t>(st.every * 2, 300'000'000'000)};
+    }
+    return written;
 }
 
 void clear_color(Queue& q, const nvn_p_clear_color& c) {
@@ -516,8 +561,11 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
     case NOP_REPORT_COUNTER:
         if (const auto* c = payload<nvn_p_counter>(h)) {
             homes_stream_write(c->addr, 16, "a counter's report");
-            report(*c);
+            occ_reported(q, *p.retire, *c, report(*c));
         }
+        break;
+    case NOP_RESET_COUNTER:
+        if (const auto* c = payload<nvn_p_counter>(h); c && c->type == NVN_COUNTER_TYPE_SAMPLES_PASSED && occ_on()) q.occ.reset();
         break;
     case NOP_COPY_B2B:
         if (const auto* c = payload<nvn_p_copy_bb>(h); c && c->size) {
@@ -650,7 +698,9 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         DrawArgs a;
         a.prim = d.prim, a.first = d.first, a.count = d.count, a.base_instance = d.base_instance, a.instances = d.instances;
         diag_draws(q.color, q.depth);
+        occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());
         if (!draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
+        occ_asked();
         break;
     }
     case NOP_DRAW_IDX: {
@@ -662,7 +712,9 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         a.prim = d.prim, a.indexed = true, a.itype = d.itype, a.count = d.count, a.base_vertex = d.base_vertex;
         a.base_instance = d.base_instance, a.instances = d.instances, a.ibuf = d.ibuf;
         diag_draws(q.color, q.depth);
+        occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());
         if (!draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
+        occ_asked();
         break;
     }
     case NOP_DRAW_MESH: {
@@ -674,6 +726,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         m.kind = d.kind, m.x = d.x, m.y = d.y, m.z = d.z, m.max = d.max, m.stride = d.stride;
         m.indirect = d.indirect, m.count_addr = d.count_addr;
         diag_draws(q.color, q.depth);
+        q.occ.unknown = true;   // (a batch of passes, recorded later: none of them has a query)
         if (!draw_mesh(q.s, q.color, q.depth, m)) skipped++, work.ops[kOpLeftOut]++;
         break;
     }
@@ -686,7 +739,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
                  d.indexed ? "indexed" : "arrays", d.max, d.stride, d.count_addr ? ", a count" : "",
                  q.render_enabled && !q.s.raster_discard ? "" : " (not drawn here either)");
         }
-        if (q.render_enabled && !q.s.raster_discard) skipped++, work.ops[kOpLeftOut]++;
+        if (q.render_enabled && !q.s.raster_discard) q.occ.unknown = true, skipped++, work.ops[kOpLeftOut]++;
         break;
     case NOP_DISPATCH: {
         work.ops[kOpDispatch]++;
@@ -956,6 +1009,9 @@ void apply(const Retire& r) {
         case Deferred::write: host->gpu_write(d.dst, d.data, d.size); break;
         case Deferred::copy: copy_memory(d.dst, d.src, d.size); break;
         case Deferred::fill: fill_memory(d.dst, d.size, d.value); break;
+        case Deferred::count:
+            if (occ_count(d)) cbuf_retired_write(d.dst, 8);
+            continue;   // (its size is no size)
         }
         // (the draws recorded meanwhile read guest memory as it is: their lists' uniform copies over these bytes are made
         // again. Not a uniform update's: its overlay showed them its bytes since its op, until this write put them there)
