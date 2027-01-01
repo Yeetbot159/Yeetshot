@@ -69,6 +69,10 @@ typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
 static XInputGetStateFn xinput_get;
 typedef DWORD(WINAPI *XInputSetStateFn)(DWORD, XINPUT_VIBRATION *);
 static XInputSetStateFn xinput_set;   /* (loaded with xinput_get; NULL: no vibration through XInput) */
+/* (xbox) the app's own, for a controller whose triggers have motors too (xbox/app/modules.cpp): left grip, right grip, left
+   trigger, right trigger. Not 0: this slot's controller can't be reached so, XInputSetState can. NULL: an app from before it, a PC */
+typedef DWORD(WINAPI *XInputSetMotorsFn)(DWORD, const uint16_t motors[4]);
+static XInputSetMotorsFn xinput_set_four;
 static int64_t sampling;
 
 static volatile LONG pad_count_now;   /* (the controllers connected at the last read: pads_read) */
@@ -769,6 +773,9 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
 #endif
             if (x) xinput_get = (XInputGetStateFn)GetProcAddress(x, "XInputGetState");
             if (x) xinput_set = (XInputSetStateFn)GetProcAddress(x, "XInputSetState");
+#ifdef LONGSHOT_UWP
+            if (x) xinput_set_four = (XInputSetMotorsFn)GetProcAddress(x, "LongshotSetMotors");
+#endif
         }
     }
     static const struct { WORD x; int b; } map[] = {
@@ -820,22 +827,35 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
 
 /* (longshot) The game's vibration on the controllers only XInput has: SDL plays its own pads' (pad_sdl.c), and where there
    is no SDL, as on the Xbox, nothing else turns the motors. Sent when it changes, to the slots with a controller in them;
-   play 0: all stopped. */
-static void xinput_motors(const int there[XUSER_MAX_COUNT], int play) {
+   play 0: all stopped. All four motors where the app has a way to them (xinput_set_four), else the two grips'. */
+static void xinput_motors(const int there[XUSER_MAX_COUNT], int play, int64_t now) {
     void hos_pad_motors(uint16_t out[2]);   /* pad_sdl.c */
-    static uint16_t sent[XUSER_MAX_COUNT][2];
-    uint16_t want[2] = {0, 0};
+    int hos_pad_four(int slot, int use, int64_t now, uint16_t out[4]);
+    static uint16_t sent[XUSER_MAX_COUNT][4];
+    static int64_t refused[XUSER_MAX_COUNT];   /* (until when the two grips play there) */
+    uint16_t grips[2] = {0, 0};
     if (!xinput_set) return;
-    if (play) hos_pad_motors(want);
+    if (play) hos_pad_motors(grips);
     for (int p = 0; p < XUSER_MAX_COUNT; p++) {
+        uint16_t want[4] = {grips[0], grips[1], 0, 0};
+        int four = 0;
+        if (xinput_set_four) four = hos_pad_four(p, play && there[p] && now >= refused[p], now, want);
         if (!there[p]) {
-            sent[p][0] = sent[p][1] = 0;
+            memset(sent[p], 0, sizeof sent[p]);
             continue;
         }
-        if (sent[p][0] == want[0] && sent[p][1] == want[1]) continue;
-        XINPUT_VIBRATION v = {want[0], want[1]};
-        xinput_set((DWORD)p, &v);
-        sent[p][0] = want[0], sent[p][1] = want[1];
+        if (!memcmp(sent[p], want, sizeof want)) continue;
+        if (four && xinput_set_four((DWORD)p, want) != ERROR_SUCCESS) {
+            refused[p] = now + 1000000000LL;
+            hos_pad_four(p, 0, now, want);
+            want[0] = grips[0], want[1] = grips[1], want[2] = want[3] = 0;
+            four = 0;
+        }
+        if (!four) {
+            XINPUT_VIBRATION v = {want[0], want[1]};
+            xinput_set((DWORD)p, &v);
+        }
+        memcpy(sent[p], want, sizeof want);
     }
 }
 
@@ -868,7 +888,7 @@ static DWORD WINAPI xinput_main(void *arg) {
         const int wanted = now - __atomic_load_n(&xinput_wanted_ns, __ATOMIC_RELAXED) < XINPUT_WANTED_NS;
         const int live = wanted ? xinput_poll(now, &raw, s) : last_live;
         if (wanted) last_live = live;
-        xinput_motors(xinput_there, wanted);
+        xinput_motors(xinput_there, wanted, now);
         xinput_publish(raw, s, live);   /* (not wanted: nothing held, so a reading from before SDL took over never
                                            comes back; the count is the last one read, so it does not flap to none
                                            while nothing is asking) */
