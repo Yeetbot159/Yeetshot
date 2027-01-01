@@ -1,0 +1,20 @@
+name: Idea
+description: Something YeetShot doesn't do yet
+title: "Idea: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the [open issues](https://github.com/Yeetbot159/Yeetshot/issues) first; if someone asked already, add to theirs. Ideas for the recompiler, the Vulkan renderer, the mods or the game itself belong to [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot). English, please.
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What you want, and why it would help.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: How another port does it, links, pictures.
