@@ -141,6 +141,7 @@ void api_wait_writebacks_reading(const void*, uint64_t) {}   // (nothing the GPU
 void api_finish() {
     mkwvk::FpsRender fr;
     finish();
+    copy_pools_summary_final();
 }
 void api_present(const nvn_tex* t, const int crop[4]) {
     mkwvk::fps_presented();   // (the FPS counter: the game's frame ends here, on its presenting thread)
@@ -424,4 +425,7 @@ const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
 
 // The window is being closed or the game quit (host/rx_backend.c rx_close_asked, before the process ends): the performance
 // summary's last (perf_report.cpp), as the Vulkan back end's mkwvk_close_asked writes it. Looked up by name
-extern "C" __declspec(dllexport) void mkwvk_close_asked(void) { mkwvk::perf_report_final(-1); }
+extern "C" __declspec(dllexport) void mkwvk_close_asked(void) {
+    d3d::copy_pools_summary_final();
+    mkwvk::perf_report_final(-1);
+}

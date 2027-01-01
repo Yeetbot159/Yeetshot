@@ -96,6 +96,7 @@ static LongshotUwpPlatform platform = {
     "",
     0,
     0,
+    NULL,
 };
 
 void *longshot_uwp_win32(const char *name);

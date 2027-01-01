@@ -7,6 +7,7 @@ the context copied, dbghelp's walk and the minidump) is the builder's crash_bloc
 a real game run.
 """
 import argparse
+import ast
 import os
 from pathlib import Path
 import re
@@ -30,6 +31,27 @@ def block(text, marker):
 
 
 def source_contract():
+    # (the launcher's crash line in its fixed buffer: the longest module name and every numeric field at its largest value)
+    launcher = (ROOT / "xbox/app/launcher.cpp").read_text(encoding="utf-8")
+    veh = block(launcher, "LONG CALLBACK launcher_crash_veh(")
+    line_size = int(re.search(r"char\s+line\[(\d+)\];", veh).group(1))
+    mod_size = int(re.search(r"char\s+mod\[(\d+)\]", veh).group(1))
+    call = re.search(r"snprintf\(line,\s*sizeof line,\s*((?:\"(?:\\.|[^\"\\])*\"\s*)+),", veh, re.S)
+    assert call, "launcher_crash_veh does not format its line with snprintf(line, sizeof line, ...)"
+    literals = re.findall(r'"(?:\\.|[^"\\])*"', call.group(1))
+    fmt = "".join(ast.literal_eval(s) for s in literals)
+    assert fmt == (
+        "%02u:%02u:%02u  CRASH: exception 0x%08lx (%s 0x%llx) at %s+0x%zx (tid %lu, rip 0x%llx rsp 0x%llx) "
+        "mem %llu/%llu MB level %d, %d making, %d waiting\r\n"
+    ), fmt
+    max_args = [
+        "23", "59", "59", "f" * 8, "write", "f" * 16, "x" * (mod_size - 1), "f" * 16,
+        str(2**32 - 1), "f" * 16, "f" * 16, str(2**64 - 1), str(2**64 - 1),
+        str(-(2**31)), str(-(2**31)), str(-(2**31)),
+    ]
+    it = iter(max_args)
+    rendered = re.sub(r"%[0-9]*[a-zA-Z]+", lambda _: next(it), fmt)
+    assert len(rendered) <= line_size - 1, "launcher crash line is %d bytes, buffer is %d" % (len(rendered), line_size)
     glue = (ROOT / "host/mkw_glue.c").read_text(encoding="utf-8")
     threads = (ROOT / "host/hos_thread.c").read_text(encoding="utf-8")
     report = block(glue, "static LONG WINAPI report_crash(")

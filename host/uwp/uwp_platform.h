@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define LONGSHOT_UWP_PLATFORM_VERSION 2
+#define LONGSHOT_UWP_PLATFORM_VERSION 3
 
 enum {
     LONGSHOT_UWP_EV_NONE,
@@ -42,6 +42,12 @@ typedef struct LongshotUwpGamepad {
     int16_t thumb_ry;
     uint32_t connected;    /* 1 if connected, 0 otherwise */
 } LongshotUwpGamepad;
+
+/* A crash handler's snapshot: atomic reads only, with no locks, allocation or WinRT */
+typedef struct LongshotUwpMemorySnapshot {
+    uint64_t used_mb, limit_mb, own_mb;
+    int32_t level, making, waiting;
+} LongshotUwpMemorySnapshot;
 
 typedef struct LongshotUwpPlatform {
     uint32_t version; /* LONGSHOT_UWP_PLATFORM_VERSION */
@@ -84,6 +90,8 @@ typedef struct LongshotUwpPlatform {
     /* ---- the console ---- */
     uint32_t model;             /* xbox/app/profiles.h Model */
     uint64_t memory_limit;      /* bytes the console lets the app use */
+    /* the app's last memory counts, pressure level and renderer job counts; safe in a crash handler */
+    void (*memory_snapshot)(LongshotUwpMemorySnapshot *out);
 } LongshotUwpPlatform;
 
 /* (host/uwp/uwp_entry.c) the table, set once before the game starts */

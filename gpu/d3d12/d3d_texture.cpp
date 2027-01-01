@@ -3365,6 +3365,8 @@ uint64_t private_commit_bytes() {
 
 MemoryCount memory;                                      // (what is in use, as last counted and made since)
 std::atomic<uint64_t (*)()> console_bytes{nullptr};       // (longshot_d3d12_memory_asks: what the console counts)
+std::atomic<uint64_t> crash_used_mb{0}, crash_limit_mb{0};   // (longshot_d3d12_memory_snapshot: lock-free, for a crash handler)
+std::atomic<int32_t> crash_level{0}, crash_making{0}, crash_waiting{0};
 
 /// What the console counts of the app, asked now (some microseconds); nothing on a PC
 void console_count() {
@@ -3423,40 +3425,58 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
     if (!limit_mb) return 0;
     static const bool started = [] {
         std::thread([] {
-            int64_t gave_at = 0;
+            int64_t gave_at = 0, level_said[4] = {-1, -1, -1, -1};
             bool said = false;
             uint64_t told_mb = 0;
+            int shown_level = 0;
             for (;;) {
                 console_count();
                 own_count();
-                const uint64_t mb = memory.now() >> 20;
+                const uint64_t mb = memory.now() >> 20, limit_now = hard_limit_mb();
+                const int64_t now = work_clock();
+                const int level_now = pressure_level(mb, limit_now);
+                const int making = jobs_running();
+                const size_t waiting = jobs_waiting();
+                crash_used_mb.store(mb, std::memory_order_relaxed);
+                crash_limit_mb.store(limit_now, std::memory_order_relaxed);
+                crash_level.store(level_now, std::memory_order_relaxed);
+                crash_making.store(making, std::memory_order_relaxed);
+                crash_waiting.store((int32_t)waiting, std::memory_order_relaxed);
+                // (one line per crossing of the pressure levels, each level at most once in 10 s)
+                if (level_now != shown_level) {
+                    if (level_said[level_now] < 0 || now - level_said[level_now] >= 10'000'000'000) {
+                        logf("d3d12: pressure level %d at %llu MB of %llu, %d shaders and pipelines being made, %zu waiting", level_now,
+                             (unsigned long long)mb, (unsigned long long)limit_now, making, waiting);
+                        level_said[level_now] = now;
+                    }
+                    shown_level = level_now;
+                }
                 // (each 100 MB more near the limit, a line of its own: past what the console allows it closes the app at once, and
                 // the log's last lines are all that says why)
-                if (mb + 700 >= hard_limit_mb() && mb >= told_mb + 100) {
+                if (mb + 700 >= limit_now && mb >= told_mb + 100) {
                     uint64_t gpu = 0, budget = 0;
                     video_memory_use(&gpu, &budget);
                     logf("d3d12: %llu MB in use of %llu, %d shaders and pipelines being made, %zu waiting; %llu MB of it the GPU's, %llu MB "
-                         "the shaders' code", (unsigned long long)mb, (unsigned long long)hard_limit_mb(), jobs_running(), jobs_waiting(),
+                         "the shaders' code", (unsigned long long)mb, (unsigned long long)limit_now, making, waiting,
                          (unsigned long long)(gpu >> 20), (unsigned long long)(code_store().bytes().first >> 20));
                     told_mb = mb;
                 }
                 told_mb = std::min(told_mb, mb + 100);   // (come down since: the next rise is said again)
-                const int64_t now = work_clock();
                 // (at the limit itself the slow ones no draw asked for too, hundreds of MB of them: the next allocation may fail, and
                 // the console's driver gave up in one, https://github.com/yeetbot159/yeetshot/issues/38)
                 // (and while a large one that is drawn with waits for the room)
-                if (pressure_level(mb, hard_limit_mb()) >= 3 || jobs_starved()) warm_drop(true);
-                if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
+                if (level_now >= 3 || jobs_starved()) warm_drop(true);
+                if (level_now && (!gave_at || now - gave_at > 10'000'000'000)) {
                     warm_drop(false);
                     heaps_give_back();
                     gave_at = now;
                     if (!said)
                         logf("d3d12: %llu MB in use, the limit is %llu: one shader is made at a time, and the heaps' free memory goes "
-                             "back (%llu MB in use after it)", (unsigned long long)mb, (unsigned long long)hard_limit_mb(),
+                             "back (%llu MB in use after it)", (unsigned long long)mb, (unsigned long long)limit_now,
                              (unsigned long long)(private_commit_bytes() >> 20));
                     said = true;
                 }
-                for (int ms = pressure_count_ms(mb, hard_limit_mb()); ms > 0 && !own_wanted.exchange(false, std::memory_order_relaxed); ms -= 100) {
+                for (int ms = pressure_count_ms(mb, limit_now); ms > 0 && !own_wanted.exchange(false, std::memory_order_relaxed); ms -= 100) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                     console_count();
                 }
@@ -3467,7 +3487,11 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
     (void)started;
     const uint64_t last_mb = memory.now() >> 20;
     if (out_priv_mb) *out_priv_mb = last_mb;
-    return pressure_level(last_mb, limit_mb);
+    const int level = pressure_level(last_mb, limit_mb);
+    crash_used_mb.store(last_mb, std::memory_order_relaxed);
+    crash_limit_mb.store(limit_mb, std::memory_order_relaxed);
+    crash_level.store(level, std::memory_order_relaxed);
+    return level;
 }
 
 }  // namespace
@@ -3559,6 +3583,17 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
 extern "C" __declspec(dllexport) void longshot_d3d12_memory_asks(uint64_t (*used_bytes)()) {
     console_bytes.store(used_bytes, std::memory_order_release);
     console_count();
+}
+
+// For the launcher's crash handler, by name: the renderer's last memory counts and pressure level, read from atomics only.
+// Safe in a crash handler: no locks, no allocation, no WinRT
+extern "C" __declspec(dllexport) void longshot_d3d12_memory_snapshot(uint64_t* used_mb, uint64_t* limit_mb, int32_t* level,
+                                                                     int32_t* making, int32_t* waiting) {
+    if (used_mb) *used_mb = crash_used_mb.load(std::memory_order_relaxed);
+    if (limit_mb) *limit_mb = crash_limit_mb.load(std::memory_order_relaxed);
+    if (level) *level = crash_level.load(std::memory_order_relaxed);
+    if (making) *making = crash_making.load(std::memory_order_relaxed);
+    if (waiting) *waiting = crash_waiting.load(std::memory_order_relaxed);
 }
 
 void ws_trim_present(uint64_t present) {

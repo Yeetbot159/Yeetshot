@@ -1266,6 +1266,18 @@ std::atomic<uint64_t> g_code_held{0};      // (the game's code in memory, which 
 std::atomic<uint64_t> g_count_failed{0};   // (how often the console did not say)
 std::atomic<int32_t> g_count_error{0};
 std::atomic<uint64_t> g_count_again{0};    // (when it is asked again after that: each try that fails takes long)
+using RendererMemorySnapshot = void (*)(uint64_t*, uint64_t*, int32_t*, int32_t*, int32_t*);
+std::atomic<RendererMemorySnapshot> g_renderer_snapshot{nullptr};
+std::atomic<uint64_t> g_crash_limit_mb{0};
+
+void refresh_crash_memory(uint64_t used_mb, uint64_t own_mb) {
+    uint64_t limit = 0;
+    int32_t level = 0, making = 0, waiting = 0;
+    if (auto snapshot = g_renderer_snapshot.load(std::memory_order_relaxed))
+        snapshot(nullptr, &limit, &level, &making, &waiting);
+    if (!limit) limit = g_crash_limit_mb.load(std::memory_order_relaxed);
+    lx::platform_crash_memory_update(used_mb, limit, own_mb, level, making, waiting);
+}
 
 // (what the console counts of the app's memory: for the renderer, which keeps under the limit by it. No line in the log here: the
 // last words ask it too, whatever the thread holds)
@@ -1329,12 +1341,16 @@ LONG CALLBACK launcher_crash_veh(EXCEPTION_POINTERS* info) {
     lx::modules::module_at(reinterpret_cast<const void*>(static_cast<uintptr_t>(rip)), mod, sizeof mod, &off);
     SYSTEMTIME t{};
     GetLocalTime(&t);
-    char line[320];
+    const lx::CrashMemorySnapshot snap = lx::platform_crash_memory();
+    char line[384];
     const int n = snprintf(line, sizeof line,
-                           "%02u:%02u:%02u  CRASH: exception 0x%08lx (%s 0x%llx) at %s+0x%zx (tid %lu, rip 0x%llx rsp 0x%llx)\r\n",
+                           "%02u:%02u:%02u  CRASH: exception 0x%08lx (%s 0x%llx) at %s+0x%zx (tid %lu, rip 0x%llx rsp 0x%llx) "
+                           "mem %llu/%llu MB level %d, %d making, %d waiting\r\n",
                            t.wHour, t.wMinute, t.wSecond, static_cast<unsigned long>(code), op,
                            static_cast<unsigned long long>(target), mod, off, static_cast<unsigned long>(GetCurrentThreadId()),
-                           static_cast<unsigned long long>(rip), static_cast<unsigned long long>(rsp));
+                           static_cast<unsigned long long>(rip), static_cast<unsigned long long>(rsp),
+                           static_cast<unsigned long long>(snap.used_mb),
+                           static_cast<unsigned long long>(snap.limit_mb), snap.level, snap.making, snap.waiting);
     const HANDLE f = CreateFile2(S.file_now, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS, nullptr);
     if (f != INVALID_HANDLE_VALUE) {
         DWORD wrote = 0;
@@ -1348,13 +1364,15 @@ LONG CALLBACK launcher_crash_veh(EXCEPTION_POINTERS* info) {
 // One look at the app's memory, for the report of a crash. The MB in use
 uint64_t minute_sample() {
     const uint64_t used = console_memory() >> 20, round = g_window_round, at = GetTickCount64();
+    const uint64_t own = own_memory() >> 20;
     SYSTEMTIME t{};
     GetLocalTime(&t);
     char clock[16];
     snprintf(clock, sizeof clock, "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
     unsigned error = 0;
     const unsigned refused = pel_demand_refused(&error);
-    g_last_minute.add({clock, used, own_memory() >> 20, g_code_held >> 20, round && at > round ? at - round : 0, refused, error});
+    g_last_minute.add({clock, used, own, g_code_held >> 20, round && at > round ? at - round : 0, refused, error});
+    refresh_crash_memory(used, own);
     return used;
 }
 
@@ -1363,15 +1381,19 @@ uint64_t minute_sample() {
 void watch_code(pel_module* m, uint64_t limit_mb) {
     uint64_t given = 0, last_given = 0;
     bool told = false;
+    g_crash_limit_mb.store(limit_mb, std::memory_order_relaxed);
     for (int n = 1; g_playing; ++n) {
         Sleep(lx::kCodeTrimEveryMs);
         if (!told)   // (the game loads the renderer)
             // (loaded by YeetShot itself: Windows knows of no such module, and the renderer never heard the console's count, issue 37)
-            if (void* r = lx::modules::loaded("longshot_d3d12.dll"))
+            if (void* r = lx::modules::loaded("longshot_d3d12.dll")) {
                 if (auto asks = (void (*)(uint64_t (*)()))lx::modules::proc_address(r, "longshot_d3d12_memory_asks")) {
                     asks(console_memory);
                     told = true;
                 }
+                if (auto snap = (RendererMemorySnapshot)lx::modules::proc_address(r, "longshot_d3d12_memory_snapshot"))
+                    g_renderer_snapshot.store(snap, std::memory_order_relaxed);
+            }
         if (!pel_demand_size(m)) {
             if (told) return;
             continue;
@@ -1813,6 +1835,9 @@ void play() {
         g_last_run.started(version, own_free_mb());
         g_last_minute.begin();
     }
+    g_renderer_snapshot.store(nullptr, std::memory_order_relaxed);
+    g_crash_limit_mb.store(uint64_t(limit_mb), std::memory_order_relaxed);
+    refresh_crash_memory(console_memory() >> 20, own_memory() >> 20);
     g_playing = true;
     // (the game's main thread: a PC's has 8 MB reserved by the build's link; more here, as reserving costs nothing)
     HANDLE t = CreateThread(nullptr, 64u << 20, game_thread, start, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);

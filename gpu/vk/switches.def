@@ -330,6 +330,8 @@ SW(RX_D3D12_COMPUTE_TABLE_ALONE, tune, bool, "off: a compute program searches th
 SW(RX_D3D12_COMPUTE_WAIT, diag, bool, "off", "=1 waits for each dispatch's pipeline instead of leaving the dispatch out meanwhile.")
 SW(RX_D3D12_COPY_BASE_MB, tune, int, "64", "The MB of video memory the copied pools begin with.")
 SW(RX_D3D12_COPY_GEOMETRY, kill, bool, "off: geometry is read where the game put it", "=1 copies every draw's.")
+SW(RX_D3D12_COPY_PARTS_LAZY, attempt, bool, "off", "=1 copies large pools a part at a time as they are used instead of trying a whole copy first; on at memory level 1 and up.")
+SW(RX_D3D12_COPY_PARTS_MIN_MB, tune, int, "32", "The smallest pool copied in parts in the lazy mode, in MB; =0: every size.")
 SW(RX_D3D12_COPY_POOLS, hw, bool, "only where the driver cannot open the game's memory in place", "=1 copies the game's pools always, =0 never.")
 SW(RX_D3D12_COPY_SKIP_ZERO, attempt, bool, "on", "=1 skips copying all-zero 64 KB blocks in large copied pools.")
 SW(RX_D3D12_COPY_STEP_MB, tune, int, "4", "The MB of a copied pool that one step makes.")

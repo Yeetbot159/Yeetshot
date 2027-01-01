@@ -3,6 +3,7 @@
 #pragma once
 #include <winrt/Windows.UI.Core.h>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -20,6 +21,12 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
 
 // Where the game's `log` lines go beside the debugger: its status, once a minute (host/uwp/display_uwp.c). Before platform_init
 void platform_set_log(std::function<void(const std::string&)> log);
+
+// The last memory snapshot, kept in atomics for the launcher's and the host's crash handlers.
+using CrashMemorySnapshot = LongshotUwpMemorySnapshot;
+void platform_crash_memory_update(uint64_t used_mb, uint64_t limit_mb, uint64_t own_mb, int32_t level, int32_t making,
+                                  int32_t waiting);
+CrashMemorySnapshot platform_crash_memory();
 
 /// (any thread) All four motors of a controller, 0 to 65535: the grips' and the triggers' (modules.h set_motors)
 void platform_motors(uint32_t user_index, uint16_t left, uint16_t right, uint16_t left_trigger, uint16_t right_trigger);

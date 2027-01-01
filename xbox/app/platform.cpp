@@ -45,6 +45,18 @@ std::atomic<int> g_width{1920}, g_height{1080}, g_refresh_mhz{0};
 std::mutex g_events_mu;
 std::deque<LongshotUwpEvent> g_events;
 LongshotUwpPlatform g_table{};
+std::atomic<uint64_t> g_crash_used_mb{0}, g_crash_limit_mb{0}, g_crash_own_mb{0};
+std::atomic<int32_t> g_crash_level{0}, g_crash_making{0}, g_crash_waiting{0};
+
+void crash_memory_snapshot(LongshotUwpMemorySnapshot* out) {
+    if (!out) return;
+    out->used_mb = g_crash_used_mb.load(std::memory_order_relaxed);
+    out->limit_mb = g_crash_limit_mb.load(std::memory_order_relaxed);
+    out->own_mb = g_crash_own_mb.load(std::memory_order_relaxed);
+    out->level = g_crash_level.load(std::memory_order_relaxed);
+    out->making = g_crash_making.load(std::memory_order_relaxed);
+    out->waiting = g_crash_waiting.load(std::memory_order_relaxed);
+}
 
 void push(int type, int a = 0, int b = 0) {
     std::lock_guard lk(g_events_mu);
@@ -380,6 +392,22 @@ void platform_motors(uint32_t user_index, uint16_t left, uint16_t right, uint16_
 
 void platform_set_log(std::function<void(const std::string&)> log) { g_log = std::move(log); }
 
+void platform_crash_memory_update(uint64_t used_mb, uint64_t limit_mb, uint64_t own_mb, int32_t level, int32_t making,
+                                  int32_t waiting) {
+    g_crash_used_mb.store(used_mb, std::memory_order_relaxed);
+    g_crash_limit_mb.store(limit_mb, std::memory_order_relaxed);
+    g_crash_own_mb.store(own_mb, std::memory_order_relaxed);
+    g_crash_level.store(level, std::memory_order_relaxed);
+    g_crash_making.store(making, std::memory_order_relaxed);
+    g_crash_waiting.store(waiting, std::memory_order_relaxed);
+}
+
+CrashMemorySnapshot platform_crash_memory() {
+    LongshotUwpMemorySnapshot out{};
+    crash_memory_snapshot(&out);
+    return out;
+}
+
 const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow const& window, const PlatformPaths& paths, uint32_t model,
                                          uint64_t memory_limit, std::function<void(const std::string&)> note) {
     g_window = window;
@@ -416,6 +444,7 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
     g_table.work_folder = g_paths.work_folder.c_str();
     g_table.model = model;
     g_table.memory_limit = memory_limit;
+    g_table.memory_snapshot = crash_memory_snapshot;
     return &g_table;
 }
 

@@ -10,6 +10,9 @@
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#ifdef LONGSHOT_UWP
+#include "uwp/uwp_platform.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -481,9 +484,21 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     const char *op = rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 1   ? "write"
                      : rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 8 ? "exec"
                                                                                       : "read";
-    hos_log("CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", rec->ExceptionCode, op,
-            (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
-            (unsigned long long)(rip - (uint64_t)mod));
+#ifdef LONGSHOT_UWP
+    LongshotUwpMemorySnapshot snap = {0, 0, 0, 0, 0, 0};
+    const int have_snap = hos_uwp && hos_uwp->memory_snapshot;
+    if (have_snap) hos_uwp->memory_snapshot(&snap);
+    if (have_snap)
+        hos_log("CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx mem %llu/%llu MB level %d, %d making, %d waiting",
+                rec->ExceptionCode, op, (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM),
+                base ? base + 1 : name, (unsigned long long)(rip - (uint64_t)mod),
+                (unsigned long long)snap.used_mb, (unsigned long long)snap.limit_mb, (int)snap.level,
+                (int)snap.making, (int)snap.waiting);
+    else
+#endif
+        hos_log("CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", rec->ExceptionCode, op,
+                (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
+                (unsigned long long)(rip - (uint64_t)mod));
     hos_log_flush();   /* (what crashed is kept even when the report below crashes in turn) */
 #ifdef _WIN32
     {   /* the host stack from the faulting frame (x64 unwind data), as module+offset (the link map names mkw.exe's) */

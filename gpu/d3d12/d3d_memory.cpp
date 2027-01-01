@@ -262,6 +262,8 @@ struct SubRun {
     std::vector<int64_t> views;
 };
 
+enum class LazyReason : uint8_t { none, parts_lazy, memory_level, no_room, zero_skip };
+
 struct Opened {
     uint64_t lo = 0, hi = 0;      // guest addresses, 64 KB aligned
     uint64_t pool_lo = 0;         // (the start of the game's pool it was opened or taken back for)
@@ -275,7 +277,11 @@ struct Opened {
     // (parts: a split pool there was no room to copy whole. Its draws open the parts they use, and pools_fill the rest once there
     // is room, from fill_at on)
     bool parts = false;
+    LazyReason lazy_reason = LazyReason::none;
+    int lazy_level = 0;   // (memory_level when lazy_reason is memory_level)
     bool zero_skipped = false;
+    uint64_t zero_skipped_bytes = 0;
+    uint64_t copy_target_bytes = 0;   // (split/parts copy: bytes that should have a copy, without holes or skipped zeros)
     uint64_t fill_at = 0;
     int64_t wide_at = 0;          // (split: when pool_widen last tried to make one buffer of its parts, on work_clock)
     uint64_t missed_lo = 0, missed_hi = 0;   // (split: what the CPU wrote where nothing was open, and there was no room to open it)
@@ -310,6 +316,34 @@ bool dev13_tried = false;
 constexpr uint64_t kOpenAlign = 64 * 1024;
 constexpr uint64_t kPart = 1ull << 20;     // (a part of a pool there is no room for whole, at least; as much as a snapshot holds)
 uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool opens now, from before its commit to its entry in opened
+
+/// The copied bytes of o: its whole buffer, or the sum of its open runs
+uint64_t pool_copy_bytes(const Opened& o) {
+    if (!o.split) return o.buf ? o.hi - o.lo : 0;
+    uint64_t copied = 0;
+    for (const auto& sr : o.subs) copied += sr->hi - sr->lo;
+    return copied;
+}
+/// (opened_mu held) The copied bytes of the pools in use now
+uint64_t copied_bytes_locked() {
+    uint64_t copied = 0;
+    for (const auto& entry : opened) copied += pool_copy_bytes(*entry.second);
+    return copied;
+}
+std::atomic<uint64_t> peak_copied_bytes{0};
+void copied_note_peak(uint64_t bytes) {
+    uint64_t prev = peak_copied_bytes.load(std::memory_order_relaxed);
+    while (bytes > prev && !peak_copied_bytes.compare_exchange_weak(prev, bytes, std::memory_order_relaxed)) {}
+}
+const char* lazy_reason_name(LazyReason reason) {
+    switch (reason) {
+        case LazyReason::parts_lazy: return "RX_D3D12_COPY_PARTS_LAZY=1";
+        case LazyReason::memory_level: return "memory level";
+        case LazyReason::no_room: return "no room for a whole copy";
+        case LazyReason::zero_skip: return "zero blocks skipped";
+        default: return "none";
+    }
+}
 
 // Where the GPU cannot use guest memory in place, the pools have copies it uses instead (d3d_copy_pools.h keeps the two the same):
 // on an Xbox Series S, which refuses OpenExistingHeapFromAddress1 (0x80070057), and in a runtime without ID3D12Device13. Without
@@ -667,6 +701,7 @@ bool part_open(Opened& o, uint64_t a, uint64_t b, HRESULT& hr, uint64_t* added) 
         cover.add(a, b, 1);
         const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
         o.subs.insert(at, std::move(r));
+        if (copy) copied_note_peak(copied_bytes_locked());
         if (!gone->subs.empty()) {
             retire(gone.get(), false);
             opened_all.push_back(std::move(gone));
@@ -716,7 +751,10 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
         if (hr == E_OUTOFMEMORY) {
             // (a copy open in runs is one in parts from here on, so that its blocks wait together: each tried for itself, with the system
             // asked for its pages, https://github.com/yeetbot159/yeetshot/issues/59. Only what its draws use of it is opened, as before)
-            if (!o.parts && copy_pools()) o.parts = true, o.fill_at = o.hi;
+            if (!o.parts && copy_pools()) {
+                o.parts = true, o.fill_at = o.hi;
+                o.lazy_reason = LazyReason::no_room;
+            }
             no_room.refused(o.parts ? o.lo : asked, room_to(hi), work_clock());
         } else o.bare[lo & ~(kOpenAlign - 1)] = hi;
         if (failed++ < 16)
@@ -800,6 +838,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
         pages_map(*back, lo, hi);
         std::unique_lock lk(opened_mu);
         opened_set(lo, back);
+        if (copy) copied_note_peak(copied_bytes_locked());
         return back;
     }
     const auto t0 = std::chrono::steady_clock::now();
@@ -878,7 +917,9 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
             const bool size_ok = pool_sz >= split_min && (!split_max || pool_sz <= split_max);
             if (runs.empty() && pool_sz >= (1ull << 20)) {
                 o->split = split_done = true;   // (nothing of it used yet: pool_grow opens what comes to be)
-                if (skipped_zero >= (1ull << 20)) o->zero_skipped = true, o->parts = true, o->fill_at = o->hi;
+                o->zero_skipped_bytes = skipped_zero, o->copy_target_bytes = comm_sum;
+                if (skipped_zero >= (1ull << 20))
+                    o->zero_skipped = true, o->parts = true, o->fill_at = o->hi, o->lazy_reason = LazyReason::zero_skip;
             } else if (size_ok && !runs.empty() && runs.size() <= 64 && pool_sz >= (1ull << 20) && pool_sz - comm_sum >= (1ull << 20)) {
                 uint64_t total_added = 0;
                 bool ok = true;
@@ -894,12 +935,18 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                 }
                 // (no room for all of them: those there are stay, and the draws open what they use of the rest. They were let go again,
                 // and copied anew at the next try, https://github.com/yeetbot159/yeetshot/issues/48)
-                if (!ok && copy && hr == E_OUTOFMEMORY) ok = o->parts = true, o->fill_at = o->lo;
+                if (!ok && copy && hr == E_OUTOFMEMORY) {
+                    ok = true;
+                    o->parts = true, o->fill_at = o->lo;
+                    o->lazy_reason = LazyReason::no_room;
+                }
                 if (ok) {
                     o->split = split_done = true;
+                    o->zero_skipped_bytes = skipped_zero, o->copy_target_bytes = comm_sum;
                     if (skipped_zero >= (1ull << 20)) {
                         o->zero_skipped = true;
-                        if (!o->parts) o->parts = true, o->fill_at = o->hi;   // (pools_fill leaves the zero holes closed; CPU writes still open them)
+                        if (!o->parts)
+                            o->parts = true, o->fill_at = o->hi, o->lazy_reason = LazyReason::zero_skip;   // (pools_fill leaves the zero holes closed; CPU writes still open them)
                     }
                     static int split_told = 0;
                     if (split_told++ < 40) {
@@ -969,13 +1016,22 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                      (unsigned long long)o->lo, (unsigned long long)((o->hi - o->lo) >> 20), (unsigned long long)(pool_added >> 20));
         }
     } else if (!why && copy && !split_done) {
-        if (SUCCEEDED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) && o->copy_cpu) {
+        static const bool parts_lazy = env_int("RX_D3D12_COPY_PARTS_LAZY", 0) != 0;
+        static const uint64_t parts_min_mb = (uint64_t)std::max(0, env_int("RX_D3D12_COPY_PARTS_MIN_MB", 32)) << 20;
+        const int level = parts_lazy ? 0 : memory_level();
+        if ((parts_lazy || level >= 1) && o->hi - o->lo >= parts_min_mb) {
+            // (large pools at low headroom: opened on use and filled a piece a present once memory is there again)
+            o->split = o->parts = true, o->fill_at = o->lo, o->copy_target_bytes = o->hi - o->lo;
+            if (parts_lazy) o->lazy_reason = LazyReason::parts_lazy;
+            else o->lazy_reason = LazyReason::memory_level, o->lazy_level = level;
+        } else if (SUCCEEDED(hr = copy_buffer(o->hi - o->lo, o->buf.put(), &o->copy_cpu)) && o->copy_cpu) {
             copy_add(o->lo, o->hi, o->copy_cpu, lo, hi);
         } else if (hr == E_OUTOFMEMORY && o->hi - o->lo > kPart) {
             // (one pool of 214 MB found no room in Hyrule Field on a Series S, and every draw copied each buffer it read there: 117 MB a
             // picture, https://github.com/yeetbot159/yeetshot/issues/48. Its draws copy the parts they use, once)
             o->buf.reset(), o->copy_cpu = nullptr;
-            o->split = o->parts = true, o->fill_at = o->lo;
+            o->split = o->parts = true, o->fill_at = o->lo, o->copy_target_bytes = o->hi - o->lo;
+            o->lazy_reason = LazyReason::no_room;
         } else {
             why = "no copy of it could be made";
         }
@@ -1018,6 +1074,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
         cover.add(raw->lo, raw->hi, 1);
     opened_all.push_back(std::move(o));
     opened_set(lo, raw);
+    if (copy) copied_note_peak(copied_bytes_locked());
     return raw;
 }
 
@@ -1463,6 +1520,58 @@ void pools_fill() {
              (unsigned long long)o->lo, (double)(o->hi - o->lo) / 1048576.0, o->subs.size());
 }
 
+/// The copied-pools summary: counts now, the peak copied bytes, and one line for each pool's size and lazy reason
+void copied_pools_summary(bool at_exit) {
+    struct Row {
+        uint64_t lo = 0, size = 0;
+        bool split = false;
+        LazyReason lazy = LazyReason::none;
+        int level = 0;
+    };
+    std::vector<Row> rows;
+    size_t copied_pools = 0, in_parts = 0;
+    uint64_t copied_bytes = 0, zero_skipped_bytes = 0, not_yet_bytes = 0;
+    const bool copies = copy_pools();
+    {
+        std::shared_lock lk(opened_mu);
+        if (copies)
+            for (const auto& [lo, o] : opened) {
+                ++copied_pools;
+                zero_skipped_bytes += o->zero_skipped_bytes;
+                const uint64_t copied = pool_copy_bytes(*o);
+                copied_bytes += copied;
+                if (o->split && o->parts) {
+                    ++in_parts;
+                    if (o->copy_target_bytes > copied) not_yet_bytes += o->copy_target_bytes - copied;
+                }
+                Row row;
+                row.lo = lo;
+                row.size = o->pool_hi > o->pool_lo ? o->pool_hi - o->pool_lo : o->hi - o->lo;
+                row.split = o->split;
+                row.lazy = o->lazy_reason;
+                row.level = o->lazy_level;
+                rows.push_back(row);
+            }
+    }
+    copied_note_peak(copied_bytes);
+    const double peak_mb = (double)peak_copied_bytes.load(std::memory_order_relaxed) / 1048576.0;
+    logf("d3d12: copied pools%s: %zu pools, %.1f MB copied, peak %.1f MB copied, %.1f MB zero blocks skipped, %zu in parts, "
+         "%.1f MB not yet copied",
+         at_exit ? " (final)" : "", copied_pools, (double)copied_bytes / 1048576.0, peak_mb,
+         (double)zero_skipped_bytes / 1048576.0, in_parts, (double)not_yet_bytes / 1048576.0);
+    for (const Row& row : rows) {
+        const double size_mb = (double)row.size / 1048576.0;
+        if (row.lazy == LazyReason::memory_level)
+            logf("d3d12: copied pool %#llx (%.1f MB): lazy reason memory level %d", (unsigned long long)row.lo, size_mb, row.level);
+        else if (row.lazy != LazyReason::none)
+            logf("d3d12: copied pool %#llx (%.1f MB): lazy reason %s", (unsigned long long)row.lo, size_mb,
+                 lazy_reason_name(row.lazy));
+        else
+            logf("d3d12: copied pool %#llx (%.1f MB): %s", (unsigned long long)row.lo, size_mb,
+                 row.split ? "not lazy, split copy" : "not lazy, whole copy");
+    }
+}
+
 }  // namespace
 
 bool pools_read_short() { return read_short_at && work_clock() - read_short_at < 5'000'000'000; }
@@ -1531,7 +1640,7 @@ void pools_present(int64_t number) {
         uint64_t bytes = 0, retired_bytes = 0;
         {
             std::shared_lock lk(opened_mu);
-            for (const auto& [lo, o] : opened) n++, bytes += o->hi - o->lo;
+            for (const auto& entry : opened) n++, bytes += entry.second->hi - entry.second->lo;
         }
         for (const Opened* o : retired) retired_bytes += o->hi - o->lo;
         logf("d3d12: pools opened in place: %zu in use (%.1f MB), %zu retired (%.1f MB, %.1f MB of them closing as the GPU passes "
@@ -1539,7 +1648,15 @@ void pools_present(int64_t number) {
              n, (double)bytes / 1048576.0, retired.size(), (double)retired_bytes / 1048576.0, (double)closing_bytes / 1048576.0,
              (long long)closed_n, (double)closed_bytes / 1048576.0, (long long)taken_back, (long long)page_views_used(),
              (long long)page_views_free(), mode == retired_give_back::Mode::KEEP ? " (RX_D3D12_KEEP_RETIRED=1: kept)" : "");
+        copied_pools_summary(false);
     }
+}
+
+/// (mkwvk_close_asked, api_finish) The copied-pools summary at shutdown or exit, once
+void copy_pools_summary_final() {
+    static std::atomic<bool> said{false};
+    if (said.exchange(true, std::memory_order_relaxed)) return;
+    copied_pools_summary(true);
 }
 
 void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data) {

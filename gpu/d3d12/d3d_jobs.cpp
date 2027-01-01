@@ -42,6 +42,7 @@
 #include <deque>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 namespace d3d {
 
@@ -56,6 +57,11 @@ struct Job {
     bool first = false;          // (jobs_mu) ahead of the rest whatever the others are asked for: urgent, or a thread waits for it
     std::atomic<uint32_t> asked{0};    // the draws left out for want of it
     std::atomic<int64_t> asked_ms{0};  // when the last of them was
+    std::atomic<uint32_t> asked_since{0};   // (work_report's window)
+    std::atomic<int64_t> waited_since_ns{0};   // (work_report's window)
+    std::atomic<uint32_t> wait_reasons_since{0};   // (work_report's window: memory hold, worker stall or compile)
+    std::atomic<int64_t> oldest_wait_ms{0};   // (steady clock: when the oldest ask or wait for it began)
+    std::atomic<bool> listed{false};   // in wait_jobs, for work_report
     int seconds = 0;             // (jobs_mu) how long a worker has run it (jobs_tick)
     bool stuck = false;          // (jobs_mu) for too long: it counts no more as made now
     bool replaced = false;       // (jobs_mu) and another worker took its thread's place, which ends with the job
@@ -77,6 +83,7 @@ int making_small = 0;                     // (jobs_mu) those of them making a sm
 int making_large = 0;                     // (jobs_mu) those of them making a large pipeline
 bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's ended without its job
 std::vector<JobRef> running;              // (jobs_mu) the jobs workers run
+std::vector<JobRef> wait_jobs;            // (jobs_mu) pipeline jobs asked for or waited on, for work_report
 int replaced = 0;                         // (jobs_mu) the workers started in place of one that is stuck, at once
 int stuck = 0;                            // (jobs_mu) the workers that are
 bool apart = false;                       // (jobs_mu) a small job has a thread of its own (run_apart), one at a time
@@ -124,6 +131,39 @@ struct LargeHeld {
     }
 };
 bool large_held(size_t bytes = 0) { return LargeHeld{}(bytes); }
+
+enum : uint32_t { kWaitWhyCompile = 1u, kWaitWhyMemoryHold = 2u, kWaitWhyWorkerStall = 4u };
+
+int64_t wait_now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void note_wait(const JobRef& j, uint32_t reason, int64_t start_ms) {
+    if (!j || !j->program) return;
+    j->wait_reasons_since.fetch_or(reason, std::memory_order_relaxed);
+    int64_t current = j->oldest_wait_ms.load(std::memory_order_relaxed);
+    while (current == 0 || start_ms < current) {
+        if (j->oldest_wait_ms.compare_exchange_weak(current, start_ms, std::memory_order_relaxed)) break;
+    }
+}
+
+/// (jobs_mu held) j waits for memory if no worker may begin it
+bool job_held_locked(const JobRef& j) {
+    if (!j || !j->program) return false;
+    if (j->state.load(std::memory_order_relaxed) != 0) return false;
+    if (memory_level() >= 3) return true;
+    return is_large(*j) && large_held(j->bytes);
+}
+
+/// (jobs_mu held) j waits for memory if no worker may begin it, for a stalled worker if its own worker is stuck or every worker is
+/// busy beside one, and otherwise for the compiler (running, or queued for a free worker).
+uint32_t wait_reason_locked(const JobRef& j) {
+    if (job_held_locked(j)) return kWaitWhyMemoryHold;
+    const int state = j->state.load(std::memory_order_relaxed);
+    if (state == 1) return j->stuck ? kWaitWhyWorkerStall : kWaitWhyCompile;
+    if (state == 0 && stuck > 0 && making + stuck >= workers) return kWaitWhyWorkerStall;
+    return kWaitWhyCompile;
+}
 
 /// (jobs_mu held) j counts as one being made (n: 1) or no more (-1)
 void count_made(const Job& j, int n) {
@@ -368,6 +408,15 @@ JobRef job_push(std::function<void()> run, bool urgent, uint64_t program, bool s
     return j;
 }
 
+/// (any thread) Add j to work_report's list, once: the first ask or wait for its pipeline
+void list_wait_job(const JobRef& j) {
+    if (!j || !j->program || j->listed.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> g(jobs_mu);
+    if (j->listed.load(std::memory_order_relaxed)) return;
+    wait_jobs.push_back(j);
+    j->listed.store(true, std::memory_order_relaxed);
+}
+
 void job_push_idle(std::function<void()> run) {
     {
         std::lock_guard<std::mutex> g(jobs_mu);
@@ -430,9 +479,13 @@ bool job_wait_most(const JobRef& j, int seconds, bool small) {
 bool job_held(const JobRef& j) {
     if (job_done(j) || !j->program) return false;
     std::lock_guard<std::mutex> g(jobs_mu);
-    if (j->state.load(std::memory_order_relaxed) != 0) return false;
-    if (memory_level() >= 3) return true;
-    return is_large(*j) && large_held(j->bytes);
+    return job_held_locked(j);
+}
+
+const char* pipeline_wait_reason_name(uint32_t bits) {
+    if (bits & kWaitWhyMemoryHold) return "memory hold";
+    if (bits & kWaitWhyWorkerStall) return "worker stall";
+    return "compile";
 }
 
 void job_wait(const JobRef& j) { (void)job_wait_most(j, 0, false); }
@@ -458,10 +511,91 @@ void job_hurry(const JobRef& j) {
 
 void job_asked(const JobRef& j) {
     if (job_done(j)) return;
-    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    list_wait_job(j);
+    const int64_t ms = wait_now_ms();
+    uint32_t reason;
+    {
+        std::lock_guard<std::mutex> g(jobs_mu);
+        reason = wait_reason_locked(j);
+    }
+    note_wait(j, reason, ms);
     j->asked_ms.store(ms, std::memory_order_relaxed);
     j->asked.fetch_add(1, std::memory_order_relaxed);
+    j->asked_since.fetch_add(1, std::memory_order_relaxed);
     newest_ask_ms.store(ms, std::memory_order_relaxed);
+}
+
+void job_waited(const JobRef& j, int64_t ns) {
+    if (!j || !j->program || ns <= 0) return;
+    list_wait_job(j);
+    const int64_t end = wait_now_ms();
+    uint32_t reason;
+    {
+        std::lock_guard<std::mutex> g(jobs_mu);
+        reason = wait_reason_locked(j);
+    }
+    note_wait(j, reason, end - ns / 1'000'000);
+    j->waited_since_ns.fetch_add(ns, std::memory_order_relaxed);
+}
+
+size_t pipeline_waits_take_details(uint64_t* programs, uint32_t* asked, int64_t* waited_ns, size_t* bytes, size_t most,
+                                   uint32_t* reasons, int64_t* oldest_age_ms) {
+    struct Entry {
+        uint64_t program;
+        uint32_t asked;
+        int64_t waited_ns;
+        size_t bytes;
+        uint32_t reasons;
+        int64_t oldest_ms;
+    };
+    const int64_t now = wait_now_ms();
+    std::vector<Entry> entries;
+    {
+        std::lock_guard<std::mutex> g(jobs_mu);
+        size_t kept = 0;
+        for (size_t i = 0; i < wait_jobs.size(); ++i) {
+            const JobRef& j = wait_jobs[i];
+            const uint32_t asks = j->asked_since.exchange(0, std::memory_order_relaxed);
+            const int64_t waited = j->waited_since_ns.exchange(0, std::memory_order_relaxed);
+            const uint32_t why = j->wait_reasons_since.exchange(0, std::memory_order_relaxed);
+            if (asks || waited > 0) entries.push_back({j->program, asks, waited, j->bytes, why, j->oldest_wait_ms.load(std::memory_order_relaxed)});
+            if (!job_done(j)) wait_jobs[kept++] = j;
+        }
+        wait_jobs.resize(kept);
+    }
+    if (!most || entries.empty()) return 0;
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.program < b.program; });
+    std::vector<Entry> sums;
+    for (const Entry& e : entries) {
+        if (!sums.empty() && sums.back().program == e.program) {
+            sums.back().asked += e.asked;
+            sums.back().waited_ns += e.waited_ns;
+            sums.back().bytes = std::max(sums.back().bytes, e.bytes);
+            sums.back().reasons |= e.reasons;
+            if (e.oldest_ms && (!sums.back().oldest_ms || e.oldest_ms < sums.back().oldest_ms)) sums.back().oldest_ms = e.oldest_ms;
+        } else {
+            sums.push_back(e);
+        }
+    }
+    std::sort(sums.begin(), sums.end(), [](const Entry& a, const Entry& b) {
+        if (a.waited_ns != b.waited_ns) return a.waited_ns > b.waited_ns;
+        if (a.asked != b.asked) return a.asked > b.asked;
+        return a.program < b.program;
+    });
+    const size_t n = std::min(most, sums.size());
+    for (size_t i = 0; i < n; ++i) {
+        if (programs) programs[i] = sums[i].program;
+        if (asked) asked[i] = sums[i].asked;
+        if (waited_ns) waited_ns[i] = sums[i].waited_ns;
+        if (bytes) bytes[i] = sums[i].bytes;
+        if (reasons) reasons[i] = sums[i].reasons;
+        if (oldest_age_ms) oldest_age_ms[i] = sums[i].oldest_ms ? std::max<int64_t>(0, now - sums[i].oldest_ms) : 0;
+    }
+    return n;
+}
+
+size_t pipeline_waits_take(uint64_t* programs, uint32_t* asked, int64_t* waited_ns, size_t* bytes, size_t most) {
+    return pipeline_waits_take_details(programs, asked, waited_ns, bytes, most, nullptr, nullptr);
 }
 
 void jobs_tick() {

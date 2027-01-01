@@ -709,6 +709,7 @@ void copy_pools_mark(uint64_t lo, uint64_t hi);    // (replay_mu) the open list'
 void copy_pools_retired(uint64_t value);           // (the retirer) the GPU passed `value`: what it wrote, into guest memory
 void copy_pools_present();                         // (replay_mu, each present) the large ranges are due a look
 void copy_pools_idle();                            // (the retirer, the game told) some of the large ranges it writes, the same way
+void copy_pools_summary_final();                   // (mkwvk_close_asked, api_finish) the copied-pools summary at shutdown or exit, once
 void homes_collected(uint32_t before);   // (d3d_draw.cpp) its writes copied into the VRAM mirrors
 uint32_t memory_generation();   // (replay_mu) the newest collection's generation
 /// (replay_mu) Whether the CPU wrote a page of [guest, guest + size) in a collection after generation gen
@@ -919,6 +920,15 @@ void* thread_handle();                    // (d3d_device.cpp) this thread's own 
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
 void job_asked(const JobRef& j);          // a draw is left out for want of what it makes: the most asked for goes first
+void job_waited(const JobRef& j, int64_t ns);   // (replay) a wait for what j makes, counted per program for work_report
+/// (work_report, every 5 s) The pipeline programs asked for or waited on since the last call, most waited then most asked first,
+/// at most `most`; returns how many were written
+size_t pipeline_waits_take(uint64_t* programs, uint32_t* asked, int64_t* waited_ns, size_t* bytes, size_t most);
+/// As pipeline_waits_take, and each entry's wait reason bits and the age in ms of its oldest wait
+size_t pipeline_waits_take_details(uint64_t* programs, uint32_t* asked, int64_t* waited_ns, size_t* bytes, size_t most,
+                                   uint32_t* reasons, int64_t* oldest_age_ms);
+/// The reason in a pipeline wait entry: memory hold, worker stall or compile
+const char* pipeline_wait_reason_name(uint32_t bits);
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
 bool jobs_starved();                      // large pipelines wait for memory (RX_D3D12_LARGE_HOLD): what can be spared goes
 size_t jobs_waiting();                    // those no worker has started

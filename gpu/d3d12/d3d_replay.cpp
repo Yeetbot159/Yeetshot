@@ -543,6 +543,20 @@ void work_report() {
                  (long long)o[kOpDispatch], (long long)o[kOpDispatchIndirect], (long long)o[kOpMaskedClear],
                  (long long)o[kOpLeftOut], (long long)o[kOpBufferGpu], (long long)o[kOpBufferLate]);
         log_long(line + rings);   // (in pieces: the host cuts a line at 1 KB, and in a town the rings' part was cut off)
+        uint64_t waits_program[5] = {};
+        uint32_t waits_asked[5] = {};
+        int64_t waits_ns[5] = {};
+        size_t waits_bytes[5] = {};
+        uint32_t waits_reasons[5] = {};
+        int64_t waits_oldest_ms[5] = {};
+        const size_t waits = pipeline_waits_take_details(waits_program, waits_asked, waits_ns, waits_bytes, 5,
+                                                         waits_reasons, waits_oldest_ms);
+        if (work.n[kWorkWaitPipeline] || work.n[kWorkLeftPending] || work.n[kWorkLeftDispatch] || work.n[kWorkLeftMesh])
+            for (size_t i = 0; i < waits; i++)
+                logf("d3d12: pipeline waits: program %016llx asked %u times, waited %.0f ms, oldest wait %.0f ms, reason %s, "
+                     "%zu KB DXIL",
+                     (unsigned long long)waits_program[i], (unsigned)waits_asked[i], (double)waits_ns[i] / 1e6,
+                     (double)waits_oldest_ms[i], pipeline_wait_reason_name(waits_reasons[i]), waits_bytes[i] / 1024);
     }
     work = WorkWindow{};
     work.start = now;

@@ -32,7 +32,13 @@ PROGRAM = r"""
 #include <cstdlib>
 #include <random>
 #include <thread>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 using namespace d3d;
 constexpr uint64_t P = 4096, LO = 0x7100000000, N = 512 * P;
@@ -44,7 +50,29 @@ uint8_t* W;
 std::vector<char> has(512, 1);
 void hold(uint64_t from, uint64_t n, bool on) {
     for (uint64_t i = from; i < from + n; i++) has[i] = on;
+#ifdef _WIN32
+    DWORD old = 0;
+    CHECK(VirtualProtect(W + from * P, (SIZE_T)(n * P), on ? PAGE_READWRITE : PAGE_NOACCESS, &old));
+#else
     CHECK(!mprotect(W + from * P, n * P, on ? PROT_READ | PROT_WRITE : PROT_NONE));
+#endif
+}
+uint8_t* map_guest() {
+#ifdef _WIN32
+    uint8_t* p = (uint8_t*)VirtualAlloc(nullptr, N, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+    void* raw = mmap(nullptr, N, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uint8_t* p = raw == MAP_FAILED ? nullptr : (uint8_t*)raw;
+#endif
+    CHECK(p);
+    return p;
+}
+void unmap_guest(uint8_t* p) {
+#ifdef _WIN32
+    VirtualFree(p, 0, MEM_RELEASE);
+#else
+    munmap(p, N);
+#endif
 }
 int asks = 0;
 uint64_t held_at(const uint8_t* p, uint64_t n, bool* held) {
@@ -201,8 +229,7 @@ int main() {
         CHECK(rd(g, 201 * P) != 22);
     }
     {   // guest pages with no memory behind them are left alone
-        W = (uint8_t*)mmap(nullptr, N, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        CHECK(W != MAP_FAILED);
+        W = map_guest();
         memset(W, 5, N);
         hold(8, 504, false);
         CopyPools s(64 << 20, held_at);
@@ -229,11 +256,10 @@ int main() {
         CHECK(d[0] == 9 && W[0] == 9);
         s.drop(d.data(), N), s.drop(c.data(), N);
         CHECK(s.base_bytes() == 0);
-        munmap(W, N);
+        unmap_guest(W);
     }
     {   // one answer serves a pass, as far as it goes, and no other
-        W = (uint8_t*)mmap(nullptr, N, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        CHECK(W != MAP_FAILED);
+        W = map_guest();
         hold(0, 512, true), hold(100, 100, false);
         // (Windows answers for all that is alike, past the bytes asked about)
         CopyPools s(64 << 20, [](const uint8_t* p, uint64_t, bool* held) { return held_at(p, N, held); });
@@ -270,7 +296,7 @@ int main() {
         int asked = 0;
         for (int i = 0; i < 200; i++) kept.begin(8), asked += run(&kept, 300, (uint8_t)i);
         CHECK(asked >= 2 && asked <= 8);
-        munmap(W, N);
+        unmap_guest(W);
     }
     {   // the draws' thread, the retirer and the game at once, each with words of its own: every last write on both sides
         CopyPools s(64 << 20);

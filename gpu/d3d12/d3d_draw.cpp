@@ -3990,6 +3990,7 @@ bool pipe_wait(Pipe& pe) {
     submit_waits.n++, submit_waits.ns += work_clock() - t0;
     const int64_t waited = work_clock() - t0;
     work_add(kWorkWaitPipeline, waited);
+    job_waited(pe.job, waited);
     static int long_told = 0;
     if (waited >= 200'000'000 && long_told < 120)
         long_told++, logf("d3d12: the picture stood still %.1f s for the pipeline of program %016llx (%zu bytes of DXIL): %s", (double)waited / 1e9,
@@ -4013,7 +4014,9 @@ bool compute_pipe_ready(Pipe& pe, bool fresh, bool wait) {
     if (!fresh) return false;
     const int64_t t0 = work_clock();
     const bool made = job_wait_for(pe.job, 50);
-    work_add(kWorkWaitPipeline, work_clock() - t0);
+    const int64_t waited = work_clock() - t0;
+    work_add(kWorkWaitPipeline, waited);
+    job_waited(pe.job, waited);
     return made;
 }
 
