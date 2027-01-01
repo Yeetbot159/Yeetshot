@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../../../gpu/d3d12/d3d_prepare_api.h"
@@ -719,6 +720,83 @@ int main(int argc, char** argv) {
         for (const std::string& l : said) begun |= l.find("0 programs being translated, 11 pipelines begun") != std::string::npos;
         if (begun) printf("the frame's other pipelines are begun at the first wait\n");
         else printf("FAILED: the frame's other pipelines are not begun at the first wait\n"), failures++;
+    }
+    // the game copies a texture's texels into a buffer and reads them: a buffer's rows go into a texture and come back, from a region,
+    // at a stride, from layers and slices, of a format held wider and of blocks; then what a clear drew, a colour and a depth
+    {
+        struct Trip {
+            int format, target;
+            uint32_t w, h, layers;   // (the texture's; a 3D one's slices)
+            NVNcopyRegion r;
+            int64_t stride;
+            uint32_t row, rows;      // (the region's bytes a row, and its rows of texels or blocks, all its images')
+            const char* what;
+        };
+        const Trip trips[] = {
+            {NVN_FORMAT_RGBA8, NVN_TEXTURE_TARGET_2D, 100, 60, 1, {0, 0, 0, 100, 60, 1}, 0, 400, 60, "a whole texture"},
+            {NVN_FORMAT_RGBA8, NVN_TEXTURE_TARGET_2D, 100, 60, 1, {12, 7, 0, 33, 21, 1}, 160, 132, 21, "a region, at a stride"},
+            {NVN_FORMAT_RGBA16F, NVN_TEXTURE_TARGET_2D_ARRAY, 40, 24, 4, {0, 0, 1, 40, 23, 2}, 0, 320, 46, "two layers of an array"},
+            {NVN_FORMAT_RGBA8, NVN_TEXTURE_TARGET_3D, 32, 32, 8, {4, 4, 3, 17, 9, 3}, 0, 68, 27, "three slices of a 3D texture"},
+            {NVN_FORMAT_RGB8, NVN_TEXTURE_TARGET_2D, 50, 20, 1, {3, 2, 0, 41, 11, 1}, 0, 123, 11, "RGB8, held with an alpha"},
+            {NVN_FORMAT_RGBA_DXT1, NVN_TEXTURE_TARGET_2D, 64, 64, 1, {8, 16, 0, 32, 20, 1}, 0, 64, 5, "compressed blocks"}};
+        const uint64_t in = kPool + 0x3b00000, back = kPool + 0x3b80000;
+        constexpr uint32_t kSpan = 0x10000;   // (a trip's buffers)
+        const auto put = [](size_t i, uint64_t k) { return uint8_t(k * 37 + k / 251 + i * 11); };
+        std::vector<nvn_tex> made;
+        made.reserve(std::size(trips));
+        Commands c;
+        for (size_t i = 0; i < std::size(trips); i++) {
+            const Trip& k = trips[i];
+            nvn_tex t = texture(kPool + (16u << 20) + i * (1u << 20), k.w, k.h, k.format, ++serial);
+            t.d.target = k.target, t.d.depth = int(k.layers), nvn_tex_layout(&t.d, &t.L);
+            made.push_back(t);
+            for (uint32_t b = 0; b < kSpan; b++) guest[in + i * kSpan + b] = put(i, b);
+            memset(guest + back + i * kSpan, 0xA5, kSpan);
+            nvn_p_copy_bt part{};
+            c.add(NOP_COPY_STRIDE, nvn_p_copy_stride{k.stride});
+            part.buf = in + i * kSpan, part.tex = &made.back(), part.r = k.r;
+            c.add(NOP_COPY_B2T, part);
+            part.buf = back + i * kSpan + 64;
+            c.add(NOP_COPY_T2B, part);
+        }
+        c.add(NOP_COPY_STRIDE, nvn_p_copy_stride{0});
+        const nvn_tex drawn = texture(kPool + (44u << 20), 70, 30, NVN_FORMAT_RGBA8, ++serial);
+        const nvn_tex depth = texture(kPool + (45u << 20), 70, 30, NVN_FORMAT_DEPTH32F, ++serial);
+        nvn_p_set_rt rt{};
+        rt.n = 1, rt.color[0] = &drawn, rt.depth = &depth;
+        c.add(NOP_SET_RT, rt);
+        c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {1, 0, 1, 1}}), c.add(NOP_CLEAR_DS, nvn_p_clear_ds{0.25f, 1, 0, 0});
+        const uint64_t colours = back + std::size(trips) * kSpan, depths = colours + kSpan;
+        memset(guest + colours, 0xA5, 2 * kSpan);
+        nvn_p_copy_bt part{};
+        part.r = {0, 0, 0, 70, 30, 1};
+        part.buf = colours, part.tex = &drawn;
+        c.add(NOP_COPY_T2B, part);
+        part.buf = depths, part.tex = &depth;
+        c.add(NOP_COPY_T2B, part);
+        c.end();
+        const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+        s.r->nvn_submit_q(&handle, 1, 1);
+        NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+        for (size_t i = 0; i < std::size(trips); i++) {
+            const Trip& k = trips[i];
+            const uint64_t row = k.stride ? uint64_t(k.stride) : k.row, end = row * (k.rows - 1) + k.row;
+            uint32_t wrong = 0;
+            for (uint64_t b = 0; b < kSpan; b++) {
+                const bool copied = b >= 64 && b - 64 < end && (b - 64) % row < k.row;
+                wrong += guest[back + i * kSpan + b] != (copied ? put(i, b - 64) : 0xA5);
+            }
+            printf("%sa texture copied into a buffer, %s: %u bytes wrong\n", wrong ? "FAILED: " : "", k.what, wrong), failures += wrong != 0;
+        }
+        const auto all = [](uint64_t at, uint32_t want) {
+            uint32_t n = 0;
+            for (uint32_t x; n <= 70 * 30 && (memcpy(&x, guest + at + n * 4, 4), x == want); n++) {}
+            return n == 70 * 30;   // (and not one more)
+        };
+        for (const auto& [at, want, what] : {std::tuple{colours, 0xFFFF00FFu, "a colour the GPU drew"}, {depths, 0x3E800000u, "a depth the GPU drew"}}) {
+            const bool ok = all(at, want);
+            printf("%sa texture copied into a buffer, %s\n", ok ? "" : "FAILED: ", what), failures += !ok;
+        }
     }
     // a pass stores packed colours as 32-bit integers into an image of another format, as the game's does before its upscaler (RGB9E5
     // over the scene's R11G11B10F): what samples it next gets those colours. The second round stores over the first's

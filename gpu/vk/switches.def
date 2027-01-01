@@ -430,6 +430,7 @@ SW(RX_D3D12_NO_PIPELINE_STORE, kill, bool, "off", "=1 keeps no made pipelines on
 SW(RX_D3D12_NO_PROGRAM_CACHE, kill, bool, "off", "=1 keeps no translated shaders on disk.")
 SW(RX_D3D12_NO_SCALED_COPY, kill, bool, "off", "=1 makes no scaled copy between targets of different sizes.")
 SW(RX_D3D12_NO_SEND_AT_STOP, kill, bool, "off: the open list is sent when a queue stops at a wait", "=1 keeps it open.")
+SW(RX_D3D12_NO_TEXTURE_READBACK, kill, bool, "off", "=1 leaves the copies of a texture into a buffer out.")
 SW(RX_D3D12_NO_UPSCALE_STUB, kill, bool, "off: the upscaler networks are replaced", "=1 runs the game's own.")
 SW(RX_D3D12_NO_WAVE16_SAFE, diag, bool, "off", "On 16-lane GPUs, takes no fragment program for safe without the wrap.")
 SW(RX_D3D12_NO_WAVE_FADD, kill, bool, "off: float adds to storage are summed by wave", "=1 adds one at a time.")

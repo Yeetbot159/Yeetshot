@@ -123,14 +123,13 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   runs per report, the copies at a recording's end, the pool reads, the queue state) brought onto
   `d3d12_recorder`/`d3d12_replay`'s command stream, and it was not implemented and verified in the
   session that wrote this page.
-* **Two copy kinds are silently left out** (`d3d_texture.cpp`): a texture-to-buffer copy
-  (`copy_t2b`, `skipped(6, ...)`), and a scaled or converting texture-to-texture copy. Both are
-  counted and logged, and the 600-present summary reports them (`copies: N made, M left out`), but they
-  do nothing. The game does issue them (in a Market run: 5,512 copies made, 265 left out), so a
-  feature that reads one of those buffers — a scaled-down screen copy, a thumbnail — reads stale data.
-  The Vulkan path does not leave them out. These are the "fallbacks that silently do nothing" to close
-  next; the texture-to-buffer one needs a readback staging buffer into guest memory, the scaled one a
-  compute or a render pass (Vulkan's `/vk_xfer.cpp` blits).
+* **Some texture copies are left out** (`d3d_texture.cpp`), each counted and the first of a kind logged; the
+  600-present summary reports them (`copies: N made, M left out`). When this page was measured those were every
+  texture-to-buffer copy and every scaled one, 265 of 5,777 in a Market run, so a feature that reads one of those
+  buffers read stale data. Both are made now: a texture into a buffer
+  ([its page](d3d12.md#816-a-texture-copied-into-a-buffer), not tried in the game yet) and a scaled one between 2D
+  colour textures. What is still left out is named there and in the log. The Vulkan path leaves none of these out but
+  a decoded ASTC texture into a buffer.
 
 ## 4. How the numbers were taken, and honesty notes
 

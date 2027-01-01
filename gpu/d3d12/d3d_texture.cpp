@@ -27,6 +27,7 @@
 #include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
+#include "d3d_texels_back.h"
 #include "shaders/scaled_copy_comp_spv.h"
 
 #include <span>
@@ -2933,8 +2934,89 @@ void copy_b2t(const nvn_p_copy_bt& p, int64_t stride) {
     st_copies++;
 }
 
-void copy_t2b(const nvn_p_copy_bt& p) {   // (M3: the GPU's texels into guest memory once the GPU wrote them)
-    skipped(6, "a texture-to-buffer copy (not made yet)", p.tex);
+struct TexelsBack {
+    TexelRows rows;
+    Ref<ID3D12Resource> buf;
+};
+
+std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride) {
+    const nvn_tex* t = p.tex;
+    if (!t || !t->gpu || !p.buf || dev.lost) return nullptr;
+    const auto left_out = [t](const char* why) { return skipped(6, why, t), nullptr; };
+    static const bool off = env_on("RX_D3D12_NO_TEXTURE_READBACK");
+    if (off) return left_out("a texture-to-buffer copy (RX_D3D12_NO_TEXTURE_READBACK)");
+    Side s;
+    if (!side_of(t, p.has_view ? &p.view : nullptr, p.r, s)) return left_out("a texture-to-buffer region outside its texture");
+    auto b = std::make_shared<TexelsBack>();
+    TexelRows& r = b->rows;
+    const uint32_t wb = (s.w + s.bw - 1) / s.bw, hb = (s.h + s.bh - 1) / s.bh;
+    r.dst = p.buf, r.packed = (uint64_t)wb * s.bpb, r.row = stride > 0 ? (uint64_t)stride : r.packed;
+    r.rows = hb, r.images = s.images();
+    if (r.row < r.packed) return left_out("a texture-to-buffer copy's stride is shorter than its rows");
+    Held h;
+    if (!held_for(t, false, h)) return left_out("a texture-to-buffer copy of a texture there is none of");
+    if (h.f.astc) return left_out("a texture-to-buffer copy of a decoded ASTC texture");   // (as the Vulkan back end)
+    if (h.rd.SampleDesc.Count > 1) return left_out("a texture-to-buffer copy of a multisampled texture");
+    if (s.level >= h.rd.MipLevels || (!s.vol && s.layer + s.layers > h.rd.DepthOrArraySize))
+        return left_out("a texture-to-buffer copy of a level or layer its texture here has not");
+    {   // (the buffer takes the texels at the game's size: a target held smaller has others, d3d_scaled_copy.h)
+        Side at = s;
+        if (!side_held(at, h.rd) || (s.bw == 1 && s.bh == 1 && (at.lw != s.lw || at.lh != s.lh)))
+            return left_out("a texture-to-buffer copy of a render target held smaller");
+    }
+    // (a depth is copied as the color format of its bits; one with a stencil has them in two planes, the game in one word)
+    DXGI_FORMAT as = h.rd.Format;
+    switch (as) {
+    case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT: as = DXGI_FORMAT_R32_FLOAT; break;
+    case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM: as = DXGI_FORMAT_R16_UNORM; break;
+    case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+        return left_out("a texture-to-buffer copy of a depth with a stencil (not made yet)");
+    default: break;
+    }
+    if (h.f.widen) r.narrow = h.f.widen, r.wide = h.f.widen == 3 ? 4 : 16;
+    const uint64_t held_row = h.f.widen ? (uint64_t)wb * r.wide : r.packed;
+    r.pitch = (held_row + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~(uint64_t)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    // (each image at an offset Direct3D takes: a multiple of 512)
+    const uint64_t image = (r.pitch * hb + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) & ~(uint64_t)(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
+    r.image = image;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = r.held(), bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1, bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12GraphicsCommandList* c = cmd();
+    if (!c || FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                      IID_PPV_ARGS(b->buf.put()))))
+        return left_out("no memory for a texture-to-buffer copy");
+    name_object(b->buf.get(), "a texture-to-buffer copy's texels");
+    h.state(D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (uint32_t k = 0; k < s.images(); k++) {
+        D3D12_TEXTURE_COPY_LOCATION dst{}, from{};
+        dst.pResource = b->buf.get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint.Offset = k * image;
+        dst.PlacedFootprint.Footprint = {as, wb * (uint32_t)s.bw, hb * (uint32_t)s.bh, 1, (UINT)r.pitch};
+        from.pResource = h.res;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.SubresourceIndex = h.sub(s, k);
+        const uint32_t z = s.vol ? s.z + k : 0;
+        const D3D12_BOX box{s.x, s.y, z, s.x + wb * (uint32_t)s.bw, s.y + hb * (uint32_t)s.bh, z + 1};
+        c->CopyTextureRegion(&dst, 0, 0, 0, &from, &box), list_copied();
+    }
+    homes_stream_write(r.dst, r.span(), "a texture-to-buffer copy (on the CPU, once the GPU passed it)");
+    st_copies++;
+    return b;
+}
+
+void texels_back(TexelsBack& b, uint64_t* dst, uint64_t* size) {
+    *dst = b.rows.dst, *size = b.rows.span();
+    void* p = nullptr;
+    const D3D12_RANGE all{0, (SIZE_T)b.rows.held()}, none{0, 0};
+    if (dev.lost || FAILED(b.buf->Map(0, &all, &p)) || !p) return;
+    texels_back(b.rows, static_cast<const uint8_t*>(p), [](uint64_t at, const uint8_t* bytes, uint64_t n) { host->gpu_write(at, bytes, n); });
+    b.buf->Unmap(0, &none);
 }
 
 void clear_texture(const nvn_p_clear_tex& c) {

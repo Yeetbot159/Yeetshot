@@ -61,6 +61,11 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12: a texture's texels are copied into the game's buffer (`NOP_COPY_T2B`), which was left out until now; not tried in the game.**
+  - `gpu/d3d12/d3d_texture.cpp` (`copy_t2b`), `d3d_texels_back.h` (the rows; no Direct3D), `d3d_replay.cpp` (`Deferred::texels`). Off with `RX_D3D12_NO_TEXTURE_READBACK=1`.
+  - Tests: `test_d3d12_texels_back.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` copies textures out with the real DLL, under Wine with vkd3d-proton 2.14.1 on llvmpipe, the shared memory trial off there (vkd3d-proton crashes in it).
+  - Seen on the way, not changed: a program whose input is an RGB9E5 texture at the address of a target drawn as RGBA8 does not translate (`the texture or the image was refused`), with and without the copies. Whether the game does that is not known.
+  - **Next:** a run in the game: the `copies: N made, M left out` summary with and without the switch, and what the game does with the bytes.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.

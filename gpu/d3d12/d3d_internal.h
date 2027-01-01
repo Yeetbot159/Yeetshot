@@ -489,7 +489,11 @@ bool target_bound(const Target* t);
 // the textures' texels; what the GPU wrote is a texture's content from then on (its storage's later CPU writes upload over it)
 /// (replay_mu) A buffer's rows into a texture's level, layers and region (stride: the game's copy stride; 0, the region's rows)
 void copy_b2t(const nvn_p_copy_bt& p, int64_t stride);
-void copy_t2b(const nvn_p_copy_bt& p);   // (replay_mu) not made yet: counted as left out
+/// (replay_mu) A texture's level, layers and region into a buffer (stride: as copy_b2t's): what the retire thread writes to the game's
+/// memory once the GPU passed the open list (d3d_texels_back.h); null for a copy left out
+struct TexelsBack;
+std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride);
+void texels_back(TexelsBack& b, uint64_t* dst, uint64_t* size);   // (the retire thread; dst, size: the game's bytes it wrote within)
 /// (replay_mu) A texture's region into another's: a copy, or a multisampled one resolved (scaled or converting: left out)
 void copy_t2t(const nvn_p_copy_tt& p);
 void texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* data, uint64_t row,
