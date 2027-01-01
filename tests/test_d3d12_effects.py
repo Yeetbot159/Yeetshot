@@ -153,6 +153,14 @@ present = block(read("gpu/d3d12/d3d_present.cpp"), "void present(const nvn_tex* 
 at = [present.find(x) for x in ("effects_present(world_drawn)", "effects_draw(", "target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE)", "menu_frame(")]
 need(-1 not in at and at == sorted(at), "the present does not draw the output effects in the copy's place, under the menu")
 need("effects_draw(" in block(read("gpu/d3d12/d3d_present.cpp"), "bool present_between("), "a made frame is shown without the output effects")
+# with the console's memory full, neither Mesa nor the driver's compiler is asked: both write to the null a refused allocation gives them
+effects = read("gpu/d3d12/d3d_effects.cpp")
+made = block(effects, "ID3D12PipelineState* pipeline(Fx& s, FxPass& p, DXGI_FORMAT format) {")
+need(0 < made.find("if (!memory_there(pipeline_bytes(p.dxil.size()), 2000)) return nullptr;") < made.find("CreateGraphicsPipelineState("),
+     "an effect's pipeline is made with no memory left")
+need(effects.count("CreateGraphicsPipelineState(&") == 1, "another pipeline is made, past the guard")
+made = block(effects, "bool translate(Fx& s, const uint32_t* words, size_t n, uint32_t declared, FxPass& p, std::string& why) {")
+need(0 < made.find("const MayRunOut ") < made.find("builtin_stage(") < made.find("catch (const std::bad_alloc&)"), "an effect is translated with no memory left")
 # a console's players have them off with one switch, as on Vulkan
 need('env_int("RX_VK_FX", 1) == 0' in read("gpu/d3d12/d3d_effects.cpp"), "RX_VK_FX=0 does not turn them off")
 print("PASS: the output effects on Direct3D 12 are judged, filled and kept small as the Vulkan back end's")

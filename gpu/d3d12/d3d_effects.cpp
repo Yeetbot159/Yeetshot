@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -192,7 +193,12 @@ bool make(Fx& s, Image& im, DXGI_FORMAT format, Size z, const char* what) {
 /// A fragment stage's SPIR-V translated, with the vertex stage that links with it
 bool translate(Fx& s, const uint32_t* words, size_t n, uint32_t declared, FxPass& p, std::string& why) {
     Stage stage;
-    if (!builtin_stage(std::vector<uint32_t>(words, words + n), false, stage, why)) return false;
+    try {
+        const MayRunOut may_run_out;   // (a mod's effect can come with the console's memory full: Mesa does not outlive a refused allocation)
+        if (!builtin_stage(std::vector<uint32_t>(words, words + n), false, stage, why)) return false;
+    } catch (const std::bad_alloc&) {
+        return why = "no memory left to translate it", false;
+    }
     if (stage.count[kCbv] || stage.count[kUav] || stage.count[kSrv] > GAME_OUT_INPUTS) return why = "it binds more than its inputs", false;
     const std::vector<uint8_t>& dxil = stage.dxil;
     p.dxil = dxil, p.declared = declared;
@@ -206,7 +212,8 @@ bool translate(Fx& s, const uint32_t* words, size_t n, uint32_t declared, FxPass
 ID3D12PipelineState* pipeline(Fx& s, FxPass& p, DXGI_FORMAT format) {
     for (const auto& [f, pipe] : p.pipes)
         if (f == format) return pipe;
-    memory_there(pipeline_bytes(p.dxil.size()), 2000);
+    // (none left for the driver's compiler: it writes null and closes the app, as d3d_draw.cpp's pipelines are kept from)
+    if (!memory_there(pipeline_bytes(p.dxil.size()), 2000)) return nullptr;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
     d.pRootSignature = s.root;
     d.VS = {s.vertex[p.uv].data(), s.vertex[p.uv].size()};
