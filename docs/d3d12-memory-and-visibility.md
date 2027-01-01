@@ -123,14 +123,14 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   runs per report, the copies at a recording's end, the pool reads, the queue state) brought onto
   `d3d12_recorder`/`d3d12_replay`'s command stream, and it was not implemented and verified in the
   session that wrote this page.
-* **Two copy kinds are silently left out** (`d3d_texture.cpp`): a texture-to-buffer copy
-  (`copy_t2b`, `skipped(6, ...)`), and a scaled or converting texture-to-texture copy. Both are
-  counted and logged, and the 600-present summary reports them (`copies: N made, M left out`), but they
-  do nothing. The game does issue them (in a Market run: 5,512 copies made, 265 left out), so a
-  feature that reads one of those buffers — a scaled-down screen copy, a thumbnail — reads stale data.
-  The Vulkan path does not leave them out. These are the "fallbacks that silently do nothing" to close
-  next; the texture-to-buffer one needs a readback staging buffer into guest memory, the scaled one a
-  compute or a render pass (Vulkan's `/vk_xfer.cpp` blits).
+* **Texture-to-buffer copies are left out** (`d3d_texture.cpp` `copy_t2b`, `skipped(6, ...)`): counted and logged, and the
+  600-present summary reports them (`copies: N made, M left out`), but nothing is copied. A feature that reads such a buffer, a
+  thumbnail for one, reads stale data. The Vulkan path makes them (`gpu/vk/vk_xfer.cpp`). It needs a readback into the game's memory.
+* **Scaled texture copies are made since this page was first written**, by a compute pass (`scaled_copy`, `shaders/scaled_copy.comp`),
+  but only from one 2D colour image into another. Those of a volume, of several layers, of multisampled, depth, integer or compressed
+  formats, and copies between formats of other families, are still left out (`skipped(7, ...)`, the reason in the log).
+
+The Market run of section 1, with neither kind made, counted 5,512 copies made and 265 left out. It was not counted again.
 
 ## 4. How the numbers were taken, and honesty notes
 
