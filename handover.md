@@ -224,6 +224,11 @@ from the game.
   waits 100 ms (`tex_make`, `NoRoom`), the count is left to its thread where the console says (`own_wanted`), and a pool open in runs that finds no room becomes one
   in parts, so that its blocks wait together (`pool_grow`). Tests: `test_d3d12_target_room`, `test_d3d12_pool_parts`, broken five ways on purpose. **The gain is not measured**:
   compare `the replay's last 5.0 s` near the limit. In those logs the time under "presents under the lock" is only the wait for the replay.
+- **Direct3D 12: the game's buffer copies and larger clears can be made on the GPU, in the stream's order. Off; not tried in the game.**
+  - They were made by the CPU after the whole submit, so a draw after one read the old bytes. `RX_D3D12_GPU_COPIES=1` records them (`d3d_buffer_copy.h`, `d3d_draw.cpp` `buffer_copy_gpu`, `d3d_replay.cpp` `buffer_op`; docs/d3d12.md section 5.3). What can't go there stays late, and nothing overtakes it.
+  - Tests: `tests/test_d3d12_buffer_copy.py` (which way each goes, the third copies' share), and the renderer test draws from corners copied in just before: right on Wine with vkd3d-proton and llvmpipe, and wrong there without the switch.
+  - Not run: Windows, a real GPU, a console, pools opened in place, VRAM mirrors, an indirect dispatch whose counts were copied (vkd3d-proton there can't make its command signature).
+  - Next: a run in the game with the switch on. The replay's line ends with `N buffer copies and clears on the GPU, M that could not be`. If the picture is right and M is small, turn it on by default.
 - **Next for the memory itself:** wait for the `hold nothing but zeros` line. If much of the 214 MB pool is empty, leave the empty blocks out of its copy (they read as 0 either
   way), but a block the game writes to later must be opened then.
 - **Xbox: the controller's trigger motors play, with the Controls page's Xbox direct rumble on. Not tried on a console.**

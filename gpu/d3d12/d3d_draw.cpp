@@ -6989,6 +6989,99 @@ bool dispatch(const State& s) {
     return ok;
 }
 
+// doc: docs/d3d12.md#53-buffer-copies-in-the-streams-order
+// ---------------------------------------------------------------- the game's buffer copies and clears (d3d_buffer_copy.h)
+namespace {
+/// Guest memory [lo, hi) as its pool has it: the live copies over it go back, and where it is to be written, the homes over it are given up
+void pool_settled(uint64_t lo, uint64_t hi, bool written) {
+    std::vector<LiveRange> out;
+    live.take_over(lo, hi, &out);
+    bool dirty = false;
+    for (const LiveRange& r : out) dirty |= r.dirty;
+    live_back(dirty ? cmd() : nullptr, out);
+    if (written)
+        for (const uint64_t at : homes.over(lo, hi)) homes.drop(at);
+}
+
+/// record(l, buffer, offset) for each buffer that holds [dst, dst + n): its pool's and, where the pool has one, its VRAM mirror, whose reads
+/// would find the bytes before it. Each is ready to be copied into, and is the shaders' again after it
+template <class F>
+bool buffers_written(uint64_t dst, uint64_t n, F&& record) {
+    uint64_t at = 0, avail = 0;
+    ID3D12Resource* const pool = inplace_buffer(dst, &at, &avail, n);
+    ID3D12GraphicsCommandList* const l = cmd();
+    if (!pool || avail < n || !l) return false;
+    ID3D12Resource* mirror = nullptr;
+    if (const auto it = mirrors.find(pool); it != mirrors.end()) mirror = it->second.buf.get();
+    diag_aside("the game's buffer copies");
+    for (ID3D12Resource* const to : {pool, mirror}) {
+        if (!to) continue;
+        buffer_use(l, to, D3D12_RESOURCE_STATE_COPY_DEST);
+        record(l, to, at);
+        buffer_use(l, to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
+    list_copied();
+    diag_aside_end();
+    return true;
+}
+}  // namespace
+
+bool buffer_copy_gpu(uint64_t dst, uint64_t src, uint64_t n) {
+    using buffer_copy::Held, buffer_copy::Way;
+    if (!n || n > buffer_copy::kMost || !setup()) return false;
+    const Held from = inplace_held(src, src + n), to = inplace_held(dst, dst + n);
+    if (to != Held::All) return false;
+    uint64_t at = 0, avail = 0;
+    ID3D12Resource* source = from == Held::All ? inplace_buffer(src, &at, &avail, n) : nullptr;
+    const Way way = buffer_copy::way(from, to, source && source == inplace_buffer(dst, &avail, &avail, n), src, dst, n);
+    if (way == Way::Cpu || !copy_pools_mark_spare(dst, dst + n)) return false;
+    // (what it takes from a ring first: that may send the open list)
+    uint64_t scratch = 0;
+    if (way == Way::Snapshot) {
+        uint8_t* const q = ring_upload(n, 256, &source, &at);
+        if (!q) return false;
+        ub_read(src, q, n);
+    } else if (way == Way::Scratch && (scratch = bounce.alloc(n, 256)) == kNone) {
+        return false;
+    }
+    if (from == Held::All) pool_settled(src, src + n, false);
+    pool_settled(dst, dst + n, true);
+    ID3D12GraphicsCommandList* const l = cmd();
+    if (!l) return false;
+    if (way != Way::Snapshot) buffer_use(l, source, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (way == Way::Scratch) {
+        buffer_use(l, bounce_buf.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyBufferRegion(bounce_buf.get(), scratch, source, at, n);
+        buffer_use(l, bounce_buf.get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        source = bounce_buf.get(), at = scratch;
+    }
+    const bool made = buffers_written(dst, n, [&](ID3D12GraphicsCommandList* list, ID3D12Resource* into, uint64_t offset) {
+        list->CopyBufferRegion(into, offset, source, at, n);
+    });
+    if (way != Way::Snapshot) buffer_use(l, source, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (as the pools' views take it)
+    // (d3d_unwritten.h: counts nobody wrote are that in the copy too)
+    if (unwritten.holds(src, n, presents_now())) unwritten.left(dst, dst + n, presents_now());
+    else unwritten.written(dst, dst + n);
+    return made;
+}
+
+bool buffer_clear_gpu(uint64_t dst, uint64_t n, uint32_t value) {
+    if (!n || n > buffer_copy::kMost || !setup() || inplace_held(dst, dst + n) != buffer_copy::Held::All) return false;
+    if (!copy_pools_mark_spare(dst, dst + n)) return false;
+    const uint64_t have = buffer_copy::pattern_bytes(n);
+    ID3D12Resource* pattern = nullptr;
+    uint64_t at = 0;
+    uint8_t* const q = ring_upload(have, 256, &pattern, &at);
+    if (!q) return false;
+    for (uint64_t i = 0; i < have; i += 4) std::memcpy(q + i, &value, 4);
+    pool_settled(dst, dst + n, true);
+    const bool made = buffers_written(dst, n, [&](ID3D12GraphicsCommandList* l, ID3D12Resource* into, uint64_t offset) {
+        buffer_copy::pieces(n, have, [&](uint64_t from, uint64_t bytes) { l->CopyBufferRegion(into, offset + from, pattern, at, bytes); });
+    });
+    unwritten.written(dst, dst + n);
+    return made;
+}
+
 bool dispatch_indirect(const State& s, uint64_t addr) {
     if (!logging_now()) return dispatch_one(s, addr);
     std::string tex;

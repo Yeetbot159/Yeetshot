@@ -368,6 +368,7 @@ SW(RX_D3D12_FRAMEGEN_STILL, diag, bool, "off", "=1 (a test) has frame generation
 SW(RX_D3D12_FRAME_LATENCY, tune, int, "2", "The most frames waiting to be shown (0 to 16).")
 SW(RX_D3D12_GATE_COMPUTE, diag, bool, "on where waves are narrower than the game's", "=1 on every GPU: a dispatch is left out when its program cannot run there.")
 SW(RX_D3D12_GM_LOOP, kill, bool, "on: a global access searches the table in a loop", "=0 writes the search out at each access.")
+SW(RX_D3D12_GPU_COPIES, attempt, bool, "off", "Makes the game's buffer copies and larger clears on the GPU in the stream's order, not on the CPU after the submit.")
 SW(RX_D3D12_GPU_TIMES, diag, int, "0", "Logs the GPU's time by pass every so many frames.")
 SW(RX_D3D12_GP_TABLE, tune, int, "3: the page table, and a search of the storage buffers where it must be", "How global memory is reached: 4 the page table alone, 1 or 3 the table and the search, anything else the search alone.")
 SW(RX_D3D12_GP_TABLE_DRAWS, diag, int, "0: the rule", "With RX_D3D12_GP_TABLE=3: =1 every draw searches, =2 every draw takes the table.")

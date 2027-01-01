@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "d3d_buffer_copy.h"
 #include "../vk/vk_api.h"
 #include "d3d_feed_copy.h"
 
@@ -192,6 +193,10 @@ void rings_flushed(uint64_t value);     // (d3d_draw.cpp; cmd_flush) the open li
 void list_copied();
 /// (d3d_draw.cpp) n bytes of the upload ring, aligned: where the CPU writes them, the ring's buffer and their offset in it; null when
 /// it has no room. Taking may send the open list to the GPU (cmd() opens another)
+/// (replay_mu, d3d_draw.cpp) The game's buffer copy or clear recorded on the open list, in the stream's order; false: nothing was done, and it
+/// is the CPU's, late
+bool buffer_copy_gpu(uint64_t dst, uint64_t src, uint64_t n);
+bool buffer_clear_gpu(uint64_t dst, uint64_t n, uint32_t value);
 uint8_t* ring_upload(uint64_t n, uint64_t align, ID3D12Resource** buffer, uint64_t* offset);
 /// (d3d_draw.cpp) One level of a run of a texture's layers the GPU's ASTC decoder writes (astc_decode)
 struct AstcLevel {
@@ -661,6 +666,13 @@ std::vector<Probe> blocks_probes();
 /// when the game frees them (MkwVkRenderer.guest_imported), as a heap over decommitted pages would fault the GPU.
 /// Where the pools have copies (copy_pools_on) nothing holds the pages, and the host gives them back
 bool inplace_covers(uint64_t lo, uint64_t hi);
+/// (replay_mu) How much of guest memory [lo, hi) one buffer opened for the GPU holds now: nothing is opened for the question
+buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi);
+/// (replay_mu) Whether a uniform update not in memory yet is over any of [lo, hi)
+bool ub_late(uint64_t lo, uint64_t hi);
+/// (the retire thread) What the GPU copied or cleared, marked for the write watch as the CPU's own writes are: a texture there is uploaded
+/// again, and a mirror filled again
+void memory_touch(uint64_t lo, uint64_t hi);
 /// (replay_mu) NOP_UPDATE_UB: n bytes the timeline writes at dst for fence value `value`, seen by ub_read until that value counts as
 /// replayed (the retire thread wrote them to memory by then)
 void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data);
@@ -673,6 +685,9 @@ void memory_collect_written();
 const MkwVkHost* copy_pools_decide(const MkwVkHost* h);
 bool copy_pools_on();
 void copy_pools_collected(uint32_t before);        // (replay_mu) what the CPU wrote since collection `before`, into the copies
+/// (replay_mu) copy_pools_mark for a copy or clear the CPU could make as well: false, and nothing marked, where the third copies it needs
+/// would leave the shaders' writes too few
+bool copy_pools_mark_spare(uint64_t lo, uint64_t hi);
 void copy_pools_mark(uint64_t lo, uint64_t hi);    // (replay_mu) the open list's work may write guest memory [lo, hi)
 void copy_pools_retired(uint64_t value);           // (the retirer) the GPU passed `value`: what it wrote, into guest memory
 void copy_pools_present();                         // (replay_mu, each present) the large ranges are due a look
