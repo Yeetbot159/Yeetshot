@@ -7,8 +7,9 @@
 This page is for people who work on the Xbox side: how it is put together, what was measured, and what is open. To install and play,
 read the [main README](../README.md) or the [install guide](../docs/user/xbox-install.md).
 
-Players have built the game on a Series S and a Series X, and reached the title screen, the menus, the opening movies and Kokiri Forest,
-where it stopped on 4.0.43 (issues 21 and 22). Nobody has reported the game played through. What is here:
+Players have built the game on a Series S and a Series X, and played Kokiri Forest and the Great Deku Tree on both; on a Series S some
+reached Hyrule Field. [Where it stands](../README.md#where-it-stands) has the state of each area. Nobody has reported the game played
+through. What is here:
 
 - **The app** (`xbox/app`), YeetShot on the console: it finds the game files on a USB drive, has a **Series S** and a **Series X** mode,
   builds the game on the console, and starts it with its sound, keyboard, clipboard and links. The releases carry the Direct3D 12
