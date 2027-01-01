@@ -42,6 +42,10 @@ if len(re.findall(r"try \{\n        const MayRunOut put_off;", src)) != len(catc
 convert = src[:src.index("const bool converted = m.convert(")][-300:]
 if "memory_there(kTranslateBytes" not in convert:
     raise SystemExit("d3d_shader.cpp: Mesa is started with no room for what it takes: it reads the null of a refused malloc")
+for fn in ("void translate_into(", "void translate_mesh_into("):
+    body = block(src, fn)
+    if "if (memory_level() >= 3 && !memory_there(16u << 20, 0) && t_may_run_out) throw std::bad_alloc();   // stamp:" not in body:
+        raise SystemExit(f"d3d_shader.cpp: {fn} does not defer front-end translation at memory level 3")
 texture = (ROOT / "gpu/d3d12/d3d_texture.cpp").read_text(encoding="utf-8")
 
 PROGRAM = r"""

@@ -59,6 +59,7 @@ void jobs_tick();
 void job_push_idle(std::function<void()> run);
 void job_wait(const JobRef& j);
 bool job_wait_most(const JobRef& j, int seconds, bool small = false);
+bool job_wait_for(const JobRef& j, int ms);
 inline void* thread_handle() { return GetCurrentThread(); }
 bool job_done(const JobRef& j);
 bool job_held(const JobRef& j);
@@ -440,6 +441,38 @@ int main() {
     CHECK(tries == 10);
     for (uint64_t i = 0; i < 5000; i++) no.refused(i * 2, i * 2 + 1, 2000 * ms);
     CHECK(no.waits(9998, 9999, 2001 * ms) && no.waits(0, 1, 2001 * ms));
+    // (two stuck large pipelines at level 0, 4100 MB: a third large one waits while small and translation finish; then it runs)
+    CHECK(pressure_another_large(4100, 0, 9));
+    CHECK(pressure_another_large(4100, 5024, 0));
+    CHECK(pressure_another_large(4100, 5024, 1));
+    CHECK(!pressure_another_large(4100, 5024, 2));
+    CHECK(!pressure_another_large(4500, 5024, 1));
+    CHECK(pressure_another_large(3500, 5024, 2));
+    {
+        in_use = 4100, level = 0;
+        std::atomic<bool> go{false};
+        std::atomic<int> started{0};
+        auto block_large = [&] {
+            started++;
+            while (!go.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        };
+        const JobRef l1 = job_push(block_large, false, 101, false, 102400);
+        const JobRef l2 = job_push(block_large, false, 102, false, 117760);
+        for (int t = 0; started < 2 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(started == 2);
+        for (int i = 0; i < 3; i++) jobs_tick();   // (both become stuck, slow_large_jobs() == 2)
+        const JobRef l3 = job_push([] {}, false, 103, false, 95 * 1024);
+        const JobRef sm = job_push([] {}, false, 104, true, 8 * 1024);
+        const JobRef tr = job_push([] {}, false, 0, false, 0);
+        CHECK(job_wait_for(sm, 1000));
+        CHECK(job_wait_for(tr, 1000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK(!job_done(l3));
+        go = true;
+        job_wait(l1), job_wait(l2);
+        CHECK(job_wait_for(l3, 2000));
+        in_use = 0;
+    }
     puts("ok");
     fflush(stdout);
     _Exit(0);
