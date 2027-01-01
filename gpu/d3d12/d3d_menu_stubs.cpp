@@ -13,8 +13,6 @@ void options_set(int, int) {}
 int options_setting(int, MkwVkSetting*) { return 0; }
 int options_setting_set(const char*, int, MkwVkSetting*) { return 0; }
 std::string options_summary() { return std::string(); }
-bool options_xess() { return false; }
-bool options_xess_native() { return false; }
 int options_framegen() { return 0; }
 bool options_xell() { return false; }
 bool options_framegen_env() { return false; }

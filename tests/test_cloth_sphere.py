@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compiler_command import parse_compiler  # noqa: E402
+from compiler_command import native, parse_compiler  # noqa: E402
 from cloth_kit import KDIR, supports_x86_64_v2  # noqa: E402
 from sitecheck import site  # noqa: E402
 
@@ -262,7 +262,7 @@ int main(int argc, char **argv) {
 
 def kernels(cxx, tmp, trials):
     (tmp / "kfix.cpp").write_text(KFIX, encoding="utf-8")
-    builds = [("this CPU", ["-march=native"]), ("x86-64-v2", ["-march=x86-64-v2"]), ("x86-64", ["-march=x86-64"])]
+    builds = [("this CPU", native(cxx)), ("x86-64-v2", ["-march=x86-64-v2"]), ("x86-64", ["-march=x86-64"])]
     digests = {}
     for name, flags in builds:
         if name == "x86-64-v2" and not supports_x86_64_v2(cxx, tmp):

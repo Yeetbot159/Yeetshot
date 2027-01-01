@@ -441,15 +441,16 @@ int main() {
     CHECK(tries == 10);
     for (uint64_t i = 0; i < 5000; i++) no.refused(i * 2, i * 2 + 1, 2000 * ms);
     CHECK(no.waits(9998, 9999, 2001 * ms) && no.waits(0, 1, 2001 * ms));
-    // (two stuck large pipelines at level 0, 4100 MB: a third large one waits while small and translation finish; then it runs)
+    // (two stuck large pipelines at level 0, 3857 MB: a 2nd/3rd large one waits while small and translation finish; then it runs)
     CHECK(pressure_another_large(4100, 0, 9));
     CHECK(pressure_another_large(4100, 5024, 0));
-    CHECK(pressure_another_large(4100, 5024, 1));
-    CHECK(!pressure_another_large(4100, 5024, 2));
+    CHECK(pressure_another_large(3800, 5024, 1));
+    CHECK(!pressure_another_large(3857, 5024, 1));
+    CHECK(!pressure_another_large(3857, 5024, 2));
     CHECK(!pressure_another_large(4500, 5024, 1));
-    CHECK(pressure_another_large(3500, 5024, 2));
+    CHECK(pressure_another_large(3200, 5024, 2));
     {
-        in_use = 4100, level = 0;
+        in_use = 3857, level = 0;
         std::atomic<bool> go{false};
         std::atomic<int> started{0};
         auto block_large = [&] {
@@ -457,21 +458,26 @@ int main() {
             while (!go.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         };
         const JobRef l1 = job_push(block_large, false, 101, false, 102400);
-        const JobRef l2 = job_push(block_large, false, 102, false, 117760);
-        for (int t = 0; started < 2 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        CHECK(started == 2);
-        for (int i = 0; i < 3; i++) jobs_tick();   // (both become stuck, slow_large_jobs() == 2)
-        const JobRef l3 = job_push([] {}, false, 103, false, 95 * 1024);
+        for (int t = 0; started < 1 && t < 500; t++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(started == 1);
+        for (int i = 0; i < 3; i++) jobs_tick();   // (becomes stuck, slow_large_jobs() == 1)
+        const JobRef l2 = job_push([] {}, false, 102, false, 97 * 1024);
         const JobRef sm = job_push([] {}, false, 104, true, 8 * 1024);
         const JobRef tr = job_push([] {}, false, 0, false, 0);
         CHECK(job_wait_for(sm, 1000));
         CHECK(job_wait_for(tr, 1000));
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
-        CHECK(!job_done(l3));
+        CHECK(!job_done(l2));
         go = true;
-        job_wait(l1), job_wait(l2);
-        CHECK(job_wait_for(l3, 2000));
-        in_use = 0;
+        job_wait(l1);
+        CHECK(job_wait_for(l2, 2000));
+        // (at level 3, even a small pipeline waits for memory instead of entering XBSC_XS.dll past the limit)
+        in_use = 5073, level = 3;
+        const JobRef sm3 = job_push([] {}, false, 105, true, 4 * 1024);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK(!job_done(sm3) && job_held(sm3) && !job_wait_most(sm3, 2, true));
+        in_use = 0, level = 0;
+        CHECK(job_wait_for(sm3, 2000));
     }
     puts("ok");
     fflush(stdout);

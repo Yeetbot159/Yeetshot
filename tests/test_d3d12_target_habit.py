@@ -66,6 +66,7 @@ int64_t present = 0;
 const char* wait_cause = nullptr;
 uint32_t target_slices(const nvn_texdesc&) { return 1; }
 int env_int(const char* n, int d) { const char* const v = getenv(n); return v ? atoi(v) : d; }
+void target_drew(Target*) {}   // (its write-back into the game's memory: test_d3d12_drawn_back.py)
 void frame_info(int64_t* p, int64_t*, int*, int*) { if (p) *p = present; }
 @CUT@
 }  // namespace d3d

@@ -126,7 +126,7 @@ bool shaders_stopped(uint64_t, const void*, size_t, const void*, size_t) { retur
 uint64_t shaders_mark(const void*, size_t, const void*, size_t) { return 0; }
 void pipeline_lost(uint64_t, int64_t, uint64_t) {}
 struct Waiting { Waiting(const char*, uint64_t) {} ~Waiting() {} };
-void pipeline_memory(size_t) {}
+bool pipeline_memory(size_t) { return true; }
 PipeKey pipe_key(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
     uint32_t w[3];
     memcpy(w, &d.RasterizerState, sizeof w);

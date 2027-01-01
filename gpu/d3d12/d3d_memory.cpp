@@ -8,7 +8,7 @@
 #include "d3d_pressure.h"
 #include "d3d_zero_sweep.h"
 
-#include "../vk/page_table_census.h"   // (the page table's windows, as the shaders read it)
+#include "d3d_pages.h"
 #include "../vk/retired_give_back.h"   // (when a retired pool closes: as the Vulkan back end's retired imports go back)
 
 #include <algorithm>
@@ -277,6 +277,7 @@ struct Opened {
     bool parts = false;
     bool zero_skipped = false;
     uint64_t fill_at = 0;
+    uint64_t missed_lo = 0, missed_hi = 0;   // (split: what the CPU wrote where nothing was open, and there was no room to open it)
     uint32_t bare_gen = 0;        // (split: memory_generation when `bare` was last emptied)
     std::unordered_map<uint64_t, uint64_t> bare;   // (split: 64 KB block -> up to where nothing more of it was committed since)
     uint8_t* copy_cpu = nullptr;  // (copy_pools: its buffer, mapped)
@@ -503,7 +504,7 @@ void pages_map_span(ID3D12Resource* buf, uint64_t olo, uint64_t ohi, std::vector
             if (!told) told = true, logf("d3d12: the page table has no view left for pool %#llx: pointers into it read 0", (unsigned long long)lo);
             return;
         }
-        for (const mkwvk::PageWindow& w : mkwvk::kPageWindows) {
+        for (const mkwvk::PageWindow& w : kPagesWindows) {
             const uint64_t a0 = std::max(c0, w.base), a1 = std::min(c1, w.base + w.bytes);
             if (a0 >= a1) continue;
             const uint64_t first = w.first + ((a0 - w.base) >> 12), count = (a1 - a0 + 0xFFF) >> 12;
@@ -532,7 +533,7 @@ void pages_unmap_span(uint64_t olo, uint64_t ohi, const std::vector<int64_t>& vi
     uint64_t* const t = page_table();
     uint64_t* const shadow = page_table_shadow();
     if (!t || !shadow) return;
-    for (const mkwvk::PageWindow& w : mkwvk::kPageWindows) {
+    for (const mkwvk::PageWindow& w : kPagesWindows) {
         const uint64_t a0 = std::max(olo, w.base), a1 = std::min(ohi, w.base + w.bytes);
         if (a0 >= a1) continue;
         const uint64_t first = w.first + ((a0 - w.base) >> 12), count = (a1 - a0) >> 12;
@@ -784,7 +785,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
         static const bool skip_zero = env_int("RX_D3D12_COPY_SKIP_ZERO", 1) != 0;
         if (split_sparse || copy) {
             const uint64_t pool_sz = o->hi - o->lo;
-            const bool drop_zeros = copy && skip_zero && pool_sz >= (16ull << 20);
+            const bool drop_zeros = copy && skip_zero && pool_sz >= (4ull << 20);
             std::vector<std::pair<uint64_t, uint64_t>> runs;
             uint64_t comm_sum = 0, committed_raw = 0, raw_end = 0;
             for (uint8_t* q = p; q < p + pool_sz;) {
@@ -1156,6 +1157,33 @@ void pool_spans(std::vector<VaSpan>& out) {
     }
 }
 
+buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi) {
+    using buffer_copy::Held;
+    static const bool off = env_on("RX_D3D12_NO_INPLACE");
+    if (off || hi <= lo || hi > kVirtualBase || dev.lost) return Held::None;
+    pools_refresh();
+    uint64_t start = 0, end = 0;
+    {
+        std::shared_lock lk(pools_mu);
+        const Pool* p = pool_of(lo);
+        if (!p) return Held::None;
+        start = p->lo, end = p->hi;
+    }
+    if (hi > end) return Held::Part;   // (from one pool into the next)
+    std::shared_lock lk(opened_mu);
+    const auto it = opened.find(start);
+    if (it == opened.end()) return Held::None;
+    const Opened& o = *it->second;
+    if (!opened_to(o, end)) return Held::Part;   // (the pool grew: it opens again at its next use)
+    if (!o.split) return Held::All;
+    bool any = false;
+    for (const auto& r : o.subs) {
+        if (r->lo <= lo && hi <= r->hi) return Held::All;
+        any |= r->lo < hi && lo < r->hi;
+    }
+    return any ? Held::Part : Held::None;
+}
+
 bool inplace_covers(uint64_t lo, uint64_t hi) {
     if (hi <= lo) return false;   // (empty: covers nothing, as vk_memory.cpp's memory_guest_imported; the host asks none)
     std::shared_lock lk(opened_mu);
@@ -1462,6 +1490,28 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data) {
     ub_lo = std::min(ub_lo, dst), ub_hi = std::max(ub_hi, dst + n);
 }
 
+bool ub_late(uint64_t lo, uint64_t hi) {
+    if (overlays.empty() || lo >= ub_hi || hi <= ub_lo) return false;
+    prune();
+    return std::any_of(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.dst < hi && lo < o.dst + o.data.size(); });
+}
+
+namespace {
+const MkwVkHost* copy_orig_host = nullptr;   // (copy_pools_decide: the host behind this file's own reads and writes)
+}  // namespace
+
+void memory_touch(uint64_t lo, uint64_t hi) {
+    // (in the pools' copies the GPU's words are in guest memory by now: copy_pools_retired)
+    const MkwVkHost* const h = copy_orig_host ? copy_orig_host : host;
+    if (!h->mark_written || !h->gpu_ptr) return;
+    for (uint64_t p = lo, avail = 0; p < hi; p += avail) {
+        const uint8_t* const at = h->gpu_ptr(p, &avail);
+        if (!at || !avail) return;
+        avail = std::min(avail, hi - p);
+        h->mark_written(at, avail);
+    }
+}
+
 /// (replay_mu, through homes_collected) What the CPU wrote since collection `before`: into the pools' copies, and the split pools
 /// opened further where the game came to use more of them
 void copy_pools_collected(uint32_t before) {
@@ -1479,8 +1529,13 @@ void copy_pools_collected(uint32_t before) {
         runs.clear();
         memory_written_runs(o->lo, o->hi - o->lo, before, &runs);
         copied_runs += (int64_t)runs.size();
-        for (const auto& [a, b] : runs) {
-            if (copy_pools()) copies().collected(a, b, &pass);
+        // (what there was no room for before is asked for again: what shaders read through pointers stayed 0 until the CPU wrote it once more)
+        const bool again = o->missed_lo < o->missed_hi;
+        if (again) runs.push_back({o->missed_lo, o->missed_hi});
+        o->missed_lo = o->missed_hi = 0;
+        for (size_t i = 0; i < runs.size(); i++) {
+            const auto [a, b] = runs[i];
+            if (copy_pools() && !(again && i + 1 == runs.size())) copies().collected(a, b, &pass);
             if (!o->split || (o->parts && o->fill_at < o->hi)) continue;   // (in parts: opened as it is used, or by pools_fill)
             // (only a run's end can lie outside every part: what it covers is asked for piece by piece)
             for (uint64_t p = a; p < b;) {
@@ -1493,7 +1548,11 @@ void copy_pools_collected(uint32_t before) {
                 }
                 const size_t had = o->subs.size();
                 const uint64_t had_to = had ? o->subs.back()->hi : 0;
-                pool_grow(*o, p, b - p, false);
+                if (!pool_grow(*o, p, b - p, false)) {
+                    o->missed_lo = o->missed_lo < o->missed_hi ? std::min(o->missed_lo, p) : p;
+                    o->missed_hi = std::max(o->missed_hi, b);
+                    break;
+                }
                 if (o->subs.size() == had && (had ? o->subs.back()->hi : 0) == had_to) p = (p | (kOpenAlign - 1)) + 1;
             }
         }
@@ -1504,6 +1563,8 @@ void copy_pools_collected(uint32_t before) {
 void copy_pools_mark(uint64_t lo, uint64_t hi) {
     if (copy_pools()) copies().mark(lo, hi, dev.signaled + 1);
 }
+
+bool copy_pools_mark_spare(uint64_t lo, uint64_t hi) { return !copy_pools() || copies().mark_spare(lo, hi, dev.signaled + 1); }
 
 void copy_pools_retired(uint64_t value) {
     if (copy_pools()) copies().retired(value);
@@ -1525,8 +1586,6 @@ void copy_pools_idle() {
 bool copy_pools_on() { return copy_pools(); }
 
 namespace {
-const MkwVkHost* copy_orig_host = nullptr;
-
 int copy_host_read(uint64_t gpu, void* dst, uint64_t n) {
     const int got = copy_orig_host->gpu_read(gpu, dst, n);
     if (got && n && gpu < kVirtualBase && copies().shared(gpu, gpu + n)) copies().overlay(gpu, static_cast<uint8_t*>(dst), n);

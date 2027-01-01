@@ -1123,6 +1123,13 @@ uint64_t a64_cntpct_host(void) {
 
 /* ---- what the renderer (gpu/render, TOTKPort's) asks of TOTKPort's hos_prof.c and totk_ultrawide.c ----
    (longshot: hos_ab, the A/B measurement phases, is host/hos_ab.c's now) */
+/* the private allocations outside the guest window by size: the largest eight alone left some 800 MB of a Series S's 5 GB unnamed */
+typedef struct { uint64_t bytes[4]; unsigned n[4]; } MemorySizes;
+static void memory_sizes_add(MemorySizes *s, uint64_t bytes) {
+    if (!bytes) return;
+    const int k = bytes < (1ULL << 20) ? 0 : bytes < (4ULL << 20) ? 1 : bytes < (16ULL << 20) ? 2 : 3;
+    s->bytes[k] += bytes, s->n[k]++;
+}
 /* Where the process's committed memory is: the guest window's by what the game uses it for, then the rest: the largest
    allocations, and what has no address here (memory the graphics driver holds for the GPU alone). On the console every minute
    (display_uwp.c): it counts committed memory against the app's 5 GB, and a total alone does not say what to make smaller */
@@ -1153,6 +1160,7 @@ void hos_memory_map_say(void) {
     /* the rest of the address space: private memory by allocation, the largest */
     struct { uint64_t base, bytes; } top[8] = {{0}};
     uint64_t other = 0, cur_base = 0, cur = 0;
+    MemorySizes sizes = {{0}, {0}};
     const uint64_t g0 = (uint64_t)(uintptr_t)GP(0), g1 = g0 + HOS_GUEST_SPACE;
     for (uint64_t a = 0x10000; a < 0x7FFFFFFF0000ull;) {
         MEMORY_BASIC_INFORMATION m;
@@ -1165,6 +1173,7 @@ void hos_memory_map_say(void) {
                     top[k].base = cur_base, top[k].bytes = cur;
                     break;
                 }
+            memory_sizes_add(&sizes, cur);
             cur_base = base, cur = 0;
         }
         if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (a < g0 || a >= g1)) other += m.RegionSize, cur += m.RegionSize;
@@ -1176,6 +1185,7 @@ void hos_memory_map_say(void) {
             top[k].base = cur_base, top[k].bytes = cur;
             break;
         }
+    memory_sizes_add(&sizes, cur);
     uint64_t in_all = 0, resident = 0;
     hos_process_memory(&in_all, &resident);
     const uint64_t seen = committed + other;
@@ -1191,6 +1201,9 @@ void hos_memory_map_say(void) {
             (unsigned long long)top[5].base, (unsigned long long)(top[5].bytes >> 20),
             (unsigned long long)top[6].base, (unsigned long long)(top[6].bytes >> 20),
             (unsigned long long)top[7].base, (unsigned long long)(top[7].bytes >> 20));
+    hos_log("mem: of it in allocations under 1 MB %llu MB (%u), of 1 to 4 MB %llu MB (%u), of 4 to 16 MB %llu MB (%u), larger %llu MB (%u)",
+            (unsigned long long)(sizes.bytes[0] >> 20), sizes.n[0], (unsigned long long)(sizes.bytes[1] >> 20), sizes.n[1],
+            (unsigned long long)(sizes.bytes[2] >> 20), sizes.n[2], (unsigned long long)(sizes.bytes[3] >> 20), sizes.n[3]);
 }
 /* (with the renderer's mem: lines) HOS_MEM_MAP=1: the same, at two presents */
 void hos_memory_map_log(void) {

@@ -25,7 +25,10 @@
 #include <string>
 #include <vector>
 
+#include "d3d_astc_room.h"
+#include "d3d_buffer_copy.h"
 #include "../vk/vk_api.h"
+#include "d3d_drawn_back.h"
 #include "d3d_feed_copy.h"
 
 namespace d3d {
@@ -167,6 +170,17 @@ extern bool mesh_batch_pending;
 void mesh_batch_emit();
 /// (cmd_flush, replay_mu) the open list ends: the bounce's live copies go back to their pools on it (d3d_draw.cpp)
 void draws_list_closing(ID3D12GraphicsCommandList* l);
+/// The game's occlusion queries (d3d_occlusion.cpp; RX_D3D12_OCC_QUERIES, off unless set). replay_mu, but for occ_sum. Around a draw the
+/// replay makes: occ_ask before it, for its queue's run, and occ_asked after it. In the draw, around its one draw call:
+/// occ_draw_begin, whether it has a query, and then occ_draw_end
+struct OccRun;
+bool occ_on();
+void occ_ask(OccRun& run, bool colour, bool depth);   // (depth: what it is tested against is the game's)
+void occ_asked();
+bool occ_draw_begin(ID3D12GraphicsCommandList* l);
+void occ_draw_end(ID3D12GraphicsCommandList* l);
+void occ_list_closing(ID3D12GraphicsCommandList* l, uint64_t value);   // (cmd_flush) the list ends, as timeline value `value`
+bool occ_sum(uint64_t first, uint64_t n, uint64_t* out);   // (any thread, the GPU past them) the counts together; false: not known
 /// (any thread) Until the GPU passed value: a wait the FPS counter's Breakdown takes as the GPU's (vk_fps.h; in a game's fence
 /// wait, its kind). slot: a wait for ring space, which its caller times into kWorkRingWait and the counter takes from there
 /// (d3d_menu_stubs.cpp slot_wait_ns): not timed here, or it would count twice
@@ -181,6 +195,10 @@ void rings_flushed(uint64_t value);     // (d3d_draw.cpp; cmd_flush) the open li
 void list_copied();
 /// (d3d_draw.cpp) n bytes of the upload ring, aligned: where the CPU writes them, the ring's buffer and their offset in it; null when
 /// it has no room. Taking may send the open list to the GPU (cmd() opens another)
+/// (replay_mu, d3d_draw.cpp) The game's buffer copy or clear recorded on the open list, in the stream's order; false: nothing was done, and it
+/// is the CPU's, late
+bool buffer_copy_gpu(uint64_t dst, uint64_t src, uint64_t n);
+bool buffer_clear_gpu(uint64_t dst, uint64_t n, uint32_t value);
 uint8_t* ring_upload(uint64_t n, uint64_t align, ID3D12Resource** buffer, uint64_t* offset);
 /// (d3d_draw.cpp) One level of a run of a texture's layers the GPU's ASTC decoder writes (astc_decode)
 struct AstcLevel {
@@ -193,10 +211,10 @@ struct AstcLevel {
     /// decoder's sRGB mode: endpoints widened as (v << 8) | 0x80, not v * 257)
     uint32_t push[11]{};
 };
-constexpr uint64_t kAstcRunBytes = 32ull << 20;   // (the most blocks astc_decode takes at once: its buffer in VRAM)
 /// (d3d_draw.cpp, replay_mu) Whether ASTC textures are decoded on the GPU: the decoder translated, its pipeline and buffer
 /// made, at the first call. RX_D3D12_ASTC_CPU=1: no, they are decoded on the CPU (docs/d3d12.md section 8.3)
 bool astc_gpu_ready();
+bool astc_room(uint64_t bytes);
 /// (d3d_draw.cpp, replay_mu) `bytes` of ASTC blocks (kAstcRunBytes at most) at `offset` of the upload ring's `buf`: a run of
 /// `layers` layers of a texture's storage as the game laid it out, decoded into those layers of res from `layer0`, each of
 /// `levels` (res is RGBA8, made with unordered access, in UNORDERED_ACCESS). false: no decoder, or no views. Taking views may
@@ -351,6 +369,9 @@ struct Target {
     uint32_t phys_w = 0, phys_h = 0;
     uint64_t used_present = 0;            // (the presents counted when it was last bound, drawn into, cleared, presented, stored to or sampled)
     uint64_t written_present = 0;         // (the presents counted when a draw, a clear, a store or a copy last wrote it)
+    DrawnSpan span;                       // (the same, as its write-back into the game's memory goes by it: target_drew)
+    uint32_t span_gen = 0;                // (and the memory generation then: what the CPU wrote since stays)
+    uint64_t layer_size = 0;              // (from an array's layer to the next in its storage)
     int64_t released_present = -1;        // (the presents counted when the game finalized its texture, targets_pressure; -1: not)
     std::vector<std::pair<uint64_t, D3D12_CPU_DESCRIPTOR_HANDLE>> views;   // (target_view's others, by format and layers)
     std::vector<std::pair<SIZE_T, D3D12_CPU_DESCRIPTOR_HANDLE>> read_only;  // (a depth target's read-only DSVs, by the view each twins)
@@ -382,8 +403,13 @@ struct Attachment {
 };
 /// (replay_mu) The game's clear of a texture's region: of the layers or slices it names alone (gpu/vk/vk_xfer.cpp clear_tex)
 void clear_texture(const nvn_p_clear_tex& c);
+/// (replay_mu) The game's clear of some color channels (mask, 1 to 14) of a bound target, in r: a triangle that writes those alone.
+/// false: not made (its shaders or pipeline are not there, or no list)
+bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r);
 /// (replay_mu) The game cleared a whole depth target to this: what a missing one is read as (d3d_depth_far.h)
 void depth_cleared(float depth);
+/// (replay_mu) Whether there was no room for a render target in the last pictures (d3d_depth_far.h refused_lately)
+bool targets_refused_lately();
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
 /// is drawn), some of its layers, or another level; its own, the whole first level, for none. Each other view is made once
 Attachment target_view(Target* t, const nvn_view* v);
@@ -424,6 +450,7 @@ struct DrawColour {
 extern DrawColour draw_colour;
 void target_state(Target* t, D3D12_RESOURCE_STATES to);   // transition barriers on the open list: all its levels
 void compute_depth_clear(Target* t, uint32_t level, float depth);   // (d3d_draw.cpp) the compute rasteriser's depth copy
+void compute_depth_written(Target* t);   // (d3d_draw.cpp) part of it was cleared: the copy is no longer its depth
 void compute_depth_target_freed(Target* t);
 /// The same for `count` of its levels from `first` (all their layers): the others keep theirs. Asks for the open list only when
 /// a level's state changes (a mesh batch waiting stays so)
@@ -441,9 +468,10 @@ uint32_t format_bytes(DXGI_FORMAT f);   // bytes per pixel of the formats a pres
 /// is one of its size and format family, else a texture of its own, uploaded from guest memory when new or written since. false:
 /// none (a null view goes there)
 /// id, version: the texture id and its registration's version (texture_version) t and v are of, when a draw's handle names them:
-/// what RX_D3D12_MEMOS & 4 keeps what was found by
+/// what RX_D3D12_MEMOS & 4 keeps what was found by. drawn: a shader of the game's samples it: a texture pack's image may stand for it
+/// (d3d_texture_packs.h), where a copy or a pass of the renderer's own takes the game's texels
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id = -1,
-                 uint32_t version = 0);
+                 uint32_t version = 0, bool drawn = false);
 void srv_memo_counts(int64_t out[2]);   // (replay_mu, rings_line) texture_srv's memo since the last call: found, asked
 /// (replay_mu) An SRV at `at` of a depth target's depth (its first level and layer: the R32_FLOAT or R24_UNORM_X8 view of its
 /// format), the target left in a shader resource state until a draw binds it again. false: not a depth target it can view
@@ -489,7 +517,12 @@ bool target_bound(const Target* t);
 // the textures' texels; what the GPU wrote is a texture's content from then on (its storage's later CPU writes upload over it)
 /// (replay_mu) A buffer's rows into a texture's level, layers and region (stride: the game's copy stride; 0, the region's rows)
 void copy_b2t(const nvn_p_copy_bt& p, int64_t stride);
-void copy_t2b(const nvn_p_copy_bt& p);   // (replay_mu) not made yet: counted as left out
+/// (replay_mu) A texture's level, layers and region into a buffer (stride: as copy_b2t's): what the retire thread writes to the game's
+/// memory once the GPU passed the open list (d3d_texels_back.h); null for a copy left out
+struct TexelsBack;
+std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride);
+void texels_range(const TexelsBack& b, uint64_t* dst, uint64_t* size);   // (the game's bytes it will write within)
+void texels_back(TexelsBack& b, uint64_t* dst, uint64_t* size);   // (the retire thread; dst, size: the game's bytes it wrote within)
 /// (replay_mu) A texture's region into another's: a copy, or a multisampled one resolved (scaled or converting: left out)
 void copy_t2t(const nvn_p_copy_tt& p);
 void texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* data, uint64_t row,
@@ -647,6 +680,13 @@ std::vector<Probe> blocks_probes();
 /// when the game frees them (MkwVkRenderer.guest_imported), as a heap over decommitted pages would fault the GPU.
 /// Where the pools have copies (copy_pools_on) nothing holds the pages, and the host gives them back
 bool inplace_covers(uint64_t lo, uint64_t hi);
+/// (replay_mu) How much of guest memory [lo, hi) one buffer opened for the GPU holds now: nothing is opened for the question
+buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi);
+/// (replay_mu) Whether a uniform update not in memory yet is over any of [lo, hi)
+bool ub_late(uint64_t lo, uint64_t hi);
+/// (the retire thread) What the GPU copied or cleared, marked for the write watch as the CPU's own writes are: a texture there is uploaded
+/// again, and a mirror filled again
+void memory_touch(uint64_t lo, uint64_t hi);
 /// (replay_mu) NOP_UPDATE_UB: n bytes the timeline writes at dst for fence value `value`, seen by ub_read until that value counts as
 /// replayed (the retire thread wrote them to memory by then)
 void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data);
@@ -659,6 +699,9 @@ void memory_collect_written();
 const MkwVkHost* copy_pools_decide(const MkwVkHost* h);
 bool copy_pools_on();
 void copy_pools_collected(uint32_t before);        // (replay_mu) what the CPU wrote since collection `before`, into the copies
+/// (replay_mu) copy_pools_mark for a copy or clear the CPU could make as well: false, and nothing marked, where the third copies it needs
+/// would leave the shaders' writes too few
+bool copy_pools_mark_spare(uint64_t lo, uint64_t hi);
 void copy_pools_mark(uint64_t lo, uint64_t hi);    // (replay_mu) the open list's work may write guest memory [lo, hi)
 void copy_pools_retired(uint64_t value);           // (the retirer) the GPU passed `value`: what it wrote, into guest memory
 void copy_pools_present();                         // (replay_mu, each present) the large ranges are due a look
@@ -706,6 +749,7 @@ void present_anchor();         // (replay_mu) the counters' timestamps are scale
 int64_t draws_skipped();
 int64_t draws_recorded();   // (draws seen in the op stream, drawn or not: frame_info)
 int64_t dispatches_recorded();   // (dispatches recorded, not left out: the FPS counter's Dev line Dispatches)
+bool draw_share_export(const char* from, std::string* out_path, size_t* out_fresh);   // (Save my pipeline list in the menu)
 
 void submit(const uint64_t* handles, int n, uint64_t queue);
 uint64_t fence_now();

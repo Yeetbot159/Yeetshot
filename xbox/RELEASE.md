@@ -10,7 +10,35 @@ On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it wit
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
 
+## New, and off until you turn it on
+- **Occlusion culling (test)** on the launcher's Advanced tab: the game leaves out what the graphics processor says is hidden, which may be faster. It is not finished:
+  things may vanish. If they do, turn it OFF, look at the same place again, and tell us both.
+- **Ground tiles (test)** on the same tab: for ground that looks garbled or wrong after you ride far and come back. Look at the same place with it OFF and ON, and tell us both.
+
+## Also new
+None of these was seen on a console yet.
+- **Pictures the game copies into its own memory** at some changes of scene are really copied now. They were left out before.
+- **Clears stay inside the part of the picture the game names**, and clears of single colours are made. Both were wrong or left out before.
+- **Texture packs work here**: a mod that brings textures of its own is shown with them, held to a small part of the console's memory.
+- **A mod's picture effects work here**: the CRT filter and Colour vision in the Insert menu. Without one on, nothing changes.
+- **A mod's screenshots are written**, one at a time, so they don't fill the memory.
+- **The Insert menu knows your screen's refresh rate and which upscaler runs**; on a PC with an Intel card XeSS can be chosen again.
+- **Draws whose size the GPU works out itself** are drawn. No log has shown the game using one yet.
+
+## Memory
+- **About 36 MB less in use on a console:** the texture decoder kept 32 MB for good and now begins with 4, and a table of addresses lost 8 MB that were never used.
+- `longshot_log.txt` says every minute how much memory is held in small, middle and large pieces, to find what else can go.
+
 ## Fixes in this nightly
+- **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
+  every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed
+  black until the next count, up to half a second later. Freed memory now counts as free at once, and the last pictures' images are used again.
+  Not seen on a console yet: tell us if the flashes are gone.
+- **A black scene after such a refusal:** a depth image made late started as "everything is hidden". It now starts as "nothing is in the way".
+- **The log catches a black flash:** if the scene still goes black for a moment, `longshot_log.txt` gets a line `the 3D scene was black for ... ms` that names what
+  was missing in that picture. Please send it.
+- **Things that stayed missing after the memory was full:** a draw whose pipeline there was no memory to make was left out until you started YeetShot again.
+  Now it is made as soon as there is memory. The same goes for data the game wrote into a part of its memory that had no copy yet: it is copied once there is room.
 - **Keeping track of memory the graphics processor wrote when the copy cache is full:** if a new copy replaced an older one while that safety cache was full,
   it stopped tracking writes for that range even after the older copy finished. It now tries again once finished or dropped copies free space.
 - **Textures that run out of memory:** when creating a texture failed with out-of-memory, YeetShot could leave an empty entry behind and keep missing that

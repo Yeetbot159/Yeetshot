@@ -15,18 +15,20 @@ bool settings_start_ready();
 namespace d3d {
 
 /// The Upscaler value whose Render resolution steps are drawn: Off's, MAKO Scaler's and FSR 3.1's their own; every other one's network does
-/// not run from the row here, so the game's own draws and its steps hold (a saved DLAA does not ask for the full size)
-inline int upscaler_here(int upscaler) {
+/// not run from the row here, so the game's own draws and its steps hold (a saved DLAA does not ask for the full size).
+/// xess: Intel XeSS runs here (temporal_xess_runs), and its two are theirs
+inline int upscaler_here(int upscaler, bool xess) {
     namespace ur = mkwvk::upscaler_rows;
+    if (ur::is_xess(upscaler)) return xess ? upscaler : ur::GAME;
     return upscaler == ur::OFF || upscaler == ur::MAKO || upscaler == ur::FSR3 ? upscaler : ur::GAME;
 }
 
 /// The 3D's share of the output the rows ask for, in 1/10000: its twelfth, as the Vulkan back end gives it (vk_drs.cpp
 /// effective_resolution_scale). Auto: the full size (nothing here steps the size as the GPU's time asks, gpu/vk/drs.h)
-inline int settings_scale(const LsSettings& s) {
+inline int settings_scale(const LsSettings& s, bool xess) {
     namespace ur = mkwvk::upscaler_rows;
-    const int percent = ur::percent(ur::snap_render(upscaler_here(s.dlss), s.resolution));
-    if (!percent) return 10000;
+    const int upscaler = upscaler_here(s.dlss, xess), percent = ur::percent(ur::snap_render(upscaler, s.resolution));
+    if (!percent || ur::full_scale(upscaler)) return 10000;
     return (int)((float)ur::twelfths((float)percent / 100.0f) * 10000.0f / 12.0f + 0.5f);
 }
 
@@ -36,7 +38,8 @@ inline int settings_scale(const LsSettings& s) {
 inline float settings_lod_bias(const LsSettings& s, int drawing) {
     const int set = s.dlss_lod_offset_centi;   // (0 Auto, -1; else n - 1 hundredths of a step below 0: vk_draw.cpp upscale_lod_bias)
     const float offset = set > 0 ? std::clamp(-(float)(set - 1) / 100.0f, -3.0f, 0.0f) : -1.0f;
-    return mkwvk::upscaler_rows::upscale_lod_bias_for(drawing, settings_scale(s), offset);
+    namespace ur = mkwvk::upscaler_rows;
+    return ur::upscale_lod_bias_for(drawing, settings_scale(s, ur::is_xess(drawing)), offset);   // (XeSS that draws runs here)
 }
 
 /// The Anisotropic filtering row's value as so many times (0: the game's own), as the Vulkan back end's anisotropy_row
