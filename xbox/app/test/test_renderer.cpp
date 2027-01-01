@@ -2096,6 +2096,8 @@ int main(int argc, char** argv) {
             {
                 const uint32_t place[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
                                           0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                                          0x00047802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R4, 1: a program of its own, as the draws'
+                                          // before this one are translated for a depth of 0 to 1 (the game keeps to one of the two)
                                           0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
                 const uint32_t white[] = {0x00007802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R0, 1
                                           0x00017802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R1, 1
