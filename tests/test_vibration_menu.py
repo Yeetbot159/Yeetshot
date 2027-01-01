@@ -100,14 +100,15 @@ def host():
     poll = definition(pads, "static void pads_poll")
     for need, why in (("HOS_SETTING(vibration, VIB_MODE_AUTO)", "the Vibration row does not reach the pads"),
                       ("if (strength <= 0) mode = VIB_MODE_OFF", "an options file's Rumble strength Off is not Off"),
-                      ("rh_tick(now, testing, modding ? mod_level / 65535.0f : -1.0f, strength,\n"
-                       "                strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,\n"
-                       "                HOS_SETTING(dualsense_hd_haptics, 1) != 0);",
-                       "RenHDrum's backends do not get the test, the strength and DualSense HD Haptics"),
+                      ("rh_follow(now, testing, modding, mod_level, strength);", "RenHDrum's backends are not told the rows each poll"),
                       ("vib_choose(i, mode, now);", "the pads' backends are not chosen each poll"),
                       ("if (pads[i].vib == VIB_NONE) continue;", "Off still plays"),
                       ("__atomic_store_n(&vibration_status_now, st, __ATOMIC_RELAXED);", "what plays the pad is not kept")):
         check(need in poll, why)
+    check("rh_tick(now, testing, modding ? mod_level / 65535.0f : -1.0f, strength,\n"
+          "            strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100, HOS_SETTING(dualsense_hd_haptics, 1) != 0);"
+          in definition(pads, "static void rh_follow"),
+          "RenHDrum's backends do not get the test, the strength and DualSense HD Haptics")
     choose = definition(pads, "static void vib_choose")
     check("vibration_pick(" in choose, "vib_choose does not ask host/vibration.h")
     # (a backend that would not open is not opened again at every poll)

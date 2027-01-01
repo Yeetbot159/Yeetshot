@@ -89,6 +89,7 @@ struct Mapped {
 std::recursive_mutex g_mu;
 Config g_cfg;
 Lookup g_win32 = nullptr;
+Motors g_motors = nullptr;
 std::vector<std::unique_ptr<Virtual>> g_virtuals;   // (a virtual DLL's HMODULE is its entry's address)
 std::vector<std::unique_ptr<Mapped>> g_mapped;      // (a mapped one's is its image base, as Windows'),
 std::set<std::string> g_logged;
@@ -222,9 +223,18 @@ DWORD WINAPI xinput_rumble(DWORD user, void* vibration) {
     const set_t f = user < 4 && g_from_system[user] ? system : app;
     return f ? f(user, vibration) : DWORD(ERROR_DEVICE_NOT_CONNECTED);
 }
+// Not XInput's: it has no word for the triggers' motors, Windows.Gaming.Input has. A slot whose last reading was the system's XInput
+// says no, and the game turns its two grips above
+DWORD WINAPI xinput_four(DWORD user, const uint16_t* m) {
+    if (user >= 4 || !m) return ERROR_INVALID_PARAMETER;
+    if (!g_motors || g_from_system[user]) return ERROR_NOT_SUPPORTED;
+    g_motors(user, m[0], m[1], m[2], m[3]);
+    return ERROR_SUCCESS;
+}
 void* xinput_lookup(const char* name) {
     if (name && !strcmp(name, "XInputGetState")) return (void*)xinput_state;
     if (name && !strcmp(name, "XInputSetState")) return (void*)xinput_rumble;
+    if (name && !strcmp(name, "LongshotSetMotors")) return g_motors ? (void*)xinput_four : nullptr;
     if (void* f = g_win32 ? g_win32(name) : nullptr) return f;
     HMODULE h = open_windows("xinput1_4.dll");
     return h ? (void*)GetProcAddress(h, name) : nullptr;
@@ -478,6 +488,11 @@ void add_virtual(const char* dll, Lookup lookup) {
     auto v = std::make_unique<Virtual>();
     v->name = base_name(dll), v->lookup = lookup;
     g_virtuals.push_back(std::move(v));
+}
+
+void set_motors(Motors motors) {
+    std::lock_guard lk(g_mu);
+    g_motors = motors;
 }
 
 void set_win32(Lookup lookup) {

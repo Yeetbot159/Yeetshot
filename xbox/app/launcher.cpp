@@ -1468,6 +1468,7 @@ void configure_modules() {
         lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
         lx::present::set_note([](const char* s) { S.note(s); });
         lx::dcomp::set_show(lx::present::set_game);
+        lx::modules::set_motors(lx::platform_motors);
         return true;
     }();
     (void)modules_ready;
