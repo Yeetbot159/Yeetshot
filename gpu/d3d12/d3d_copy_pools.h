@@ -248,9 +248,22 @@ public:
 
     /// Guest memory one pass over the CPU's writes was told has memory behind it: held_at walks all that is alike from a page on
     /// (Windows, page by page), and asked for every written run it was most of what a pass took. Only what is held is kept, and
-    /// for one pass: a page the game frees meanwhile is committed again by the read, as one freed just after the question is
+    /// until the game frees some (again): a page it frees meanwhile is committed again by the read, as one freed just after the
+    /// question is
     struct Pass {
         const uint8_t *from = nullptr, *to = nullptr;
+        /// A pass begins; freed: a count that goes on before each time the game frees memory. Nothing freed since the last one: its
+        /// answer still holds, for kKept passes at most (one asked for between the count and the freeing is wrong until then). Each
+        /// pass asked anew, at every submit: 4 % of the replay thread's time on a Series S
+        static constexpr int kKept = 32;
+        void begin(uint64_t freed) {
+            if (freed == freed_ && ++passes_ < kKept) return;
+            from = to = nullptr, freed_ = freed, passes_ = 0;
+        }
+
+    private:
+        uint64_t freed_ = ~0ull;
+        int passes_ = 0;
     };
 
     /// The CPU wrote pages of [lo, hi)

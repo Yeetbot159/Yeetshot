@@ -9,7 +9,9 @@ buffers fail once they are past the room there is:
 - a pool with holes that finds no room later on is one in parts from there: its blocks wait together, not each for itself;
 - a pool that has parts keeps them apart: no part is copied again for a neighbour's sake;
 - what the CPU wrote where nothing was open, with no room to open it, is opened once there is room, though nothing writes it again
-  (shaders that read it through a pointer saw 0 from then on).
+  (shaders that read it through a pointer saw 0 from then on);
+- a read through a pointer of unknown size reaches all of its pool, one in parts too (the fog's light probes, up to ~130 MB past
+  it, read 0 where their part was another: a white haze), with room for it, and copies nothing again after that.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pool_parts.py [--cxx g++]
@@ -29,6 +31,8 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--cxx", default="g++")
 a = p.parse_args()
 SRC = (ROOT / "gpu/d3d12/d3d_memory.cpp").read_text(encoding="utf-8")
+
+NEED = next(x for x in (ROOT / "gpu/d3d12/d3d_internal.h").read_text(encoding="utf-8").splitlines() if "kBareNeed = " in x)
 
 PROGRAM = r"""
 #include <cstdint>
@@ -103,7 +107,12 @@ struct Device {
     HRESULT CreatePlacedResource(ID3D12Heap*, int, const D3D12_RESOURCE_DESC*, int, void*, ID3D12Resource**) { return -1; }
 };
 struct { Device* dev = new Device; uint64_t signaled = 0; bool lost = false; } dev;
-constexpr uint64_t BASE = 1 << 20, WINDOW = 160ull << 20, kVirtualBase = 1ull << 40;
+uint64_t limit_mb = 0;
+uint64_t memory_limit_mb() { return limit_mb; }
+uint64_t process_memory_mb() { return in_use >> 20; }
+uint64_t committed_bytes_in(uint64_t, uint64_t) { return 0; }
+@NEED@
+constexpr uint64_t BASE = 1 << 20, WINDOW = 200ull << 20, kVirtualBase = 1ull << 40;
 std::vector<uint8_t> window(WINDOW + 4096);
 uint8_t* const guest = (uint8_t*)(((uintptr_t)window.data() + 4095) & ~(uintptr_t)4095);
 std::vector<char> committed(WINDOW / 4096, 1);
@@ -349,25 +358,61 @@ int main() {
     was = in_use;
     generation++, copy_pools_collected(0);
     CHECK(in_use == was);
+    // the game's fog: light probes far past the pointer its shader has, in other parts of a pool with blocks of zeros between them
+    const uint64_t fbase = 156 * M, fsz = 32 * M;
+    pools.push_back({fbase, fbase + fsz});
+    memset(guest + fbase + 2 * M, 0, 10 * M), memset(guest + fbase + 14 * M, 0, 10 * M);
+    memset(guest + fbase + 26 * M, 0, 6 * M);
+    const auto reads = [&](uint64_t probe) {   // (what the shader finds there: 0 past its view)
+        uint64_t off = 0, n = 0;
+        ID3D12Resource* const r = inplace_buffer(fbase + 4096, &off, &n, kBareNeed | (fsz - 4096), false);
+        CHECK(r && off + n <= r->v.size());
+        uint32_t x = 0;
+        if (probe - (fbase + 4096) < n) memcpy(&x, r->v.data() + off + (probe - fbase - 4096), 4);
+        return x;
+    };
+    const auto there = [&](uint64_t probe) { uint32_t x; memcpy(&x, guest + probe, 4); return x; };
+    const uint64_t near_probe = fbase + 12 * M + 64, far_probe = fbase + 25 * M + 64;
+    generation++, clock_ns += NoRoom::kWaitNs, room = in_use + 200 * M;
+    // near the limit it waits, and the limit is not asked about at each draw
+    limit_mb = (in_use >> 20) + 40;
+    CHECK(reads(fbase + 8192) == there(fbase + 8192));
+    CHECK(opened[fbase]->split && opened[fbase]->subs.size() == 3 && !reads(far_probe));
+    limit_mb = 0;
+    CHECK(!reads(far_probe));
+    clock_ns += 3'000'000'000;
+    CHECK(reads(near_probe) == there(near_probe) && reads(far_probe) == there(far_probe) && there(far_probe));
+    CHECK(opened[fbase]->subs.size() == 1 && retired.size() == 1);
+    close();
+    // once: no draw after it copies anything, and what comes to be past the parts there were is in the room past them
+    const int64_t f_copied = copied;
+    for (int i = 0; i < 100; i++) {
+        clock_ns += 100'000'000, generation++;
+        CHECK(reads(far_probe) == there(far_probe));
+    }
+    CHECK(copied == f_copied && opened[fbase]->subs[0]->hi > fbase + 28 * M);
+    // another pool's reads, whose size is known, stay in their own parts
+    CHECK(bound(zbase + 1024, 4096) && opened[zbase]->subs.size() >= 3);
     puts("ok");
     fflush(stdout);
     _Exit(0);
 }
 """
 state = between(SRC, "struct SubRun {", "std::atomic<bool> copies_on{false};")
-pool_grow_src = block(SRC, "bool pool_grow(Opened& o")
+pool_grow_src = block(SRC, "bool part_open(Opened& o")
 lock_at = pool_grow_src.index("std::unique_lock lk(opened_mu);", pool_grow_src.index("pages_map_span("))
 erase_at = pool_grow_src.index("o.subs.erase(it)")
 if erase_at < lock_at:
-    raise SystemExit("pool_grow erases from o.subs before taking opened_mu")
+    raise SystemExit("part_open erases from o.subs before taking opened_mu")
 code = "\n".join([
     block(SRC, "void copy_add(uint64_t lo"), block(SRC, "std::unique_ptr<SubRun> run_open("), block(SRC, "uint64_t committed_end(uint64_t lo"),
-    pool_grow_src, block(SRC, "Opened* open_pool(uint64_t lo, uint64_t hi) {"),
+    pool_grow_src, block(SRC, "bool pool_grow(Opened& o"), block(SRC, "void pool_widen(Opened& o"),
+    block(SRC, "Opened* open_pool(uint64_t lo, uint64_t hi) {"),
     block(SRC, "ID3D12Resource* inplace_buffer(uint64_t gpu"), block(SRC, "void pools_fill() {"),
     block(SRC, "void copy_pools_collected(uint32_t before) {")])
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    (t / "t.cpp").write_text(PROGRAM.replace("@STATE@", state).replace("@CODE@", code), encoding="utf-8")
+    (t / "t.cpp").write_text(PROGRAM.replace("@STATE@", state).replace("@NEED@", NEED).replace("@CODE@", code), encoding="utf-8")
     subprocess.run([a.cxx, "-std=c++20", "-O2", "-Wall", "-pthread", "-mavx2", "-I", str(ROOT / "gpu/d3d12"), str(t / "t.cpp"), "-o",
                     str(t / "t")], check=True)
     r = subprocess.run([str(t / "t")], capture_output=True, text=True, timeout=120)

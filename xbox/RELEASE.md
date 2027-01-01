@@ -17,6 +17,8 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
 
 ## Also new
 None of these was seen on a console yet.
+- **A white haze over the whole picture** (fog, sky and ground far too bright) should be gone: the fog read nothing where it looks for its light, when the console held the game's
+  memory in pieces. If you still see it, send `longshot_log.txt`: it says whether there was room for the fix.
 - **Pictures the game copies into its own memory** at some changes of scene are really copied now. They were left out before.
 - **Clears stay inside the part of the picture the game names**, and clears of single colours are made. Both were wrong or left out before.
 - **Texture packs work here**: a mod that brings textures of its own is shown with them, held to a small part of the console's memory.
@@ -26,6 +28,7 @@ None of these was seen on a console yet.
 - **Draws whose size the GPU works out itself** are drawn. No log has shown the game using one yet.
 
 ## Memory
+- **Fewer short freezes when memory is nearly full** (we think): the count of the memory in use held up everything else for a tenth of a second at a time.
 - **About 36 MB less in use on a console:** the texture decoder kept 32 MB for good and now begins with 4, and a table of addresses lost 8 MB that were never used.
 - `longshot_log.txt` says every minute how much memory is held in small, middle and large pieces, to find what else can go.
 
