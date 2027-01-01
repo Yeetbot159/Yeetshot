@@ -74,6 +74,7 @@ std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not 
 int idle_running = 0;                     // (jobs_mu)
 int making = 0;                           // (jobs_mu) the workers making a job's
 int making_small = 0;                     // (jobs_mu) those of them making a small pipeline
+int making_large = 0;                     // (jobs_mu) those of them making a large pipeline
 bool gave_up = false;                     // (jobs_mu) a wait of job_wait_most's ended without its job
 std::vector<JobRef> running;              // (jobs_mu) the jobs workers run
 int replaced = 0;                         // (jobs_mu) the workers started in place of one that is stuck, at once
@@ -85,6 +86,8 @@ constexpr int kIdleMost = 2;              // (the idle lane's work running at on
 constexpr std::chrono::seconds kIdleAlone{5};
 std::chrono::steady_clock::time_point asked_at{};   // (jobs_mu) the last job pushed
 
+bool is_large(const Job& j) { return j.program && !j.small; }
+
 /// (jobs_mu) How much of the idle lane's work may run at once now: one while jobs are made, and until none was asked for in kIdleAlone.
 /// A scene's load leaves the queue empty for a moment again and again, and two that take up to 30 s left it one worker of three
 int idle_most() {
@@ -94,6 +97,13 @@ int idle_most() {
 /// (jobs_mu) The stuck jobs that may end yet: those past kEndless hold nothing back
 int slow_jobs() {
     return !stuck ? 0 : (int)std::count_if(running.begin(), running.end(), [](const JobRef& j) { return j->stuck && j->seconds < kEndless; });
+}
+
+/// (jobs_mu) The stuck large pipelines that may end yet
+int slow_large_jobs() {
+    return !stuck ? 0
+                  : (int)std::count_if(running.begin(), running.end(),
+                                       [](const JobRef& j) { return is_large(*j) && j->stuck && j->seconds < kEndless; });
 }
 
 /// (jobs_mu) The seconds large pipelines have waited for memory with none begun (jobs_tick), 0 while none does
@@ -114,12 +124,12 @@ struct LargeHeld {
     }
 };
 bool large_held(size_t bytes = 0) { return LargeHeld{}(bytes); }
-bool is_large(const Job& j) { return j.program && !j.small; }
 
 /// (jobs_mu held) j counts as one being made (n: 1) or no more (-1)
 void count_made(const Job& j, int n) {
     making += n;
     if (j.small) making_small += n;
+    if (is_large(j)) making_large += n;
 }
 
 void run_here(Job& j) {
@@ -162,6 +172,7 @@ bool job_ended(const JobRef& j) {
     if (from && told.fetch_add(1, std::memory_order_relaxed) < 40)
         logf("d3d12: a pipeline of %zu KB of DXIL was made in some %d s: %llu MB in use as it began, %llu at most meanwhile (it was given %llu)",
              j->bytes / 1024, seconds, (unsigned long long)from, (unsigned long long)most, (unsigned long long)pressure_takes(j->bytes));
+    if (is_large(*j)) queued_cv.notify_all();
     return ends;
 }
 
@@ -212,10 +223,10 @@ constexpr uint64_t kSmallCounts = 8;
 constexpr int64_t kOfLateMs = 2000;      // (of the newest one's time, not of now: the picture stands still while a draw waits)
 
 /// (jobs_mu held) The queued job to make first, a small one alone if only_small, no large pipeline if none may
-/// begin but the ones there is room for (held): the queue's front, unless that is a pipeline nothing
-/// waits for; of those that lead the queue then, the one most draws were left out for, if any was of late. A translation keeps its
-/// place: they are not looked past
-std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& held) {
+/// begin but the ones there is room for (held), or when no_more_large keeps another large one behind active ones: the queue's front,
+/// unless that is a pipeline nothing waits for; of those that lead the queue then, the one most draws were left out for, if any was
+/// of late. A translation keeps its place: they are not looked past
+std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& held, bool no_more_large = false) {
     const int64_t newest = newest_ask_ms.load(std::memory_order_relaxed);
     auto best = queue.end();
     uint64_t most = 0;
@@ -223,7 +234,7 @@ std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& h
         const Job& j = **it;
         const bool in_line = j.first || !j.program;   // (as it came)
         if (in_line && best != queue.end()) break;
-        if ((only_small && !j.small) || (is_large(j) && held(j.bytes))) continue;
+        if ((only_small && !j.small) || (is_large(j) && (no_more_large || held(j.bytes)))) continue;
         if (in_line) return it;
         // (1: asked for once and no more; 2: not yet; above: how often)
         const uint32_t asked = j.asked.load(std::memory_order_relaxed);
@@ -238,15 +249,16 @@ std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& h
 std::deque<JobRef>::iterator job_next(int level, int slow) {
     if (queue.empty()) return queue.end();
     const LargeHeld held;
-    const auto next = job_wanted_most(false, held);
-    if (next == queue.end()) return next;   // (large ones alone, and no room for one)
     const uint64_t used = process_memory_mb(), limit = memory_limit_mb();
+    const bool no_more_large = !pressure_another_large(used, limit, making_large + slow_large_jobs());
+    const auto next = job_wanted_most(false, held, no_more_large);
+    if (next == queue.end()) return next;   // (large ones alone, and no room for one)
     const int large = making - making_small;
     // (the small ones do not hold a large one back while there is room: always one more of them, it would never begin)
     const int against = level >= 2 || (*next)->small ? making : large;
     if (pressure_making(level, true, against, idle_running, slow) < pressure_workers(used, limit, slow, workers)) return next;
     if (!pressure_small(level, used, limit, large + idle_running, making_small, slow)) return queue.end();
-    return job_wanted_most(true, held);
+    return job_wanted_most(true, held, no_more_large);
 }
 
 void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h, where the crash report has but its code)
