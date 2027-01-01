@@ -19,7 +19,7 @@ from the game.
 | What | Known | Next step |
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
-| Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `no room for a render target` should be rare |
+| Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `the 3D scene was black for ... ms` (new, `FlashWatch`) names what was left out before and in a flash; `no room for a render target` should be rare |
 | White, black or stretched ground tiles, a white bridge (the owner's videos) | In main too, so not the occlusion culling alone. Likely large pipelines that never begin near the limit | A log of such a run; whether the ground is right with Occlusion culling OFF |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
 | Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.185 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
@@ -73,6 +73,14 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **The log catches a black flash now** (`FlashWatch` in `d3d_picture_watch.h`), after one more photo and video of the **old** occlusion build (Temple of Time, Series S, no log).
+  - Seen: 7 fps, 113 shaders made, 3,452 draws left out, 235 skipped; everything lit blue-white; two flashes of 0.5 s in which the solid scene is black while Navi, sparkles and the HUD
+    stay, and the picture is too bright for 2 to 3 s after each (the game's exposure had adapted to the black). That fits a lighting target with no room, which `b6a74775` is for. Not proven.
+  - Read for it: the older logs. In play, what is left out is draws whose pipeline is being made and, near the limit, `no target` (up to 60,786 in 96 pictures); no dispatch is among them but one
+    a picture with `no pipeline`: a program of `RX_D3D12_LEAVE_OUT`, left out on purpose as the driver stops in it, and the three mesh draws that take their counts from it.
+    (`its program does not translate`, 7,200 in 600 pictures, is the title screen and the menus alone.)
+  - The picture is looked at ten times a second instead of every other second. A scene black for 2 s at most, between pictures, is told with what was left out before it and in it.
+    Test: `test_d3d12_picture_watch.py`, both compilers, one deliberate break caught. It fixes nothing by itself.
 - **Black flashes (main): the cause in the code, fixed; not seen on a console.** The owner sent videos of the occlusion test build on a Series S, without logs.
   - Seen: the 3D scene goes black for 0.18 to 0.4 s with the HUD still there, again and again. Square ground tiles are white, black or stretched, a bridge is white, a town is white for a while
     after it loaded (113 shaders being made). Hundreds of draws left out per the overlay. White ground was in a video of a main build on 31 December too.

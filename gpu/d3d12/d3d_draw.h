@@ -85,6 +85,8 @@ std::function<void()> draw_log_after();
 void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64_t* other);
 /// (the presents' line) those left out since the last call, by reason; empty: none
 std::string left_out_why();
+/// The same since its own last call: what a look at the picture was made without (d3d_picture_watch.cpp)
+std::string left_out_lately();
 /// (replay_mu) How many pipelines the draws took so far, of how many programs, and why more than one each (d3d_pipe_variety.h); empty: no
 /// more than at the last call
 std::string pipelines_variety();
