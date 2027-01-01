@@ -300,11 +300,11 @@ HLE(_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPv
 }
 HLE(_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE) {
     Pool *o = (Pool *)host_of(ARG(0), POOL_MAGIC);
+    set_host(ARG(0), POOL_MAGIC, NULL);
 #ifndef LONGSHOT_UWP
     if (o && o->sws) sws_freeContext(o->sws);
 #endif
     if (o) free(o->rgba), free(o->nv12), free(o);
-    set_host(ARG(0), POOL_MAGIC, NULL);
 }
 /* (longshot) the pool's picture as RGBA, from its NV12, if it was not made yet. Each 1080p frame of the game's movies was
    converted on the movie thread, in plain C, though the game reads only the NV12: nearly half that thread's time, which put the
@@ -342,11 +342,12 @@ HLE(_ZN2nn5codec26ReadDecoderOutputImageRgbaEPKNS0_25VideoDecoderImagePoolTypeEj
     if (i == 0 && o->rgba_stale) pool_rgba(o);
     const uint8_t *src = o->rgba + (size_t)i * o->w * o->h * 4;
     const uint32_t cw = x + w <= (uint32_t)o->w ? w : o->w - x;
+    int wrote = 0;
     for (uint32_t r = 0; r < h && y + r < (uint32_t)o->h; r++) {
         void *row = hos_guest_range(dst + r * stride, (size_t)cw * 4);   /* (longshot: only into guest memory) */
-        if (row) memcpy(row, src + ((size_t)(y + r) * o->w + x) * 4, (size_t)cw * 4);
+        if (row) memcpy(row, src + ((size_t)(y + r) * o->w + x) * 4, (size_t)cw * 4), wrote = 1;
     }
-    HOS_WRITTEN(GP(dst), (size_t)(h ? h - 1 : 0) * stride + (size_t)cw * 4);   /* (the game may give it to the GPU) */
+    if (wrote) HOS_WRITTEN(GP(dst), (size_t)(h ? h - 1 : 0) * stride + (size_t)cw * 4);   /* (the game may give it to the GPU) */
     RET(0);
 }
 /* ReadDecoderOutputImageNv12(pool, u32 index, u16 x, u16 y, u16 w, u16 h, void* y_dst, size_t y_stride, [stack:]
@@ -360,13 +361,16 @@ HLE(_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEj
         static uint64_t seen[32];
         static volatile LONG nseen;
         int k;
-        for (k = 0; k < nseen && seen[k] != ydst; k++) {}
+        for (k = 0; k < nseen && k < 32 && seen[k] != ydst; k++) {}
         if (video_log() && k == nseen && nseen < 32) {
-            seen[InterlockedIncrement(&nseen) - 1] = ydst;
-            hos_log("video: ReadDecoderOutputImageNv12(pool %#llx %s, index %u, %u,%u %ux%u, y %#llx/%llu, uv %#llx/%llu) "
-                    "lr %#llx", (unsigned long long)ARG(0), o ? "ok" : "unknown", i, x, y, w, h, (unsigned long long)ydst,
-                    (unsigned long long)ystride, (unsigned long long)uvdst, (unsigned long long)uvstride,
-                    (unsigned long long)c->x[30]);
+            const LONG idx = InterlockedIncrement(&nseen) - 1;
+            if (idx >= 0 && idx < 32) {
+                seen[idx] = ydst;
+                hos_log("video: ReadDecoderOutputImageNv12(pool %#llx %s, index %u, %u,%u %ux%u, y %#llx/%llu, uv %#llx/%llu) "
+                        "lr %#llx", (unsigned long long)ARG(0), o ? "ok" : "unknown", i, x, y, w, h, (unsigned long long)ydst,
+                        (unsigned long long)ystride, (unsigned long long)uvdst, (unsigned long long)uvstride,
+                        (unsigned long long)c->x[30]);
+            }
         }
     }
     /* (longshot) and no NV12 when its allocation failed: o->nv12 + offset was then any host address, copied to the game */
@@ -374,16 +378,17 @@ HLE(_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEj
     o->read_by_api = 1;
     const uint8_t *yp = o->nv12 + (size_t)i * o->w * o->h * 3 / 2, *uvp = yp + (size_t)o->w * o->h;
     const uint32_t cw = x + w <= (uint32_t)o->w ? w : o->w - x;
+    int wrote_y = 0, wrote_uv = 0;
     for (uint32_t r = 0; ydst && r < h && y + r < (uint32_t)o->h; r++) {
         void *row = hos_guest_range(ydst + r * ystride, cw);   /* (longshot: only into guest memory) */
-        if (row) memcpy(row, yp + (size_t)(y + r) * o->w + x, cw);
+        if (row) memcpy(row, yp + (size_t)(y + r) * o->w + x, cw), wrote_y = 1;
     }
     for (uint32_t r = 0; uvdst && r < h / 2 && y / 2 + r < (uint32_t)o->h / 2; r++) {
         void *row = hos_guest_range(uvdst + r * uvstride, cw);
-        if (row) memcpy(row, uvp + (size_t)(y / 2 + r) * o->w + (x & ~1u), cw);
+        if (row) memcpy(row, uvp + (size_t)(y / 2 + r) * o->w + (x & ~1u), cw), wrote_uv = 1;
     }
-    if (ydst) HOS_WRITTEN(GP(ydst), (size_t)(h ? h - 1 : 0) * ystride + cw);
-    if (uvdst) HOS_WRITTEN(GP(uvdst), (size_t)(h / 2 ? h / 2 - 1 : 0) * uvstride + cw);
+    if (wrote_y) HOS_WRITTEN(GP(ydst), (size_t)(h ? h - 1 : 0) * ystride + cw);
+    if (wrote_uv) HOS_WRITTEN(GP(uvdst), (size_t)(h / 2 ? h / 2 - 1 : 0) * uvstride + cw);
     RET(0);
 }
 
@@ -391,7 +396,7 @@ HLE(_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEj
 static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, int h);
 static void dec_init(Ctx *c, enum AVCodecID id, const char *what) { dec_init_sized(c, id, what, 0, 0); }
 static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, int h) {
-    Dec *d = (Dec *)calloc(1, sizeof *d);
+    Dec *d = (Dec *)hos_xcalloc(1, sizeof *d, "video: decoder");
     InitializeSRWLock(&d->lock);
 #ifndef LONGSHOT_UWP
     const AVCodec *codec = NULL;
@@ -497,6 +502,7 @@ static void worker_stop(Dec *d);
 static void dec_finalize(Ctx *c) {
     Dec *d = (Dec *)host_of(ARG(0), DEC_MAGIC);
     if (!d) return;
+    set_host(ARG(0), DEC_MAGIC, NULL);
     worker_stop(d);
     movie_report(d);
     pending_free(d);
@@ -512,7 +518,6 @@ static void dec_finalize(Ctx *c) {
 #endif
     if (d->mf) d->av1->close(d->mf);
     free(d);
-    set_host(ARG(0), DEC_MAGIC, NULL);
 }
 /* a decoded frame into the queue as NV12, deferring RGBA to pool_rgba() unless eager conversion is forced */
 static void queue_frame(Dec *d, const AVFrame *f) {

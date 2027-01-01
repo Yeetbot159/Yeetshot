@@ -89,8 +89,18 @@ def check_sites():
     if leftover:
         raise SystemExit("FAIL: an allocation in nvn_native.c still dies on NULL: " + leftover[0])
     video = (ROOT / "host/nn_video.c").read_text(encoding="utf-8")
-    if "hos_fatal(NULL, \"video: out of memory" in video or video.count("hos_x") < 3:
-        raise SystemExit("FAIL: nn_video.c's decoder table and image pool do not use the helpers")
+    if "hos_fatal(NULL, \"video: out of memory" in video or video.count("hos_x") < 4:
+        raise SystemExit("FAIL: nn_video.c's decoder table, decoder and image pool do not use the helpers")
+    dec_init = block(video, "static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, int h) {")
+    if "hos_xcalloc(" not in dec_init or re.search(r"\b(?:malloc|calloc|realloc)\(", dec_init):
+        raise SystemExit("FAIL: dec_init_sized in host/nn_video.c allocates without hos_xcalloc")
+    for fn, clear_call, free_call in (
+        ("HLE(_ZN2nn5codec24FinalizeDecoderImagePool", "set_host(ARG(0), POOL_MAGIC, NULL);", "free(o)"),
+        ("static void dec_finalize(", "set_host(ARG(0), DEC_MAGIC, NULL);", "free(d);"),
+    ):
+        body = block(video, fn)
+        if body.index(clear_call) > body.index(free_call):
+            raise SystemExit("FAIL: %s frees before unregistering from host_objs" % fn)
     # (the sync objects' own tables are not waited for: they grow under locks that every wake takes, those of the threads that
     #  give memory back among them)
     if "hos_xcalloc(" not in block((ROOT / "host/nn_os_sync.c").read_text(encoding="utf-8"), "static void queue_init("):

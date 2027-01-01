@@ -22,6 +22,10 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
   entries that the index reader already decompressed, and `bntx_ui_hq.py` loads the bundled `zstandard` helper properly in isolated Python mode (`-I`).
 - **Model optimiser memory-pool header:** `bfres_model.py` now checks that the full 16-byte memory-pool info fits in the file and updates it at its own offset
   when rebuilding a model instead of writing to a fixed offset.
+- **Movie decoder shutdown and tight memory:** movie decoders now wait for memory if needed when starting instead of stopping right away, remove themselves and
+  their image pools from the lookup table before freeing them, only mark guest memory written when rows were actually copied, and guard a debug log array index.
+- **Graphics driver handle locking and range checks:** `nvdrv.c` now locks handle lookups and frees across concurrent calls, skips empty sorting/copying when no
+  GPU ranges exist, and checks for integer overflow/underflow in GPU remap and buffer-mapping requests.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,

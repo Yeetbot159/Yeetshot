@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 01:16 UTC)
+## Where things stand (2027-01-01, 01:38 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
-- Nightly: **4.4.0.190** (`070deb74`, run `53065062690`), all 6 jobs passed, 4 assets checked; copied to CodeFloe (`53067255748`, `xbox-nightly copied`) and website updated (`53067255762`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
+- Nightly: **4.4.0.191** (`03a73a4c`, run `53067906776`), all 6 jobs passed, 4 assets checked; copied to CodeFloe (`53070227712`) and website updated (`53070227714`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
 
@@ -60,6 +60,11 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Nightly 4.4.0.191 verified; Batch 4 video shutdown/OOM and `nvdrv` locking/bounds fixes.**
+  - Nightly `v4.4.0.191` (`03a73a4c`, run `53067906776`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,320,855 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53070227712`) and website (`53070227714`) succeeded.
+  - `host/nn_video.c`: unregister image pools (`FinalizeDecoderImagePool`) and decoders (`dec_finalize`) from `host_objs` before freeing/stopping; switch `dec_init_sized` from unchecked `calloc` to `hos_xcalloc`; only call `HOS_WRITTEN` in `ReadDecoderOutputImageRgba`/`Nv12` when at least one row was copied; bounds-check `seen[idx]` under `HOS_VIDEO_LOG`.
+  - `host/nvdrv.c`: guard empty `qsort`/`memcpy` in `hos_gpu_guest_ranges`; hold `LOCK()` across `hos_nvmap_address`, `ioctl_nvmap` (`FROM_ID`, `ALLOC`, `FREE`, `PARAM`, `GET_ID`), and `ioctl_as_gpu` (`MAP_BUFFER_EX`, `REMAP 0x14`); overflow-safe `REMAP` (`flags & 0x100`) range check; guard `MAP_BUFFER_EX` `off > h->size` when `sz == 0`.
+  - Tests: `test_host_alloc_wait.py` (extended), `test_nvdrv_bounds.py` (new, UBSan); MinGW `-fsyntax-only` passed on both C files; 8 in-memory break-on-purpose checks caught; 10 suites via `tests/run_all.py` passed.
 - **Nightly 4.4.0.190 verified; Batch 3 BFRES memory-pool header fix.**
   - Nightly `v4.4.0.190` (`070deb74`, run `53065062690`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,329 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53067255748`, `xbox-nightly copied`) and website (`53067255762`) succeeded.
   - `scripts/model-optimise/bfres_model.py`: bounds-check `self.pool_info_off <= len(self.data) - 16` before reading `+4`/`+8`, and patch `self.pool_info_off + 4` / `+ 8` in `rebuild()` instead of hardcoded `0x16c` / `0x170`. Test: `test_model_optimise.py` (moved pool info and truncated `pool_info_off`), both verified with break-on-purpose checks (failed when reverted, passed when restored).

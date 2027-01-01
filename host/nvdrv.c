@@ -68,7 +68,13 @@ static uint32_t next_id = 1;
 
 static Handle *handle(uint32_t h) { return h && h < 8192 && handles[h].used ? &handles[h] : NULL; }
 /* Guest address of an nvmap handle's memory (0 if none): the display reads window buffers through it. */
-uint64_t hos_nvmap_address(uint32_t h) { Handle *x = handle(h); return x ? x->address : 0; }
+uint64_t hos_nvmap_address(uint32_t h) {
+    LOCK();
+    Handle *x = handle(h);
+    uint64_t addr = x ? x->address : 0;
+    UNLOCK();
+    return addr;
+}
 
 /* ---- the GPU address space: mappings GPU VA -> guest address, sorted by VA ------------------------------------ */
 typedef struct { uint64_t va, size, guest; } Map;
@@ -194,7 +200,7 @@ int hos_gpu_guest_ranges(uint64_t (*out)[2], int max) {
             merged[i][1] = (maps[i].guest + maps[i].size + 0xFFF) & ~0xFFFULL;
         }
         for (int i = 0; i < ntracked; i++) merged[nmaps + i][0] = tracked[i].lo, merged[nmaps + i][1] = tracked[i].hi;
-        qsort(merged, (size_t)nall, sizeof *merged, cmp_range);
+        if (nall) qsort(merged, (size_t)nall, sizeof *merged, cmp_range);
         nmerged = 0;
         /* ranges less than 16 MB apart are one: a GetWriteWatch call costs about what 16 MB of range does, and
            TOTK maps ~4000 pieces */
@@ -209,7 +215,7 @@ int hos_gpu_guest_ranges(uint64_t (*out)[2], int max) {
         }
     }
     int n = nmerged < max ? nmerged : max;
-    memcpy(out, merged, (size_t)n * sizeof *merged);
+    if (n > 0) memcpy(out, merged, (size_t)n * sizeof *merged);
     UNLOCK();
     return n;
 }
@@ -328,48 +334,65 @@ static uint32_t ioctl_nvmap(uint32_t nr, uint64_t p) {
         return NV_OK;
     }
     case 0x03: {   /* FROM_ID {u32 id; u32 handle out} */
-        uint32_t id = G32(p);
+        uint32_t id = G32(p), found = 0;
+        LOCK();
         for (uint32_t h = 1; h < 8192; h++)
-            if (handles[h].used && handles[h].id == id) { G32(p + 4) = h; return NV_OK; }
-        return NV_BAD_VALUE;
+            if (handles[h].used && handles[h].id == id) { found = h; break; }
+        UNLOCK();
+        if (!found) return NV_BAD_VALUE;
+        G32(p + 4) = found;
+        return NV_OK;
     }
     case 0x04: {   /* ALLOC {u32 handle, heap_mask, flags, align; u8 kind; pad[7]; u64 address} */
+        LOCK();
         Handle *h = handle(G32(p));
-        if (!h) return NV_BAD_VALUE;
+        if (!h) { UNLOCK(); return NV_BAD_VALUE; }
         h->flags = G32(p + 8);
         h->align = G32(p + 12) ? G32(p + 12) : 0x1000;
         h->kind = *(uint8_t *)GP(p + 16);
         h->address = G64(p + 24);
         h->allocated = 1;
+        UNLOCK();
         return NV_OK;
     }
     case 0x05: {   /* FREE {u32 handle; pad; u64 address out; u32 size out; u32 flags out} */
+        LOCK();
         Handle *h = handle(G32(p));
-        if (!h) return NV_BAD_VALUE;
-        G64(p + 8) = h->address;
-        G32(p + 16) = h->size;
-        G32(p + 20) = h->flags;
+        if (!h) { UNLOCK(); return NV_BAD_VALUE; }
+        uint64_t addr = h->address;
+        uint32_t sz = h->size, fl = h->flags;
         h->used = 0;
+        UNLOCK();
+        G64(p + 8) = addr;
+        G32(p + 16) = sz;
+        G32(p + 20) = fl;
         return NV_OK;
     }
     case 0x09: {   /* PARAM {u32 handle, param; u32 result} */
+        uint32_t param = G32(p + 4), out = 0, rc = NV_OK;
+        LOCK();
         Handle *h = handle(G32(p));
-        if (!h) return NV_BAD_VALUE;
-        switch (G32(p + 4)) {
-        case 1: G32(p + 8) = h->size; break;
-        case 2: G32(p + 8) = h->align; break;
-        case 3: G32(p + 8) = (uint32_t)h->address; break;
-        case 4: G32(p + 8) = h->allocated ? 0x40000000 : 0; break;   /* heap: IOVMM */
-        case 5: G32(p + 8) = h->kind; break;
-        case 6: G32(p + 8) = 0; break;
-        default: return NV_BAD_PARAMETER;
+        if (!h) { UNLOCK(); return NV_BAD_VALUE; }
+        switch (param) {
+        case 1: out = h->size; break;
+        case 2: out = h->align; break;
+        case 3: out = (uint32_t)h->address; break;
+        case 4: out = h->allocated ? 0x40000000 : 0; break;   /* heap: IOVMM */
+        case 5: out = h->kind; break;
+        case 6: out = 0; break;
+        default: rc = NV_BAD_PARAMETER; break;
         }
-        return NV_OK;
+        UNLOCK();
+        if (rc == NV_OK) G32(p + 8) = out;
+        return rc;
     }
     case 0x0E: {   /* GET_ID {u32 id out; u32 handle} */
+        LOCK();
         Handle *h = handle(G32(p + 4));
-        if (!h) return NV_BAD_VALUE;
-        G32(p) = h->id;
+        if (!h) { UNLOCK(); return NV_BAD_VALUE; }
+        uint32_t id = h->id;
+        UNLOCK();
+        G32(p) = id;
         return NV_OK;
     }
     }
@@ -409,20 +432,27 @@ static uint32_t ioctl_as_gpu(uint32_t nr, uint64_t p, uint64_t size) {
         if (flags & 0x100) {   /* REMAP: a range of an existing mapping gets another kind (NVN does this for compressed
                                   depth textures: refused, nvnTextureInitialize fails and the game draws its rain
                                   occlusion depth to GPU address 0). The memory behind it stays: just check it */
-            const uint64_t va = G64(p + 32);
+            const uint64_t va = G64(p + 32), off = G64(p + 16), sz = G64(p + 24);
             LOCK();
             const int i = map_floor(va);
-            const int ok = i >= 0 && va + G64(p + 16) + G64(p + 24) <= maps[i].va + maps[i].size;
+            int ok = 0;
+            if (i >= 0 && va >= maps[i].va) {
+                const uint64_t avail = maps[i].va + maps[i].size > va ? maps[i].va + maps[i].size - va : 0;
+                ok = off <= avail && sz <= avail - off;
+            }
             UNLOCK();
             MAP_LOG("nvdrv: remap GPU %#llx +%#llx size %#llx kind %#x: %s", (unsigned long long)va,
-                    (unsigned long long)G64(p + 16), (unsigned long long)G64(p + 24), G32(p + 4), ok ? "ok" : "no mapping");
+                    (unsigned long long)off, (unsigned long long)sz, G32(p + 4), ok ? "ok" : "no mapping");
             return ok ? NV_OK : NV_BAD_VALUE;
         }
-        Handle *h = handle(G32(p + 8));
-        if (!h) return NV_BAD_VALUE;
         uint64_t off = G64(p + 16), sz = G64(p + 24);
-        if (!sz) sz = h->size - off;
         LOCK();
+        Handle *h = handle(G32(p + 8));
+        if (!h) { UNLOCK(); return NV_BAD_VALUE; }
+        if (!sz) {
+            if (off > h->size) { UNLOCK(); return NV_BAD_VALUE; }
+            sz = h->size - off;
+        }
         uint64_t va = (flags & 1) ? G64(p + 32) : va_alloc(sz, G32(p + 12) ? G32(p + 12) : 0x10000);
         MAP_LOG("nvdrv: map buffer ex flags %#x kind %#x handle align %#x page size %#x size %#llx -> %#llx", flags,
                 G32(p + 4), h->align, G32(p + 12), (unsigned long long)sz, (unsigned long long)va);
@@ -441,10 +471,10 @@ static uint32_t ioctl_as_gpu(uint32_t nr, uint64_t p, uint64_t size) {
     }
     case 0x14: {               /* REMAP: an array of {u16 flags, kind; u32 handle, handle_offset_bp, as_offset_bp, big_pages} */
         for (uint64_t e = p; e + 20 <= p + size; e += 20) {
-            Handle *h = handle(G32(e + 4));
             uint64_t bp = 0x10000;
             uint64_t va = (uint64_t)G32(e + 12) * bp, sz = (uint64_t)G32(e + 16) * bp;
             LOCK();
+            Handle *h = handle(G32(e + 4));
             if (h) map_add(va, sz, h->address + (uint64_t)G32(e + 8) * bp);
             else map_remove(va);   /* handle 0: unmap (sparse) */
             UNLOCK();
