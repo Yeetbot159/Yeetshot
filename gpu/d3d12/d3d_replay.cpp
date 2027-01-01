@@ -69,7 +69,7 @@ namespace {
 
 // A memory operation of the GPU's timeline, done on the CPU once the GPU passed the work before it
 struct Deferred {
-    enum Kind : uint8_t { write32, add32, write, copy, fill } kind;
+    enum Kind : uint8_t { write32, add32, write, copy, fill, touch } kind;   // (touch: the GPU wrote it)
     uint32_t value;
     uint64_t dst, size;
     const uint8_t* data;   // (write) the record's bytes: alive until the value they belong to counts as replayed
@@ -390,7 +390,7 @@ void bind(State& s, const nvn_op_hdr* h) {
 
 // ---------------------------------------------------------------- where the replay's time goes (d3d_internal.h, Work)
 
-enum OpKind { kOpDraw, kOpIndexed, kOpIndirect, kOpMesh, kOpDispatch, kOpDispatchIndirect, kOpMaskedClear, kOpLeftOut, kOpKinds };
+enum OpKind { kOpDraw, kOpIndexed, kOpIndirect, kOpMesh, kOpDispatch, kOpDispatchIndirect, kOpMaskedClear, kOpLeftOut, kOpBufferGpu, kOpBufferLate, kOpKinds };
 
 /// A run's start for the frame trace's detail (WorkTotals' runs, replay_cpu, replay_slow, replay_watcher; on once the trace is:
 /// run_detail_on): the replaying thread's cycles and the time stamp counter then, whether the core it began on is of a kind slower
@@ -471,10 +471,10 @@ void work_report() {
         const int64_t* o = work.ops;
         snprintf(line + n, sizeof line - n,
                  "; ops: %lld draws, %lld indexed, %lld indirect, %lld mesh, %lld dispatches, %lld indirect dispatches, "
-                 "%lld masked clears; %lld draws and dispatches left out",
+                 "%lld masked clears; %lld draws and dispatches left out; %lld buffer copies and clears on the GPU, %lld that could not be",
                  (long long)o[kOpDraw], (long long)o[kOpIndexed], (long long)o[kOpIndirect], (long long)o[kOpMesh],
                  (long long)o[kOpDispatch], (long long)o[kOpDispatchIndirect], (long long)o[kOpMaskedClear],
-                 (long long)o[kOpLeftOut]);
+                 (long long)o[kOpLeftOut], (long long)o[kOpBufferGpu], (long long)o[kOpBufferLate]);
         log_long(line + rings);   // (in pieces: the host cuts a line at 1 KB, and in a town the rings' part was cut off)
     }
     work = WorkWindow{};
@@ -497,6 +497,38 @@ bool only_draws(uint32_t op) {
     }
 }
 
+buffer_copy::Late late;   // (replay_mu) the CPU's late reads and writes of the stream, but the uniform updates' (ub_late)
+// (RX_D3D12_GPU_COPIES, asked once) the buffer copies and the larger clears on the GPU, in the stream's order
+bool gpu_copies_on() {
+    static const bool on = [] {
+        const bool v = env_on("RX_D3D12_GPU_COPIES");
+        if (v) logf("d3d12: RX_D3D12_GPU_COPIES: buffer copies, and clears past %llu bytes, are made on the GPU in the stream's order",
+                    (unsigned long long)buffer_copy::kSmallClear);
+        return v;
+    }();
+    return on;
+}
+
+// doc: docs/d3d12.md#53-buffer-copies-in-the-streams-order
+// A copy (src) or clear (src 0: to value) of the stream: recorded on the GPU, or the CPU's once the GPU passed the submit
+void buffer_op(Pending& p, uint64_t dst, uint64_t src, uint64_t n, uint32_t value) {
+    if (gpu_copies_on() && (src || n > buffer_copy::kSmallClear)) {
+        const uint64_t done = completed.load();
+        const auto waits = [&](uint64_t lo) { return late.over(lo, n, done) || ub_late(lo, lo + n); };
+        if (!waits(dst) && !(src && waits(src)) && (src ? buffer_copy_gpu(dst, src, n) : buffer_clear_gpu(dst, n, value))) {
+            work.ops[kOpBufferGpu]++;
+            p.retire->ops.push_back({Deferred::touch, 0, dst, n, nullptr, 0});
+            return;
+        }
+        work.ops[kOpBufferLate]++;
+    }
+    p.retire->ops.push_back({src ? Deferred::copy : Deferred::fill, value, dst, n, nullptr, src});
+    if (gpu_copies_on()) {
+        late.add(p.value, dst, n);
+        if (src) late.add(p.value, src, n);
+    }
+}
+
 void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
     struct Done {   // (however it ends: what it stored is settled by the next op or present that uses it, d3d_texture.cpp ints_settle)
         ~Done() { ops_done++; }
@@ -511,6 +543,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         if (const auto* s = payload<nvn_p_signal>(h)) {   // (mode 0 WRITE, 1 ADD: the add is the GPU's, on memory, when it gets there)
             events[s->gpu] = s->mode == 1 ? event_value(s->gpu) + s->value : s->value;
             p.retire->ops.push_back({s->mode == 1 ? Deferred::add32 : Deferred::write32, s->value, s->gpu, 4, nullptr, 0});
+            if (gpu_copies_on()) late.add(p.value, s->gpu, 4);
         }
         break;
     case NOP_REPORT_COUNTER:
@@ -525,7 +558,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
                 logf("d3d12: buffer copy %#llx -> %#llx, %#llx bytes", (unsigned long long)c->src, (unsigned long long)c->dst,
                      (unsigned long long)c->size);
             homes_stream_write(c->dst, c->size, "a buffer copy (on the CPU, once the GPU passed the work before it)");
-            p.retire->ops.push_back({Deferred::copy, 0, c->dst, c->size, nullptr, c->src});
+            buffer_op(p, c->dst, c->src, c->size, 0);
         }
         break;
     case NOP_UPDATE_UB:
@@ -547,7 +580,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
             homes_stream_write(c->dst, c->size, c->size <= 256 ? "a buffer clear (on the CPU, now and once the GPU passed the work before it)"
                                                                : "a buffer clear (on the CPU, once the GPU passed the work before it)");
             if (c->size <= 256) fill_memory(c->dst, c->size, c->value);   // (as the Vulkan back end: small ones in stream order too)
-            p.retire->ops.push_back({Deferred::fill, c->value, c->dst, c->size, nullptr, 0});
+            buffer_op(p, c->dst, 0, c->size, c->value);
         }
         break;
     case NOP_RENDER_ENABLE:
@@ -956,6 +989,7 @@ void apply(const Retire& r) {
         case Deferred::write: host->gpu_write(d.dst, d.data, d.size); break;
         case Deferred::copy: copy_memory(d.dst, d.src, d.size); break;
         case Deferred::fill: fill_memory(d.dst, d.size, d.value); break;
+        case Deferred::touch: memory_touch(d.dst, d.dst + d.size); break;
         }
         // (the draws recorded meanwhile read guest memory as it is: their lists' uniform copies over these bytes are made
         // again. Not a uniform update's: its overlay showed them its bytes since its op, until this write put them there)

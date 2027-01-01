@@ -213,6 +213,20 @@ public:
         third(lo, hi);
     }
 
+    /// mark, for work that is not a shader's: only while half the third copies stay for theirs. false: nothing is marked. In ranges
+    /// retired brings back before the game hears of them, however large it is
+    bool mark_spare(uint64_t lo, uint64_t hi, uint64_t value) {
+        lo &= ~(kPage - 1), hi = (hi + kPage - 1) & ~(kPage - 1);
+        {
+            const Front lk(*this);
+            uint64_t need = 0, held = 0;
+            each(lo, hi, [&](Run& r, uint64_t p) { held += kPage, need += r.base[(p - r.lo) / kPage] ? 0 : kPage; });
+            if (held != hi - lo || (need && bases + need > cap / 2)) return false;
+        }
+        for (uint64_t p = lo; p < hi; p += kSmall) mark(p, std::min(hi, p + kSmall), value);
+        return true;
+    }
+
     /// Guest memory one pass over the CPU's writes was told has memory behind it: held_at walks all that is alike from a page on
     /// (Windows, page by page), and asked for every written run it was most of what a pass took. Only what is held is kept, and
     /// for one pass: a page the game frees meanwhile is committed again by the read, as one freed just after the question is

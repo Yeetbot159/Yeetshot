@@ -80,14 +80,15 @@ LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
 #define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 #define NEED(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); stop(1); } } while (0)
 
-// ---- the made-up game's memory: a 4 GB window with one pool committed ----
-constexpr uint64_t kWindow = 1ull << 32, kPool = 0x10000000, kPoolSize = 64ull << 20;
+// ---- the made-up game's memory: a 4 GB window with a pool committed, and two small ones that only the buffer copies use ----
+constexpr uint64_t kWindow = 1ull << 32, kPool = 0x10000000, kPoolSize = 64ull << 20, kSmallPool = 1 << 20;
+constexpr uint64_t kSecond = kPool + kPoolSize, kThird = kSecond + kSmallPool, kPoolsEnd = kThird + kSmallPool;
 uint8_t* guest;
 uint8_t* guest_base() { return guest; }
 uint64_t guest_size() { return kWindow; }
 uint8_t* gpu_ptr(uint64_t at, uint64_t* avail) {
-    const bool in = at >= kPool && at < kPool + kPoolSize;
-    if (avail) *avail = in ? kPool + kPoolSize - at : 0;
+    const bool in = at >= kPool && at < kPoolsEnd;
+    if (avail) *avail = in ? kPoolsEnd - at : 0;
     return in ? guest + at : nullptr;
 }
 uint64_t gpu_guest(uint64_t at) { return at < kWindow ? at : 0; }
@@ -106,8 +107,9 @@ int gpu_write(uint64_t at, const void* from, uint64_t n) {
 int64_t collect_written(uint32_t** pages) { return *pages = nullptr, 0; }
 int64_t collect_written_in(const uint64_t (*)[2], int, uint32_t** pages) { return *pages = nullptr, 0; }
 int gpu_pools(uint64_t (*to)[2], int max) {
-    if (max > 0) to[0][0] = kPool, to[0][1] = kPoolSize;
-    return 1;
+    const uint64_t all[3][2] = {{kPool, kPoolSize}, {kSecond, kSmallPool}, {kThird, kSmallPool}};
+    memcpy(to, all, sizeof all[0] * size_t(max < 0 ? 0 : max < 3 ? max : 3));
+    return 3;
 }
 int64_t now_ns() {
     LARGE_INTEGER a, f;
@@ -534,14 +536,14 @@ int main(int argc, char** argv) {
     if (argc < 2) return out("the folder with the renderer?"), 2;
     own_swapchain = argc > 2 && !strcmp(argv[2], "--own-swapchain");
     guest = static_cast<uint8_t*>(VirtualAlloc(nullptr, kWindow, MEM_RESERVE, PAGE_READWRITE));
-    NEED(guest && VirtualAlloc(guest + kPool, kPoolSize, MEM_COMMIT, PAGE_READWRITE));
+    NEED(guest && VirtualAlloc(guest + kPool, kPoolsEnd - kPool, MEM_COMMIT, PAGE_READWRITE));
 
     // what the launcher's play() sets, then the console's limits: shader model 6.4, no GPU upload heap, copies of the pools,
     // no format casting
     for (const auto& [name, value] : lx::modules::renderer_memory_env(lx::modules::Renderer::d3d12))
         set_env(name.c_str(), value.c_str());
     for (const auto& [name, value] : {std::pair{"RX_D3D12", "1"}, {"RX_D3D12_FAKE_SHADER_MODEL", "4"}, {"RX_D3D12_FRAMEGEN_STILL", "1"}, {"RX_D3D12_NO_GPU_UPLOAD", "1"},
-                                      {"RX_D3D12_COPY_POOLS", "1"}, {"RX_D3D12_FAKE_WAVES", "32"}, {"RX_D3D12_NO_CASTING", "1"}})
+                                      {"RX_D3D12_COPY_POOLS", "1"}, {"RX_D3D12_FAKE_WAVES", "32"}, {"RX_D3D12_NO_CASTING", "1"}, {"RX_D3D12_GPU_COPIES", "1"}})
         set_env(name, value);
     dxgi_hook();
     lx::modules::Config cfg;
@@ -858,6 +860,104 @@ int main(int argc, char** argv) {
                 }
                 id++;
             }
+    }
+    // the game's buffer copies and clears are in the stream's order (RX_D3D12_GPU_COPIES): a draw takes its corners from where one put
+    // them just before it, and the clear after it does not take them away. The corners go on to a third place, which the game reads
+    {
+        const uint32_t place[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                                  0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                                  0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+        const uint32_t white[] = {0x00007802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R0, 1
+                                  0x00017802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R1, 1
+                                  0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
+                                  0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
+                                  0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+        const uint64_t at = kPool + 0x3b00000, from = at + 0x8000, used = at + 0x18000, on = at + 0x28000;
+        constexpr uint64_t kBytes = 1024;
+        nvn_prog prog{};
+        prog.magic = 1, prog.nstage = 2, prog.serial = 5000;
+        const auto stage = [&](int k, uint32_t type, const uint32_t* code, uint32_t n) {
+            MadeUp m(0);
+            uint8_t b[0x80 + sizeof white]{};
+            const uint32_t header = (type == 5 ? 2 : 1) | 3 << 5 | type << 10, bytes = 0x80 + n, all = 15;
+            memcpy(b, &header, 4), memcpy(b + 0x80, code, n);
+            if (type == 5) memcpy(b + 0x48, &all, 4);   // (it writes target 0's four channels)
+            for (const int o : {0x38, 0x40, 0x44}) memcpy(m.control + o, &bytes, 4);
+            memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+            const uint16_t which = uint16_t(k);
+            memcpy(m.control + 0x56, &which, 2);
+            const uint64_t here = at + uint64_t(k) * 0x4000;
+            memcpy(guest + here, m.control, sizeof m.control), memcpy(guest + here + 0x1000, b, sizeof b);
+            prog.sd[k] = {here + 0x1000, here};
+        };
+        stage(0, 1, place, sizeof place), stage(1, 5, white, sizeof white);
+        float corners[kBytes / 4]{};   // (a triangle over all of the picture, then zeros: nothing)
+        const float three[12] = {-1, -1, 0.5f, 1, 3, -1, 0.5f, 1, -1, 3, 0.5f, 1};
+        memcpy(corners, three, sizeof three);
+        struct Way {
+            uint64_t src;
+            bool cleared;   // (the clear comes before the draw, and the copy after it)
+            const char* what;
+        };
+        const Way ways[] = {{from, false, "a copy within a pool"}, {kSecond + 0x100, false, "a copy from a pool the GPU has not used"},
+                            {kThird + 0x100, false, "a copy from another pool"}, {from, true, "a clear"}};
+        // (all the game writes, before the first use: no host says here what the CPU writes later)
+        for (const Way& w : ways) memcpy(guest + w.src, corners, kBytes);
+        for (uint32_t i = 0; i < std::size(ways); i++) {
+            const Way& w = ways[i];
+            const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+            Commands c;
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &shown;
+            c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {0, 0, 1, 1}});
+            c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 1280, 720}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 1280, 720});
+            c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+            const auto state = [&c](int kind, const auto& st) {
+                nvn_p_bind_state b{};
+                b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+                c.add(NOP_BIND_STATE, b);
+            };
+            nvn_poly_st filled{};
+            filled.mode = NVN_POLYGON_MODE_FILL;
+            state(4, filled), state(5, nvn_ds_st{}), state(2, nvn_chmask_st{15});
+            nvn_va_st attribute{};
+            attribute.fmt = NVN_FORMAT_RGBA32F;
+            nvn_p_bind_vattr va{0, 1, {}};
+            memcpy(&va.st[0], &attribute, 4);
+            c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{16, 0}}});
+            c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 3});
+            const auto draw = [&c](uint64_t corners_at) {
+                nvn_p_bind_vbuf vb{};
+                vb.n = 1, vb.r[0].address = corners_at, vb.r[0].size = kBytes;
+                c.add(NOP_BIND_VBUF, vb), c.add(NOP_DRAW, nvn_p_draw{NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 3, 0, 1});
+            };
+            const nvn_p_clear_buf clear{used, kBytes, 0, 0};
+            const nvn_p_copy_bb copy{w.src, used, kBytes};
+            if (w.cleared) c.add(NOP_CLEAR_BUF, clear);
+            else c.add(NOP_COPY_B2B, copy);
+            draw(used);
+            c.add(NOP_COPY_B2B, nvn_p_copy_bb{used, on + i * kBytes, kBytes});
+            if (w.cleared) c.add(NOP_COPY_B2B, copy);
+            else c.add(NOP_CLEAR_BUF, clear);
+            draw(w.src == kThird + 0x100 ? kThird + 0x8000 : used + kBytes);   // (zeros: nothing. The GPU uses the third pool from now on)
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            const uint32_t want = w.cleared ? 0xFFFF0000 : 0xFFFFFFFF;
+            bool ok = false;
+            for (int go = 0; go < 60 && (go < 3 || !ok); go++) {   // (the first time its pipeline is made on another thread, and the pools are opened)
+                if (go) Sleep(20);
+                const int crop[4] = {0, 0, 1280, 720};
+                s.r->nvn_submit_q(&handle, 1, 1), s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                ok = last_pixel[0] == want && last_pixel[1] == want;
+            }
+            const uint8_t none[kBytes]{};
+            const void *const before = w.cleared ? static_cast<const void*>(none) : corners, *const after = w.cleared ? static_cast<const void*>(corners) : none;
+            const bool sent = !memcmp(guest + on + i * kBytes, before, kBytes), left = !memcmp(guest + used, after, kBytes);
+            printf("%s%s before a draw of it: %08x and %08x%s\n", ok && sent && left ? "" : "FAILED: ", w.what, last_pixel[0], last_pixel[1],
+                   !sent ? ", the copy after it wrong in memory" : left ? "" : ", what came last not in memory");
+            if (!ok || !sent || !left) failures++;
+        }
     }
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right

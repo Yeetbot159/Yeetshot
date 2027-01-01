@@ -1094,6 +1094,33 @@ void pool_spans(std::vector<VaSpan>& out) {
     }
 }
 
+buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi) {
+    using buffer_copy::Held;
+    static const bool off = env_on("RX_D3D12_NO_INPLACE");
+    if (off || hi <= lo || hi > kVirtualBase || dev.lost) return Held::None;
+    pools_refresh();
+    uint64_t start = 0, end = 0;
+    {
+        std::shared_lock lk(pools_mu);
+        const Pool* p = pool_of(lo);
+        if (!p) return Held::None;
+        start = p->lo, end = p->hi;
+    }
+    if (hi > end) return Held::Part;   // (from one pool into the next)
+    std::shared_lock lk(opened_mu);
+    const auto it = opened.find(start);
+    if (it == opened.end()) return Held::None;
+    const Opened& o = *it->second;
+    if (!opened_to(o, end)) return Held::Part;   // (the pool grew: it opens again at its next use)
+    if (!o.split) return Held::All;
+    bool any = false;
+    for (const auto& r : o.subs) {
+        if (r->lo <= lo && hi <= r->hi) return Held::All;
+        any |= r->lo < hi && lo < r->hi;
+    }
+    return any ? Held::Part : Held::None;
+}
+
 bool inplace_covers(uint64_t lo, uint64_t hi) {
     if (hi <= lo) return false;   // (empty: covers nothing, as vk_memory.cpp's memory_guest_imported; the host asks none)
     std::shared_lock lk(opened_mu);
@@ -1400,6 +1427,28 @@ void ub_update(uint64_t value, uint64_t dst, uint64_t n, const void* data) {
     ub_lo = std::min(ub_lo, dst), ub_hi = std::max(ub_hi, dst + n);
 }
 
+bool ub_late(uint64_t lo, uint64_t hi) {
+    if (overlays.empty() || lo >= ub_hi || hi <= ub_lo) return false;
+    prune();
+    return std::any_of(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.dst < hi && lo < o.dst + o.data.size(); });
+}
+
+namespace {
+const MkwVkHost* copy_orig_host = nullptr;   // (copy_pools_decide: the host behind this file's own reads and writes)
+}  // namespace
+
+void memory_touch(uint64_t lo, uint64_t hi) {
+    // (in the pools' copies the GPU's words are in guest memory by now: copy_pools_retired)
+    const MkwVkHost* const h = copy_orig_host ? copy_orig_host : host;
+    if (!h->mark_written || !h->gpu_ptr) return;
+    for (uint64_t p = lo, avail = 0; p < hi; p += avail) {
+        const uint8_t* const at = h->gpu_ptr(p, &avail);
+        if (!at || !avail) return;
+        avail = std::min(avail, hi - p);
+        h->mark_written(at, avail);
+    }
+}
+
 /// (replay_mu, through homes_collected) What the CPU wrote since collection `before`: into the pools' copies, and the split pools
 /// opened further where the game came to use more of them
 void copy_pools_collected(uint32_t before) {
@@ -1443,6 +1492,8 @@ void copy_pools_mark(uint64_t lo, uint64_t hi) {
     if (copy_pools()) copies().mark(lo, hi, dev.signaled + 1);
 }
 
+bool copy_pools_mark_spare(uint64_t lo, uint64_t hi) { return !copy_pools() || copies().mark_spare(lo, hi, dev.signaled + 1); }
+
 void copy_pools_retired(uint64_t value) {
     if (copy_pools()) copies().retired(value);
 }
@@ -1463,8 +1514,6 @@ void copy_pools_idle() {
 bool copy_pools_on() { return copy_pools(); }
 
 namespace {
-const MkwVkHost* copy_orig_host = nullptr;
-
 int copy_host_read(uint64_t gpu, void* dst, uint64_t n) {
     const int got = copy_orig_host->gpu_read(gpu, dst, n);
     if (got && n && gpu < kVirtualBase && copies().shared(gpu, gpu + n)) copies().overlay(gpu, static_cast<uint8_t*>(dst), n);

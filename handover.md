@@ -61,6 +61,11 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12: the game's buffer copies and larger clears can be made on the GPU, in the stream's order. Off; not tried in the game.**
+  - They were made by the CPU after the whole submit, so a draw after one read the old bytes. `RX_D3D12_GPU_COPIES=1` records them (`d3d_buffer_copy.h`, `d3d_draw.cpp` `buffer_copy_gpu`, `d3d_replay.cpp` `buffer_op`; docs/d3d12.md section 5.3). What can't go there stays late, and nothing overtakes it.
+  - Tests: `tests/test_d3d12_buffer_copy.py` (which way each goes, the third copies' share), and the renderer test draws from corners copied in just before: right on Wine with vkd3d-proton and llvmpipe, and wrong there without the switch.
+  - Not run: Windows, a real GPU, a console, pools opened in place, VRAM mirrors, an indirect dispatch whose counts were copied (vkd3d-proton there can't make its command signature).
+  - Next: a run in the game with the switch on. The replay's line ends with `N buffer copies and clears on the GPU, M that could not be`. If the picture is right and M is small, turn it on by default.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
