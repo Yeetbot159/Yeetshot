@@ -3370,7 +3370,12 @@ std::atomic<uint64_t (*)()> console_bytes{nullptr};       // (longshot_d3d12_mem
 void console_count() {
     if (uint64_t (*const ask)() = console_bytes.load(std::memory_order_acquire)) memory.count(MemoryCount::kConsole, ask);
 }
-void own_count() { memory.count(MemoryCount::kOwn, private_commit_bytes); }
+/// The process's own count, where the console says nothing (console_count first): walking the address space holds off whoever allocates
+/// meanwhile, and near the limit it was walked twice a second for a count that is the smaller one. In a Series S's log the pools'
+/// openings and the collections, which allocate, had pauses of 90 to 190 ms in nearly every 5 s from there on, and none before
+void own_count() {
+    memory.count(MemoryCount::kOwn, [] { return memory.of(MemoryCount::kConsole) ? uint64_t{0} : private_commit_bytes(); });
+}
 void pool_gone(uint64_t bytes) { memory.gone(bytes); }
 std::atomic<bool> own_wanted{false};                      // (memory_room: hard_limit_level's thread counts at once)
 
@@ -3410,8 +3415,8 @@ uint64_t hard_limit_mb() {
     return mb;
 }
 
-/// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): d3d_pressure.h's level. The sweep takes ~50 ms with 5,000 regions, so a thread of
-/// its own samples it every 2 s, every half near the limit: no frame is held while it runs, and the governor sees a sample at
+/// (RX_D3D12_HARD_LIMIT_MB=<n>, e.g. 5000): d3d_pressure.h's level. Where the console does not say what is in use, the sweep
+/// (own_count) takes ~50 ms with 5,000 regions, so a thread of its own samples it every 2 s, every half near the limit: no frame is held while it runs, and the governor sees a sample at
 /// most that old. The same thread gives the heaps' free memory back while the level is not 0, every 10 s
 int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
     const uint64_t limit_mb = hard_limit_mb();
@@ -3422,8 +3427,8 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
             bool said = false;
             uint64_t told_mb = 0;
             for (;;) {
-                own_count();
                 console_count();
+                own_count();
                 const uint64_t mb = memory.now() >> 20;
                 // (each 100 MB more near the limit, a line of its own: past what the console allows it closes the app at once, and
                 // the log's last lines are all that says why)
@@ -3499,7 +3504,7 @@ uint64_t process_memory_mb() { return hard_limit_mb() ? memory.now() >> 20 : 0; 
 uint64_t memory_recount_mb() {
     if (!hard_limit_mb()) return 0;
     heaps_give_back();
-    own_count(), console_count();
+    console_count(), own_count();
     return process_memory_mb();
 }
 uint64_t memory_limit_mb() { return hard_limit_mb(); }

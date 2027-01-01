@@ -75,6 +75,11 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Pauses of 90 to 190 ms near the memory limit: the likely cause taken out, not measured on a console.** In the Series S log of 4.4.0.197 the pools' openings and the collections, which allocate, have one in nearly every
+  5 s once some 4.9 GB are in use, and none before. There the renderer's thread walked the whole address space up to twice a second to count the process's own memory; Windows walks a region page by page and holds off who allocates.
+  Where the console says what is in use (microseconds, and the larger count) it is not walked any more (`own_count`, `test_d3d12_memory_sweep.py`). **Next:** `longest` of `pools opened in place` and `collections` in the lines
+  `the replay's last 5.0 s` should stay under some 20 ms; if not, look at `heaps_give_back` (every 10 s, all heaps) and the system's own resource creation. `the process's own count` reads 0 in the log now: right.
+- Seen in the same log, open: at the limit some 500 textures at a time find no room (1.39 million refusals), so things are missing or wrong there: less memory in use is what helps most.
 - **The white haze (the owner's photo of Kokiri Forest, fog, sky and ground nearly white): a cause in the code found and fixed, not seen on a console yet.**
   - The game's fog looks its light probes up through a pointer with no size, up to ~130 MB past it; where such a read is past what is bound it gets 0 and the fog an overbright constant, *the white haze*
     (known from Vulkan: `gpu/vk/vk_draw.cpp`, at `bare_read`). On a console a pool is open in parts, and a view ends with its part: the 149 MB pool was in 33 since its blocks of zeros are left out (`ddd07622`, 1 January), and before

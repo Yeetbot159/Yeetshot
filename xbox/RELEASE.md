@@ -28,6 +28,7 @@ None of these was seen on a console yet.
 - **Draws whose size the GPU works out itself** are drawn. No log has shown the game using one yet.
 
 ## Memory
+- **Fewer short freezes when memory is nearly full** (we think): the count of the memory in use held up everything else for a tenth of a second at a time.
 - **About 36 MB less in use on a console:** the texture decoder kept 32 MB for good and now begins with 4, and a table of addresses lost 8 MB that were never used.
 - `longshot_log.txt` says every minute how much memory is held in small, middle and large pieces, to find what else can go.
 
