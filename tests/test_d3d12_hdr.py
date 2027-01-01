@@ -114,8 +114,8 @@ int main() {
     {   // the rows' values, and a part of a larger picture
         LsSettings s{};
         s.hdr_paper_white = 200, s.hdr_peak_brightness = 1000, s.hdr_contrast = 150;
-        const d3d::HdrPush p = d3d::hdr_push(s, 64, 0, 1280, 720, 2048, 1440);
-        CHECK(p.uv[0] == 64 / 2048.0f && p.uv[1] == 0 && p.uv[2] == 1344 / 2048.0f && p.uv[3] == 0.5f);
+        const d3d::HdrPush p = d3d::hdr_push(s, 64, 72, 1280, 720, 2048, 1440);
+        CHECK(p.uv[0] == 64 / 2048.0f && std::fabs(p.uv[1] - 0.05f) < 1e-6f && p.uv[2] == 1344 / 2048.0f && std::fabs(p.uv[3] - 0.55f) < 1e-6f);
         CHECK(p.white == 200 && p.peak == 1000 && p.contrast == 1.5f && p.mode == 0 && p.exposure == 1 && sizeof p == 48);
         s = {};   // (rows never filled: no division by a white of 0 in the pass)
         const d3d::HdrPush none = d3d::hdr_push(s, 0, 0, 1, 1, 0, 0);
@@ -128,8 +128,8 @@ int main() {
               int(Tv::on) == int(d3d::HdrScreen::on) && int(Tv::refused) == int(d3d::HdrScreen::refused));
         const hdr::Mode now{3840, 2160, 59.94, false, true};
         const std::vector<hdr::Mode> modes{{3840, 2160, 59.94, false, true}, {1920, 1080, 59.94, true, true}, {3840, 2160, 119.88, true, true},
-                                           {3840, 2160, 60.0, true, true}, {3840, 2160, 59.94, true, false}, {3840, 2160, 59.9401, true, true}};
-        CHECK(hdr::pick(modes, now) == 5 && hdr::pick({modes.begin(), modes.end() - 1}, now) == -1 && hdr::pick({}, now) == -1);
+                                           {3840, 2160, 60.0, true, true}, {3840, 2160, 59.94, true, false}, {3840, 1600, 59.94, true, true}, {3840, 2160, 59.9401, true, true}};
+        CHECK(hdr::pick(modes, now) == 6 && hdr::pick({modes.begin(), modes.end() - 1}, now) == -1 && hdr::pick({}, now) == -1);
         hdr::Screen s;
         CHECK(s.now() == Tv::none && !s.want(false) && !s.wanted());
         CHECK(s.want(true) && !s.want(true) && s.wanted());   // (asked at each present: the console once)
