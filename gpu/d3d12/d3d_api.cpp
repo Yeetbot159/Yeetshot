@@ -9,6 +9,7 @@
 // the ones the host checks for null (host/rx_backend.c). Intel XeSS's (d3d_temporal.cpp) answers the host's camera jitter, and
 // with its Native AA the 3D's scale.
 #include "d3d_draw.h"
+#include "d3d_effects.h"
 #include "d3d_ends.h"
 #include "d3d_options.h"
 #include "d3d_prepare.h"
@@ -264,8 +265,13 @@ int api_renderer_status(LsRendererStatus* out) {
     settings_status(out);   // (the 3D's scale: the Render resolution and Upscaler rows)
     return 1;
 }
-int api_renderer_action(const LsRendererAction*) { return 0; }
-int api_renderer_effects(const char*, LsEffectStatus*, int) { return 0; }
+// (of the game's actions, the player's switch of a mod's effect in the Mods tab: key the mod's id, value the effect's place)
+int api_renderer_action(const LsRendererAction* a) {
+    if (!a || a->size != sizeof(LsRendererAction) || a->layout != LS_CAPS_LAYOUT) return -2;
+    if (a->kind != LS_ACTION_EFFECT || !a->key || !*a->key) return 0;
+    return effects_player(a->key, a->value, a->on != 0) ? 1 : -2;
+}
+int api_renderer_effects(const char* mod, LsEffectStatus* out, int cap) { return effects_of(mod, out, cap); }
 int api_output_preview(int, uint32_t, uint32_t) { return 0; }
 int api_startup_view(LsStartupView*) { return 0; }
 int api_frame_stats(LsFrameStats* out, int detail) { return frame_stats(out, detail); }
