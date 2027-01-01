@@ -30,6 +30,9 @@ using namespace d3d;
 static bool full = false;
 namespace d3d {
 bool temporal_full_scale() { return full; }
+static int stands_for = -1, stands_at = 0;
+bool drs_allowed() { return true; }
+int drs_resolution(int upscaler) { return upscaler == stands_for ? stands_at : 0; }
 void logf(const char*, ...) {}
 }
 static const MkwVkHost the_host{[](uint32_t* w, uint32_t* h) { *w = 1280, *h = 720; }};
@@ -61,7 +64,12 @@ int main() {
     NEED(scale(3, 6) == 3333 && options_fsr3() && scale(3, 3) == 6667);   // (AMD FSR 3.1's own steps, which it draws here)
     NEED(scale(2, 4) == 5000);    // (a saved DLAA, which is not here: the game's own draws, at the row's share)
     NEED(scale(0, 0) == 10000 && scale(0, 99) == 10000);   // (Auto: whole, as it was)
+    stands_for = 0, stands_at = 4;   // (dynamic resolution: where it stands for this upscaler, and no say over a fixed share)
+    NEED(scale(0, 0) == 5000 && scale(1, 0) == 5000 && scale(3, 0) == 10000 && scale(0, 2) == 7500);
+    stands_for = 3, stands_at = 7;
+    NEED(scale(3, 0) == 4167 && scale(0, 0) == 10000);   // (42 %, which is no step of the row's own: 5 twelfths)
     full = true;
+    NEED(scale(3, 0) == 10000);
     NEED(scale(0, 4) == 10000);   // (XeSS's Native AA)
     full = false;
     NEED(scale(6, 4) == 5000 && options_upscaler_off());

@@ -61,6 +61,11 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12: Render resolution on Auto steps the 3D's size by the GPU's time. Not tried in the game.**
+  - Auto drew the whole size all the time. It now uses the Vulkan back end's controller (`gpu/vk/drs.h`) on the lists' GPU time, about once a second (`gpu/d3d12/d3d_drs.cpp`; docs/d3d12.md section 9.1). Only players who chose Auto get it: the two console modes set a fixed share. Off with `RX_D3D12_DRS=0`.
+  - Tests: `tests/test_d3d12_dynamic_resolution.py` plays made-up presents through it. `tests/test_d3d12_render_resolution.py` has what the host is told.
+  - The built renderer, under Wine on a software GPU with frames of about 390 ms, went from 100% to 50% within four seconds. `tests/test_stack_ran_out.py` fails on that Linux machine with and without this change.
+  - Not run: the game, a console, Windows, a real GPU. Next: a run on Auto in a heavy place. The log has a line for each step (`d3d12: dynamic resolution: 100% -> 75%`). Look at the memory too: each size has render targets of its own until the old ones go.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.

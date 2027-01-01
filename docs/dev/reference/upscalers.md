@@ -323,7 +323,7 @@ upscaler's own smoothing stays, the FXAA of the gameplay network's stand-in with
 The Direct3D 12 back end does the same for the row's Off (`game_aa_left_out` in `gpu/d3d12/d3d_draw.cpp`); no engine leaves
 the pass out there. It reads the Upscaler, Render resolution and Anti-aliasing rows in `d3d_settings.cpp`. Its Upscaler
 knows Off (a plain linear stretch), and every other value draws with the stand-in's FXAA. Its Render resolution takes a
-fixed share as here (50 to 67 % drawn up by FSR 1's EASU, `gpu/d3d12/d3d_upscale.cpp`), and at Auto the 3D is drawn at 100 %: the dynamic resolution's steps (`gpu/vk/drs.h`) are not in it.
+fixed share as here (50 to 67 % drawn up by FSR 1's EASU, `gpu/d3d12/d3d_upscale.cpp`), and at Auto it takes the dynamic resolution's steps (`gpu/vk/drs.h`, fed by `gpu/d3d12/d3d_drs.cpp`).
 
 ## Camera jitter
 

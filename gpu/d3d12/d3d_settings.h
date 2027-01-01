@@ -15,10 +15,10 @@ inline int upscaler_here(int upscaler) {
 }
 
 /// The 3D's share of the output the rows ask for, in 1/10000: its twelfth, as the Vulkan back end gives it (vk_drs.cpp
-/// effective_resolution_scale). Auto: the full size (nothing here steps the size as the GPU's time asks, gpu/vk/drs.h)
-inline int settings_scale(const LsSettings& s) {
+/// effective_resolution_scale). Auto: that of automatic, the value it stands at (d3d_drs.h drs_resolution; 0: the full size)
+inline int settings_scale(const LsSettings& s, int automatic = 0) {
     namespace ur = mkwvk::upscaler_rows;
-    const int percent = ur::percent(ur::snap_render(upscaler_here(s.dlss), s.resolution));
+    const int fixed = ur::percent(ur::snap_render(upscaler_here(s.dlss), s.resolution)), percent = fixed ? fixed : ur::percent(automatic);
     if (!percent) return 10000;
     return (int)((float)ur::twelfths((float)percent / 100.0f) * 10000.0f / 12.0f + 0.5f);
 }

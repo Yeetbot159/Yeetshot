@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdlib>
 
+#include "d3d_drs.h"
 #include "d3d_internal.h"
 #include "d3d_options.h"
 #include "d3d_settings.h"
@@ -28,7 +29,7 @@ int settings_taken(const LsSettings* now) {
         logf("d3d12: settings: the 3D at %d.%02d %% of the output (Render resolution %d, Upscaler %d)%s; the game's own "
              "anti-aliasing %s",
              share / 100, share % 100, (int)now->resolution, (int)now->dlss,
-             ur::percent(now->resolution) ? "" : ", Auto: no dynamic resolution here", now->game_aa ? "off" : "on");
+             ur::percent(now->resolution) ? "" : drs_allowed() ? ", Auto: lower while the GPU is too slow" : ", Auto: dynamic resolution is off", now->game_aa ? "off" : "on");
     }
     return 1;
 }
@@ -86,7 +87,7 @@ void settings_status(LsRendererStatus* out) {
         return;
     }
     out->dynres = 0;
-    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s);
+    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s, drs_resolution(upscaler_here(s->dlss)));
     static_assert(LS_RES_VALUES == ur::kValues, "LsRendererStatus.render_size: one per Render resolution value");
     uint32_t ow = 0, oh = 0;
     if (mkwvk::host && mkwvk::host->output_picture) mkwvk::host->output_picture(&ow, &oh);
