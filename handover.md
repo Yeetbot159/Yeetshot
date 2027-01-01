@@ -76,7 +76,7 @@ from the game.
   - Memory: 48 MB at most for all their images on a console; CRT with Colour vision takes 3.9 MB at 1280x720, nothing with both rows off.
   - Tested: `test_d3d12_effects.py`, `test_d3d12_effects_shaders.py`, and the two mods' own shaders in `xbox/app/test/test_renderer.cpp` (software device).
   - **Not tested:** in the game, on a real GPU, on a console. What the CRT filters cost a Series S is not known: after 60 frames the log says it (`takes ... ms of GPU time a frame`).
-  - Open: `gfx.effect` and `gfx.programs.afterDraw` (ReShade presets among them) are not drawn on Direct3D 12; their mods are told so.
+  - Open: `gfx.effect` and `gfx.programs.afterDraw` are not drawn on Direct3D 12; their mods are told so. The ReShade preset row (`gpu/vk/reshade`) does nothing there either.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
