@@ -22,6 +22,12 @@ body = vert[vert.index("vec3 skinned("):]
 # (GLSL's swizzles as members of the small vectors below)
 SHADER = re.sub(r"\.(xyz|xy)\b", r".\1()", body).replace("void main()", "void vertex_main()")
 
+# (with the console's memory full the driver's compiler writes to the null it is given: not asked, and the vertex format not given up)
+made = (ROOT / "gpu/d3d12/d3d_actor_motion_gpu.inc").read_text(encoding="utf-8")
+if made.count("CreateGraphicsPipelineState(&") != 1 or not 0 < made.find("!memory_there(pipeline_bytes(v.dxil.size() + f.dxil.size()), 0)) return nullptr;") < made.find(
+        "= made[in.key];") < made.find("CreateGraphicsPipelineState(&"):
+    raise SystemExit("FAIL: actor motion's pipeline is made with no memory left")
+
 PROGRAM = r"""
 #include "gpu/d3d12/d3d_actor_motion.h"
 #include <cmath>

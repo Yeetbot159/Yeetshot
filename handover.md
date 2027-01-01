@@ -83,6 +83,7 @@ from the game.
 - **Characters have their own motion for the upscalers in the Direct3D 12 renderer** (branch `krzysztof/character-motion`, **not run in the game**, on Windows, on a real GPU or on a console).
   - AMD FSR 3.1, XeSS and both frame generations had the camera's motion alone, so what moves by itself left a trail. The scene's skinned draws are now
     kept with their poses and drawn again into the motion image (`d3d_actor_motion.h`, `d3d_actor_motion_gpu.inc`, [the page](docs/d3d12.md#9-upscaling)), by the Vulkan back end's rules. `RX_D3D12_NO_ACTOR_MOTION=1`: as before.
+  - With no memory left for the driver's compiler, a vertex format's pipeline is not made and is asked for again the next frame (as the draws' since the `XBSC_XS.dll` fix).
   - Tests: `test_d3d12_actor_motion.py` and `test_d3d12_actor_motion_shaders.py` (new), and in `xbox/app/test/test_renderer.cpp` a skinned quad of each
     vertex format, and one hidden behind the scene, whose motion is looked at in the picture (software renderer, geometry in place and copied).
   - To look at in the game: Link running and a horse with AMD FSR 3.1, with the switch and without; the log's `actor motion` lines; what it costs in a town.

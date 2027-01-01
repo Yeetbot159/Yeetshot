@@ -42,14 +42,15 @@ struct ActorInputs {
 ID3D12PipelineState* actor_pipeline(const ActorInputs& in, int* few_left) {
     static std::unordered_map<uint64_t, Ref<ID3D12PipelineState>>& made = *new std::unordered_map<uint64_t, Ref<ID3D12PipelineState>>;
     if (const auto it = made.find(in.key); it != made.end()) return it->second.get();
-    if (--*few_left < 0) return nullptr;
+    const Stage &v = actor_vertex.p.stages[0], &f = actor_fragment.p.stages[0];
+    // (none left for the driver's compiler: it writes null and closes the app. Asked again the next frame, not waited for)
+    if (--*few_left < 0 || !memory_there(pipeline_bytes(v.dxil.size() + f.dxil.size()), 0)) return nullptr;
     Ref<ID3D12PipelineState>& pso = made[in.key];
     D3D12_INPUT_ELEMENT_DESC e[5]{};
     for (UINT i = 0; i < 5; i++)
         e[i].SemanticName = "TEXCOORD", e[i].SemanticIndex = i, e[i].Format = in.format[i], e[i].InputSlot = i, e[i].AlignedByteOffset = in.at[i] & 3;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_graphics.get();
-    const Stage &v = actor_vertex.p.stages[0], &f = actor_fragment.p.stages[0];
     d.VS = {v.dxil.data(), v.dxil.size()}, d.PS = {f.dxil.data(), f.dxil.size()};
     d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     d.SampleMask = ~0u;
