@@ -74,6 +74,8 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **GitHub's Windows job failed once on the merged tree, by its tests alone** (`test_renderer.cpp`, WARP): `#66`'s clear was cut by the scissor the occlusion test left (right since `#67`), and `#72`'s test wrote
+  its bytes where `#71`'s test had already opened the pool. Each has its own scissor and its own part of the pool now.
 - **36 MB less memory on a console** (the owner: RAM and VRAM next). Worked out from the sizes, not measured on a console.
   - The GPU's ASTC decoder held 32 MB from the first texture on, where the logs show one texture of under 1 MB at a time: 4 MB at first now, larger only for a texture whose layer needs it,
     and on the CPU where that is refused (`d3d_astc_room.h`, `astc_room`, `astc_has_room`; `test_d3d12_astc_room.py`). A PC keeps its 32 MB.

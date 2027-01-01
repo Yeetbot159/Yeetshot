@@ -1051,7 +1051,7 @@ int main(int argc, char** argv) {
         const nvn_tex depth = texture(kPool + (45u << 20), 70, 30, NVN_FORMAT_DEPTH32F, ++serial);
         nvn_p_set_rt rt{};
         rt.n = 1, rt.color[0] = &drawn, rt.depth = &depth;
-        c.add(NOP_SET_RT, rt);
+        c.add(NOP_SET_RT, rt), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 0, 0});   // (all of them: a clear keeps to the scissor, and one is left from before)
         c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {1, 0, 1, 1}}), c.add(NOP_CLEAR_DS, nvn_p_clear_ds{0.25f, 1, 0, 0});
         const uint64_t colours = back + std::size(trips) * kSpan, depths = colours + kSpan;
         memset(guest + colours, 0xA5, 2 * kSpan);
@@ -1734,7 +1734,8 @@ int main(int argc, char** argv) {
                                   0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
                                   0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
                                   0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
-        const uint64_t at = kPool + 0x3b00000, from = at + 0x8000, used = at + 0x18000, on = at + 0x28000;
+        // (a part of the pool nothing used yet: of one in use the GPU has its copy, and no host says here what the CPU writes later)
+        const uint64_t at = kPool + 0x3e00000, from = at + 0x8000, used = at + 0x18000, on = at + 0x28000;
         constexpr uint64_t kBytes = 1024;
         nvn_prog prog{};
         prog.magic = 1, prog.nstage = 2, prog.serial = 5000;
