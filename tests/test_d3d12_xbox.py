@@ -34,7 +34,7 @@ present = read("gpu/d3d12/d3d_present.cpp")
 flags = block(present, "UINT swap_flags(bool proxy) {")
 need("if (uwp) return 0;" in flags, "d3d_present.cpp: swap_flags gives the Xbox's composition swapchain flags")
 need(len(re.findall(r"d\.Flags = (?!swap_flags\()", present)) == 0, "d3d_present.cpp: a swapchain made without swap_flags")
-resize = block(present, "bool swap_resize(UINT w, UINT h, DXGI_FORMAT f) {")
+resize = block(present, "bool swap_resize(UINT w, UINT h, DXGI_FORMAT f, bool hdr) {")
 need(re.search(r"ResizeBuffers\([^;]*swap_flags\(", resize), "d3d_present.cpp: swap_resize does not use swap_flags")
 failed = resize[resize.index("ResizeBuffers"):resize.index("return false")]
 need("buffers_get()" in failed, "d3d_present.cpp: a resize that failed leaves no buffers to present")
