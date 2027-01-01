@@ -24,6 +24,7 @@ using LoadLibraryExW_t = HMODULE(WINAPI*)(LPCWSTR, HANDLE, DWORD);
 using GetModuleHandleExW_t = BOOL(WINAPI*)(DWORD, LPCWSTR, HMODULE*);
 using GetModuleFileNameW_t = DWORD(WINAPI*)(HMODULE, LPWSTR, DWORD);
 using FreeLibrary_t = BOOL(WINAPI*)(HMODULE);
+using AddVeh_t = PVOID(WINAPI*)(ULONG, PVOID);
 
 FARPROC find_sys(const char* name) {
     for (const wchar_t* dll : {L"kernelbase.dll", L"kernel32.dll"}) {
@@ -39,6 +40,7 @@ struct Sys {
     GetModuleHandleExW_t handle_ex = (GetModuleHandleExW_t)find_sys("GetModuleHandleExW");
     GetModuleFileNameW_t file_name = (GetModuleFileNameW_t)find_sys("GetModuleFileNameW");
     FreeLibrary_t free_library = (FreeLibrary_t)find_sys("FreeLibrary");
+    AddVeh_t add_veh = (AddVeh_t)find_sys("AddVectoredExceptionHandler");
 };
 Sys& sys() {
     static Sys s;
@@ -95,6 +97,28 @@ std::vector<std::unique_ptr<Mapped>> g_mapped;      // (a mapped one's is its im
 std::set<std::string> g_logged;
 pel_tls_slot g_slot{};
 bool g_slot_tried = false;
+
+struct CrashModule {
+    const void* base = nullptr;
+    size_t size = 0;
+    char name[64]{};
+};
+constexpr int kMaxCrashModules = 16;
+CrashModule g_crash_mods[kMaxCrashModules]{};
+std::atomic<int> g_crash_nmods{0};
+
+void record_crash_module(const void* base, size_t size, const std::string& name) {
+    if (!base || !size) return;
+    const int n = g_crash_nmods.load(std::memory_order_relaxed);
+    if (n >= kMaxCrashModules) return;
+    CrashModule& slot = g_crash_mods[n];
+    slot.base = base;
+    slot.size = size;
+    const size_t len = name.size() < sizeof(slot.name) - 1 ? name.size() : sizeof(slot.name) - 1;
+    std::memcpy(slot.name, name.data(), len);
+    slot.name[len] = '\0';
+    g_crash_nmods.store(n + 1, std::memory_order_release);
+}
 
 void log(const std::string& s) {
     if (g_cfg.log) g_cfg.log("modules: " + s);
@@ -274,6 +298,7 @@ Mapped* map(const std::string& as, const std::wstring& path, std::map<std::strin
     auto e = std::make_unique<Mapped>();
     e->name = as, e->path = path, e->m = m, e->alias = std::move(alias);
     g_mapped.push_back(std::move(e));
+    record_crash_module(pel_base(m), pel_size(m), as);
     char line[160];
     snprintf(line, sizeof line, "%s loaded: %zu KB at %p", as.c_str(), pel_size(m) >> 10, pel_base(m));
     log(line);
@@ -520,11 +545,14 @@ void set_env(const wchar_t* name, const wchar_t* value) {
 
 pel_module* load(const std::wstring& path, char* err, size_t errlen) {
     std::lock_guard lk(g_mu);
+    (void)sys();
     pel_options opt{};
     opt.resolve = resolve;
     opt.tls = tls_slot();   // (the game's Rust keeps real thread-locals, so the module takes the TLS slot as Dozen does)
     opt.demand_code = 16u << 20;   // (the game's code, 0.6 GB of the console's 5: only what runs is held)
-    return pel_load_file(path.c_str(), &opt, err, errlen);
+    pel_module* m = pel_load_file(path.c_str(), &opt, err, errlen);
+    if (m) record_crash_module(pel_base(m), pel_size(m), base_name(narrow(path.c_str())));
+    return m;
 }
 
 void* load_library(const char* name) { return my_LoadLibraryA(name); }
@@ -534,6 +562,46 @@ void* loaded(const char* name) {
     return m ? pel_base(m->m) : nullptr;
 }
 void* proc_address(void* module, const char* name) { return (void*)my_GetProcAddress((HMODULE)module, name); }
+
+bool module_at(const void* addr, char* name_out, size_t name_len, size_t* offset_out) {
+    if (!addr || !name_out || !name_len || !offset_out) return false;
+    const auto p = reinterpret_cast<uintptr_t>(addr);
+    const int n = g_crash_nmods.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i) {
+        const CrashModule& m = g_crash_mods[i];
+        const auto base = reinterpret_cast<uintptr_t>(m.base);
+        if (base && p >= base && p - base < m.size) {
+            size_t len = 0;
+            while (m.name[len] && len + 1 < name_len) name_out[len] = m.name[len], ++len;
+            name_out[len] = '\0';
+            *offset_out = static_cast<size_t>(p - base);
+            return true;
+        }
+    }
+    const Sys& s = sys();
+    if (!s.handle_ex || !s.file_name) return false;
+    HMODULE h = nullptr;
+    if (!s.handle_ex(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                     reinterpret_cast<LPCWSTR>(addr), &h) ||
+        !h)
+        return false;
+    wchar_t wbuf[260]{};
+    const DWORD got = s.file_name(h, wbuf, 260);
+    if (!got) return false;
+    DWORD start = 0;
+    for (DWORD i = 0; i < got && wbuf[i]; ++i)
+        if (wbuf[i] == L'\\' || wbuf[i] == L'/') start = i + 1;
+    size_t len = 0;
+    for (DWORD i = start; i < got && wbuf[i] && len + 1 < name_len; ++i)
+        name_out[len++] = wbuf[i] < 128 ? static_cast<char>(wbuf[i]) : '?';
+    name_out[len] = '\0';
+    *offset_out = static_cast<size_t>(p - reinterpret_cast<uintptr_t>(h));
+    return true;
+}
+
+void* add_veh(unsigned long first, void* handler) {
+    return sys().add_veh && handler ? sys().add_veh(first, handler) : nullptr;
+}
 
 std::string where(const char* name) {
     std::lock_guard lk(g_mu);
