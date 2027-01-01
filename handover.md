@@ -4,11 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 00:00 UTC)
+## Where things stand (2027-01-01, 00:18 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). Nightly: **4.3.0.187** (`e9915b59`), its files checked, with the two
-  fixes from issue 59's logs; the tester was told on issue 59. Next: **4.3.0.188**, started 2027-01-01 00:00 UTC, with fewer tries at the memory limit (Log). Its run may still need checking
-  (`xbox/RELEASE.md` is about 4.3.1, not released as stable).
+- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). **4.4.0** (`xbox-v4.4.0`) is being built from this commit (`xbox/RELEASE.md`).
+- Nightly: **4.3.0.188** (`bc584fe6`, run `53058662563`), all jobs passed and its 4 assets verified; CodeFloe in-place update (`53060720097`) succeeded (`xbox-nightly copied`).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
 
@@ -61,6 +60,8 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Nightly 4.3.0.188 checked, CodeFloe confirmed, stable 4.4.0 started.** Run `53058662563` passed all jobs and published the 4 assets. CodeFloe run `53060720097`
+  succeeded in place (`xbox-nightly copied`). `xbox/RELEASE.md` bumped to `v4.4.0.0` and stable release `xbox-v4.4.0` dispatched as asked by the owner.
 - **Work done for nothing at the memory limit (issue 59's logs).** 56,000 requests refused in 5 s, 1,600 a picture at 7 fps, each asked of the driver again; and
   `memory_room` counted the process's own memory (some 50 ms) on the replay's thread every 250 ms, though the console's count is the larger. Now: a refused texture
   waits 100 ms (`tex_make`, `NoRoom`), the count is left to its thread where the console says (`own_wanted`), and a pool open in runs that finds no room becomes one

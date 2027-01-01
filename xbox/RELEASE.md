@@ -1,4 +1,4 @@
-# YeetShot Xbox Series S and X D3D12 (v4.3.1.0) - Less work for the processor in Hyrule Field
+# YeetShot Xbox Series S and X D3D12 (v4.4.0.0) - Faster Hyrule Field, shared pipelines, water and texture fixes
 
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
