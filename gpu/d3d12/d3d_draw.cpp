@@ -3679,7 +3679,13 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         bool stored = false;
         const bool there = device_there();
         draw_note(pkey, d);   // (for the next Precompile)
-        pipeline_memory(pe->bytes);   // (a wait at the memory limit: the driver does not outlive a refusal either)
+        if (!pipeline_memory(pe->bytes)) {   // (no room left for the driver's compiler: it writes null and closes the app)
+            static std::atomic<int> told{0};
+            if (told++ < 16)
+                logf("d3d12: draws: program %016llx's pipeline skipped: no %zu MB free for the driver's compiler",
+                     (unsigned long long)pkey, pipeline_bytes(pe->bytes) >> 20);
+            return;
+        }
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         if (SUCCEEDED(hr)) name_object(pe->pso.get(), "program %016llx", (unsigned long long)pkey);
@@ -3766,7 +3772,13 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         const int64_t t0 = work_clock();
         bool stored = false;
         const bool there = device_there();
-        pipeline_memory(pe->bytes);   // (a wait at the memory limit: the driver does not outlive a refusal either)
+        if (!pipeline_memory(pe->bytes)) {   // (no room left for the driver's compiler: it writes null and closes the app)
+            static std::atomic<int> told{0};
+            if (told++ < 16)
+                logf("d3d12: dispatches: program %016llx (NVN stage %d) pipeline skipped: no %zu MB free for the driver's compiler",
+                     (unsigned long long)key, nvn_stage, pipeline_bytes(pe->bytes) >> 20);
+            return;
+        }
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
         work_add(stored ? kWorkStored : kWorkCompute, ns);
@@ -5138,7 +5150,7 @@ MadeAhead draw_ahead(const Program& p, const std::vector<Stage>& stages, D3D12_G
     const Waiting why("the driver makes, for Precompile, the pipeline of program", p.key);
     const bool there = device_there();
     const int64_t t0 = work_clock();
-    pipeline_memory(d.VS.BytecodeLength + d.PS.BytecodeLength);
+    if (!pipeline_memory(d.VS.BytecodeLength + d.PS.BytecodeLength)) return MadeAhead::kRefused;
     bias_shared(d.RasterizerState);   // (one noted by an earlier version, too)
     *key = pipe_key(d);
     const MadeAhead a = pipestore_on() && pipestore_draws() ? pipestore_make(*key, d) : warm_make(*key, d);
