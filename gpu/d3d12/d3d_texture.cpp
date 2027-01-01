@@ -23,6 +23,7 @@
 #include "d3d_target_age.h"
 #include "d3d_block_target.h"
 #include "d3d_depth_far.h"
+#include "d3d_drawn_back.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
@@ -773,7 +774,7 @@ Target* target_for(const nvn_tex* t) {
     }
     auto x = std::make_unique<Target>();
     x->gpu = t->gpu;
-    x->size = t->L.size;
+    x->size = t->L.size, x->layer_size = t->L.layer_size;
     x->d = t->d;
     x->format = format;
     x->depth = depth;
@@ -952,11 +953,26 @@ Target* target_for(const nvn_tex* t) {
     return at.back().get();
 }
 
+namespace {
+std::vector<std::pair<uint64_t, Target*>> drawn_noted;   // (replay_mu: storage, target; drawn_back_frame)
+/// t's texels are the GPU's from now on: noted for a write-back into the game's memory when the rule takes it (drawn_writeback::noted)
+void target_drew(Target* t) {
+    if (!drawn_writeback::noted(t->gpu, t->size, t->levels)) return;
+    static const bool on = env_on("RX_D3D12_DRAWN_WRITE_BACK");
+    static uint64_t ids = 0;
+    if (!on) return;
+    if (!t->span.id) t->span.id = ++ids;
+    t->span.drew(targets_now + 1), t->span_gen = memory_generation();
+    if (!t->span.noted) t->span.noted = true, drawn_noted.push_back({t->gpu, t});
+}
+}  // namespace
+
 void target_rendered(Target* t) {
     if (!t) return;
     t->writes++;
     // (a use as well: a target a queue kept bound across a present is drawn into with no new binding, target_for's stamp)
     t->used_present = t->written_present = targets_now;
+    target_drew(t);
     if (t->first_present >= 0) return;
     frame_info(&t->first_present, nullptr, nullptr, nullptr);
 }
@@ -2198,6 +2214,22 @@ bool tex_refresh(Tex* x) {
 
 /// A render target the GPU only cleared takes what the CPU wrote into its storage since (the Vulkan back end's font caches)
 void target_refresh(Target* rt, const nvn_tex* t, const SampleFormat& tf) {
+    if (rt->drawn && rt->span.mem_hash && t->L.size == rt->size && std::max(1u, t->d.levels) == rt->levels) {   // (d3d_drawn_back.h)
+        static int64_t moved = 0;
+        const uint32_t gen = memory_generation();
+        if (moved_in(rt->span, gen, rt->size, [&](uint32_t since) { return storage_written_since(rt->gpu, rt->size, since); },
+                     [&](std::vector<uint8_t>& now) { return host->gpu_read(rt->gpu, now.data(), now.size()); },
+                     [&] {
+                         target_state(rt, D3D12_RESOURCE_STATE_COPY_DEST);
+                         return upload_texels(rt->res.get(), t->gpu, t->d, t->L, tf, rt->levels, res_layers(desc_of(rt->res.get())));
+                     })) {
+            rt->upload_gen = gen, rt->writes++, st_uploads++;
+            if (moved++ < 12 || moved % 200 == 0)
+                logf("d3d12: the game moved %lld textures into memory the GPU had drawn: taken, the last %ux%u NVN %#x at %#llx", (long long)moved,
+                     rt->d.width, rt->d.height, (unsigned)rt->d.format, (unsigned long long)rt->gpu);
+        }
+        return;
+    }
     if (rt->drawn || rt->depth || !storage_written_since(t->gpu, t->L.size, rt->upload_gen)) return;
     target_state(rt, D3D12_RESOURCE_STATE_COPY_DEST);
     if (upload_texels(rt->res.get(), t->gpu, t->d, t->L, tf, 1, res_layers(desc_of(rt->res.get()))))
@@ -2681,7 +2713,7 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
             int_image_state(c, x->ints->ints.get(), x->ints->ints_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if (u.written) {
             x->ints_new = true, x->ints_op = ops_done;
-            x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now, x->writes++;
+            x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now, x->writes++, target_drew(x);
         }
         D3D12_UNORDERED_ACCESS_VIEW_DESC id{};
         id.Format = DXGI_FORMAT_R32_UINT, id.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
@@ -2689,7 +2721,7 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
         return true;
     }
     target_level_state(x, level, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (its level only: a chain samples the one before)
-    if (u.written) x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now, x->writes++;
+    if (u.written) x->drawn = true, x->used = ++use_count, x->e5 = e5_bits, x->written_present = targets_now, x->writes++, target_drew(x);
     const D3D12_RESOURCE_DESC rd = desc_of(x->res.get());
     const uint32_t layers = res_layers(rd);
     const uint32_t first = std::min(layer0, layers - 1);
@@ -2829,7 +2861,7 @@ struct Held {
     void written() {
         if (target) {
             target->drawn = true, target->used = ++use_count, target->e5 = false, target->written_present = targets_now;
-            target->writes++;
+            target->writes++, target_drew(target);
         } else if (tex) {
             tex->gpu_wrote = ++use_count;
             tex->uploaded = true;   // (a copy of all of a new one: current with no upload, held_for's all)
@@ -3557,6 +3589,180 @@ void ws_trim_present(uint64_t present) {
     }
 }
 
+// ---- what the GPU drew into small textures with levels, into the game's memory (d3d_drawn_back.h) ----
+namespace {
+struct DrawnBatch {
+    struct Part { uint32_t level, layer, rows, slices; LevelGeo g; uint64_t at, pitch, row; };
+    struct One { uint64_t gpu; Target* t; uint64_t id, last; std::vector<Part> parts; };
+    uint64_t value = 0;   // (the list its copies are in)
+    Ref<ID3D12Resource> buf;
+    uint64_t bytes = 0;
+    std::vector<One> ones;
+};
+std::deque<std::unique_ptr<DrawnBatch>> drawn_batches;
+constexpr size_t kDrawnBatches = 4;   // (open at once: with the GPU that far behind, the targets due wait)
+int64_t st_back = 0, st_back_bytes = 0, st_back_cpu = 0, st_back_dropped = 0;
+
+bool target_alive(uint64_t gpu, const Target* t, uint64_t id) {
+    const auto it = targets.find(gpu);
+    if (it == targets.end()) return false;
+    for (const auto& x : it->second)
+        if (x.get() == t) return !id || x->span.id == id;
+    return false;
+}
+
+/// The newest drawing into another target whose storage overlaps t's, as DrawnSpan counts (0: none)
+uint64_t drawn_over(const Target& t) {
+    uint64_t newest = 0;
+    for (const auto& [gpu, at] : targets) {
+        if (gpu >= t.gpu + t.size) continue;
+        for (const auto& o : at)
+            if (o.get() != &t && (o->drawn || o->first_present >= 0) && o->gpu + o->size > t.gpu) newest = std::max(newest, o->written_present + 1);
+    }
+    return newest;
+}
+
+/// Where each level and layer of t goes in the batch's buffer, past `bytes`. false: not one whose texels are the storage's as they are
+bool drawn_parts(const Target& t, uint64_t* bytes, std::vector<DrawnBatch::Part>* parts) {
+    const bool smaller = (t.phys_w && t.phys_w != t.d.width) || (t.phys_h && t.phys_h != t.d.height);   // (RX_D3D12_MAX_RT_DIM)
+    if (t.depth || smaller || t.block_levels || t.d.samples > 1 || nvn_tex_is_linear(&t.d) || t.levels != std::max(1u, t.d.levels)) return false;
+    int bw = 1, bh = 1;
+    const int bpb = host->fmt_bpb(t.d.format, &bw, &bh);
+    const D3D12_RESOURCE_DESC rd = desc_of(t.res.get());
+    const uint32_t layers = res_layers(rd);
+    if (bpb <= 0 || bw != 1 || bh != 1 || (layers > 1 && !t.layer_size)) return false;
+    for (uint32_t level = 0; level < t.levels; level++)
+        for (uint32_t layer = 0; layer < layers; layer++) {
+            DrawnBatch::Part p{level, layer, 0, 0, level_geo(t.d, bw, bh, bpb, level), 0, 0, 0};
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+            UINT rows = 0;
+            UINT64 row = 0, n = 0;
+            *bytes = (*bytes + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) & ~(uint64_t)(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
+            dev.dev->GetCopyableFootprints(&rd, level + layer * rd.MipLevels, 1, *bytes, &fp, &rows, &row, &n);
+            // (held with the same bytes a texel: a format with three components is held with four)
+            if (!n || n == ~0ull || rows != p.g.th || fp.Footprint.Depth != p.g.td || row != (uint64_t)p.g.tw * bpb) return false;
+            p.rows = rows, p.slices = fp.Footprint.Depth, p.at = fp.Offset, p.pitch = fp.Footprint.RowPitch, p.row = row;
+            *bytes = p.at + p.pitch * p.rows * p.slices;
+            parts->push_back(p);
+        }
+    return true;
+}
+
+/// One target's texels (`from`: the batch's buffer) into its memory. false: the CPU's is there, and nothing was written
+bool drawn_write(Target& t, const DrawnBatch::One& one, const uint8_t* from) {
+    std::vector<uint8_t> was((size_t)t.size), again((size_t)t.size);
+    const uint32_t gen = memory_generation();   // (before its memory is read: what is written meanwhile is seen after, moved_in)
+    if (!host->gpu_read(t.gpu, was.data(), was.size()) || !drawn_writeback::may_write(was.data(), was.size(), t.span.back_hash)) return false;
+    MemoryRuns cpu;
+    memory_written_runs(t.gpu, t.size, t.span_gen, &cpu);
+    for (auto& [a, b] : cpu) a = a > t.gpu ? a - t.gpu : 0, b = b > t.gpu ? b - t.gpu : 0;
+    std::vector<uint8_t> now = was, rows, laid;
+    for (const DrawnBatch::Part& p : one.parts) {
+        const uint64_t at = p.g.offset + p.layer * t.layer_size;
+        if (at >= t.size) continue;
+        rows.resize((size_t)(p.row * p.rows * p.slices));
+        for (uint64_t y = 0; y < (uint64_t)p.rows * p.slices; y++) std::memcpy(rows.data() + y * p.row, from + p.at + y * p.pitch, (size_t)p.row);
+        laid.assign((size_t)p.g.swizzled, 0);   // (what lies between its texels: as it is)
+        std::memcpy(laid.data(), was.data() + at, (size_t)std::min<uint64_t>(p.g.swizzled, t.size - at));
+        Tegra::Texture::SwizzleTexture(std::span<uint8_t>(laid), std::span<const uint8_t>(rows), (uint32_t)(p.row / p.g.tw), p.g.tw, p.g.th,
+                                       p.g.td, p.g.tile_h, p.g.tile_d);
+        put_level(now, at, laid.data(), laid.size(), cpu);
+    }
+    // (its memory once more, the layout took its time; then each word only where it still is as it was)
+    if (!host->gpu_read(t.gpu, again.data(), again.size()) || again != was) return false;
+    const bool in = publish(t.gpu, was, now, [](uint64_t gpu, uint64_t* there) { return host->gpu_ptr(gpu, there); },
+                            [](const void* p, uint64_t n) { host->mark_written(p, n); });
+    cbuf_retired_write(t.gpu, t.size);   // (the uniform copies over it are made again)
+    if (in) t.span.back_hash = t.span.mem_hash = drawn_writeback::hash(now.data(), now.size()), t.span.mem_gen = gen;
+    return in;
+}
+
+/// The batches the GPU is past: each target's texels into its memory, if it is still as it was copied
+void drawn_back_finish() {
+    const uint64_t done = dev.fence->GetCompletedValue();
+    while (!drawn_batches.empty() && drawn_batches.front()->value <= done) {
+        const std::unique_ptr<DrawnBatch> held = std::move(drawn_batches.front());
+        const DrawnBatch& b = *held;
+        drawn_batches.pop_front();
+        void* map = nullptr;
+        const D3D12_RANGE all{0, (SIZE_T)b.bytes}, none{0, 0};
+        if (FAILED(b.buf->Map(0, &all, &map)) || !map) continue;
+        const int64_t t0 = work_clock(), had = st_back;
+        for (const DrawnBatch::One& one : b.ones) {
+            Target* const t = target_alive(one.gpu, one.t, one.id) ? one.t : nullptr;
+            if (!t || t->span.last != one.last || drawn_over(*t) >= one.last) {
+                st_back_dropped++;
+                continue;
+            }
+            t->span.back_for = one.last;   // (or the CPU's memory now: not tried again for this drawing)
+            if (drawn_write(*t, one, static_cast<const uint8_t*>(map))) st_back++, st_back_bytes += (int64_t)t->size;
+            else st_back_cpu++;
+        }
+        b.buf->Unmap(0, &none);
+        static int64_t told = 0;
+        if (told++ < 12 || told % 200 == 0)
+            logf("d3d12: %lld of %zu small textures the GPU drew written into their memory in %.1f ms (%lld so far, %lld KB; %lld left, the CPU "
+                 "wrote their memory since; %lld dropped, drawn over or gone)", (long long)(st_back - had), b.ones.size(),
+                 (double)(work_clock() - t0) / 1e6, (long long)st_back, (long long)(st_back_bytes >> 10), (long long)st_back_cpu,
+                 (long long)st_back_dropped);
+    }
+}
+
+// doc: docs/d3d12-memory-and-visibility.md#3b-what-the-gpu-drew-in-the-games-memory
+/// (textures_frame) Those drawn in one go and left alone since: copied in the open list, and into memory once the GPU is past it.
+/// Nothing waits for the GPU
+void drawn_back_frame() {
+    if (drawn_batches.empty() && drawn_noted.empty()) return;
+    drawn_back_finish();
+    if (drawn_batches.size() >= kDrawnBatches || dev.lost) return;
+    std::vector<std::pair<uint64_t, Target*>> noted;
+    noted.swap(drawn_noted);
+    auto made = std::make_unique<DrawnBatch>();
+    DrawnBatch& b = *made;
+    for (const auto& [gpu, t] : noted) {
+        if (!target_alive(gpu, t, 0) || !t->span.noted) continue;
+        const DrawnSpan& s = t->span;
+        const auto when = drawn_writeback::due(targets_now + 1, s.first, s.last, s.back_for, t->drawn, !t->drawn, drawn_over(*t));
+        if (when == drawn_writeback::When::Wait) {
+            drawn_noted.push_back({gpu, t});
+            continue;
+        }
+        t->span.noted = false;
+        DrawnBatch::One one{gpu, t, s.id, s.last, {}};
+        uint64_t bytes = b.bytes;
+        if (when == drawn_writeback::When::Now && drawn_parts(*t, &bytes, &one.parts)) b.bytes = bytes, b.ones.push_back(std::move(one));
+    }
+    if (b.ones.empty()) return;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = b.bytes, bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1, bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (!memory_room(b.bytes, "drawn textures' texels, for the game's memory") ||
+        FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                IID_PPV_ARGS(b.buf.put()))))
+        return;   // (no memory: their texels stay out of the game's, as before this)
+    name_object(b.buf.get(), "drawn textures' texels, for the game's memory");
+    for (const DrawnBatch::One& one : b.ones) {
+        target_level_state(one.t, 0, one.t->levels, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        ID3D12GraphicsCommandList* const c = cmd();
+        if (!c) return;
+        const D3D12_RESOURCE_DESC rd = desc_of(one.t->res.get());
+        for (const DrawnBatch::Part& p : one.parts) {
+            D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+            const UINT sub = p.level + p.layer * rd.MipLevels;
+            dst.pResource = b.buf.get(), dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dev.dev->GetCopyableFootprints(&rd, sub, 1, p.at, &dst.PlacedFootprint, nullptr, nullptr, nullptr);
+            src.pResource = one.t->res.get(), src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = sub;
+            c->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr), list_copied();
+        }
+    }
+    b.value = dev.signaled + 1;   // (the open list's)
+    drawn_batches.push_back(std::move(made));
+}
+}  // namespace
+
 void textures_frame(int64_t present) {
     struct Timed {
         int64_t t0 = work_clock();
@@ -3569,6 +3775,7 @@ void textures_frame(int64_t present) {
     for (uint64_t p = std::max<uint64_t>(recorded + 1, tex_now > 63 ? tex_now - 63 : 0); p <= tex_now; p++)
         signaled_at[p % 64] = dev.signaled;
     recorded = tex_now;
+    drawn_back_frame();
     const int hlevel = hard_limit_level();
     pool_trim(pressure_pool_keep(hlevel, pool_most()), pressure_pool_presents(hlevel, kPoolPresents));   // (the pooled resources kept kPoolPresents let go; near the limit, all but the last pictures')
     tex_heaps_trim();         // (the placed textures' ranges the GPU is past back, the empty heaps but one let go)

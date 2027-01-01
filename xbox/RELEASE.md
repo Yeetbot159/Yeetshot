@@ -13,6 +13,7 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
 ## New, and off until you turn it on
 - **Occlusion culling (test)** on the launcher's Advanced tab: the game leaves out what the graphics processor says is hidden, which may be faster. It is not finished:
   things may vanish. If they do, turn it OFF, look at the same place again, and tell us both.
+- **Ground tiles (test)** on the same tab: for ground that looks garbled or wrong after you ride far and come back. Look at the same place with it OFF and ON, and tell us both.
 
 ## Also new
 None of these was seen on a console yet.
