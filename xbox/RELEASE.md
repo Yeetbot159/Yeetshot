@@ -11,6 +11,8 @@ Install it over the version you have. Do not uninstall YeetShot first: that dele
 Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
 
 ## Fixes in this nightly
+- **Things that stayed missing after the memory was full:** a draw whose pipeline there was no memory to make was left out until you started YeetShot again.
+  Now it is made as soon as there is memory. The same goes for data the game wrote into a part of its memory that had no copy yet: it is copied once there is room.
 - **Keeping track of memory the graphics processor wrote when the copy cache is full:** if a new copy replaced an older one while that safety cache was full,
   it stopped tracking writes for that range even after the older copy finished. It now tries again once finished or dropped copies free space.
 - **Textures that run out of memory:** when creating a texture failed with out-of-memory, YeetShot could leave an empty entry behind and keep missing that

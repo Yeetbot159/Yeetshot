@@ -7,7 +7,9 @@ buffers fail once they are past the room there is:
 - a view there is no room for whole is refused rather than bound short, one that is there already is still bound;
 - the rest is copied a piece a present once there is room, and is all there then; a pool there is room for is one buffer as before;
 - a pool with holes that finds no room later on is one in parts from there: its blocks wait together, not each for itself;
-- a pool that has parts keeps them apart: no part is copied again for a neighbour's sake.
+- a pool that has parts keeps them apart: no part is copied again for a neighbour's sake;
+- what the CPU wrote where nothing was open, with no room to open it, is opened once there is room, though nothing writes it again
+  (shaders that read it through a pointer saw 0 from then on).
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pool_parts.py [--cxx g++]
@@ -168,6 +170,11 @@ void pages_map(Opened&, uint64_t, uint64_t) {}
 void pages_map_span(ID3D12Resource*, uint64_t, uint64_t, std::vector<int64_t>&, uint64_t, uint64_t) {}
 void retire(Opened* o, bool) { retired.push_back(o); }
 void opened_set(uint64_t lo, Opened* o) { opened[lo] = o; }
+std::vector<std::pair<uint64_t, uint64_t>> written_runs;
+void memory_written_runs(uint64_t lo, uint64_t n, uint32_t, std::vector<std::pair<uint64_t, uint64_t>>* out) {
+    for (const auto& [a, b] : written_runs) if (a >= lo && a < lo + n) out->push_back({a, std::min(b, lo + n)});
+}
+int64_t copied_runs = 0, copied_ns = 0;
 @CODE@
 /// The GPU passed everything: what other parts took the place of closes
 void close() {
@@ -322,6 +329,26 @@ int main() {
     Opened* io = opened[ibase];
     CHECK(io && io->split && io->zero_skipped && io->parts && io->fill_at == io->hi);
     CHECK(io->subs.size() == 64 && in_use - before_i < 12 * M);
+    // the CPU writes into one of its zero holes with no room left, and not again: opened at a later collection, once there is room
+    for (auto& [lo, o] : opened) if (lo != ibase) o->fill_at = o->hi;
+    const uint64_t wrote = ibase + 29 * M;
+    const auto open_at = [&](uint64_t g) {
+        for (const auto& r : io->subs) if (g >= r->lo && g < r->hi) return r->copy_cpu[g - r->lo] == guest[g];
+        return false;
+    };
+    guest[wrote + 5] = 0x77, room = in_use, tried = 0, generation++, clock_ns += NoRoom::kWaitNs;
+    written_runs = {{wrote, wrote + 4096}};
+    copy_pools_collected(0);
+    CHECK(!open_at(wrote + 5) && tried == 1);
+    written_runs.clear(), generation++;
+    copy_pools_collected(0);
+    CHECK(!open_at(wrote + 5) && tried == 1);   // (not at each collection either)
+    room = in_use + 8 * M, clock_ns += NoRoom::kWaitNs, generation++;
+    copy_pools_collected(0);
+    CHECK(open_at(wrote + 5) && io->missed_lo >= io->missed_hi);
+    was = in_use;
+    generation++, copy_pools_collected(0);
+    CHECK(in_use == was);
     puts("ok");
     fflush(stdout);
     _Exit(0);
@@ -336,7 +363,8 @@ if erase_at < lock_at:
 code = "\n".join([
     block(SRC, "void copy_add(uint64_t lo"), block(SRC, "std::unique_ptr<SubRun> run_open("), block(SRC, "uint64_t committed_end(uint64_t lo"),
     pool_grow_src, block(SRC, "Opened* open_pool(uint64_t lo, uint64_t hi) {"),
-    block(SRC, "ID3D12Resource* inplace_buffer(uint64_t gpu"), block(SRC, "void pools_fill() {")])
+    block(SRC, "ID3D12Resource* inplace_buffer(uint64_t gpu"), block(SRC, "void pools_fill() {"),
+    block(SRC, "void copy_pools_collected(uint32_t before) {")])
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     (t / "t.cpp").write_text(PROGRAM.replace("@STATE@", state).replace("@CODE@", code), encoding="utf-8")

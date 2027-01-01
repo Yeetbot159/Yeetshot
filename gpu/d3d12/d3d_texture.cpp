@@ -3321,6 +3321,7 @@ bool memory_there(size_t bytes, int ms) {
         return p && VirtualFree(p, 0, MEM_RELEASE);
     };
     if (there()) return true;
+    if (ms <= 0) return false;   // (only asked: pipe_again)
     static std::atomic<int> told{0};
     if (told++ < 16)
         logf("d3d12: the system has no %zu MB left for a shader, %llu MB in use: waited for up to %.1f s", bytes >> 20,

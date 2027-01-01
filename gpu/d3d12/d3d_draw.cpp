@@ -3362,6 +3362,8 @@ struct Pipe {
     bool late = false;                   // (replay_mu) waited for as long as may be, and not made: not waited for again
     Ref<ID3D12PipelineState> pso;        // (null: the device refused it)
     D3D12_INPUT_ELEMENT_DESC e[16]{};    // (a graphics pipeline's input elements, for the worker)
+    std::function<bool()> make;          // (only while it is skipped, there was no memory to make it: pipe_again)
+    int64_t skipped_at = 0;              // (when; both are its job's until that is done)
 };
 std::unordered_map<uint64_t, std::unique_ptr<Pipe>> pipelines;   // (replay_mu) by state key
 
@@ -3629,6 +3631,24 @@ void pipe_keep(const std::vector<Stage>* sv, const Fixed& fx, const InputLayout&
     std::memcpy(&a.fx, &fx, sizeof fx);
 }
 
+/// The job that makes pe. make: false where there was no memory for it, which is no refusal of the device's: kept for pipe_again
+std::function<void()> pipe_job(Pipe* pe, std::function<bool()> make) {
+    return [pe, make = std::move(make)] {
+        if (!make()) pe->make = make, pe->skipped_at = work_clock();
+    };
+}
+/// (replay_mu) pe, which something draws with: made after all when it was skipped for want of memory and there is some now. It stayed
+/// without a pipeline, and what draws with it was missing until the app was started again
+Pipe* pipe_again(Pipe* pe) {
+    if (!job_done(pe->job) || !pe->make) return pe;
+    static SkippedPipelines skipped;
+    if (!skipped.again(pe->skipped_at, work_clock(), [pe] { return memory_level() < 3 && memory_there(pipeline_bytes(pe->bytes), 0); })) return pe;
+    std::function<bool()> make = std::exchange(pe->make, nullptr);
+    pe->late = false;
+    pe->job = job_push(pipe_job(pe, std::move(make)), false, pe->program, pe->bytes <= kSmallPipe, pe->bytes);
+    return pe;
+}
+
 /// graphics_pipeline's: the pipeline by its state key, from the map or made
 Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const Fixed& fx, const InputLayout& il,
                               const DXGI_FORMAT rtv[8], UINT nrt, DXGI_FORMAT dsv, int samples) {
@@ -3644,7 +3664,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     key = hash_of(nrt, key);
     key = hash_of(dsv, key);
     key = hash_of(samples, key);
-    if (const auto it = pipelines.find(key); it != pipelines.end()) return it->second.get();
+    if (const auto it = pipelines.find(key); it != pipelines.end()) return pipe_again(it->second.get());
     pipe_variety.made(hash_of(&sv, 1), pipe_parts(fx, il, rtv, nrt, dsv, samples));
     auto made = std::make_unique<Pipe>();
     Pipe* pe = made.get();
@@ -3670,7 +3690,7 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
     // (whether its stages read the guest's memory by address, each such read being in its shader twice: for the log below)
     const bool reads_guest = std::any_of(sv.begin(), sv.end(), [](const Stage& st) { return st.info.uses_global_memory; });
     if (!program_endless(pkey) && !shaders_stopped(pkey, d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength))
-        pe->job = job_push([pe, d, pkey, reads_guest] {
+        pe->job = job_push(pipe_job(pe, [pe, d, pkey, reads_guest] {
         const Waiting why("the driver makes the pipeline of program", pkey);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3679,9 +3699,9 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
         if (!pipeline_memory(pe->bytes)) {   // (no room left for the driver's compiler: it writes null and closes the app)
             static std::atomic<int> told{0};
             if (told++ < 16)
-                logf("d3d12: draws: program %016llx's pipeline skipped: no %zu MB free for the driver's compiler",
+                logf("d3d12: draws: program %016llx's pipeline is put off: no %zu MB free for the driver's compiler",
                      (unsigned long long)pkey, pipeline_bytes(pe->bytes) >> 20);
-            return;
+            return false;
         }
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
@@ -3713,7 +3733,8 @@ Pipe* graphics_pipeline_keyed(const std::vector<Stage>& sv, uint64_t pkey, const
                 debug_messages();
             }
         }
-    }, false, pkey, pe->bytes <= kSmallPipe, pe->bytes);
+        return true;
+    }), false, pkey, pe->bytes <= kSmallPipe, pe->bytes);
     pipelines.emplace(key, std::move(made));
     return pe;
 }
@@ -3728,7 +3749,7 @@ Pipe* graphics_pipeline(const Program& p, const Fixed& fx, const InputLayout& il
     const bool memo = memos_now.load(std::memory_order_relaxed) & 8;
     if (memo) {
         st_pipes_asked++;
-        if (Pipe* pe = pipe_asked(&sv, fx, il, rtv, nrt, dsv, samples)) return st_pipes_memo++, pe;
+        if (Pipe* pe = pipe_asked(&sv, fx, il, rtv, nrt, dsv, samples)) return st_pipes_memo++, pipe_again(pe);
     }
     Pipe* const pe = graphics_pipeline_keyed(sv, p.key, fx, il, rtv, nrt, dsv, samples);
     if (memo) pipe_keep(&sv, fx, il, rtv, nrt, dsv, samples, pe);
@@ -3764,7 +3785,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
              (size_t)d.CS.BytecodeLength, most_kb);
         return made;
     }
-    pe->job = job_push([pe, d, key, nvn_stage] {
+    pe->job = job_push(pipe_job(pe, [pe, d, key, nvn_stage] {
         const Waiting why("the driver makes the compute pipeline of program", key);
         const int64_t t0 = work_clock();
         bool stored = false;
@@ -3772,9 +3793,9 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
         if (!pipeline_memory(pe->bytes)) {   // (no room left for the driver's compiler: it writes null and closes the app)
             static std::atomic<int> told{0};
             if (told++ < 16)
-                logf("d3d12: dispatches: program %016llx (NVN stage %d) pipeline skipped: no %zu MB free for the driver's compiler",
+                logf("d3d12: dispatches: program %016llx (NVN stage %d) pipeline is put off: no %zu MB free for the driver's compiler",
                      (unsigned long long)key, nvn_stage, pipeline_bytes(pe->bytes) >> 20);
-            return;
+            return false;
         }
         const HRESULT hr = make_pipeline(d, pe->pso, &stored);
         const int64_t ns = work_clock() - t0;
@@ -3803,7 +3824,8 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
                 debug_messages();
             }
         }
-    }, urgent, key, pe->bytes <= kSmallPipe, pe->bytes);
+        return true;
+    }), urgent, key, pe->bytes <= kSmallPipe, pe->bytes);
     return made;
 }
 
@@ -3813,7 +3835,7 @@ std::unique_ptr<Pipe> compute_pipe_make(const Stage& st, ID3D12RootSignature* ro
 /// not made yet, whose job then goes ahead of the jobs queued when urgent, as the caller's own would have
 Pipe* stage_pipeline(const Stage& st, uint64_t key, bool urgent = false, bool* fresh = nullptr) {
     if (fresh) *fresh = false;
-    if (const auto it = compute_pipelines.find(&st); it != compute_pipelines.end()) return it->second.get();
+    if (const auto it = compute_pipelines.find(&st); it != compute_pipelines.end()) return pipe_again(it->second.get());
     std::unique_ptr<Pipe> made;
     {
         std::lock_guard<std::mutex> g(early_mu);
