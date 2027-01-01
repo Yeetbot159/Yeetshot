@@ -484,7 +484,8 @@ holds workarounds to try when a helper asks you to, and its **FPS counter** rows
 - **Touchpad opens Map and Pause** (off): the left half of a DualSense or DualShock 4 touchpad presses Minus, the right
   half Plus, and the touchpad no longer opens the menu.
 - **Lift weak rumble** makes faint vibration easier to feel, and **Xbox direct rumble** (off) mixes the game's vibration
-  straight onto an Xbox pad's four motors.
+  straight onto an Xbox pad's four motors. On an Xbox console that row is what uses the triggers' motors: with it off
+  the game's vibration plays on the two in the grips, and **Lift weak rumble** does nothing.
 - **Motion** (a page on the Controls tab): the gyroscope aims where the game uses motion, with Switch Pro controllers,
   pads in Switch mode, DualSense and DualShock 4. With Steam Input on, also the Steam Controller (2026), the DualSense
   (and Edge) and the Steam Deck's own controls (Windows, Linux and SteamOS), whose motion Longshot reads beside Steam:

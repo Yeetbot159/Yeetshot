@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 
 #include "d3d_internal.h"
 #include "d3d_options.h"
@@ -60,6 +61,21 @@ bool options_xess() {
 bool options_xess_native() {
     const LsSettings* s = settings_now();
     return xess_env() >= 0 ? xess_env() > 1 : s && s->dlss == ur::XESS_AA;
+}
+
+float upscale_lod_bias(int drawing) {
+    static const bool off = getenv("RX_VK_UPSCALE_LOD_BIAS") && atoi(getenv("RX_VK_UPSCALE_LOD_BIAS")) == 0;
+    const LsSettings* s = settings_now();
+    if (off || !s || drawing == ur::GAME) return 0.0f;
+    struct Asked { int drawing, dlss, resolution, offset; };
+    static Asked last{-1, 0, 0, 0};   // (asked for every stage of every draw)
+    static float bias = 0.0f;
+    const Asked now{drawing, s->dlss, s->resolution, s->dlss_lod_offset_centi};
+    if (std::memcmp(&now, &last, sizeof now)) {
+        last = now, bias = settings_lod_bias(*s, drawing);
+        logf("d3d12: textures: the upscaler adds %.2f to the mip bias of the game's world materials", (double)bias);
+    }
+    return bias;
 }
 
 bool options_fsr3() {

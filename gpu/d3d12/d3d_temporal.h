@@ -51,6 +51,9 @@ bool temporal_stretch();
 /// temporal_full_scale), XeSS anti-aliasing it alone
 bool temporal_full_scale();
 
+/// The Upscaler row's value of the engine that draws the gameplay upscale (FSR3, XESS, XESS_AA); GAME: none does
+int temporal_drawing();
+
 /// (replay_mu) A draw into colour target color0 (its view's format and the area drawn, width x height) with depth target depth
 /// (at level depth_level), its vertex stage's uniform buffer 0 at camera (camera_size bytes): the scene's camera and depth when
 /// it is the scene's draw (the largest of the frame, its target the scene's format, the block a perspective camera's)

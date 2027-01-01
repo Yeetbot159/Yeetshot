@@ -43,6 +43,7 @@
 #include "../vk/dlss_math.h"
 #include "../vk/scene_camera.h"
 #include "../vk/temporal_jitter.h"
+#include "../vk/upscaler_rows.h"
 #include "../vk/shaders/dlss_out_comp_spv.h"
 #include "../vk/shaders/dlss_prep_comp_spv.h"
 
@@ -289,6 +290,13 @@ void temporal_follow() {
 }
 
 bool temporal_stretch() { return options_upscaler_off() && !temporal_on; }
+
+int temporal_drawing() {
+    namespace ur = mkwvk::upscaler_rows;
+    const int e = temporal_on ? engine.load() : kNone;
+    if (e == kNone || has_failed(st(), e)) return ur::GAME;
+    return e == kFsr3 ? ur::FSR3 : native ? ur::XESS_AA : ur::XESS;
+}
 
 bool temporal_full_scale() { return temporal_on && native && !has_failed(st(), engine.load()); }
 
