@@ -1898,6 +1898,7 @@ void translate_into(Program& p, const State& s, const Code* vsc, const Code* fsc
     auto back = std::make_shared<Back>();
     try {
         const MayRunOut put_off;   // stamp:
+        if (memory_level() >= 3 && !memory_there(16u << 20, 0) && t_may_run_out) throw std::bad_alloc();   // stamp:
         int questions = 0;
         if (csc) {
             Env env{s, *csc, Shader::Stage::Compute};
@@ -2195,6 +2196,7 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
     auto back = std::make_shared<MeshBack>();
     try {
         const MayRunOut put_off;   // stamp:
+        if (memory_level() >= 3 && !memory_there(16u << 20, 0) && t_may_run_out) throw std::bad_alloc();   // stamp:
         int questions = 0;
         const std::array<u32, 3> regs = mesh_registers_of(task, mesh);
         if (task) {
