@@ -75,6 +75,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **What mods draw in the 3D world (`gfx.world`: lines, boxes, circles, billboards, texts, models) is drawn on Direct3D 12 too; before, nothing of it showed.** `d3d_world.cpp`, [docs](docs/d3d12.md#91-the-mods-world-layer).
+  - Same lists, math and shaders as Vulkan, on the gameplay upscale's picture, before the sharpening. It costs nothing while no mod draws. At most 48 MB of images and models on a console, plus 3.5 MB of depth while there are models; asked for first.
+  - Tested: `test_d3d12_world.py`, and `test_renderer.cpp` on a software device (wall in front, fade, image, text, two models; with FSR 1 and with FSR 3.1). **Not run in the game, on a real GPU or on a console.**
+  - **Next:** a mod that draws in the world, on a console: the log line `mods' world layer: drawn (...)`, and whether shapes stay in place as the camera moves. Open: `World` roots of `occlude="depth"` in the scene.
 - **Nightly run 208 (`53201255931`) built and packed, then GitHub answered 500 while the nightly's files were exchanged: the release had none.** Its last job run again. The step tries five times now, and moves the tag
   `xbox-nightly` only after the files are up (`release.yml`): the night's run takes that tag for a nightly that is out.
 - **Pauses of 90 to 190 ms near the memory limit: the likely cause taken out, not measured on a console.** In the Series S log of 4.4.0.197 the pools' openings and the collections, which allocate, have one in nearly every

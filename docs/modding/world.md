@@ -191,6 +191,8 @@ World roots of `occlude="depth"` from the atlas the overlays draw them into (`wo
 `gpu/vk/vk_world_layer.h`; `gpu/vk/vk_ui.cpp`, `gpu/vk/vk_paint.h` `offscreen`). The rules are
 [architecture: the world layer](../dev/reference/architecture.md#the-world-layer). Checked by
 `api::services::gfx`'s tests and `tests/test_gfx_world.py`.
+The Direct3D 12 renderer (Xbox) draws the same lists with the same shaders, without the World roots of `occlude="depth"`
+(`gpu/d3d12/d3d_world.cpp`; [its limits](../d3d12.md#91-the-mods-world-layer)).
 `RX_VK_WORLD=0` draws no mod's shapes, for an A/B.
 
 Models: the file is read by `content::assets::gltf` (`game/crates/content/src/assets/gltf.rs`: the GLB or JSON, its

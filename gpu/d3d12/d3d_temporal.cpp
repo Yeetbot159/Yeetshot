@@ -93,6 +93,7 @@ struct Scene {
     uint32_t width = 0, height = 0;  // (its target's area)
     Target* depth = nullptr;         // (compared, not followed, until target_live says it is there)
     uint64_t depth_gpu = 0;
+    int64_t layered = -1;            // (the presents counted when the world layer took it: that frame's alone)
 };
 
 struct Chain {
@@ -316,6 +317,24 @@ void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t widt
     sc::Camera cam;
     if (!sc::parse(c, width, height, &cam)) return;
     k.cam = cam, k.valid = true, k.frame = now, k.width = width, k.height = height, k.depth = depth, k.depth_gpu = depth->gpu;
+    k.layered = -1;
+}
+
+WorldScene temporal_world_scene(const nvn_tex& in, const nvn_tex& out) {
+    Chain& s = st();
+    s.out_w = std::max(1u, out.d.width), s.out_h = std::max(1u, out.d.height);   // (what the next scene draws are taken against)
+    Scene& k = s.scene;
+    const int64_t now = presents_now();
+    WorldScene w;
+    if (!k.valid || now - k.frame > 1 || (k.layered >= 0 && k.layered != now)) return w;   // (never the frame before's)
+    if (k.width != in.d.width || k.height != in.d.height || !target_live(k.depth_gpu, k.depth)) return w;
+    if (k.depth->d.width < k.width || k.depth->d.height < k.height || std::max(k.depth->d.samples, 1) != 1) return w;
+    k.layered = now;
+    std::memcpy(w.view_projection, k.cam.current, sizeof w.view_projection);
+    std::memcpy(w.projection, k.cam.projection, sizeof w.projection);
+    w.jitter[0] = k.cam.jitter[0], w.jitter[1] = k.cam.jitter[1];
+    w.width = k.width, w.height = k.height, w.depth = k.depth;
+    return w;
 }
 
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view) {

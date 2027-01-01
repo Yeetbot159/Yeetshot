@@ -1008,6 +1008,8 @@ bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, 
     return dxil_binds_given(st, why);
 }
 
+// (set in builtin_stage: a storage buffer may be read as a shader resource)
+thread_local bool buffers_read = false;   // stamp:
 /// What a stage's DXIL binds (its PSV0 part) against the registers it was given: each class in its space, below its count; the
 /// push block and Mesa's runtime data noted
 bool dxil_binds_given(Stage& st, std::string& why) {
@@ -1023,6 +1025,7 @@ bool dxil_binds_given(Stage& st, std::string& why) {
             continue;
         }
         if (r.space == kPointerSpace && r.cls == kUav) continue;   // (guest pointers' table: the root signature's own)
+        if (buffers_read && r.cls == kSrv && r.space == kClassSpace[kUav] && r.upper < st.count[kUav]) continue;   // stamp:
         if (r.space != kClassSpace[r.cls] || r.upper >= st.count[r.cls]) {
             char b[160];
             snprintf(b, sizeof b, "the DXIL binds class %u space %u registers %u..%u, past the %u given", r.cls, r.space, r.lower,
@@ -2448,7 +2451,11 @@ bool builtin_stage(std::vector<uint32_t> w, bool vertex, Stage& st, std::string&
     Rebound rb;   // stamp:
     if (!rebind(w, rb, why)) return false;   // stamp:
     std::memcpy(st.count, rb.count, sizeof st.count);   // stamp:
-    return to_dxil(w, vertex ? DXIL_SPIRV_SHADER_VERTEX : DXIL_SPIRV_SHADER_FRAGMENT, st, why);   // stamp:
+    // (readonly storage buffers are shader resources in Mesa's DXIL: d3d_world.cpp binds them as those)
+    buffers_read = true;   // stamp:
+    const bool made = to_dxil(w, vertex ? DXIL_SPIRV_SHADER_VERTEX : DXIL_SPIRV_SHADER_FRAGMENT, st, why);   // stamp:
+    buffers_read = false;   // stamp:
+    return made;   // stamp:
 }   // stamp:
 
 uint32_t stage_cbuf_word(const State& s, const Stage& st, uint32_t index, uint32_t offset) {

@@ -16,6 +16,7 @@
 #include <dxgi1_6.h>
 #include <dxguids/dxguids.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -137,6 +138,9 @@ int64_t now_ns() {
 // ---- the mods' output effects, as the game side lists them (game.h GamePassList) ----
 std::atomic<const GamePassList*> passes{nullptr};
 std::atomic<int> world_drawn{1};
+// ---- what the mods draw in the world, as the game side lists it (game.h GameWorldList, GameWorldModelList) ----
+std::atomic<const GameWorldList*> world_shapes{nullptr};
+std::atomic<const GameWorldModelList*> world_models{nullptr};
 struct Told {
     int state = -1;
     uint32_t us = 0;
@@ -185,6 +189,8 @@ MkwVkHost make_host() {
         std::lock_guard g(told_mu);
         told[id] = {state, us, why ? why : ""};
     };
+    h.game_world_draws = []() -> const GameWorldList* { return world_shapes; };
+    h.game_world_models = []() -> const GameWorldModelList* { return world_models; };
     h.wide_sides = [](MkwVkWideSides* out) { *out = {}, out->world = world_drawn; };
     h.game_texture_replacements_generation = [] { return pack_generation.load(); };
     h.game_texture_replacement = [](int i, GameTextureReplacement* out) {
@@ -691,6 +697,179 @@ MadeEffect crt(uint64_t id, const std::vector<uint32_t>& raster, const std::vect
     last.inputs[0].nearest = style != 4, last.inputs[0].black_edge = 1;
     e.steps = {{&raster, {0, 0, 0, 0}, first}, {&filter, {0, 0, 0, 0, 0, 0, 0, 0, float(style)}, last}};
     return e;
+}
+
+/// What the mods draw in the 3D world, over the game's upscale: a wall 5 m away in the left half of the scene's depth, and shapes and
+/// models 8 to 10 m away, in front of the camera at the origin. upscale: the game's commands that upscale the scene into `picture`. with:
+/// the upscaler that must draw it, the game's own pass run twice a frame then, as the game does
+void in_the_world(const MkwVkRenderer& r, const nvn_tex& shown, const Commands& upscale, const nvn_p_copy_tt& copy, const nvn_tex& picture, uint64_t& serial, const char* with = nullptr) {
+    const uint32_t code[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                             0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                             0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+    MadeUp m(0);
+    uint8_t stage[0x80 + sizeof code]{};
+    const uint32_t header = 1 | 3 << 5 | 1 << 10, bytes = sizeof stage;
+    memcpy(stage, &header, 4), memcpy(stage + 0x80, code, sizeof code);
+    for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+    memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+    const uint64_t at = kPool + 0x3500000, corners = at + 0x2000, camera = at + 0x3000;
+    memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, stage, sizeof stage);
+    static nvn_prog prog{};
+    prog.magic = 1, prog.nstage = 1, prog.serial = 4100;
+    prog.sd[0] = {at + 0x1000, at};
+    // (the camera's block as gpu/vk/scene_camera.h reads it: 0.1 m to 1 km, 90 degrees high)
+    constexpr float kNearZ = 0.1f, kFarZ = 1000.0f;
+    // (its jitter, much larger than a real one: the layer takes it out, so nothing the mods draw moves. FSR refuses one past half a pixel)
+    const float jx = with ? 0 : 0.05f, jy = with ? 0 : 0.03f;
+    const float p[16] = {0.5625f, 0, -jx, 0, 0, 1, -jy, 0, 0, 0, -(kFarZ + kNearZ) / (kFarZ - kNearZ), -2 * kFarZ * kNearZ / (kFarZ - kNearZ), 0, 0, -1, 0};
+    float block[0x230 / 4]{};
+    memcpy(block + 0x30 / 4, p, sizeof p), memcpy(block + 0x70 / 4, p, sizeof p);
+    block[0x120 / 4] = 640, block[0x124 / 4] = 360;
+    memcpy(guest + camera, block, sizeof block);
+    const float wall = ((p[10] * -5 + p[11]) / 5 + 1) / 2;   // (5 m ahead: z is -5, w 5; the depth buffer has half of the ndc's and a half)
+    const float quad[6][4] = {{-1, -1, wall, 1}, {0, -1, wall, 1}, {0, 1, wall, 1}, {-1, -1, wall, 1}, {0, 1, wall, 1}, {-1, 1, wall, 1}};
+    memcpy(guest + corners, quad, sizeof quad);
+    const nvn_tex colour = texture(kPool + (44u << 20), 640, 360, NVN_FORMAT_R11G11B10F, ++serial);
+    const nvn_tex depth = texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial);
+    Commands c;
+    nvn_p_set_rt rt{};
+    rt.n = 1, rt.color[0] = &colour, rt.depth = &depth;
+    c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_DS, nvn_p_clear_ds{1, 1, 0, 0});
+    c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 640, 360}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 640, 360});
+    c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+    const auto state = [&c](int kind, const auto& st) {
+        nvn_p_bind_state b{};
+        b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+        c.add(NOP_BIND_STATE, b);
+    };
+    nvn_ds_st tests{};
+    tests.dt = 1, tests.dw = 1, tests.df = NVN_DEPTH_FUNC_LESS;
+    nvn_poly_st filled{};
+    filled.mode = NVN_POLYGON_MODE_FILL;
+    state(5, tests), state(4, filled), state(2, nvn_chmask_st{0});
+    nvn_va_st attribute{};
+    attribute.fmt = NVN_FORMAT_RGBA32F;
+    nvn_p_bind_vattr va{0, 1, {}};
+    memcpy(&va.st[0], &attribute, 4);
+    nvn_p_bind_vbuf vb{};
+    vb.n = 1, vb.r[0].address = corners, vb.r[0].size = sizeof quad;
+    c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{16, 0}}}), c.add(NOP_BIND_VBUF, vb);
+    c.add(NOP_BIND_UBO, nvn_p_bind_buf{0, 0, camera, sizeof block});
+    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 1});
+    c.add(NOP_DRAW, nvn_p_draw{NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 6, 0, 1});
+    c.end();
+    nvn_p_copy_tt all = copy;
+    all.src = &picture, all.sr = {1, 1, 0, 1279, 719, 1}, all.dr = {0, 0, 0, 1280, 720, 1};   // (near enough texel for texel: a copy between formats is a scaled one)
+    Commands over;
+    over.add(NOP_COPY_T2T, all), over.end();
+    const uint64_t up = uint64_t(uintptr_t(upscale.bytes.data()));
+    std::vector<uint64_t> handles{uint64_t(uintptr_t(c.bytes.data())), up, uint64_t(uintptr_t(over.bytes.data()))};
+    if (with) handles.insert(handles.begin() + 1, up);
+    const auto frame = [&] {
+        const int crop[4] = {0, 0, 1280, 720};
+        r.nvn_submit_q(handles.data(), int(handles.size()), 1), r.nvn_present(&shown, crop);
+        NEED(r.nvn_wait(r.nvn_fence(), 30'000'000'000ull));
+    };
+    struct Expect {
+        uint32_t x, y, rgb;
+        const char* what;
+    };
+    const uint32_t kScene = 0x00FF40;   // (0xBBGGRR)
+    const auto like = [](uint32_t a, uint32_t b) {
+        for (int k = 0; k < 24; k += 8)
+            if (abs(int(a >> k & 255) - int(b >> k & 255)) > 3) return false;
+        return true;
+    };
+    const auto check = [&](const char* name, std::initializer_list<Expect> expected, auto&& more) {
+        bool ok = false;
+        for (int go = 0; go < 100 && !ok; go++) {   // (its pipelines, made on other threads the first time)
+            if (go) Sleep(10);
+            frame(), ok = more();
+            for (const Expect& e : expected) ok &= like(shown_at(e.x, e.y), e.rgb);
+        }
+        printf("%s%s\n", ok ? "" : "FAILED: ", name);
+        if (ok) return;
+        failures++;
+        for (const Expect& e : expected)
+            printf("  %s: %06x, not %06x%s\n", e.what, shown_at(e.x, e.y) & 0xFFFFFF, e.rgb, like(shown_at(e.x, e.y), e.rgb) ? " (right)" : "");
+    };
+    const auto by = [&] {
+        LsRendererStatus now{};
+        if (!with) return true;
+        bool drew = false;   // (the status names the one chosen: a frame it cannot draw is the stand-in's)
+        std::lock_guard g(said_mu);
+        for (const std::string& l : said) drew |= l.find("AMD FSR 3.1 draws the game's upscale: 640x360 -> 1280x720") != std::string::npos;
+        return drew && r.renderer_status(&now) == 1 && now.upscaler == LS_RUNNING_FSR;
+    };
+
+    static uint64_t generation = 0;
+    static const uint8_t picture4[16] = {255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255};   // (red, blue; green, white)
+    const auto shape = [](uint32_t what, uint32_t occlude, std::array<float, 3> a, std::array<float, 4> rgba) {
+        static uint64_t id = 0;
+        GameWorldDraw d{};
+        d.id = ++id, d.shape = what, d.occlude = occlude, d.fade = -1, d.width = 30, d.size = 4;
+        memcpy(d.a, a.data(), sizeof d.a), memcpy(d.color, rgba.data(), sizeof d.color);
+        return d;
+    };
+    static std::vector<GameWorldDraw> draws;
+    draws = {shape(GAME_WORLD_BILLBOARD, 0, {0, -2, -10}, {1, 0, 1, 1}), shape(GAME_WORLD_BILLBOARD, 1, {0, -10, -10}, {1, 0, 1, 1}),
+             shape(GAME_WORLD_BILLBOARD, 2, {0, 6, -10}, {1, 1, 1, 1}), shape(GAME_WORLD_LINE, 0, {8, 0, -10}, {1, 1, 0, 1}),
+             shape(GAME_WORLD_BILLBOARD, 0, {9, 4, -10}, {1, 1, 1, 1})};
+    draws[2].image = picture4, draws[2].image_w = draws[2].image_h = 2, draws[2].image_id = 77;
+    draws[3].b[0] = 12, draws[3].b[2] = -10;
+    draws[4].text = "HI", draws[4].size = 2;
+    static GameWorldList shapes{};
+    shapes.generation = ++generation, shapes.count = uint32_t(draws.size()), shapes.draws = draws.data();
+    // (two squares that face the camera, the nearer one listed first: the farther must not go over it)
+    const auto square = [](float x0, float y0, float x1, float y1) {
+        return std::array<float, 32>{x0, y0, 0, 0, 0, 1, 0, 1, x1, y0, 0, 0, 0, 1, 1, 1, x1, y1, 0, 0, 0, 1, 1, 0, x0, y1, 0, 0, 0, 1, 0, 0};
+    };
+    static const std::array<float, 32> near_ = square(8, -8, 12, -4), far_ = square(6, -9, 14, -3);
+    static const uint32_t order[6] = {0, 1, 2, 0, 2, 3};
+    static const uint8_t half[8] = {255, 255, 255, 255, 0, 0, 0, 255};   // (the far one's texture: white, then black)
+    static const GameModelTexture texels{2, 1, half};
+    static const GameModelPart green{0, 6, {0, 1, 0, 1}, -1, GAME_MODEL_OPAQUE, 0.5f}, red{0, 6, {1, 0, 0, 1}, 0, GAME_MODEL_OPAQUE, 0.5f};
+    static GameModelMesh meshes[2]{};
+    const auto mesh = [](GameModelMesh& g, uint64_t id, const std::array<float, 32>& v, const GameModelPart& part) {
+        g.id = id, g.vertex_count = 4, g.vertices = v.data(), g.index_count = 6, g.indices = order, g.part_count = 1, g.parts = &part;
+    };
+    mesh(meshes[0], 5, near_, green), mesh(meshes[1], 6, far_, red);
+    meshes[1].texture_count = 1, meshes[1].textures = &texels;
+    static GameWorldModel placed[2]{};
+    for (int i = 0; i < 2; i++) {
+        GameWorldModel& d = placed[i];
+        d.id = uint64_t(i) + 1, d.mesh = &meshes[i], d.fade = -1;
+        d.transform[0] = d.transform[5] = d.transform[10] = 1, d.transform[11] = i ? -9.0f : -8.0f;
+        for (float& f : d.color) f = 1;
+    }
+    static GameWorldModelList models{};
+    models.generation = generation, models.count = 2, models.models = placed;
+    world_models = &models, world_shapes = &shapes;
+    const auto letters = [&] {   // (between the letters of a text and around them the scene is as it was)
+        int lit = 0, dark = 0;
+        for (uint32_t y = 144; y < 216; y++)
+            for (uint32_t x = 900; x < 1030; x++) (((shown_at(x, y) & 0xFF) > 0xC0) ? lit : dark)++;
+        return lit > 300 && dark > 3000 && by();
+    };
+    // (a face towards the camera is lit by 0.45 + 0.55 * 0.3743)
+    printf("%s:\n", with ? with : "the game's own upscale");
+    check("what the mods draw in the world: shapes, an image, a text and models", {
+        {600, 360, kScene, "behind the wall"}, {680, 360, 0xFF00FF, "beside the wall"}, {600, 650, 0x55AA80, "behind the wall, faded"},
+        {680, 650, 0xFF00FF, "beside the wall, not faded"}, {580, 12, 0x0000FF, "an image's first texel"}, {700, 12, 0xFF0000, "its second"},
+        {580, 132, 0x00FF00, "its second row"}, {1000, 360, 0x00FFFF, "a line"}, {1000, 380, kScene, "under the line"},
+        {1100, 630, 0x00A700, "the nearer model"}, {960, 630, 0x0000A7, "the farther one beside it"}, {1120, 510, 0x000000, "its texture's other half"},
+        {320, 360, kScene, "the scene"}}, letters);
+    {   // (once at the very start, with no scene noted yet: not where the game's pass comes again in a frame whose picture has it already)
+        int without = 0;
+        std::lock_guard g(said_mu);
+        for (const std::string& l : said) without += l.find("mods' world layer: not drawn this frame") != std::string::npos;
+        if (without > 1) printf("FAILED: the world layer was said not to be drawn %d times\n", without), failures++;
+    }
+    // (none left: the picture is the game's again)
+    static const GameWorldList no_shapes{100, 0, nullptr};
+    static const GameWorldModelList no_models{100, 0, nullptr};
+    world_models = &no_models, world_shapes = &no_shapes;
+    check("the world with nothing of the mods' in it", {{680, 360, kScene, "a shape"}, {1000, 360, kScene, "a line"}, {1100, 630, kScene, "a model"}}, by);
 }
 
 int main(int argc, char** argv) {
@@ -1979,7 +2158,10 @@ int main(int argc, char** argv) {
             }
             if (drawn && right(last_pixel[0]) && right(last_pixel[1])) printf("the game's upscale%s: %08x\n", k ? ", sharpened" : "", last_pixel[0]);
             else printf("FAILED: the game's upscale%s: %s, %08x and %08x\n", k ? ", sharpened" : "", drawn ? "drawn" : "not drawn", last_pixel[0], last_pixel[1]), failures++;
-            if (!k) continue;
+            if (!k) {
+                in_the_world(*s.r, shown, c, x, out_, serial);
+                continue;
+            }
             rows[2] = rows[1], rows[2].dlss = 3;
             CHECK(s.r->settings_apply(&rows[2], &rows[2]) == 1);
             {
@@ -2003,6 +2185,7 @@ int main(int argc, char** argv) {
             CHECK(s.r->renderer_status(&runs) == 1 && runs.upscaler == (ready ? LS_RUNNING_FSR : LS_RUNNING_NONE));
             LsCapabilities caps{};
             CHECK(s.r->capabilities(&caps) == 1 && caps.refresh_mhz == 60000);
+            if (ready) in_the_world(*s.r, shown, c, x, out_, serial, "AMD FSR 3.1");
             const uint64_t before = caps.generation;
             CHECK(s.r->capabilities(&caps) == 1 && caps.generation == before);
             window_mhz = 119880;

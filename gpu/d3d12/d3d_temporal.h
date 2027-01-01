@@ -65,6 +65,17 @@ void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t widt
 /// logged), the stand-in draws it
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view);
 
+/// The scene of the frame being upscaled, as the mods' world layer draws with it (d3d_world.cpp): its camera, and the depth its draws
+/// left. depth null: this frame had none
+struct WorldScene {
+    float view_projection[16]{}, projection[16]{}, jitter[2]{};   // (row major, the jitter in them; the jitter in clip space)
+    uint32_t width = 0, height = 0;
+    Target* depth = nullptr;
+};
+/// (replay_mu, before the gameplay upscale of in into out is drawn) That scene, with the chain off too: its draws are noted for the layer
+/// alone then (world_on)
+WorldScene temporal_world_scene(const nvn_tex& in, const nvn_tex& out);
+
 /// What frame generation takes of a frame AMD FSR 3.1 drew (d3d_framegen.cpp): its depth, reversed, and its motion to the frame before
 struct TemporalScene {
     pass_image::Image *depth = nullptr, *motion = nullptr;

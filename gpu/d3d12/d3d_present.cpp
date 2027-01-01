@@ -10,6 +10,7 @@
 #include "d3d_retry.h"
 #include "d3d_shot.h"
 #include "d3d_ui.h"
+#include "d3d_world.h"
 #include "d3d_xefg.h"
 #include "d3d_stall.h"
 #include "d3d_xell.h"
@@ -579,6 +580,7 @@ void present(const nvn_tex* t, const int crop[4]) {
         const bool picture = src && r.w && r.h && family != DXGI_FORMAT_UNKNOWN;
         diag_pass(Pass::present);
         effects_present(world_drawn);
+        world_present();
         FramegenPace pace;
         bool between = false;   // (a made frame was presented before the game's)
         int64_t blocked = 0;    // (the time the frame's presents waited)
