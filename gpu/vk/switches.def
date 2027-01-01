@@ -331,6 +331,7 @@ SW(RX_D3D12_COMPUTE_WAIT, diag, bool, "off", "=1 waits for each dispatch's pipel
 SW(RX_D3D12_COPY_BASE_MB, tune, int, "64", "The MB of video memory the copied pools begin with.")
 SW(RX_D3D12_COPY_GEOMETRY, kill, bool, "off: geometry is read where the game put it", "=1 copies every draw's.")
 SW(RX_D3D12_COPY_POOLS, hw, bool, "only where the driver cannot open the game's memory in place", "=1 copies the game's pools always, =0 never.")
+SW(RX_D3D12_COPY_SKIP_ZERO, attempt, bool, "on", "=1 skips copying all-zero 64 KB blocks in large copied pools.")
 SW(RX_D3D12_COPY_STEP_MB, tune, int, "4", "The MB of a copied pool that one step makes.")
 SW(RX_D3D12_CRUMBS, diag, int, "0", "=1 marks each dispatch, so that a lost device names its shader; =2 the draws too (the console: 1).")
 SW(RX_D3D12_DEBUG, diag, int, "0", "=1 the debug layer; =2 with GPU-based validation; =3 that for the draw log's frame alone.")

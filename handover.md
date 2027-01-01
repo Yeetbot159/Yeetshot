@@ -4,13 +4,14 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 14:18 UTC)
-- Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
+## Where things stand (2027-01-01, 18:04 UTC)
+- Branch `xbox-series-5gb` is the default branch. Merged safe PRs `#62`, `#63`, `#64`, `#69` (FSR 3.1 mip LOD bias), and `#74` (Xbox trigger rumble when direct rumble is on); fixed 4 CI test failures (`a382baaf`: `host/mkw_glue.c` `report_crash` contract, `RX_D3D12_COPY_SKIP_ZERO` in `gpu/vk/switches.def`, and `tests/test_bug_report.py` allowing Yeetshot's GitHub issue forms); guarded `committed_end()` and `pool_open()` in `gpu/d3d12/d3d_memory.cpp` against reading `PAGE_NOACCESS`/`PAGE_GUARD` committed spans during zero-block scans.
+- Separate test branch `xbox-occlusion-test` (`6d40c5c5`): carries PR `#65` (D3D12 occlusion queries) + Xbox `memory_room()` guard + launcher Advanced tab **Occlusion culling** toggle (`RX_D3D12_OCC_QUERIES`, defaulting ON on that test branch). Non-nightly test package built cleanly in run `53155133687` (`Longshot-xbox-test`, 253,442,684 bytes; `xbox-nightly` untouched).
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
 - Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). Previous nightly was **4.4.0.196** (`ddd07622`, run `53124917120`, CodeFloe `53127056604`, website `53127056605`, `3769 pipelines of 2 players in longshot_d3d12_pipelines.txt`). Carries Batch 6 (`nn_os_sync.c` NULL guards & `UnlinkMultiWaitHolder` lock order), the Series S `v4.4.0.193` log fixes, Xbox UWP crash capture for issue 61, and the owner's 3,769 shared pipelines. `xbox/RELEASE.md` stays at `v4.4.1.0`.
 - **Console confirmations so far:** Owner's `v4.4.0.193` Series S logs confirmed the handle-table fix in logs (`handle tables: 6 of 384 elements are the game's`; feedback copies dropped from up to `17,314` in 5 s to `4–56` in 5 s). Visual confirmation of water and all other 4.3.0+ fixes is still pending. Never say a fix works before a tester has confirmed it.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines. Issue 60 was updated after 4.4.0.194 picked up 3,269 pipelines from `cainhofilho2018-blip`. Issue 61 was updated (comment `8279173313`) pointing `aaronm702563-ctrl` at nightly `v4.4.0.196` for low-level Xbox UWP crash capture and full logs.
-- **Open external PRs for the owner to review (left untouched):** `brushesm` opened 13 mergeable PRs against `xbox-series-5gb` at `12:59Z–13:04Z` — 3 ready for review (`#62` tests, `#63` CI checks, `#64` docs/templates) and 10 drafts (`#65`–`#74` D3D12/Xbox features).
+- **External PRs from `brushesm`:** `#62`, `#63`, `#64`, `#69`, `#74` merged into `xbox-series-5gb`; `#65` merged into separate test branch `xbox-occlusion-test`; `#76` superseded by `a382baaf`; `#66`–`#68`, `#70`–`#73`, `#75`, `#77` remain open drafts for separate testing.
 
 ## Open
 | What | Known | Next step |
@@ -108,6 +109,10 @@ from the game.
 - **Nightly 4.4.0.190 verified; Batch 3 BFRES memory-pool header fix.**
   - Nightly `v4.4.0.190` (`070deb74`, run `53065062690`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,329 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53067255748`, `xbox-nightly copied`) and website (`53067255762`) succeeded.
   - `scripts/model-optimise/bfres_model.py`: bounds-check `self.pool_info_off <= len(self.data) - 16` before reading `+4`/`+8`, and patch `self.pool_info_off + 4` / `+ 8` in `rebuild()` instead of hardcoded `0x16c` / `0x170`. Test: `test_model_optimise.py` (moved pool info and truncated `pool_info_off`), both verified with break-on-purpose checks (failed when reverted, passed when restored).
+- **Direct3D 12: FSR 3.1 and XeSS add their mip bias to the game's world materials, as on Vulkan. Not tried in the game.**
+  - `d3d_settings.h` (`settings_lod_bias`, Vulkan's rule with this back end's share: Auto is the full size), `d3d_temporal.cpp` (`temporal_drawing`: only while the upscaler draws), `d3d_draw.cpp` (`samplers_of`). `RX_VK_UPSCALE_LOD_BIAS=0` and `RX_VK_DLSS_LOD_OFFSET` work here too. The log: `textures: the upscaler adds`.
+  - Test: `test_d3d12_anisotropy.py` (g++ and clang++).
+  - **Next:** ground and foliage in the game with FSR 3.1 on and off, for shimmer and for GPU time on a console: sharper mips read more memory.
 - **Stable 4.4.0 verified; `xbox/RELEASE.md` bumped to `v4.4.1.0`; Batch 1 + Batch 2 bug fixes.**
   - `xbox-v4.4.0` (`807d9191`, run `53062513778`): all 6 jobs passed, all 4 assets checked (`Longshot.msix`, `LongshotXbox.cer`, `SHA256SUMS`, `SHA256SUMS.sig`); CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website (`53064556970`) succeeded.
   - `gpu/d3d12/d3d_copy_pools.h`: retry `third()` for tracked `written` and `large` ranges when `drop()` or `retired()` frees base pages after hitting `cap` (`cap_hit`, `retry_third`). Test: `test_d3d12_copy_pools.py`.
@@ -125,6 +130,11 @@ from the game.
   compare `the replay's last 5.0 s` near the limit. In those logs the time under "presents under the lock" is only the wait for the replay.
 - **Next for the memory itself:** wait for the `hold nothing but zeros` line. If much of the 214 MB pool is empty, leave the empty blocks out of its copy (they read as 0 either
   way), but a block the game writes to later must be opened then.
+- **Xbox: the controller's trigger motors play, with the Controls page's Xbox direct rumble on. Not tried on a console.**
+  - That row did nothing there: RenHDrum, which mixes a PC's four motors, is in the game's module, but only SDL's pads fed it, and the package has no SDL. `host/pad_sdl.c` (`hos_pad_four`, `rh_follow`), `host/nn_hid.c` (`xinput_motors`), `xbox/app/modules.cpp` (`xinput_four`, which the game asks for as `LongshotSetMotors`), `xbox/app/platform.cpp` (`platform_motors`). The app's table is unchanged, so an older game module or app goes on as before, with two motors.
+  - **Off by default, and off it plays as before.** A PC's Auto (RenHDrum's translation) was left out on purpose: run here with values like the game's (0.06), it gives the grips 2 to 6 % and the triggers nothing, where the console gives the grips about 22 % now; the direct mix gives 10 % and the triggers 2 %, and 78 % and 15 % for a strong hit (0.5).
+  - Tests: `tests/test_xinput_rumble.py`, 14 faults put in by hand, all found. The host's two files and `modules.cpp` were compiled for Windows here; `platform.cpp` and `launcher.cpp` were not (no C++/WinRT headers).
+  - **Next:** a tester turns the row on and says whether the triggers shake, and how strong the grips are beside the row off.
 
 ### 2026-12-31
 - **Issue 59's logs read (Series S, 4.3.0.180, Hyrule Field).** From the log: 498 to 501 large pipelines waited for 40 minutes at 4,933 to 4,949 MB, as one only began under 4,920.
