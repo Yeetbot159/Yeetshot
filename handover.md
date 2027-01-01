@@ -4,22 +4,22 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 19:55 UTC)
+## Where things stand (2027-01-01, 21:00 UTC)
 - Branch `xbox-series-5gb` is the default branch. Merged safe PRs `#62`, `#63`, `#64`, `#69` (FSR 3.1 mip LOD bias), and `#74` (Xbox trigger rumble when direct rumble is on); fixed 4 CI test failures (`a382baaf`); guarded `committed_end()` and `pool_open()` in `gpu/d3d12/d3d_memory.cpp` against reading `PAGE_NOACCESS`/`PAGE_GUARD` committed spans (`cd328ff4`); wired **Save my pipeline list** in the in-game Insert menu (`Developer` tab) for D3D12 & Xbox (`356bc07e`); fixed the Series S `v4.4.0.197` `XBSC_XS.dll+0x9f5a0` OOM crash (`523fa9ff`); added zero-quality-loss memory reductions (`RX_D3D12_COPY_SKIP_ZERO` threshold lowered from 16 MB to 4 MB, finalized idle RT eviction at level 0 on memory-limited consoles via `released_console()`, idle RT recycle pool trimmed to 16 MB at level 1, and full-overwrite multi-mip/array target eviction in `targets_dead()`); and added the **Log storage** (`External (USB)` / `Internal`) option on the launcher's Advanced tab routing `launcher.log`, `longshot_log.txt`, `build.log`, and `crash_reports/`.
-- Separate test branch `xbox-occlusion-test` (`553d89f8`): re-synced with `xbox-series-5gb` (`523fa9ff`, including the `XBSC_XS.dll+0x9f5a0` OOM fix, in-game pipeline list export, `PAGE_NOACCESS` guard, widened UWP crash VEH, and `<cstdint>` fix), added lost-device/null guards in `gpu/d3d12/d3d_occlusion.cpp`, and dispatched a fresh non-nightly `Longshot-xbox-test` build (`xbox-nightly` untouched).
+- **The occlusion culling is on the default branch now, OFF by default** (the owner's word, 1 January, in place of the earlier one that kept it off this branch): `RX_D3D12_OCC_QUERIES`, the launcher's Advanced row **Occlusion culling (test)**. `xbox-occlusion-test` (`c6f15826`, run #207) has it ON and is not needed for more than that.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
-- Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). **4.4.0.202** (`a6879ed3`, run `53185669599`: the memory reductions and the Log storage option) is out since 19:42 UTC, 4 assets; the one after it (run #203, `6a3eba4d`) has the two fixes of the newest log entry. `xbox/RELEASE.md` stays at `v4.4.1.0`.
+- Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). **4.4.0.202** (`a6879ed3`, run `53185669599`: the memory reductions and the Log storage option) is out since 19:42 UTC, 4 assets; **4.4.0.203** (`6a3eba4d`, run `53189844367`) is out with 4 assets. **4.4.0.206** (`b723c1a9`, run `53193228028`) is out with 4 assets: the fix of the black flashes and the log line for them (#204 and #205 were stopped for it). The next one, with occlusion culling (OFF) and the merged requests below, is started once the checks of this push have passed. `xbox/RELEASE.md` stays at `v4.4.1.0`.
 - **Console confirmations so far:**
   - Owner's `v4.4.0.193` Series S logs confirmed the handle-table fix (`handle tables: 6 of 384 elements are the game's`; feedback copies dropped from up to `17,314` in 5 s to `4–56` in 5 s).
   - Owner's `v4.4.0.197` Series S logs confirmed **zero-block skipping** (`open_pool 0x1068740000 (149 MB): split into 33 runs (81 MB opened, 0 MB holes left uncommitted, 68.4 MB zeros skipped, 0.0 MB pad-commit)`), **UWP `launcher_crash_veh`** (`15:24:12 CRASH: exception 0xc0000005 (write 0x0) at XBSC_XS.dll+0x9f5a0`), and **58.1 FPS** (`8,656` frames, peak `4,355 MB` of `5,120 MB`, 0 crashes) on the second run once shaders were cached. Visual confirmation of water and all other 4.3.0+ fixes is still pending. Never say a fix works before a tester has confirmed it.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines. Issue 60 was updated after 4.4.0.194 picked up 3,269 pipelines from `cainhofilho2018-blip`; `disgustingusting-web` posted comment `8287110204` (`"Ok I’m up "`, no file yet). Issue 61 was updated (comment `8279173313`) pointing `aaronm702563-ctrl` at nightly `v4.4.0.196` for low-level Xbox UWP crash capture and full logs.
-- **External PRs from `brushesm`:** `#62`, `#63`, `#64`, `#69`, `#74` merged into `xbox-series-5gb`; `#65` merged into separate test branch `xbox-occlusion-test`; `#76` superseded by `a382baaf`; `#66`–`#68`, `#70`–`#73`, `#75`, `#77` remain open drafts for separate testing.
+- **Pull requests from `brushesm`** (the owner asked on 1 January for a review of all, and to merge the good ones). In the default branch: `#62`–`#64`, `#69`, `#74`, and now `#66`, `#67`, `#70`–`#72`, `#77`–`#79`, `#81`, `#82`; `#65` is in it as the occlusion culling, `#76` by `a382baaf`. **Waiting, each on by default and never tried in the game:** `#68` (small drawn textures into the game's memory), `#73` (dynamic resolution with Auto), `#75` (characters' own motion for FSR 3.1; takes memory), `#80` (the menu in the game's language: nobody knows whether an Xbox app can read the system's Chinese, Japanese and Korean fonts, and without them those menus are unreadable). Next step for them: a test build, as `xbox-occlusion-test` was.
 
 ## Open
 | What | Known | Next step |
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
-| Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `no room for a render target` should be rare |
+| Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `the 3D scene was black for ... ms` (new, `FlashWatch`) names what was left out before and in a flash; `no room for a render target` should be rare |
 | White, black or stretched ground tiles, a white bridge (the owner's videos) | In main too, so not the occlusion culling alone. Likely large pipelines that never begin near the limit | A log of such a run; whether the ground is right with Occlusion culling OFF |
 | White screen in the game on a Series S (4.3.0.180, told by the owner, no issue) | Cause not known; the title is fine, no error in the logs. The copy in parts of issue 48 was not in use there. It differs from a healthy Series S in three settings: the game's own upscaler, Sharpness 30 %, Anti-aliasing on; Series X with the first two are fine | The next log's `the picture is` line names the stage that is white (`d3d_picture_watch.h`). Ask whether Upscaler Off, Sharpness 0 or Anti-aliasing Off helps |
 | Reading a sign in Lon Lon Ranch closes the game (told by the owner, no issue) | Not proven: no log of it. The owner's idea, text loaded with the memory full, fits a fault that was in the code: a thread's first text needs 78 KB for its `setjmp` slots; refused, it went on without them and crashed at the font drawing's next `longjmp`. Now waited for (`host/hos_setjmp.c`) | That player tries 4.3.0.185 or later (182 has only the first of the fixes); if it still closes: newest crash report, `longshot_log_previous.txt`, language, Optimise ROMFS used or not. A log line `refused at the commit limit, waited for` shows the wait at work |
@@ -27,6 +27,7 @@ from the game.
 | Series S: the game's memory is there twice (550 MB) | Settled: a file mapping and its address are both refused (`0x80070057`). Owner's `v4.4.0.197` Series S logs confirmed `RX_D3D12_COPY_SKIP_ZERO=1` saved **68.4 MB** of zeros on pool `0x1068740000` (`81 MB` opened of `149 MB`, `33` runs); threshold now lowered from 16 MB to 4 MB to cover 4–15 MB pools too | Confirm additional `zeros skipped` savings on 4–15 MB pools in next Series S logs |
 | Issue 59: Hyrule Field on a Series S (4.3.0.180), 7 fps at the end, things missing, closes at 5,117 MB after 78 minutes | Owner's `v4.4.0.197` Series S cold-cache run showed `kLargeBesideMb = 350` still let a 3rd huge compute pipeline (`84 KB`) start beside a stuck one (`3e6fe279463b020e`) and a 2nd (`97 KB`) at `3,857 MB`, spiking `+1,260 MB` in 9 s and crashing two threads at `XBSC_XS.dll+0x9f5a0` (`write 0x0`). Now `kLargeBesideMb = 550`, `d3d_jobs.cpp` holds all pipelines at level 3, `bool pipeline_memory()` skips `Create*PipelineState` when no OS room remains, finalized idle RTs (72 MB in Series S log) are freed after 600 presents at level 0 (`released_console`), idle RT pool trims to 16 MB at level 1, and fully overwritten multi-mip/array RTs are freed in `targets_dead()` | Confirm on Series S cold-cache Play next nightly |
 | Low frame rate elsewhere (9 to 18 near the memory limit) | The processor is fully used replaying the game's draws | Benchmark reports of 4.3.0, then the replay's cost per draw |
+| Memory on a Series S is near the limit from the first minute | Guest window 3,018 MB; GPU about 1,200 (copies of the game's pools 721, textures 200, targets 156, fixed buffers about 200 now); game code 190; **some 680 MB unnamed** | The line `mem: of it in allocations under 1 MB` of the next Series S log, then the largest group |
 | Issue 42: closes with 4,550 of 5,120 MB in use | Most likely a real crash; same console (`aaronm702563-ctrl`) and silent-close pattern as issue 61 | Retest with next nightly's low-level UWP crash VEH in `launcher.log` and `longshot_log.txt` |
 | Issues 45 and 46: closes with the memory full | Two large shaders made at once; that is stopped since 4.2.0.175 (and large compute pile-up under level 0 now guarded by `pressure_another_large`) | A crash report from the next nightly, if it still happens |
 | Issue 45: warping water | **In logs (Series S `v4.4.0.193`):** `handle tables: 6 of 384 elements are the game's`, and feedback copies dropped from up to `17,314` in 5 s to `4–56` in 5 s. Visual water confirmation still pending | Ask about the water's appearance with 4.4.0+ |
@@ -36,6 +37,7 @@ from the game.
 | White grass blades; `tests/test_mesh_fallback_capacity.py` fails 2 of 6 cases | On purpose: the records buffer is 32 MB here, 128 MB in Longshot, to save a console's memory (`emit_spirv.h`, `MESH_FALLBACK_RECORD_WORDS`). It fits 381,300 records of the blades; 1.02 million were measured at Grass distance 4x. The default, Game's, should stay well under it | Ask a player with white grass for that setting. Then decide with the owner: no 4x on a console, or a larger buffer for the grass alone |
 | Shared pipelines (the owner's wish): [issue 60](https://github.com/Yeetbot159/Yeetshot/issues/60) | Players **attach** `pipelines_to_share.txt` to a comment there. First attachment (`cainhofilho2018-blip`, `3,269` pipelines) gathered in `4.4.0.194`. Owner's Series S `pipelines_to_share.txt` (`3,769` pipelines of `2,147` programs) now committed at `assets/pipeline_states/d3d12/Yeetbot159.txt` | Wait for a log with `other players shared` in play and its memory after it |
 | [Issue 61](https://github.com/Yeetbot159/Yeetshot/issues/61): Series X (4.4.0.194, `4a1301d0`) crashes on Play at ~1.6 GB | Crashes ~6 s into Play (`QueueSubmitCommands #1`, `1610–1628 MB` of `5120 MB`, window stopped answering `1562 ms` -> `2828 ms`). Tester confirmed it crashes **even without Precompile** and **no crash dumps appear in Xbox Dev Portal**. Audit of `4.3.0.180..4.4.0.194` found `SetUnhandledExceptionFilter` is bypassed on UWP and `report_fatal` ignored `0xC0000005`/etc., leaving both `#42` and `#61` blind. Added lock-free `launcher_crash_veh` (`modules.cpp` `module_at()`/`add_veh()`), UWP hardware-exception logging in `mkw_glue.c` (no forced restart), and prev-chunk pinning in `pe_loader.c` | Nightly `v4.4.0.196` shipped; asked `aaronm702563-ctrl` (comment `8279173313`) to run Play once and send the new crash report / full logs (now carrying `CRASH: exception ...` in `launcher.log` / `longshot_log.txt`) |
+| Series X: with all pipelines precompiled (third step, some 4,000) the game does not start, or is out of memory with a save; with 1,000 to 1,200 it starts (a player on issue 61, 1 January, newest nightly) | The owner asked that player for logs in an issue of its own | The log of such a start: memory in use as Play begins, and how much is let go (`made ahead`) |
 | Freezing while Precompile can't save pipelines | On one Series X the driver refuses to save them | `launcher.log` lines with `shared memory:` and about saving, from other consoles |
 | Security, all low or accepted | `crypto-bigint` 0.5.5 through `p256`, unmaintained crates, pillow 13.0.0, the website's build tools | Update them when upstream allows it |
 
@@ -44,8 +46,7 @@ from the game.
   the system's older compiler makes `test_dlss_actor` and `test_gfx_world` fail.
 - **Fail on this Linux machine and mean nothing:** `test_d3d12_warp`, `test_bc_storage_views`, `test_xbox_renderer_start` (need arguments),
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
-  `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
-  `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
+  `test_checks_container`; with g++ alone, `test_cloth_loops` and `test_cloth_step8`.
   `test_pipeline_tour` can fail in the full run and passes alone.
 - **GitHub runs the checks** (`.github/workflows/checks.yml`) on each pull request and push: every game-free check but the known failures it names, the Rust
   workspace, the launcher's tests, and the renderer built and run on Windows' software device. It publishes nothing. A check that fails on purpose goes in its `KNOWN`, with why.
@@ -73,6 +74,45 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **GitHub's Windows job failed once on the merged tree, by its tests alone** (`test_renderer.cpp`, WARP): `#66`'s clear was cut by the scissor the occlusion test left (right since `#67`), and `#72`'s test wrote
+  its bytes where `#71`'s test had already opened the pool. Each has its own scissor and its own part of the pool now.
+- **36 MB less memory on a console** (the owner: RAM and VRAM next). Worked out from the sizes, not measured on a console.
+  - The GPU's ASTC decoder held 32 MB from the first texture on, where the logs show one texture of under 1 MB at a time: 4 MB at first now, larger only for a texture whose layer needs it,
+    and on the CPU where that is refused (`d3d_astc_room.h`, `astc_room`, `astc_has_room`; `test_d3d12_astc_room.py`). A PC keeps its 32 MB.
+  - Guest memory's page table had 8 MB for NVN's virtual pools, where no pool opens in place: 32 MB now (`d3d_pages.h`). Everything that writes entries must go through `kPagesWindows`: GPU work marks virtual
+    pools too, and would write past the end (`test_d3d12_page_table.py` has a page after the table that can't be written). The shaders are the same (stamp).
+  - Looked at and left alone: the pipelines Precompile holds until the game asks. In players' logs all 4,076 added 246 MB (271 to 517), and letting slow ones go freed next to nothing, so they do not by
+    themselves explain the Series X that does not start with all of them; its log is still needed. The shaders' code is 9 to 45 MB. The console's rings are small already.
+  - New log line every minute, `mem: of it in allocations under 1 MB ...`: in the 78-minute Series S log some 680 MB of the process's own memory have no name; the next log says whether it is many small
+    pieces or a few large ones. That log also shows no leak: 4,900 MB after one minute, 5,069 after 78; it is the start that is too high.
+- **All 15 open pull requests reviewed; ten merged** (the owner's word). Which ones, and why four wait, is in "Where things stand". None of them has run on a console.
+  - On by default and new in the game: `#66` (12 players' logs show the game asking for such copies, 543x306 and 1920x1080, at changes of scene; its author asked for a run in the game first) and `#67`
+    (clears cut by the scissor). Both follow the Vulkan renderer's rules. If a log or a picture speaks against one: `RX_D3D12_NO_TEXTURE_READBACK=1`, `RX_D3D12_NO_CLEAR_SCISSOR=1`, `RX_D3D12_NO_MASKED_CLEARS=1`.
+  - Fixed while merging: a masked clear's pipeline and a texture-to-buffer copy's buffer were made without asking for the memory (on a Series S at its limit that can close the app); the texture packs' decode
+    thread read an image the replay may have freed; with `RX_D3D12_GPU_COPIES` a copy of the GPU's could overtake a texture's rows or an occlusion count the CPU writes late; an indirect draw leaves its
+    occlusion count unknown, so the object stays. Tests: `test_d3d12_clear_rect`, `test_d3d12_texels_back`, `test_d3d12_texture_packs`; each of the five was broken on purpose and caught.
+  - Two checks failed in the whole suite and are fixed: `test_d3d12_pool_parts` did not compile, on main too (`uint64_t{16}` in `d3d_pressure.h`, from `b6a74775`), and `test_d3d12_pipeline_memory` did not know
+    the masked clear's own question for memory.
+  - Read in the source alone: the shaders' stamp is the same (`test_d3d12_shader_stamp`), so players keep their shaders.
+- **Occlusion culling is in the default branch, OFF by default** (the owner asked for it). `xbox-occlusion-test` merged in; the launcher's row, the reset and the ini default to OFF.
+  - Found on the way and fixed, for main's black scenes too: only targets our own count of the memory refused were noted. One the **driver** refuses, or with no free view, was not: the depth target
+    made next began as 0, the nearest, and with the culling on all read as hidden. Now `target_not_made` notes every way (`test_d3d12_occlusion.py`, `test_d3d12_depth_far.py`).
+- **The log catches a black flash now** (`FlashWatch` in `d3d_picture_watch.h`), after one more photo and video of the **old** occlusion build (Temple of Time, Series S, no log).
+  - Seen: 7 fps, 113 shaders made, 3,452 draws left out, 235 skipped; everything lit blue-white; two flashes of 0.5 s in which the solid scene is black while Navi, sparkles and the HUD
+    stay, and the picture is too bright for 2 to 3 s after each (the game's exposure had adapted to the black). That fits a lighting target with no room, which `b6a74775` is for. Not proven.
+  - Read for it: the older logs. In play, what is left out is draws whose pipeline is being made and, near the limit, `no target` (up to 60,786 in 96 pictures); no dispatch is among them but one
+    a picture with `no pipeline`: a program of `RX_D3D12_LEAVE_OUT`, left out on purpose as the driver stops in it, and the three mesh draws that take their counts from it.
+    (`its program does not translate`, 7,200 in 600 pictures, is the title screen and the menus alone.)
+  - The picture is looked at ten times a second instead of every other second. A scene black for 2 s at most, between pictures, is told with what was left out before it and in it.
+    Test: `test_d3d12_picture_watch.py`, both compilers, one deliberate break caught. It fixes nothing by itself.
+- **Occlusion test build: whole scene read as hidden near the memory limit; main merged in. Not seen on a console.**
+  - With a depth target refused, the game's clear goes nowhere, and the one made next began as 0, the nearest. No box passes against that, so every report said 0 and the game left those
+    objects out of its next pictures: this build's own way to a black scene. A wrong 0 on a ground tile would also show as depth with no colour, white. Whether the videos' tiles are that is
+    not proven: the tiles were white in a main build too.
+  - Now a report stays "in view" when there is no depth target, it was only just made, or a render target was refused in the last 3 presents (`occ_ask`, `targets_refused_lately`).
+  - This build lacked `a6879ed3`, `6a3eba4d` and main's fix of the black flashes: all merged in. Test: `test_d3d12_occlusion.py`, both compilers.
+  - To compare: the same place with Occlusion culling ON and OFF, and the log's `occlusion queries:` lines. In this build the line of a black flash also says how many reports were hidden and in
+    view (`left_lately_note`): many more hidden in the flash than before it is the culling's own doing.
 - **Black flashes (main): the cause in the code, fixed; not seen on a console.** The owner sent videos of the occlusion test build on a Series S, without logs.
   - Seen: the 3D scene goes black for 0.18 to 0.4 s with the HUD still there, again and again. Square ground tiles are white, black or stretched, a bridge is white, a town is white for a while
     after it loaded (113 shaders being made). Hundreds of draws left out per the overlay. White ground was in a video of a main build on 31 December too.
@@ -121,10 +161,36 @@ from the game.
 - **HDR10 out on Direct3D 12: the HDR row's Expanded. Off at the start; not run in the game, on a real GPU or on a TV.**
   The Vulkan back end's pass over the finished picture, into a 10-bit swapchain (`gpu/d3d12/d3d_hdr.cpp`); made frames too, and the menu at the
   paper white. The app asks the TV for its HDR10 mode (`xbox/app/platform.cpp`, `hdr_mode.h`), through its `dcomp.dll`, so no game has to be built
-  again. It keeps one image while on (8 MB at 1920x1080), none while off. Checked: `tests/test_d3d12_hdr.py`, and the renderer test's pictures in
+  again. It keeps one image while on (8 MB at 1920x1080), two with a mod's output effect on, none while off. Checked: `tests/test_d3d12_hdr.py`, and the renderer test's pictures in
   HDR10 (`test_renderer.cpp`: a stand-in TV and swapchain). For a console: does the log list HDR10 modes (`HDR: the TV is at ...`)? If it says 0
   on an HDR TV, the package may need the `hevcPlayback` capability, which also changes the app's memory, so it is left out until somebody knows.
   Also `gpu/d3d12/build.py` now builds the overlays' painter again when its `.inc` changes: it did not.
+- **Four checks that failed on GitHub now and then, whatever the change, are steady (branch `krzysztof/steady-checks`).**
+  - The six `test_cloth_*`: on a processor with AVX10, clang 18's warning about `-march=native` itself is left out (`tests/compiler_command.py` `native`).
+  - `gen-shaders` `only_a_glslang_of_the_pinned_version_is_taken`: "Text file busy", while another test's program was being started. Its stand-in is waited for.
+  - `the_menu_passes_its_tests`: two time limits of 2 ms were held against one measurement; over the limit, it is measured again now, five times at
+    most, and the least counts, as for the other limits. The limits are the same.
+  - `build-driver` `the_game_runs_with_the_saves_held_and_waits_for_an_edit_of_them`: a fault of the builder's. The lock on the saves was let go by
+    closing its file, which a program started at that moment still had; it is unlocked now (`builder/crates/build-core/src/lock.rs`).
+- **What the menu reads on Direct3D 12 (branch `krzysztof/menu-facts`): the display's refresh and the upscaler that runs.**
+  - The frame generation rows give their advice by the refresh, Visual FPS target ends at it and names it, and the About page shows the vendor's line of the upscaler in use.
+  - Tested: `test_d3d12_menu_status.py`, and the values in `xbox/app/test/test_renderer.cpp`. **Not tested:** in the game or on a console.
+- **Mods' screenshots on Direct3D 12 (branch `krzysztof/mod-screenshots`): `gfx.screenshot` writes its file on the Xbox instead of answering null.**
+  - It takes the control bridge's shots' way (`gpu/d3d12/d3d_shot.h`), which now keeps one copy of the picture at most and asks for its room under the limit; asking takes no lock of the replay's.
+  - Tested: `test_d3d12_shot.py`, and 24 shots in 24 frames in `xbox/app/test/test_renderer.cpp` (software device).
+  - **Not tested:** in the game, with a mod, on a console. Once `krzysztof/screen-effects` is merged too, a shot has to be taken after the output effects, as on Vulkan: it is the picture before them now.
+- **Mods' output effects on Direct3D 12 (branch `krzysztof/screen-effects`): the CRT filter and Colour vision rows do something on the Xbox.**
+  - Drawn at present in the copy's place, under the menu, over made frames too (`gpu/d3d12/d3d_effects.cpp`, `docs/d3d12.md` section 10.1). `RX_VK_FX=0` draws none.
+  - Memory: 48 MB at most for all their images on a console; CRT with Colour vision takes 3.9 MB at 1280x720, nothing with both rows off.
+  - With no memory left for the driver's compiler or Mesa, an effect is not made and its row says so (as the draws' pipelines since the `XBSC_XS.dll` fix).
+  - Tested: `test_d3d12_effects.py`, `test_d3d12_effects_shaders.py`, and the two mods' own shaders in `xbox/app/test/test_renderer.cpp` (software device).
+  - **Not tested:** in the game, on a real GPU, on a console. What the CRT filters cost a Series S is not known: after 60 frames the log says it (`takes ... ms of GPU time a frame`).
+  - Open: `gfx.effect` and `gfx.programs.afterDraw` are not drawn on Direct3D 12; their mods are told so. The ReShade preset row (`gpu/vk/reshade`) does nothing there either.
+- **Texture packs on Direct3D 12 (branch `krzysztof/texture-packs`): a pack's images are drawn on the Xbox too.**
+  - `gpu/d3d12/d3d_texture_packs.cpp`, its rules in `d3d_texture_packs_plan.h`, `docs/d3d12.md` section 8.16. Looked up by bytes when a draw takes a texture; `RX_VK_TEX_PACKS=0` draws the game's own.
+  - Memory: on a console 96 MB at most for all the images (`RX_D3D12_TEX_PACKS_MB`), no side over 1024, in blocks; one is decoded only with the room for it. No pack on: nothing runs.
+  - Tested: `test_d3d12_texture_packs.py`, and made-up images in `xbox/app/test/test_renderer.cpp` (software device), with more of them than the ceiling holds.
+  - **Not tested:** in the game with a real pack, on a real GPU, on a console. Spike S5 (is what the game uploads the file's bytes) is as open here as on Vulkan.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
@@ -142,14 +208,31 @@ from the game.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
+- **Direct3D 12: the game's occlusion queries get the GPU's counts with `RX_D3D12_OCC_QUERIES=1`; off by default, not tried in the game.**
+  - `gpu/d3d12/d3d_occlusion.h` (numbers, runs, sums; no Direct3D), `d3d_occlusion.cpp` (the heap, a query a draw, the copy as a list closes), `d3d_replay.cpp` (`occ_reported`, `occ_count`). What is not certain stays 4096, in view.
+  - Tests: `test_d3d12_occlusion.py` (g++ and clang++, the code broken on purpose for each rule); `xbox/app/test/test_renderer.cpp` draws boxes with the real DLL: hidden 0, in view 512 pixels. Run under Wine with vkd3d-proton 2.14.1 on llvmpipe, the shared memory trial off there (vkd3d-proton crashes in it).
+  - **Next:** a run in the game on a PC with `=1`, looking for things that vanish and reading the log's `occlusion queries:` line. Then a launcher row, as a console has no way to set the switch, and only then a default.
 - **Nightlies 4.4.0.193 and 4.4.0.194 verified; first real shared-pipeline attachment gathered on issue #60.**
   - Nightly `v4.4.0.193` (`4a1301d0`, run `53072740153`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,113 bytes); CodeFloe (`53074517789`) and website (`53074517738`) succeeded.
   - Issue Watch Check #1 (`02:18:20Z`): 0 new issues or comments. Check #2 (`04:18:25Z`): comment `8271018844` on issue #60 by `cainhofilho2018-blip` attaching `pipelines_to_share.txt`.
   - Dispatched nightly `v4.4.0.194` (`4a1301d0`, run `53087488547`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,368,815 bytes), CodeFloe (`53089975391`) and website (`53089975405`) succeeded. `"Take in the pipelines players shared"` logged: `comment 8271018844 of cainhofilho2018-blip: 3269 pipelines, 3269 of them new`, packed as `longshot_d3d12_pipelines.txt`. Replied on issue #60 (comment `8273285962`).
+- **Direct3D 12: a texture's texels are copied into the game's buffer (`NOP_COPY_T2B`), which was left out until now; not tried in the game.**
+  - `gpu/d3d12/d3d_texture.cpp` (`copy_t2b`), `d3d_texels_back.h` (the rows; no Direct3D), `d3d_replay.cpp` (`Deferred::texels`). Off with `RX_D3D12_NO_TEXTURE_READBACK=1`.
+  - Tests: `test_d3d12_texels_back.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` copies textures out with the real DLL, under Wine with vkd3d-proton 2.14.1 on llvmpipe, the shared memory trial off there (vkd3d-proton crashes in it).
+  - Seen on the way, not changed: a program whose input is an RGB9E5 texture at the address of a target drawn as RGBA8 does not translate (`the texture or the image was refused`), with and without the copies. Whether the game does that is not known.
+  - **Next:** a run in the game: the `copies: N made, M left out` summary with and without the switch, and what the game does with the bytes.
 - **Nightly 4.4.0.192 verified; Batch 5 `pool_grow` locking and `folder_bytes` error-check fixes.**
   - Nightly `v4.4.0.192` (`5e174472`, run `53070421827`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,447 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53072329056`) and website (`53072329026`) succeeded.
   - `gpu/d3d12/d3d_memory.cpp`: move the `gone->subs` erase loop inside `std::unique_lock lk(opened_mu)` in `pool_grow()` so it cannot race with `pool_spans()`. Test: `test_d3d12_pool_parts.py` (added lock-order check, verified with break-on-purpose check).
   - `xbox/app/game_files.cpp`: check `error_code` after `it->file_size(e2)` in `folder_bytes()` so unreadable files do not add `uintmax_t(-1)`. Tests: `xbox/app/test/test_app.cpp` (`all passed`) and MinGW syntax check on `d3d_memory.cpp`.
+- **Direct3D 12: a clear of some color channels is made; it was left out. Not tried in the game.**
+  - `d3d_draw.cpp` (`clear_color_masked`: one triangle, its pipeline by format, samples and mask, made on its first use), `d3d_shader.cpp` (`builtin_program` takes a vertex or a fragment stage too; the shader stamp is the same, so no shader is made again). Off with `RX_D3D12_NO_MASKED_CLEARS=1`. The replay's line still counts them (`masked clears`).
+  - Tests: as the scissor's below. **On llvmpipe run the renderer test with `LP_PERF=no_rast_linear`**: its fast path for whole tiles reads this shader's constants as 0, and the middle pixel is wrong; with the path off the same DLL passes.
+  - **Next:** a run in the game with the line's count of masked clears above 0. A target of integers gets the color's bits, as in the Vulkan back end (the host records no integer clear).
+- **Direct3D 12: a clear of the bound targets is cut by the scissor; it cleared all of them. Not tried in the game.**
+  - `gpu/d3d12/d3d_clear_rect.h` (the draws take their scissor from it too), `d3d_replay.cpp` (`clear_cut`). Off with `RX_D3D12_NO_CLEAR_SCISSOR=1`.
+  - Tests: `test_d3d12_clear_rect.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` looks at the pixels, with the real DLL under Wine (vkd3d-proton 2.14.1 on llvmpipe).
+  - **Next:** a run in the game, looking for a target that is no longer cleared whole.
 - **Nightly 4.4.0.191 verified; Batch 4 video shutdown/OOM and `nvdrv` locking/bounds fixes.**
   - Nightly `v4.4.0.191` (`03a73a4c`, run `53067906776`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,320,855 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53070227712`) and website (`53070227714`) succeeded.
   - `host/nn_video.c`: unregister image pools (`FinalizeDecoderImagePool`) and decoders (`dec_finalize`) from `host_objs` before freeing/stopping; switch `dec_init_sized` from unchecked `calloc` to `hos_xcalloc`; only call `HOS_WRITTEN` in `ReadDecoderOutputImageRgba`/`Nv12` when at least one row was copied; bounds-check `seen[idx]` under `HOS_VIDEO_LOG`.
@@ -170,13 +253,27 @@ from the game.
   - `host/nn_fs.c`: `add_extra()` uses `hos_xrealloc()` instead of unchecked `realloc()`. Test: `test_host_alloc_wait.py`.
   - `scripts/romfs-optimise/{compress_all_models,compress_extra_assets,bntx_downscale,bntx_ui_hq}.py`: guard `read_entry()` output with `is_zstd()` before `frame_info()`/`decompress()` (matching `compress_extra_assets.py:83`); in `bntx_ui_hq.py`, move `import zstandard as zstd` below `sys.path.insert(0, HERE)` so Python `-I` finds the bundled shim. Tests: `test_romfs_optimise.py` on Python 3.14 (`LONGSHOT_NEED_DECODER=1`).
   - All fixes verified with break-on-purpose checks (fail when reverted, pass when restored). `tests/run_all.py` (7 suites) and `xbox/app/test/test_app.cpp` passed.
+- **Direct3D 12, a PC: Intel XeSS can be chosen in the menu again. Not tried with Intel's library.**
+  - Since the old renderer rows went (`d3d_menu_stubs.cpp`), `options_xess` always said no and nothing asked `temporal_probe`, so the row never offered XeSS, and `RX_VK_XESS` did nothing. Both now follow the settings (`d3d_settings.cpp`), and `api_capabilities` asks for the library once. XeSS has its own Render resolution steps, its Native AA the full size.
+  - `temporal_retry` had no caller either: an upscaler that failed stayed out for the whole run. The Upscaler and Render resolution rows call it, as on Vulkan.
+  - Test: `test_d3d12_render_resolution.py` (g++ and clang++). XeSS Frame Generation and XeLL still have no row here.
+  - **Next:** a PC with `libxess.dll` beside the game and `RX_D3D12=1`: choose Intel XeSS, then its Native AA, then another upscaler.
 - **Nightly 4.3.0.188 checked, CodeFloe confirmed, stable 4.4.0 started.** Run `53058662563` passed all jobs and published the 4 assets. CodeFloe run `53060720097`
   succeeded in place (`xbox-nightly copied`). `xbox/RELEASE.md` bumped to `v4.4.0.0` and stable release `xbox-v4.4.0` dispatched as asked by the owner.
+- **Direct3D 12: the game's indirect draws are drawn. They were left out, all of them. Not tried in the game, and not known whether it has any.**
+  - `d3d_draw_indirect.h`, `d3d_draw.cpp` (`draw_args_why`, `draw_args_take`, `draw_args_issue`), `NOP_DRAW_INDIRECT` in `d3d_replay.cpp`. What is still left out, and the switch (`RX_D3D12_NO_DRAW_INDIRECT`): [4.4](docs/d3d12.md#44-indirect-draws). A mesh draw with a count buffer stays left out, as in Vulkan's fallback.
+  - Tests: `test_d3d12_draw_indirect.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` draws two boxes so, with the real DLL under Wine (vkd3d-proton 2.14.1 on llvmpipe). That driver has no root constants from arguments: **programs that read the vertex's number are not tested anywhere**.
+  - **Next:** look in a game log for `d3d12: an indirect draw` and the `ops:` line's `indirect`. None: nothing of this matters.
 - **Work done for nothing at the memory limit (issue 59's logs).** 56,000 requests refused in 5 s, 1,600 a picture at 7 fps, each asked of the driver again; and
   `memory_room` counted the process's own memory (some 50 ms) on the replay's thread every 250 ms, though the console's count is the larger. Now: a refused texture
   waits 100 ms (`tex_make`, `NoRoom`), the count is left to its thread where the console says (`own_wanted`), and a pool open in runs that finds no room becomes one
   in parts, so that its blocks wait together (`pool_grow`). Tests: `test_d3d12_target_room`, `test_d3d12_pool_parts`, broken five ways on purpose. **The gain is not measured**:
   compare `the replay's last 5.0 s` near the limit. In those logs the time under "presents under the lock" is only the wait for the replay.
+- **Direct3D 12: the game's buffer copies and larger clears can be made on the GPU, in the stream's order. Off; not tried in the game.**
+  - They were made by the CPU after the whole submit, so a draw after one read the old bytes. `RX_D3D12_GPU_COPIES=1` records them (`d3d_buffer_copy.h`, `d3d_draw.cpp` `buffer_copy_gpu`, `d3d_replay.cpp` `buffer_op`; docs/d3d12.md section 5.3). What can't go there stays late, and nothing overtakes it.
+  - Tests: `tests/test_d3d12_buffer_copy.py` (which way each goes, the third copies' share), and the renderer test draws from corners copied in just before: right on Wine with vkd3d-proton and llvmpipe, and wrong there without the switch.
+  - Not run: Windows, a real GPU, a console, pools opened in place, VRAM mirrors, an indirect dispatch whose counts were copied (vkd3d-proton there can't make its command signature).
+  - Next: a run in the game with the switch on. The replay's line ends with `N buffer copies and clears on the GPU, M that could not be`. If the picture is right and M is small, turn it on by default.
 - **Next for the memory itself:** wait for the `hold nothing but zeros` line. If much of the 214 MB pool is empty, leave the empty blocks out of its copy (they read as 0 either
   way), but a block the game writes to later must be opened then.
 - **Xbox: the controller's trigger motors play, with the Controls page's Xbox direct rumble on. Not tried on a console.**

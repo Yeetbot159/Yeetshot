@@ -11,6 +11,8 @@
 //    the work before it, by the retire thread, in fence order; then the fence value counts as replayed. Counter reports and
 //    render conditions are read and written in stream order, as the Vulkan back end does (the game gates clears with them).
 #include "d3d_draw.h"
+#include "d3d_occlusion.h"
+#include "d3d_clear_rect.h"
 #include "d3d_stall.h"
 
 #include "../vk/hold_gpu.h"   // (the Vulkan back end's rule for queues stopped past hold_ms: overdue)
@@ -69,8 +71,8 @@ namespace {
 
 // A memory operation of the GPU's timeline, done on the CPU once the GPU passed the work before it
 struct Deferred {
-    enum Kind : uint8_t { write32, add32, write, copy, fill } kind;
-    uint32_t value;
+    enum Kind : uint8_t { write32, add32, write, copy, fill, count, touch, texels } kind;   // (touch: the GPU wrote it)
+    uint32_t value;        // (count) the run's queries: how many, from src on; size is its report's time
     uint64_t dst, size;
     const uint8_t* data;   // (write) the record's bytes: alive until the value they belong to counts as replayed
     uint64_t src;          // (copy) the source's GPU address
@@ -81,6 +83,7 @@ struct Retire {
     uint64_t gpu = 0;     // the GPU timeline value that ends its work and all work before it
     bool ready = false;   // (retire_mu) replayed to its end: one stopped at a wait is not
     std::vector<Deferred> ops;
+    std::vector<std::shared_ptr<TexelsBack>> texels;   // (Deferred::texels' src: which of these)
     std::vector<std::function<void()>> after;   // (once the GPU got there and ops are done: shots)
 };
 
@@ -101,6 +104,7 @@ struct Queue {
     Attachment color[8] = {};     // NOP_SET_RT's, through the game's views of them
     Attachment depth;
     State s;                      // what its draws read: the bindings and the fixed-function state
+    OccRun occ;                   // the draws the game counts now (RX_D3D12_OCC_QUERIES)
 };
 
 std::unordered_map<uint64_t, Queue> queues;      // (replay_mu) by the host's queue (its nvn_queue's address; 0: nvn_submit)
@@ -115,7 +119,6 @@ std::atomic<int> parked_count{0};
 std::atomic<int64_t> draws{0};                   // draws recorded (the control bridge guesses the game's state from them)
 std::atomic<int64_t> skipped{0};                 // draws and dispatches left out (M1 draws none)
 std::atomic<int64_t> dispatched{0};              // dispatches recorded (the FPS counter's Dev line)
-std::atomic<int64_t> masked_clears{0};
 std::atomic<int64_t> forced_waits{0};
 // (replay_mu) what makes a queue go past a wait that does not hold now (forced_by's index): a present, a fence wait that needs
 // the stopped work, the time it stopped for (settle)
@@ -204,16 +207,71 @@ void copy_memory(uint64_t dst, uint64_t src, uint64_t size) {
 // NOP_REPORT_COUNTER): SetRenderEnableConditional reads these words at replay time, and the game gates clears with them.
 // doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 4: GPU timestamps drive dynamic resolution)
 // (the GPU's time as the game measures it: from the frame's present on, at a tenth of the real clock, as the Vulkan back end's
-// default; in counter ticks, 19.2 MHz. Every samples-passed count is 4096: everything visible)
-void report(const nvn_p_counter& c) {
+// default; in counter ticks, 19.2 MHz. Every samples-passed count is 4096: everything visible, until the GPU's own count is written
+// over it: occ_count, RX_D3D12_OCC_QUERIES)
+std::mutex occ_mu;   // (a report's slot: the replay's "visible" and the retire thread's count, one at a time)
+struct OccStats {
+    int64_t counts = 0, hidden = 0, unknown = 0, stale = 0, said_at = 0, every = 10'000'000'000;
+} occ_stats;   // (occ_mu)
+uint64_t report(const nvn_p_counter& c) {
     const bool flag_written = (c.type & NVN_COUNTER_WRITTEN) != 0;
     const bool samples = (uint32_t)c.type == NVN_COUNTER_TYPE_SAMPLES_PASSED;
     uint64_t ns = host->ticks() * 32;
     const uint64_t base = std::min(ns, ts_anchor_ns ? ts_anchor_ns : ns);
     ns = base + (ns - base) / 10;
     const uint64_t rec[2] = {samples ? 4096ull : 0ull, ns * 12 / 625};
+    std::lock_guard<std::mutex> g(occ_mu);
     if (flag_written) host->gpu_write(c.addr + 8, rec + 1, 8);
     else host->gpu_write(c.addr, rec, sizeof rec);
+    return rec[1];
+}
+/// A samples-passed report ends its queue's run: its count goes over the "visible" once the GPU passed the submit's work, in the
+/// timeline's order and before the game hears that the submit is done (apply)
+void occ_reported(Queue& q, Retire& r, const nvn_p_counter& c, uint64_t time) {
+    if ((uint32_t)c.type != NVN_COUNTER_TYPE_SAMPLES_PASSED || !q.occ.open) return;
+    if (q.occ.counted() && !(c.type & NVN_COUNTER_WRITTEN)) {
+        r.ops.push_back({Deferred::count, q.occ.n, c.addr, time, nullptr, q.occ.first});
+    } else if (q.occ.n || q.occ.unknown) {
+        std::lock_guard<std::mutex> g(occ_mu);
+        occ_stats.unknown++;
+    }
+    q.occ = {};
+}
+/// (the retire thread) a run's count into its report, unless the slot holds something newer; false when it was not written
+bool occ_count(const Deferred& d) {
+    uint64_t sum = 0, now[2] = {};
+    const bool known = occ_sum(d.src, d.value, &sum);
+    std::lock_guard<std::mutex> g(occ_mu);
+    bool written = false;
+    if (known) {
+        host->gpu_read(d.dst, now, sizeof now);
+        if ((written = occ_slot_waits(now, d.size))) host->gpu_write(d.dst, &sum, 8);
+    }
+    OccStats& st = occ_stats;
+    (written ? st.counts : known ? st.stale : st.unknown)++;
+    st.hidden += written && !sum;
+    if (written) left_lately_note(sum ? "occlusion reports in view" : "occlusion reports hidden");   // (a black flash's line)
+    const int64_t t = host->now_ns();
+    if (!st.said_at) st.said_at = t;
+    if (t - st.said_at >= st.every) {   // (after 10 s, then less and less often)
+        logf("d3d12: occlusion queries: %lld reports counted, %lld of them hidden (0); %lld left visible, their count not known; %lld "
+             "written anew before their count came",
+             (long long)st.counts, (long long)st.hidden, (long long)st.unknown, (long long)st.stale);
+        st = {.said_at = t, .every = std::min<int64_t>(st.every * 2, 300'000'000'000)};
+    }
+    return written;
+}
+
+/// The part of a bound target that the game's clear reaches: cut by the scissor, as its draws are (RX_D3D12_NO_CLEAR_SCISSOR: all of it)
+ClearPart clear_cut(const Queue& q, const Attachment& a, D3D12_RECT& r) {
+    static const bool off = env_on("RX_D3D12_NO_CLEAR_SCISSOR");
+    const Target& t = *a.t;
+    const uint32_t w = std::max(1u, (t.phys_w ? t.phys_w : (uint32_t)t.d.width) >> a.level);
+    const uint32_t h = std::max(1u, (t.phys_h ? t.phys_h : (uint32_t)t.d.height) >> a.level);
+    r = {0, 0, (LONG)w, (LONG)h};
+    if (off) return ClearPart::whole;
+    r = scissor_rect<D3D12_RECT>(q.s.scissor, t.scale_x, t.scale_y, w, h);
+    return clear_part(r, w, h);
 }
 
 void clear_color(Queue& q, const nvn_p_clear_color& c) {
@@ -221,30 +279,39 @@ void clear_color(Queue& q, const nvn_p_clear_color& c) {
     const Attachment& a = q.color[c.index];
     Target* t = a.t;
     if (!t || t->depth) return;
-    if ((c.mask & 15) != 15) {   // (a clear of some channels is a draw: M2)
-        masked_clears++;
+    D3D12_RECT r{};
+    const ClearPart part = clear_cut(q, a, r);
+    const int mask = c.mask & 15;
+    if (part == ClearPart::none || !mask) return;
+    if (mask != 15) {   // (a clear of some channels is a draw)
+        static const bool off = env_on("RX_D3D12_NO_MASKED_CLEARS");
+        if (!off) clear_color_masked(a, mask, c.rgba, r);
         return;
     }
     target_level_state(t, a.level, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
     t->e5 = false;
     target_rendered(t);
-    if (ID3D12GraphicsCommandList* l = cmd()) l->ClearRenderTargetView(a.view, c.rgba, 0, nullptr);
+    const bool some = part == ClearPart::some;
+    if (ID3D12GraphicsCommandList* l = cmd()) l->ClearRenderTargetView(a.view, c.rgba, some ? 1 : 0, some ? &r : nullptr);
 }
 void clear_ds(Queue& q, const nvn_p_clear_ds& c) {
     Target* t = q.depth.t;
     if (!q.render_enabled || !t || !t->depth) return;
     const int flags = (c.depth_mask ? D3D12_CLEAR_FLAG_DEPTH : 0) | (c.stencil_mask && t->stencil ? D3D12_CLEAR_FLAG_STENCIL : 0);
-    if (!flags) return;
+    D3D12_RECT r{};
+    const ClearPart part = flags ? clear_cut(q, q.depth, r) : ClearPart::none;
+    if (part == ClearPart::none) return;
+    const bool some = part == ClearPart::some;
     target_level_state(t, q.depth.level, 1, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     target_rendered(t);
     if (ID3D12GraphicsCommandList* l = cmd())
-        l->ClearDepthStencilView(q.depth.view, (D3D12_CLEAR_FLAGS)flags, std::clamp(c.depth, 0.0f, 1.0f), (UINT8)c.stencil, 0,
-                                 nullptr);
+        l->ClearDepthStencilView(q.depth.view, (D3D12_CLEAR_FLAGS)flags, std::clamp(c.depth, 0.0f, 1.0f), (UINT8)c.stencil,
+                                 some ? 1 : 0, some ? &r : nullptr);
+    if (some && (flags & D3D12_CLEAR_FLAG_DEPTH)) return compute_depth_written(t);   // (what the rest of it holds is not known here)
     if (flags & D3D12_CLEAR_FLAG_DEPTH) compute_depth_clear(t, q.depth.level, std::clamp(c.depth, 0.0f, 1.0f)), depth_cleared(c.depth);
 }
 void clear_tex(const nvn_p_clear_tex& c) {   // (not gated by the render condition: the Vulkan back end's either)
-    if ((c.mask & 15) != 15) masked_clears++;   // (cleared whole, as the Vulkan back end's)
-    clear_texture(c);
+    clear_texture(c);   // (of some channels: cleared whole, as the Vulkan back end's)
 }
 
 uint64_t bind_clock = 0;   // (replay_mu) bind_gen's values: one clock for every queue's state (d3d_draw.cpp driver_bank)
@@ -390,7 +457,7 @@ void bind(State& s, const nvn_op_hdr* h) {
 
 // ---------------------------------------------------------------- where the replay's time goes (d3d_internal.h, Work)
 
-enum OpKind { kOpDraw, kOpIndexed, kOpIndirect, kOpMesh, kOpDispatch, kOpDispatchIndirect, kOpMaskedClear, kOpLeftOut, kOpKinds };
+enum OpKind { kOpDraw, kOpIndexed, kOpIndirect, kOpMesh, kOpDispatch, kOpDispatchIndirect, kOpMaskedClear, kOpLeftOut, kOpBufferGpu, kOpBufferLate, kOpKinds };
 
 /// A run's start for the frame trace's detail (WorkTotals' runs, replay_cpu, replay_slow, replay_watcher; on once the trace is:
 /// run_detail_on): the replaying thread's cycles and the time stamp counter then, whether the core it began on is of a kind slower
@@ -471,10 +538,10 @@ void work_report() {
         const int64_t* o = work.ops;
         snprintf(line + n, sizeof line - n,
                  "; ops: %lld draws, %lld indexed, %lld indirect, %lld mesh, %lld dispatches, %lld indirect dispatches, "
-                 "%lld masked clears; %lld draws and dispatches left out",
+                 "%lld masked clears; %lld draws and dispatches left out; %lld buffer copies and clears on the GPU, %lld that could not be",
                  (long long)o[kOpDraw], (long long)o[kOpIndexed], (long long)o[kOpIndirect], (long long)o[kOpMesh],
                  (long long)o[kOpDispatch], (long long)o[kOpDispatchIndirect], (long long)o[kOpMaskedClear],
-                 (long long)o[kOpLeftOut]);
+                 (long long)o[kOpLeftOut], (long long)o[kOpBufferGpu], (long long)o[kOpBufferLate]);
         log_long(line + rings);   // (in pieces: the host cuts a line at 1 KB, and in a town the rings' part was cut off)
     }
     work = WorkWindow{};
@@ -497,6 +564,38 @@ bool only_draws(uint32_t op) {
     }
 }
 
+buffer_copy::Late late;   // (replay_mu) the CPU's late reads and writes of the stream, but the uniform updates' (ub_late)
+// (RX_D3D12_GPU_COPIES, asked once) the buffer copies and the larger clears on the GPU, in the stream's order
+bool gpu_copies_on() {
+    static const bool on = [] {
+        const bool v = env_on("RX_D3D12_GPU_COPIES");
+        if (v) logf("d3d12: RX_D3D12_GPU_COPIES: buffer copies, and clears past %llu bytes, are made on the GPU in the stream's order",
+                    (unsigned long long)buffer_copy::kSmallClear);
+        return v;
+    }();
+    return on;
+}
+
+// doc: docs/d3d12.md#53-buffer-copies-in-the-streams-order
+// A copy (src) or clear (src 0: to value) of the stream: recorded on the GPU, or the CPU's once the GPU passed the submit
+void buffer_op(Pending& p, uint64_t dst, uint64_t src, uint64_t n, uint32_t value) {
+    if (gpu_copies_on() && (src || n > buffer_copy::kSmallClear)) {
+        const uint64_t done = completed.load();
+        const auto waits = [&](uint64_t lo) { return late.over(lo, n, done) || ub_late(lo, lo + n); };
+        if (!waits(dst) && !(src && waits(src)) && (src ? buffer_copy_gpu(dst, src, n) : buffer_clear_gpu(dst, n, value))) {
+            work.ops[kOpBufferGpu]++;
+            p.retire->ops.push_back({Deferred::touch, 0, dst, n, nullptr, 0});
+            return;
+        }
+        work.ops[kOpBufferLate]++;
+    }
+    p.retire->ops.push_back({src ? Deferred::copy : Deferred::fill, value, dst, n, nullptr, src});
+    if (gpu_copies_on()) {
+        late.add(p.value, dst, n);
+        if (src) late.add(p.value, src, n);
+    }
+}
+
 void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
     struct Done {   // (however it ends: what it stored is settled by the next op or present that uses it, d3d_texture.cpp ints_settle)
         ~Done() { ops_done++; }
@@ -511,13 +610,19 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         if (const auto* s = payload<nvn_p_signal>(h)) {   // (mode 0 WRITE, 1 ADD: the add is the GPU's, on memory, when it gets there)
             events[s->gpu] = s->mode == 1 ? event_value(s->gpu) + s->value : s->value;
             p.retire->ops.push_back({s->mode == 1 ? Deferred::add32 : Deferred::write32, s->value, s->gpu, 4, nullptr, 0});
+            if (gpu_copies_on()) late.add(p.value, s->gpu, 4);
         }
         break;
     case NOP_REPORT_COUNTER:
         if (const auto* c = payload<nvn_p_counter>(h)) {
             homes_stream_write(c->addr, 16, "a counter's report");
-            report(*c);
+            const size_t before = p.retire->ops.size();
+            occ_reported(q, *p.retire, *c, report(*c));
+            if (gpu_copies_on() && p.retire->ops.size() > before) late.add(p.value, c->addr, 8);   // (its count comes late)
         }
+        break;
+    case NOP_RESET_COUNTER:
+        if (const auto* c = payload<nvn_p_counter>(h); c && c->type == NVN_COUNTER_TYPE_SAMPLES_PASSED && occ_on()) q.occ.reset();
         break;
     case NOP_COPY_B2B:
         if (const auto* c = payload<nvn_p_copy_bb>(h); c && c->size) {
@@ -525,7 +630,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
                 logf("d3d12: buffer copy %#llx -> %#llx, %#llx bytes", (unsigned long long)c->src, (unsigned long long)c->dst,
                      (unsigned long long)c->size);
             homes_stream_write(c->dst, c->size, "a buffer copy (on the CPU, once the GPU passed the work before it)");
-            p.retire->ops.push_back({Deferred::copy, 0, c->dst, c->size, nullptr, c->src});
+            buffer_op(p, c->dst, c->src, c->size, 0);
         }
         break;
     case NOP_UPDATE_UB:
@@ -547,7 +652,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
             homes_stream_write(c->dst, c->size, c->size <= 256 ? "a buffer clear (on the CPU, now and once the GPU passed the work before it)"
                                                                : "a buffer clear (on the CPU, once the GPU passed the work before it)");
             if (c->size <= 256) fill_memory(c->dst, c->size, c->value);   // (as the Vulkan back end: small ones in stream order too)
-            p.retire->ops.push_back({Deferred::fill, c->value, c->dst, c->size, nullptr, 0});
+            buffer_op(p, c->dst, 0, c->size, c->value);
         }
         break;
     case NOP_RENDER_ENABLE:
@@ -625,10 +730,17 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         if (const auto* c = payload<nvn_p_copy_bt>(h)) {
             if (draw_log_on()) {
                 char b[160];
-                logf("d3d12: copy texture %s -> buffer %#llx (left out)", tex_name(c->tex, b, sizeof b), (unsigned long long)c->buf);
+                logf("d3d12: copy texture %s -> buffer %#llx", tex_name(c->tex, b, sizeof b), (unsigned long long)c->buf);
             }
             diag_pass(Pass::copies);
-            copy_t2b(*c);
+            if (auto b = copy_t2b(*c, q.s.copy_stride)) {
+                if (gpu_copies_on()) {   // (late too: no copy of the GPU's may overtake it)
+                    uint64_t dst = 0, size = 0;
+                    texels_range(*b, &dst, &size), late.add(p.value, dst, size);
+                }
+                p.retire->ops.push_back({Deferred::texels, 0, c->buf, 0, nullptr, p.retire->texels.size()});
+                p.retire->texels.push_back(std::move(b));
+            }
         }
         break;
     case NOP_COPY_T2T:
@@ -650,7 +762,9 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         DrawArgs a;
         a.prim = d.prim, a.first = d.first, a.count = d.count, a.base_instance = d.base_instance, a.instances = d.instances;
         diag_draws(q.color, q.depth);
+        occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());
         if (!draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
+        occ_asked();
         break;
     }
     case NOP_DRAW_IDX: {
@@ -662,7 +776,9 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         a.prim = d.prim, a.indexed = true, a.itype = d.itype, a.count = d.count, a.base_vertex = d.base_vertex;
         a.base_instance = d.base_instance, a.instances = d.instances, a.ibuf = d.ibuf;
         diag_draws(q.color, q.depth);
+        occ_ask(q.occ, q.s.chmask.mask != 0, q.depth.t && q.depth.t->writes && !targets_refused_lately());
         if (!draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
+        occ_asked();
         break;
     }
     case NOP_DRAW_MESH: {
@@ -674,20 +790,27 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         m.kind = d.kind, m.x = d.x, m.y = d.y, m.z = d.z, m.max = d.max, m.stride = d.stride;
         m.indirect = d.indirect, m.count_addr = d.count_addr;
         diag_draws(q.color, q.depth);
+        q.occ.unknown = true;   // (a batch of passes, recorded later: none of them has a query)
         if (!draw_mesh(q.s, q.color, q.depth, m)) skipped++, work.ops[kOpLeftOut]++;
         break;
     }
-    case NOP_DRAW_INDIRECT:   // (M3)
+    case NOP_DRAW_INDIRECT: {
         draws++;
         work.ops[kOpIndirect]++;
-        if (draw_log_on()) {   // (where its arguments are)
-            const auto d = payload_or_zero<nvn_p_draw_indirect>(h);
-            logf("d3d12: an indirect draw, program %llu: left out (%s, max %d, stride %d%s)%s", (unsigned long long)q.s.prog.serial,
-                 d.indexed ? "indexed" : "arrays", d.max, d.stride, d.count_addr ? ", a count" : "",
-                 q.render_enabled && !q.s.raster_discard ? "" : " (not drawn here either)");
-        }
-        if (q.render_enabled && !q.s.raster_discard) skipped++, work.ops[kOpLeftOut]++;
+        const auto d = payload_or_zero<nvn_p_draw_indirect>(h);
+        static int told = 0;   // (whether the game has any: nobody has seen one in a log yet)
+        if (told < 8 && ++told)
+            logf("d3d12: an indirect draw, program %llu: %s, primitive %d, at most %d, %d bytes apart%s", (unsigned long long)q.s.prog.serial,
+                 d.indexed ? "indexed" : "arrays", d.prim, d.max, d.stride, d.count_addr ? ", with a count" : "");
+        if (!q.render_enabled || q.s.raster_discard) break;
+        q.occ.unknown = true;   // (how much it draws only the GPU knows: it has no query)
+        DrawArgs a;
+        a.prim = d.prim, a.indexed = d.indexed != 0, a.itype = d.itype, a.ibuf = d.ibuf, a.count = 1;
+        a.indirect = d.indirect, a.count_addr = d.count_addr, a.max = d.max, a.stride = d.stride;
+        diag_draws(q.color, q.depth);
+        if (!d.indirect || !draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
         break;
+    }
     case NOP_DISPATCH: {
         work.ops[kOpDispatch]++;
         const auto d = payload_or_zero<nvn_p_dispatch>(h);
@@ -956,6 +1079,16 @@ void apply(const Retire& r) {
         case Deferred::write: host->gpu_write(d.dst, d.data, d.size); break;
         case Deferred::copy: copy_memory(d.dst, d.src, d.size); break;
         case Deferred::fill: fill_memory(d.dst, d.size, d.value); break;
+        case Deferred::count:
+            if (occ_count(d)) cbuf_retired_write(d.dst, 8);
+            continue;   // (its size is no size)
+        case Deferred::touch: memory_touch(d.dst, d.dst + d.size); break;
+        case Deferred::texels: {
+            uint64_t dst = 0, size = 0;
+            texels_back(*r.texels[(size_t)d.src], &dst, &size);
+            cbuf_retired_write(dst, size);
+            continue;
+        }
         }
         // (the draws recorded meanwhile read guest memory as it is: their lists' uniform copies over these bytes are made
         // again. Not a uniform update's: its overlay showed them its bytes since its op, until this write put them there)
@@ -1101,7 +1234,7 @@ void translate_ahead() {
                 case NOP_SET_RT:
                     if (const auto* rt = payload<nvn_p_set_rt>(h)) target_formats_ahead(*rt, &a.targets);
                     break;
-                case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_MESH:   // (an indirect draw is left out: M3)
+                case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_MESH: case NOP_DRAW_INDIRECT:
                 case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT: {
                     AheadOp o;
                     if (h->op == NOP_DISPATCH || h->op == NOP_DISPATCH_INDIRECT) o.kind = AheadOp::kDispatch;
@@ -1109,6 +1242,9 @@ void translate_ahead() {
                     else if (h->op == NOP_DRAW) {
                         const auto d = payload_or_zero<nvn_p_draw>(h);
                         o.draw.prim = d.prim, o.draw.count = d.count, o.draw.instances = d.instances;
+                    } else if (h->op == NOP_DRAW_INDIRECT) {
+                        const auto d = payload_or_zero<nvn_p_draw_indirect>(h);
+                        o.draw.prim = d.prim, o.draw.count = 1, o.draw.indexed = d.indexed != 0, o.draw.itype = d.itype;
                     } else {
                         const auto d = payload_or_zero<nvn_p_draw_idx>(h);
                         o.draw.prim = d.prim, o.draw.count = d.count, o.draw.instances = d.instances;

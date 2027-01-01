@@ -1,6 +1,7 @@
 // (longshot) A look at the picture itself, so that the log says when it is white, black or not a number, and where on its way it became
 // so: the 3D scene the game gives its upscale, that scene upscaled, and the picture shown with the HUD. A player's screen was all white
-// and nothing in the log could say why. Nine texels of each, every other second (d3d_picture_watch.cpp). What needs no Direct3D is
+// and nothing in the log could say why; another's flashed black for half a second. Nine texels of each, ten times a second
+// (d3d_picture_watch.cpp). What needs no Direct3D is
 // here: tests/test_d3d12_picture_watch.py runs it.
 #pragma once
 #include <array>
@@ -59,6 +60,7 @@ constexpr int kLooks = 9;   // (three by three, away from the edges)
 struct Look {
     Seen seen = Seen::gone;
     Texel middle{};
+    int dark = 0;   // (how many of the nine are black)
 };
 /// (white or black: eight of the nine, as the HUD's text or a heart may be under one)
 inline Look look_of(const std::array<Texel, kLooks>& t) {
@@ -70,6 +72,7 @@ inline Look look_of(const std::array<Texel, kLooks>& t) {
         if (!finite) return l.seen = Seen::broken, l.middle = x, l;
         white += all_white, black += all_black;
     }
+    l.dark = black;
     if (white >= kLooks - 1) l.seen = Seen::white;
     else if (black >= kLooks - 1) l.seen = Seen::black;
     return l;
@@ -120,6 +123,45 @@ private:
     Seen seen_ = Seen::gone, told_ = Seen::gone;
     int64_t since_ = 0;
     int looks_ = 0, lines_[5]{};
+};
+
+/// A black flash: the 3D scene black for a moment in the midst of a picture, as where a pass that lights it was left out. Told as it
+/// is over, with what was left out in the pictures before it and in it: what the two differ in is what to look for. Seven of the
+/// nine are enough, as what glows (Navi) and the HUD are still drawn; a fade goes dark by and by, and has more dark before it
+class FlashWatch {
+public:
+    static constexpr int64_t kLongest = 2'000'000'000;   // (ns; longer is a loading screen's, or PictureWatch's)
+    static constexpr int kBefore = 3;                    // (looks with a picture before it)
+    static constexpr int kMost = 12;                     // (lines a run)
+
+    /// left: what was left out since the look before this one (left_out_lately). The line for the log, or an empty one
+    std::string saw(const Look& scene, const Look& shown, int64_t present, int64_t ns, const std::string& left) {
+        const bool has_scene = scene.seen != Seen::gone;
+        const Look& l = has_scene ? scene : shown;   // (no upscale to look at: what is shown, HUD and all)
+        if (has_scene != scene_) scene_ = has_scene, good_ = 0, from_ = 0;   // (a menu opened or closed: not the same picture)
+        if (l.seen != Seen::gone && l.dark <= kLooks / 3) {
+            std::string line;
+            if (from_ && ns - from_ <= kLongest && told_ < kMost) {
+                told_++;
+                line = "the 3D scene was black for " + std::to_string((ns - from_) / 1'000'000) + " ms from present " + std::to_string(present_) +
+                       " on, in the midst of a picture. Left out at the last look before it: " + said(before_) + "; at its first: " + said(in_);
+            }
+            if (from_) good_ = 0, from_ = 0;
+            good_++, before_ = left;
+            return line;
+        }
+        if (from_) return {};
+        if (l.seen != Seen::gone && l.dark >= kLooks - 2 && good_ >= kBefore) from_ = ns, present_ = present, in_ = left;
+        good_ = 0;
+        return {};
+    }
+
+private:
+    static std::string said(const std::string& left) { return left.empty() ? "nothing" : left; }
+    bool scene_ = false;
+    int good_ = 0, told_ = 0;
+    int64_t from_ = 0, present_ = 0;   // (0: no flash now)
+    std::string before_, in_;
 };
 
 }  // namespace d3d

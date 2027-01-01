@@ -27,6 +27,9 @@
 #include "../vk/vk_new.h"   // (NewNothrow)
 #include "d3d_recorder.h"
 #include "d3d_scaled_copy.h"
+#include "d3d_texture_packs.h"
+#include "d3d_texture_packs_plan.h"
+#include "d3d_texels_back.h"
 #include "shaders/scaled_copy_comp_spv.h"
 
 #include <span>
@@ -717,6 +720,13 @@ void depth_lost(uint64_t gpu) {
 }
 }  // namespace
 void depth_cleared(float depth) { depth_far.cleared(depth); }
+static uint64_t target_refused_at = 0;   // (replay_mu) the presents counted as one was last refused, and 1; 0: none yet
+/// There was no room for a render target, by the count of the memory or by the driver's own word
+static void target_not_made(uint64_t gpu, bool depth) {
+    if (depth) depth_lost(gpu), depth_far.refused(gpu);
+    target_refused_at = targets_now + 1;
+}
+bool targets_refused_lately() { return refused_lately(target_refused_at, targets_now); }
 /// What a depth target just made at this address holds: 0, or the farthest depth when there was no room for it a moment ago. The game's
 /// clear went nowhere then, and over a 0, the nearest, nothing of the scene is drawn: black but for what has no depth
 static float depth_begins(uint64_t gpu) {
@@ -848,7 +858,7 @@ Target* target_for(const nvn_tex* t) {
     const bool pooled = pool_take(rd, format, *x);
     if (!pooled)
         if (const uint64_t takes = allocation_of(rd).SizeInBytes; takes != ~0ull && !memory_room(takes, "a render target", true)) {
-            if (depth) depth_lost(t->gpu), depth_far.refused(t->gpu);
+            target_not_made(t->gpu, depth);
             return nullptr;
         }
     HRESULT hr = pooled ? S_OK : E_FAIL;
@@ -882,7 +892,10 @@ Target* target_for(const nvn_tex* t) {
         rd.Flags &= ~D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, initial, &cv, IID_PPV_ARGS(x->res.put()));
     }
-    if (!device_ok(hr, "CreateCommittedResource (a render target)")) return nullptr;
+    if (!device_ok(hr, "CreateCommittedResource (a render target)")) {
+        target_not_made(t->gpu, depth);
+        return nullptr;
+    }
     if (!pooled) {   // (a pooled one's are as its last target left them)
 #if defined(_MSC_VER) || !defined(_WIN32)
         const D3D12_RESOURCE_ALLOCATION_INFO ai = dev.dev->GetResourceAllocationInfo(0, 1, &rd);
@@ -899,7 +912,7 @@ Target* target_for(const nvn_tex* t) {
                 (unsigned)t->d.format);
     ID3D12GraphicsCommandList* c = cmd();
     if (depth) {
-        if (!dsv_heap.alloc(&x->view)) return nullptr;
+        if (!dsv_heap.alloc(&x->view)) return target_not_made(t->gpu, depth), nullptr;
         D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
         dv.Format = format;
         if (samples > 1 && array)
@@ -913,7 +926,7 @@ Target* target_for(const nvn_tex* t) {
             c->ClearDepthStencilView(x->view, (D3D12_CLEAR_FLAGS)(D3D12_CLEAR_FLAG_DEPTH | (stencil ? D3D12_CLEAR_FLAG_STENCIL : 0)),
                                      depth_begins(t->gpu), 0, 0, nullptr);
     } else {
-        if (!rtv_heap.alloc(&x->view)) return nullptr;
+        if (!rtv_heap.alloc(&x->view)) return target_not_made(t->gpu, depth), nullptr;
         D3D12_RENDER_TARGET_VIEW_DESC rv{};
         rv.Format = format;
         if (samples > 1 && array)
@@ -1423,6 +1436,8 @@ struct Tex {
     uint64_t used_frame = 0;   // (the presents counted when a draw, a copy or an upload last took it: textures_frame's age)
     SrvCache srvs;             // (its SRVs made so far)
     std::vector<std::unique_ptr<FlatCopy>> flats;
+    uint32_t uploads = 0;      // (how many there were: what a texture pack's image stands for is looked up after each)
+    PackUse pack;              // (the texture pack's image that stands for it where a draw samples it: d3d_texture_packs.h)
     int32_t heap = -1;         // (placed: its heap in tex_heaps, its range `span` bytes at `at`, `align` aligned; -1: committed)
     uint64_t at = 0, span = 0, align = 0;
     uint64_t moved_at = 0;     // (the timeline's value of the list that copied it where it is, tex_move: let go once past it)
@@ -1675,6 +1690,20 @@ bool astc_fits(const nvn_texdesc& d, const nvn_texlayout& L, uint32_t levels, ui
     return chain && chain <= kAstcRunBytes && stride >= chain && stride <= 0xFFFFFFFFull;
 }
 
+/// Whether the GPU's decoder has the memory for a texture's largest run of layers now (astc_room). Without it the CPU decodes the texture, into the same
+/// texels: near a console's limit it would else be missing, and its storage copied again at each draw
+bool astc_has_room(const Tex& x) {
+    int bw = 1, bh = 1;
+    const int bpb = host->fmt_bpb(x.d.format, &bw, &bh);
+    uint64_t chain = 0;
+    for (uint32_t level = 0; level < x.levels; level++) {
+        const LevelGeo g = level_geo(x.d, bw, bh, bpb, level);
+        chain = std::max(chain, g.offset + g.swizzled);
+    }
+    const uint64_t stride = astc_stride(x.L, x.layers, chain);
+    return astc_room((uint64_t)(astc_layers_a_run(chain, stride, x.layers, memory_limit_mb() != 0) - 1) * stride + chain);
+}
+
 /// (tex_refresh) A texture's ASTC blocks decoded on the GPU (docs/d3d12.md section 8.3): its storage copied as the game laid it
 /// out into the upload ring, a run of layers at a time (kAstcRunBytes at most), and each level of the run's layers decoded into
 /// the texture (astc_decode), which is in UNORDERED_ACCESS. false: the ring had no room, or no views were taken
@@ -1714,7 +1743,7 @@ bool upload_astc(Tex* x) {
         push[8] = g.tw, push[9] = g.th;
         push[10] = x->d.format >= 0x87 && x->d.format <= 0x94;   // (the NVN ASTC formats' sRGB half: vk_texture.cpp astc_nvn_srgb)
     }
-    const uint32_t per_run = (uint32_t)std::clamp<uint64_t>((kAstcRunBytes - chain) / stride + 1, 1, x->layers);
+    const uint32_t per_run = astc_layers_a_run(chain, stride, x->layers, memory_limit_mb() != 0);
     std::vector<uint8_t> scratch;
     for (uint32_t layer0 = 0; layer0 < x->layers; layer0 += per_run) {
         const uint32_t n = std::min(per_run, x->layers - layer0);
@@ -2150,7 +2179,7 @@ bool tex_refresh(Tex* x) {
     // (a new committed one of all-zero storage: the resource is zero already. The 12288 x 12288 D16 shadow map's 288 MB, fresh
     // and zero, are more than the upload ring holds. One placed in a heap holds what was there before it: always written)
     if (!x->zeros && (x->uploaded || x->heap >= 0 || !storage_all_zero(x->gpu, x->L.size))) {
-        if (x->astc_gpu) {
+        if (x->astc_gpu && astc_has_room(*x)) {
             transition(x->res.get(), x->state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (!upload_astc(x)) return false;
         } else {
@@ -2162,6 +2191,7 @@ bool tex_refresh(Tex* x) {
     x->upload_gen = x->checked_gen = gen;
     x->mapping = storage_mapping(x->gpu, x->L.size);
     x->vmap_seen = vmap_generation();
+    x->uploads++;
     st_uploads++;
     return true;
 }
@@ -2394,10 +2424,33 @@ Tex* blocks_take(Target* y, const nvn_tex* t, const SampleFormat& f, std::unique
     y->blocks_taken = y->writes;
     return x;
 }
+
+// doc: docs/d3d12.md#816-texture-packs
+/// (texture_srv, for a draw) An SRV at `at` of the texture pack's image that stands for x, for a view of the whole of it in a format 8
+/// bits a channel stand for: the game's swizzle, but no swap of R and B, which is for how the game's own texels are held. false: none,
+/// or its image is not on the GPU yet; the game's own is sampled then
+bool pack_srv(Tex* x, const nvn_tex* t, const nvn_view* v, SampleFormat vf, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    if (x->gpu_wrote) {   // (the GPU's content)
+        pack_let_go(x->pack);
+        return false;
+    }
+    if (t->d.target != NVN_TEXTURE_TARGET_2D && t->d.target != NVN_TEXTURE_TARGET_2D_ARRAY) return false;
+    if (dim != D3D12_SRV_DIMENSION_TEXTURE2D && dim != D3D12_SRV_DIMENSION_TEXTURE2DARRAY) return false;
+    const bool whole = (!v || !v->set_levels || (!v->base_level && (!v->nlevels || v->nlevels >= x->levels))) && (!v || !v->set_layers || !v->min_layer);
+    const packs::PackFormat is = packs::pack_format(x->f.view, x->f.alpha_one), as = packs::pack_format(vf.view, vf.alpha_one);
+    if (x->layers != 1 || t->d.samples > 1 || !whole || !as.kind) return false;
+    SrvCache* views = nullptr;
+    int held = 0;
+    ID3D12Resource* const res =
+        pack_image(x->pack, {x->gpu, x->L.size, x->uploads, is.kind, is.channels, t->d.width, t->d.height, (int)t->d.format}, &views, &held);
+    if (!res) return false;
+    vf.swap_rb = false;
+    return make_srv(res, packs::view_format((packs::Held)held, as.kind == 2), packs::pack_mapping(mapping(t->d, v, vf), as.channels), nullptr, dim, at, views);
+}
 }  // namespace
 
 bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,
-                 uint32_t version) {
+                 uint32_t version, bool drawn) {
     if (!t || !t->gpu || t->d.target == NVN_TEXTURE_TARGET_BUFFER || dev.lost) return false;
     if (t->d.format == NVN_FORMAT_RGB9E5F) {   // (what a shader stored as RGB9E5 is kept in an R11G11B10F target: texture_uav)
         nvn_tex kept = *t;
@@ -2532,6 +2585,7 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
     if (!x || !x->res) return false;
     tex_used(x);
     if (!tex_refresh(x)) return false;
+    if (drawn && packs_on() && pack_srv(x, t, v, vf, dim, at)) return true;
     transition(x->res.get(), x->state, kSampled);
     if (flat_wanted(t, v, dim) &&
         flat_srv(x->res.get(), nullptr, x, x->gpu_wrote + x->upload_gen * 0x9e3779b97f4a7c15ull, x->flats, vf.view, map, v, dim, at))
@@ -2945,8 +2999,91 @@ void copy_b2t(const nvn_p_copy_bt& p, int64_t stride) {
     st_copies++;
 }
 
-void copy_t2b(const nvn_p_copy_bt& p) {   // (M3: the GPU's texels into guest memory once the GPU wrote them)
-    skipped(6, "a texture-to-buffer copy (not made yet)", p.tex);
+struct TexelsBack {
+    TexelRows rows;
+    Ref<ID3D12Resource> buf;
+};
+
+std::shared_ptr<TexelsBack> copy_t2b(const nvn_p_copy_bt& p, int64_t stride) {
+    const nvn_tex* t = p.tex;
+    if (!t || !t->gpu || !p.buf || dev.lost) return nullptr;
+    const auto left_out = [t](const char* why) { return skipped(6, why, t), nullptr; };
+    static const bool off = env_on("RX_D3D12_NO_TEXTURE_READBACK");
+    if (off) return left_out("a texture-to-buffer copy (RX_D3D12_NO_TEXTURE_READBACK)");
+    Side s;
+    if (!side_of(t, p.has_view ? &p.view : nullptr, p.r, s)) return left_out("a texture-to-buffer region outside its texture");
+    auto b = std::make_shared<TexelsBack>();
+    TexelRows& r = b->rows;
+    const uint32_t wb = (s.w + s.bw - 1) / s.bw, hb = (s.h + s.bh - 1) / s.bh;
+    r.dst = p.buf, r.packed = (uint64_t)wb * s.bpb, r.row = stride > 0 ? (uint64_t)stride : r.packed;
+    r.rows = hb, r.images = s.images();
+    if (r.row < r.packed) return left_out("a texture-to-buffer copy's stride is shorter than its rows");
+    Held h;
+    if (!held_for(t, false, h)) return left_out("a texture-to-buffer copy of a texture there is none of");
+    if (h.f.astc) return left_out("a texture-to-buffer copy of a decoded ASTC texture");   // (as the Vulkan back end)
+    if (h.rd.SampleDesc.Count > 1) return left_out("a texture-to-buffer copy of a multisampled texture");
+    if (s.level >= h.rd.MipLevels || (!s.vol && s.layer + s.layers > h.rd.DepthOrArraySize))
+        return left_out("a texture-to-buffer copy of a level or layer its texture here has not");
+    {   // (the buffer takes the texels at the game's size: a target held smaller has others, d3d_scaled_copy.h)
+        Side at = s;
+        if (!side_held(at, h.rd) || (s.bw == 1 && s.bh == 1 && (at.lw != s.lw || at.lh != s.lh)))
+            return left_out("a texture-to-buffer copy of a render target held smaller");
+    }
+    // (a depth is copied as the color format of its bits; one with a stencil has them in two planes, the game in one word)
+    DXGI_FORMAT as = h.rd.Format;
+    switch (as) {
+    case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT: as = DXGI_FORMAT_R32_FLOAT; break;
+    case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM: as = DXGI_FORMAT_R16_UNORM; break;
+    case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+        return left_out("a texture-to-buffer copy of a depth with a stencil (not made yet)");
+    default: break;
+    }
+    if (h.f.widen) r.narrow = h.f.widen, r.wide = h.f.widen == 3 ? 4 : 16;
+    const uint64_t held_row = h.f.widen ? (uint64_t)wb * r.wide : r.packed;
+    r.pitch = (held_row + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~(uint64_t)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    // (each image at an offset Direct3D takes: a multiple of 512)
+    const uint64_t image = (r.pitch * hb + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) & ~(uint64_t)(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
+    r.image = image;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = r.held(), bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1, bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12GraphicsCommandList* c = cmd();
+    if (!c || !memory_room(bd.Width, "a texture-to-buffer copy") ||
+        FAILED(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(b->buf.put()))))
+        return left_out("no memory for a texture-to-buffer copy");
+    name_object(b->buf.get(), "a texture-to-buffer copy's texels");
+    h.state(D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (uint32_t k = 0; k < s.images(); k++) {
+        D3D12_TEXTURE_COPY_LOCATION dst{}, from{};
+        dst.pResource = b->buf.get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint.Offset = k * image;
+        dst.PlacedFootprint.Footprint = {as, wb * (uint32_t)s.bw, hb * (uint32_t)s.bh, 1, (UINT)r.pitch};
+        from.pResource = h.res;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.SubresourceIndex = h.sub(s, k);
+        const uint32_t z = s.vol ? s.z + k : 0;
+        const D3D12_BOX box{s.x, s.y, z, s.x + wb * (uint32_t)s.bw, s.y + hb * (uint32_t)s.bh, z + 1};
+        c->CopyTextureRegion(&dst, 0, 0, 0, &from, &box), list_copied();
+    }
+    homes_stream_write(r.dst, r.span(), "a texture-to-buffer copy (on the CPU, once the GPU passed it)");
+    st_copies++;
+    return b;
+}
+
+void texels_range(const TexelsBack& b, uint64_t* dst, uint64_t* size) { *dst = b.rows.dst, *size = b.rows.span(); }
+
+void texels_back(TexelsBack& b, uint64_t* dst, uint64_t* size) {
+    texels_range(b, dst, size);
+    void* p = nullptr;
+    const D3D12_RANGE all{0, (SIZE_T)b.rows.held()}, none{0, 0};
+    if (dev.lost || FAILED(b.buf->Map(0, &all, &p)) || !p) return;
+    texels_back(b.rows, static_cast<const uint8_t*>(p), [](uint64_t at, const uint8_t* bytes, uint64_t n) { host->gpu_write(at, bytes, n); });
+    b.buf->Unmap(0, &none);
 }
 
 void clear_texture(const nvn_p_clear_tex& c) {
@@ -3460,6 +3597,7 @@ void textures_frame(int64_t present) {
         else
             logf("d3d12: textures: no budget (RX_D3D12_TEXTURE_BUDGET_MB=0): none goes");
     }
+    packs_frame(hlevel);      // (the texture packs' images: decoded ones to the GPU, those nothing uses let go)
     static const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const bool look = (tex_now % (hlevel >= 2 ? 8 : (cap_mb > 0 ? 12 : 16))) == 0;
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
@@ -3467,7 +3605,8 @@ void textures_frame(int64_t present) {
     const uint64_t eff_budget = (known && cap_mb) ? std::min(local.Budget, cap_mb << 20) : local.Budget;
     tex_compact(look, hlevel >= 1 || (known && local.CurrentUsage > eff_budget / 10 * 9));   // (the heaps' free bytes given back, section 8.7)
     if (!budget || !look) return;
-    uint64_t over = tex_bytes > budget ? tex_bytes - budget / 16 * 15 : 0;
+    const uint64_t held = tex_bytes + packs_held();   // (the texture packs' images with them)
+    uint64_t over = held > budget ? held - budget / 16 * 15 : 0;
     bool pressed = hlevel >= 1;
     if (known) {
         // (what tex_compact gives back of the heaps' free bytes is not counted: letting more textures go for it gives no more
@@ -3532,7 +3671,7 @@ std::string textures_line() {
              (unsigned long long)(tex_heap_bytes() >> 20),
              (unsigned long long)(tex_heaps_free() >> 20), (long long)st_tex_heaps_made, (long long)st_tex_heaps_gone,
              (long long)st_tex_moved, (long long)(st_tex_moved_bytes >> 20), (long long)st_tex_drained);
-    return b;
+    return b + packs_line();
 }
 
 std::string targets_line() {

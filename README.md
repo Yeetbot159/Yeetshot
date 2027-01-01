@@ -80,12 +80,12 @@ and no console report has come back yet.
 - **The first start is slow.** The console makes the game's shaders as they are needed, so new areas can stutter or show pieces
   late the first time. They are kept for the next start. **Precompile** makes them before you play. The console's graphics driver has to
   get them ready again after each start, and on the consoles tried so far that cannot be saved: press Precompile each time you open YeetShot.
-- **Direct3D 12 does not answer the game's occlusion queries.** The game asks the GPU what is hidden and gets no real answer, so it
-  draws more than it has to. A few kinds of texture copies (a texture into a buffer, and some that scale or change the format) are
-  left out and counted in the log.
-- **AMD FSR 1 and FSR 3.1 with Direct3D 12, no DLSS, XeSS or FSR 4.** From 4.1.0 on, FSR 1 draws the picture up to its full size, and
+- **Direct3D 12 does not answer the game's occlusion queries unless you turn it on.** The game asks the GPU what is hidden and is told that
+  everything is in view, so it draws more than it has to. **Occlusion culling (test)** on the launcher's Advanced tab gives it the real answers; things may
+  vanish with it. A few kinds of texture copies (some that scale or change the format) are left out and counted in the log.
+- **AMD FSR 1 and FSR 3.1 with Direct3D 12; on a console no DLSS, XeSS or FSR 4.** From 4.1.0 on, FSR 1 draws the picture up to its full size, and
   FSR 3.1 and its frame generation can be turned on. AMD gives FSR 4 for the Xbox only as part of Microsoft's kit for registered
-  developers. DLSS, XeSS and ray tracing belong to the Vulkan renderer, on a PC.
+  developers. DLSS and ray tracing belong to the Vulkan renderer, on a PC. XeSS can be chosen on a PC with Direct3D 12 too; nobody has tried it there yet.
 - **The Xbox app is for Developer Mode only.** It is self-signed, and it is not in the Microsoft Store.
 
 What each version changed is in the [release notes](xbox/RELEASE.md).

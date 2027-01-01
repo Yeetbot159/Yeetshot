@@ -103,7 +103,7 @@ pub const SAVE_WAIT: Duration = Duration::from_secs(5);
 /// middle of an edit.
 #[derive(Debug)]
 pub struct SaveLock {
-    _file: File,
+    file: File,
 }
 
 impl SaveLock {
@@ -129,7 +129,7 @@ impl SaveLock {
             Err(e) => return Err(Error::io(&path, e)),
         };
         match file.try_lock() {
-            Ok(()) => Ok(Some(SaveLock { _file: file })),
+            Ok(()) => Ok(Some(SaveLock { file })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(Error::io(&path, e)),
         }
@@ -144,6 +144,14 @@ impl SaveLock {
                 held => return Ok(held),
             }
         }
+    }
+}
+
+impl Drop for SaveLock {
+    /// Let go by name, not by closing the file alone: a program another thread starts at this moment has the file too until it
+    /// is that program, and would hold the saves up to then.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -238,6 +246,20 @@ mod tests {
         assert!(!ProfileLock::held(&ann));
         assert!(ProfileLock::take(&ann).unwrap().is_some(), "let go: the next start takes it");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A program another thread starts as the lock is let go has the lock's file too, until it is that program.
+    #[cfg(unix)]
+    #[test]
+    fn the_saves_are_let_go_while_a_program_being_started_has_the_file_too() {
+        let d = std::env::temp_dir().join(format!("longshot-save-lock-inherited-{}", std::process::id()));
+        let held = SaveLock::take(&d).unwrap().expect("free");
+        let inherited = held.file.try_clone().unwrap();
+        assert!(SaveLock::take(&d).unwrap().is_none(), "held");
+        drop(held);
+        assert!(SaveLock::take(&d).unwrap().is_some(), "let go");
+        drop(inherited);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

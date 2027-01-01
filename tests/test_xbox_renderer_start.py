@@ -22,6 +22,7 @@ RUN_ALL_SKIP = {"linux": "runs Windows' software Direct3D 12 device with a built
 ROOT = Path(__file__).resolve().parents[1]
 CPP = [ROOT / "xbox/app/test/test_renderer.cpp", ROOT / "xbox/app/modules.cpp", ROOT / "xbox/app/dcomp_shim.cpp"]
 C = [ROOT / "host/nvn_layout.c", ROOT / "xbox/loader/pe_loader.c"]
+EFFECTS = ["colour-vision/effects/correct.glsl.spv", *("crt/effects/%s.glsl.spv" % n for n in ("downsample", "lottes", "hyllian", "zfast"))]
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--renderer", type=Path)
@@ -76,6 +77,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     package.mkdir()
     shutil.copy(a.renderer, package / "longshot_d3d12.dll")
     shutil.copy(ROOT / "third_party/mesa-spirv-to-dxil/bin/spirv_to_dxil.dll", package)
+    # (the system mods' own output effects, as the builder compiles them: scripts/ci_shaders.sh, or gen-shaders)
+    (package / "effects").mkdir()
+    for f in EFFECTS:
+        shutil.copy(ROOT / "gen/shaders/mods" / f, package / "effects")
     for f in ("d3d12.dll", "d3d12core.dll") if a.d3d12 else ():
         shutil.copy(a.d3d12 / f, d)
     test(["package"] + (["--own-swapchain"] if a.wine else []), "the renderer does not start and present as on the console")

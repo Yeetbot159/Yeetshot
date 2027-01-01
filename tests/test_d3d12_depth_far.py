@@ -41,7 +41,7 @@ def order(text, what, *parts):
 srv = block(texture, "bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,")
 order(srv, "texture_srv", "depth_far_srv(t, vf.view, map, dim, at)", 'refused("render targets of another shape or format there"',
       "depth_far.missing(t->gpu, &since)", "storage_written_since(t->gpu, t->L.size, since)", "depth_far_srv(t, vf.view, map, dim, at)", "tex_make(")
-order(block(texture, "Target* target_for(const nvn_tex* t) {"), "target_for", '"a render target", true)', "depth_lost(t->gpu), depth_far.refused(t->gpu)",
+order(block(texture, "Target* target_for(const nvn_tex* t) {"), "target_for", '"a render target", true)', "target_not_made(t->gpu, depth)",
       "ClearDepthStencilView(x->view", "depth_begins(t->gpu), 0, 0, nullptr)", "depth_far.made(t->gpu)")
 order(block(texture, "void target_free(Target* y) {"), "target_free", "const uint64_t gpu = y->gpu", "at.erase(", "depth_lost(gpu)")
 order(block(replay, "void clear_ds(Queue& q, const nvn_p_clear_ds& c) {"), "clear_ds", "flags & D3D12_CLEAR_FLAG_DEPTH) compute_depth_clear", "depth_cleared(c.depth)")

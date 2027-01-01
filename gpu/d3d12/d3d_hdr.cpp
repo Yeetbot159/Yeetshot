@@ -4,7 +4,8 @@
 //
 // It takes an image of the picture's size, 4 bytes a texel (14 MB at 2560x1440), and one small pipeline, both made when the row is
 // first on and the display shows HDR10, and asked for under the limit as everything in play is. Off, which the row starts at, it
-// takes nothing and the swapchain is as it was. Whatever is refused leaves the picture SDR, and the log says what.
+// takes nothing and the swapchain is as it was. With a mod's output effect on (d3d_effects.h) it takes a second image of that size:
+// the effects draw the SDR picture into it, as on Vulkan, and the pass reads that; with no room for it, the picture goes without them. Whatever is refused leaves the picture SDR, and the log says what.
 //
 // On the console the app asks the TV for its HDR10 mode (LongshotDisplayHdr, xbox/app/dcomp_shim.h); until it is there the picture
 // stays SDR. On a PC the display is HDR10 when Windows' "Use HDR" is on for it. docs/d3d12.md section 10
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "../vk/shaders/hdr_encode_comp_spv.h"
+#include "d3d_effects.h"
 #include "d3d_pass_image.h"
 #include "d3d_retry.h"   // (memory_there)
 #include "d3d_settings.h"
@@ -25,6 +27,11 @@ namespace {
 
 HdrRow row;   // (replay_mu, as the rest)
 pass_image::Image image;
+struct {
+    pass_image::Image im;   // (the picture with the output effects over it)
+    D3D12_CPU_DESCRIPTOR_HANDLE view{};
+    int wait = 0;           // (presents until it is asked for again)
+} under;
 std::atomic<bool> offered{false};
 std::atomic<uint8_t> why{kHdrFine};
 std::atomic<bool> colours{false};   // (the swapchain is HDR10)
@@ -74,9 +81,41 @@ bool image_ready(uint32_t w, uint32_t h) {
            pass_image::make(image, DXGI_FORMAT_R10G10B10A2_UNORM, w, h, "CreateCommittedResource (the HDR10 picture)");
 }
 
+void under_to(D3D12_RESOURCE_STATES to) {
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    if (ID3D12GraphicsCommandList* l = cmd()) pass_image::to(under.im, to, b), pass_image::flush_barriers(l, b);
+}
+void under_gone() {
+    if (under.im.res) gpu_wait(cmd_flush()), under.im.res.reset();
+}
+/// The image the output effects draw into, made while one is on
+void under_ready(uint32_t w, uint32_t h, DXGI_FORMAT format) {
+    if (!effects_on()) return under.wait = 0, under_gone();
+    pass_image::Image& im = under.im;
+    if (im.res && im.width == w && im.height == h && im.format == format) return;
+    under_gone();
+    if (under.wait > 0 && under.wait--) return;
+    under.wait = 120;
+    if (!memory_room(pass_image::image_bytes(format, w, h), "the picture under HDR10") || (!under.view.ptr && !rtv_heap.alloc(&under.view))) return;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = w, rd.Height = h, rd.DepthOrArraySize = rd.MipLevels = 1;
+    rd.Format = format, rd.SampleDesc.Count = 1, rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    // (at rest in PRESENT, as the swapchain's buffer the effects draw into otherwise)
+    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PRESENT, nullptr, IID_PPV_ARGS(im.res.put())),
+                   "CreateCommittedResource (the picture under HDR10)"))
+        return;
+    name_object(im.res.get(), "the picture under HDR10");
+    view_rtv(im.res.get(), nullptr, under.view);
+    im.format = format, im.width = w, im.height = h, im.state = D3D12_RESOURCE_STATE_PRESENT;
+    under.wait = 0;
+}
+
 }  // namespace
 
-bool hdr_present(IDXGISwapChain3* swap, bool uwp, bool proxy, uint32_t w, uint32_t h) {
+bool hdr_present(IDXGISwapChain3* swap, bool uwp, bool proxy, uint32_t w, uint32_t h, DXGI_FORMAT format) {
     const LsSettings* const s = settings_now();
     const int mode = s ? (int)s->hdr : 0;
     static int told = -1;
@@ -90,6 +129,7 @@ bool hdr_present(IDXGISwapChain3* swap, bool uwp, bool proxy, uint32_t w, uint32
     if (!on) {
         // (kept while the swapchain is HDR10 still: d3d_present.cpp makes it SDR in this present)
         if (image.res && !colours) gpu_wait(cmd_flush()), image.res.reset();
+        under_gone();
         return false;
     }
     if (!w || !h) return colours;
@@ -99,6 +139,7 @@ bool hdr_present(IDXGISwapChain3* swap, bool uwp, bool proxy, uint32_t w, uint32
     if (!encode_pass()) return broken("its pass was not made"), false;
     made = true;
     if (!image_ready(w, h)) return broken("no room for its picture"), false;
+    under_ready(w, h, format);
     return true;
 }
 
@@ -115,8 +156,14 @@ bool hdr_colours(IDXGISwapChain3* swap, bool on) {
     return true;
 }
 
-bool hdr_draw(const HdrPicture& p, ID3D12Resource* buffer) {
+bool hdr_draw(const HdrPicture& game, ID3D12Resource* buffer) {
     const LsSettings* const s = settings_now();
+    HdrPicture p = game;
+    if (under.im.res && under.im.width == p.w && under.im.height == p.h && under.im.format == p.format && effects_on()) {
+        under_to(D3D12_RESOURCE_STATE_PRESENT);
+        if (effects_draw({p.res, p.format, p.x, p.y, p.w, p.h, p.whole, p.state}, under.im.res.get(), under.view, p.format))
+            p = {under.im.res.get(), p.format, 0, 0, p.w, p.h, true, under_to};
+    }
     if (!s || !image.res || !buffer) return false;
     const D3D12_RESOURCE_DESC rd = desc_of(p.res);
     const HdrPush push = hdr_push(*s, p.x, p.y, p.w, p.h, (uint32_t)rd.Width, rd.Height);

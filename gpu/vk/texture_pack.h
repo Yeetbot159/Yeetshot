@@ -196,6 +196,10 @@ public:
         return n;
     }
     size_t count() const { return by_hash_.size(); }
+    template <class Each>
+    void each(Each&& f) {
+        for (auto& kv : by_hash_) f(*kv.second);
+    }
     /// The unused images `which` picks, taken out of the list whatever the budget (one being decoded never)
     template <class Which>
     std::vector<std::unique_ptr<Img>> drop(Which&& which) {

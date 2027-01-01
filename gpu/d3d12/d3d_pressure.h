@@ -117,7 +117,7 @@ inline uint64_t pressure_room_mb(uint64_t limit_mb, int making, bool target, uin
 /// (at 1, where nothing is refused yet, 16 MB of them for as long as ever)
 constexpr uint64_t kPoolPressedMb = 32, kPoolPressedPresents = 3;
 inline uint64_t pressure_pool_keep(int level, uint64_t most) {
-    return level >= 2 ? (std::min)(most, kPoolPressedMb << 20) : level == 1 ? (std::min)(most, uint64_t{16} << 20) : most;
+    return level >= 2 ? (std::min)(most, kPoolPressedMb << 20) : level == 1 ? (std::min)(most, (uint64_t)16 << 20) : most;
 }
 inline uint64_t pressure_pool_presents(int level, uint64_t presents) { return level >= 2 ? (std::min)(presents, kPoolPressedPresents) : presents; }
 /// How many bytes of sampled textures go, those unused longest first, once something found no room: an eighth of them at each

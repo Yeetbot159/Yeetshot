@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compiler_command import parse_compiler  # noqa: E402
+from compiler_command import native, parse_compiler  # noqa: E402
 from cloth_kit import KDIR, supports_x86_64_v2  # noqa: E402
 from sitecheck import site  # noqa: E402
 
@@ -377,8 +377,8 @@ def kernels(cxx, tmp, trials):
     t = (KDIR / "cloth_capsule.cpp").read_text(encoding="utf-8")
     assert "#pragma clang fp contract(off)" in t and "fp-contract=off" in t, "cloth_capsule.cpp: the fp contract pragmas are gone"
     (tmp / "kfix.cpp").write_text(KFIX, encoding="utf-8")
-    builds = [("this CPU", ["-march=native"]), ("x86-64-v2", ["-march=x86-64-v2"]), ("x86-64", ["-march=x86-64"]),
-              ("lane by lane", ["-march=native", "-DCAP_FORCE_SLOW=1"]), ("contract on", ["-march=native", "-ffp-contract=on"])]
+    builds = [("this CPU", native(cxx)), ("x86-64-v2", ["-march=x86-64-v2"]), ("x86-64", ["-march=x86-64"]),
+              ("lane by lane", [*native(cxx), "-DCAP_FORCE_SLOW=1"]), ("contract on", [*native(cxx), "-ffp-contract=on"])]
     digests = {}
     for name, flags in builds:
         if name == "x86-64-v2" and not supports_x86_64_v2(cxx, tmp):

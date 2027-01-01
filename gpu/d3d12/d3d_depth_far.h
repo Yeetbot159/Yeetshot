@@ -11,6 +11,10 @@
 
 namespace d3d {
 
+/// Whether a render target was refused (at: the presents counted then, and 1; 0: never) in this picture or the three before it: what is
+/// in the depth targets since may not be what the game put there
+inline bool refused_lately(uint64_t at, uint64_t now) { return at && now < at + 3; }
+
 class DepthFar {
 public:
     /// The game cleared a whole depth target to this
