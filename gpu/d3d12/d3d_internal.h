@@ -682,6 +682,9 @@ std::vector<Probe> blocks_probes();
 bool inplace_covers(uint64_t lo, uint64_t hi);
 /// (replay_mu) How much of guest memory [lo, hi) one buffer opened for the GPU holds now: nothing is opened for the question
 buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi);
+/// (replay_mu) Whether one buffer holds the bytes for a write of the GPU's. A part of an opened pool that was left out of it (zeros:
+/// RX_D3D12_COPY_SKIP_ZERO) opens now, as for a shader's write; a pool the GPU never used does not
+bool inplace_for_write(uint64_t lo, uint64_t hi);
 /// (replay_mu) Whether a uniform update not in memory yet is over any of [lo, hi)
 bool ub_late(uint64_t lo, uint64_t hi);
 /// (the retire thread) What the GPU copied or cleared, marked for the write watch as the CPU's own writes are: a texture there is uploaded

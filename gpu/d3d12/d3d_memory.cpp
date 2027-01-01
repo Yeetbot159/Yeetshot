@@ -1184,6 +1184,21 @@ buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi) {
     return any ? Held::Part : Held::None;
 }
 
+bool inplace_for_write(uint64_t lo, uint64_t hi) {
+    using buffer_copy::Held;
+    if (inplace_held(lo, hi) == Held::All) return true;
+    {
+        std::shared_lock pl(pools_mu);
+        const Pool* p = pool_of(lo);
+        if (!p || hi > p->hi) return false;
+        std::shared_lock lk(opened_mu);
+        const auto it = opened.find(p->lo);
+        if (it == opened.end() || !it->second->split || !opened_to(*it->second, p->hi)) return false;
+    }
+    uint64_t at = 0, avail = 0;
+    return inplace_buffer(lo, &at, &avail, hi - lo, true) && inplace_held(lo, hi) == Held::All;
+}
+
 bool inplace_covers(uint64_t lo, uint64_t hi) {
     if (hi <= lo) return false;   // (empty: covers nothing, as vk_memory.cpp's memory_guest_imported; the host asks none)
     std::shared_lock lk(opened_mu);

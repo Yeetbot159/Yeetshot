@@ -84,6 +84,10 @@ from the game.
 - **A tester's video of their Claude reading two Series S logs** (told to be of an occlusion test build): `d3d12_gpu_last.txt` there names the renderer `a3a3924`, which is nightly 4.4.0.195, from before every
   occlusion build. So that run says nothing about the occlusion culling. In it: the picture black from present 2 to 639, one compute pipeline made in 26 s and the replay standing still 16 s for it; later 5 to 20 s
   standstills. They prepare an issue with the full logs. **Next:** the program's key in the lines `is not made after` and `standing still`, and the app's version in `launcher.log`.
+- **With `RX_D3D12_GPU_COPIES`, a buffer copy or clear into zeros is in the stream's order too** (branch `krzysztof/copies-into-zeros`; off by default as before, not run in the game).
+  - Zero 64 KB blocks are left out of a pool's copy (`RX_D3D12_COPY_SKIP_ZERO`), so a copy into one stayed the CPU's, late, and a draw after it in the same submit read the zeros.
+    The part is opened for it now, as for a shader's write (`inplace_for_write`). A pool the GPU never used stays closed, so no pool is added to what a console holds.
+  - Tested: a fifth case in `test_renderer.cpp` (software device), which fails without the change.
 - **GitHub's Windows job failed once on the merged tree, by its tests alone** (`test_renderer.cpp`, WARP): `#66`'s clear was cut by the scissor the occlusion test left (right since `#67`), and `#72`'s test used
   a part of the pool that was zero when `#71`'s test opened it: zero 64 KB blocks get no copy on the GPU (`RX_D3D12_COPY_SKIP_ZERO`), so copies into one are the CPU's, late, as
   without `RX_D3D12_GPU_COPIES`. That part is not zero from the start now, and the test says what it writes later. (A first fix, another part of the pool, did not help: run `53200223976`.)

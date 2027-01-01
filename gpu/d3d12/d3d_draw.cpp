@@ -7160,8 +7160,8 @@ bool buffers_written(uint64_t dst, uint64_t n, F&& record) {
 bool buffer_copy_gpu(uint64_t dst, uint64_t src, uint64_t n) {
     using buffer_copy::Held, buffer_copy::Way;
     if (!n || n > buffer_copy::kMost || !setup()) return false;
-    const Held from = inplace_held(src, src + n), to = inplace_held(dst, dst + n);
-    if (to != Held::All) return false;
+    if (!inplace_for_write(dst, dst + n)) return false;
+    const Held from = inplace_held(src, src + n), to = Held::All;   // (as it is after that: its runs may be one now)
     uint64_t at = 0, avail = 0;
     ID3D12Resource* source = from == Held::All ? inplace_buffer(src, &at, &avail, n) : nullptr;
     const Way way = buffer_copy::way(from, to, source && source == inplace_buffer(dst, &avail, &avail, n), src, dst, n);
@@ -7197,7 +7197,7 @@ bool buffer_copy_gpu(uint64_t dst, uint64_t src, uint64_t n) {
 }
 
 bool buffer_clear_gpu(uint64_t dst, uint64_t n, uint32_t value) {
-    if (!n || n > buffer_copy::kMost || !setup() || inplace_held(dst, dst + n) != buffer_copy::Held::All) return false;
+    if (!n || n > buffer_copy::kMost || !setup() || !inplace_for_write(dst, dst + n)) return false;
     if (!copy_pools_mark_spare(dst, dst + n)) return false;
     const uint64_t have = buffer_copy::pattern_bytes(n);
     ID3D12Resource* pattern = nullptr;

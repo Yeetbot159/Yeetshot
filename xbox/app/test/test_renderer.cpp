@@ -1839,7 +1839,8 @@ int main(int argc, char** argv) {
                                   0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
                                   0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
                                   0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
-        const uint64_t at = kCopies, from = at + 0x8000, used = at + 0x18000, on = at + 0x28000;
+        const uint64_t at = kCopies, from = at + 0x8000, on = at + 0x28000;
+        const uint64_t zeros = kPool + 0x3f80000;   // (64 KB blocks nothing was written to, past what opened beside them: the GPU's copy is without them)
         constexpr uint64_t kBytes = 1024;
         nvn_prog prog{};
         prog.magic = 1, prog.nstage = 2, prog.serial = 5000;
@@ -1865,15 +1866,18 @@ int main(int argc, char** argv) {
             uint64_t src;
             bool cleared;   // (the clear comes before the draw, and the copy after it)
             const char* what;
+            uint64_t used = kCopies + 0x18000;
         };
         const Way ways[] = {{from, false, "a copy within a pool"}, {kSecond + 0x100, false, "a copy from a pool the GPU has not used"},
-                            {kThird + 0x100, false, "a copy from another pool"}, {from, true, "a clear"}};
+                            {kThird + 0x100, false, "a copy from another pool"}, {from, true, "a clear"},
+                            {from, false, "a copy into zeros the GPU's copy is without", zeros}};
         // (all the game writes)
         memset(guest + from, 0, kCopies + kCopiesSize - from);
         for (const Way& w : ways) memcpy(guest + w.src, corners, kBytes);
         wrote(kCopies, kCopiesSize);
         for (uint32_t i = 0; i < std::size(ways); i++) {
             const Way& w = ways[i];
+            const uint64_t used = w.used;
             const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
             Commands c;
             nvn_p_set_rt rt{};
