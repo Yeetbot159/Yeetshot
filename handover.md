@@ -105,6 +105,10 @@ from the game.
 - **Nightly 4.4.0.190 verified; Batch 3 BFRES memory-pool header fix.**
   - Nightly `v4.4.0.190` (`070deb74`, run `53065062690`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,329 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53067255748`, `xbox-nightly copied`) and website (`53067255762`) succeeded.
   - `scripts/model-optimise/bfres_model.py`: bounds-check `self.pool_info_off <= len(self.data) - 16` before reading `+4`/`+8`, and patch `self.pool_info_off + 4` / `+ 8` in `rebuild()` instead of hardcoded `0x16c` / `0x170`. Test: `test_model_optimise.py` (moved pool info and truncated `pool_info_off`), both verified with break-on-purpose checks (failed when reverted, passed when restored).
+- **Direct3D 12: FSR 3.1 and XeSS add their mip bias to the game's world materials, as on Vulkan. Not tried in the game.**
+  - `d3d_settings.h` (`settings_lod_bias`, Vulkan's rule with this back end's share: Auto is the full size), `d3d_temporal.cpp` (`temporal_drawing`: only while the upscaler draws), `d3d_draw.cpp` (`samplers_of`). `RX_VK_UPSCALE_LOD_BIAS=0` and `RX_VK_DLSS_LOD_OFFSET` work here too. The log: `textures: the upscaler adds`.
+  - Test: `test_d3d12_anisotropy.py` (g++ and clang++).
+  - **Next:** ground and foliage in the game with FSR 3.1 on and off, for shimmer and for GPU time on a console: sharper mips read more memory.
 - **Stable 4.4.0 verified; `xbox/RELEASE.md` bumped to `v4.4.1.0`; Batch 1 + Batch 2 bug fixes.**
   - `xbox-v4.4.0` (`807d9191`, run `53062513778`): all 6 jobs passed, all 4 assets checked (`Longshot.msix`, `LongshotXbox.cer`, `SHA256SUMS`, `SHA256SUMS.sig`); CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website (`53064556970`) succeeded.
   - `gpu/d3d12/d3d_copy_pools.h`: retry `third()` for tracked `written` and `large` ranges when `drop()` or `retired()` frees base pages after hitting `cap` (`cap_hit`, `retry_third`). Test: `test_d3d12_copy_pools.py`.
