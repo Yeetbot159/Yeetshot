@@ -75,6 +75,8 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Nightly run 208 (`53201255931`) built and packed, then GitHub answered 500 while the nightly's files were exchanged: the release had none.** Its last job run again. The step tries five times now, and moves the tag
+  `xbox-nightly` only after the files are up (`release.yml`): the night's run takes that tag for a nightly that is out.
 - **Pauses of 90 to 190 ms near the memory limit: the likely cause taken out, not measured on a console.** In the Series S log of 4.4.0.197 the pools' openings and the collections, which allocate, have one in nearly every
   5 s once some 4.9 GB are in use, and none before. There the renderer's thread walked the whole address space up to twice a second to count the process's own memory; Windows walks a region page by page and holds off who allocates.
   Where the console says what is in use (microseconds, and the larger count) it is not walked any more (`own_count`, `test_d3d12_memory_sweep.py`). **Next:** `longest` of `pools opened in place` and `collections` in the lines
