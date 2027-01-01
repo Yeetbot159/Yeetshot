@@ -96,13 +96,32 @@ std::pair<uint64_t, uint64_t> next_run(const Runs& runs, uint64_t lo, uint64_t h
     return {a, b};
 }
 
+/// Whether all n bytes at p are zero
+inline bool block_all_zero(const uint8_t* p, size_t n) {
+    return !n || (!p[0] && (n == 1 || !std::memcmp(p, p + 1, n - 1)));
+}
+
+/// Merge adjacent sorted runs separated by the smallest gaps until at most max_runs remain
+inline void coalesce_runs(std::vector<std::pair<uint64_t, uint64_t>>& runs, size_t max_runs) {
+    while (runs.size() > max_runs) {
+        size_t best = 0;
+        uint64_t best_gap = runs[1].first - runs[0].second;
+        for (size_t i = 1; i + 1 < runs.size(); ++i) {
+            const uint64_t gap = runs[i + 1].first - runs[i].second;
+            if (gap < best_gap) best = i, best_gap = gap;
+        }
+        runs[best].second = runs[best + 1].second;
+        runs.erase(runs.begin() + (std::ptrdiff_t)(best + 1));
+    }
+}
+
 /// How many of the n bytes at p are in blocks of 64 KB with nothing but zeros in them
 inline uint64_t zero_blocks(const uint8_t* p, uint64_t n) {
     constexpr uint64_t kBlock = 64 << 10;
     uint64_t zero = 0;
     for (uint64_t at = 0; at < n; at += kBlock) {
         const size_t k = (size_t)std::min(kBlock, n - at);
-        if (!p[at] && (k == 1 || !std::memcmp(p + at, p + at + 1, k - 1))) zero += k;   // (each byte as the one before it)
+        if (block_all_zero(p + at, k)) zero += k;
     }
     return zero;
 }
