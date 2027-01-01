@@ -20,6 +20,9 @@ namespace d3d::actor_motion {
 
 /// The most bones of a palette (the game's largest), and the most skinned draws of a frame that are kept
 constexpr uint32_t kMaxBones = 280, kMaxActors = 512;
+/// The most bytes of poses a frame keeps: some 75 models of the most bones, 230 of 90. Two frames' are kept, and both go through the upload
+/// ring, so a crowd takes no more than this of a console's 5 GB. What does not fit has the camera's motion
+constexpr size_t kMaxPoses = 1u << 20;
 
 /// Where a skinned draw's vertices have what skins them, in one stream: byte offsets, 1 or 2 sets of weights and joints, and dlss_actor.h's
 /// format bits
@@ -138,6 +141,7 @@ struct Frame {
     /// twice (into the depth first, then in colour), its motion drawn once
     bool add(const Model& m, const void* target, const uint8_t* p, uint32_t nbones) {
         if (actors.size() >= kMaxActors || !nbones || nbones > kMaxBones) return false;
+        if (poses.size() + pose_bytes(nbones) > kMaxPoses) return false;
         int nth = 0;
         const uint64_t model = m.key(0);
         for (const Actor& o : actors) {
@@ -148,6 +152,7 @@ struct Frame {
         Actor a;
         a.model = m, a.key = m.key(nth), a.depth = target, a.nbones = nbones, a.pose = poses.size();
         dlss_actor::place_of(p, nbones, a.place);
+        if (poses.size() + pose_bytes(nbones) > poses.capacity()) poses.reserve(std::max<size_t>(poses.capacity() * 2, 64 << 10));   // (to kMaxPoses, no further)
         poses.insert(poses.end(), p, p + pose_bytes(nbones));
         actors.push_back(a);
         return true;

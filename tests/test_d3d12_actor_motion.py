@@ -141,6 +141,11 @@ int main() {
     Frame full;
     for (uint32_t i = 0; i < kMaxActors; i++) NEED(full.add(m, &depth, bytes(pose((float)i + 1, 0, 1)), 1));
     NEED(!full.add(m, &depth, bytes(pose(-1, 0, 1)), 1));
+    Frame crowd;   // (the console's memory: a frame's poses stop at 1 MB, and the smaller that still fits is kept)
+    int held = 0;
+    for (int i = 0; i < 200; i++) held += crowd.add(m, &depth, bytes(pose((float)i + 1, 0, kMaxBones)), kMaxBones);
+    NEED(held == (int)((1u << 20) / pose_bytes(kMaxBones)) && crowd.poses.size() <= 1u << 20 && crowd.poses.capacity() <= 1u << 20);
+    NEED(crowd.add(m, &depth, bytes(pose(-1, 0, 1)), 1));
 
     // which draw of the frame before each is: by place whatever the order, never another model's, nor one of other bones or too far off
     was.clear();
