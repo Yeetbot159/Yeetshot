@@ -226,7 +226,7 @@ constexpr int64_t kOfLateMs = 2000;      // (of the newest one's time, not of no
 /// begin but the ones there is room for (held), or when no_more_large keeps another large one behind active ones: the queue's front,
 /// unless that is a pipeline nothing waits for; of those that lead the queue then, the one most draws were left out for, if any was
 /// of late. A translation keeps its place: they are not looked past
-std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& held, bool no_more_large = false) {
+std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& held, bool no_more_large = false, bool no_pipes = false) {
     const int64_t newest = newest_ask_ms.load(std::memory_order_relaxed);
     auto best = queue.end();
     uint64_t most = 0;
@@ -234,7 +234,7 @@ std::deque<JobRef>::iterator job_wanted_most(bool only_small, const LargeHeld& h
         const Job& j = **it;
         const bool in_line = j.first || !j.program;   // (as it came)
         if (in_line && best != queue.end()) break;
-        if ((only_small && !j.small) || (is_large(j) && (no_more_large || held(j.bytes)))) continue;
+        if ((only_small && !j.small) || (no_pipes && j.program) || (is_large(j) && (no_more_large || held(j.bytes)))) continue;
         if (in_line) return it;
         // (1: asked for once and no more; 2: not yet; above: how often)
         const uint32_t asked = j.asked.load(std::memory_order_relaxed);
@@ -250,15 +250,16 @@ std::deque<JobRef>::iterator job_next(int level, int slow) {
     if (queue.empty()) return queue.end();
     const LargeHeld held;
     const uint64_t used = process_memory_mb(), limit = memory_limit_mb();
+    const bool no_pipes = level >= 3;
     const bool no_more_large = !pressure_another_large(used, limit, making_large + slow_large_jobs());
-    const auto next = job_wanted_most(false, held, no_more_large);
-    if (next == queue.end()) return next;   // (large ones alone, and no room for one)
+    const auto next = job_wanted_most(false, held, no_more_large, no_pipes);
+    if (next == queue.end()) return next;   // (pipelines held for memory)
     const int large = making - making_small;
     // (the small ones do not hold a large one back while there is room: always one more of them, it would never begin)
     const int against = level >= 2 || (*next)->small ? making : large;
     if (pressure_making(level, true, against, idle_running, slow) < pressure_workers(used, limit, slow, workers)) return next;
-    if (!pressure_small(level, used, limit, large + idle_running, making_small, slow)) return queue.end();
-    return job_wanted_most(true, held, no_more_large);
+    if (no_pipes || !pressure_small(level, used, limit, large + idle_running, making_small, slow)) return queue.end();
+    return job_wanted_most(true, held, no_more_large, no_pipes);
 }
 
 void worker() noexcept {   // (an exception a job lets out is named, d3d_ends.h, where the crash report has but its code)
@@ -416,7 +417,9 @@ bool job_wait_most(const JobRef& j, int seconds, bool small) {
     beside();
     for (int s = gave_up ? std::min(seconds, kLaterWait) : seconds; s > 0; s--) {
         // (none begins it for now: what draws with it is left out, and the picture goes on)
-        if (is_large(*j) && j->state.load(std::memory_order_relaxed) == 0 && large_held(j->bytes)) return false;
+        if (j->program && j->state.load(std::memory_order_relaxed) == 0 &&
+            (memory_level() >= 3 || (is_large(*j) && large_held(j->bytes))))
+            return false;
         if (done_cv.wait_for(lk, std::chrono::seconds(1), done)) return true;
         beside();
     }
@@ -425,9 +428,11 @@ bool job_wait_most(const JobRef& j, int seconds, bool small) {
 }
 
 bool job_held(const JobRef& j) {
-    if (job_done(j) || !is_large(*j)) return false;
+    if (job_done(j) || !j->program) return false;
     std::lock_guard<std::mutex> g(jobs_mu);
-    return j->state.load(std::memory_order_relaxed) == 0 && large_held(j->bytes);
+    if (j->state.load(std::memory_order_relaxed) != 0) return false;
+    if (memory_level() >= 3) return true;
+    return is_large(*j) && large_held(j->bytes);
 }
 
 void job_wait(const JobRef& j) { (void)job_wait_most(j, 0, false); }

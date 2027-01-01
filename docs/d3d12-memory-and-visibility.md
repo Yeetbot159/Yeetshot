@@ -114,23 +114,34 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   `RX_VK_OCC_QUERIES=0`: each report's run of draws gets a real occlusion query, its count is copied
   into host memory or read from the pool), so the game's occlusion culling works there. It also
   implements the copies the game makes of its own textures.
-* **Direct3D 12 has no occlusion-query support at all**: the only query heap it creates is a
-  timestamp heap for timing (`d3d_device.cpp`, `D3D12_QUERY_HEAP_TYPE_TIMESTAMP`), and no `BeginQuery`/
-  `EndQuery`/`ResolveQueryData` is issued for the game's visibility asks. Whatever the game reports as
-  "seen" in a D3D12 run is therefore not the GPU's count: its occlusion culling cannot cull, and more
-  geometry is drawn than the Vulkan path draws. **This is the biggest remaining GPU-work gap between
-  the two back ends.** The port is not done here: it is the Vulkan machinery (~350 lines: the query
-  runs per report, the copies at a recording's end, the pool reads, the queue state) brought onto
-  `d3d12_recorder`/`d3d12_replay`'s command stream, and it was not implemented and verified in the
-  session that wrote this page.
-* **Texture-to-buffer copies are left out** (`d3d_texture.cpp` `copy_t2b`, `skipped(6, ...)`): counted and logged, and the
-  600-present summary reports them (`copies: N made, M left out`), but nothing is copied. A feature that reads such a buffer, a
-  thumbnail for one, reads stale data. The Vulkan path makes them (`gpu/vk/vk_xfer.cpp`). It needs a readback into the game's memory.
+* **Direct3D 12 has it behind a switch, off by default** ([its page](d3d12.md#44-the-games-occlusion-queries)):
+  `RX_D3D12_OCC_QUERIES=1`, the launcher's **Occlusion culling (test)** on the Advanced tab, gives the game the GPU's counts. It was tried with a made-up game's boxes only
+  (`xbox/app/test/test_renderer.cpp`), and on a Series S by the owner, whose pictures had faults that are not explained yet. A wrong 0 is an object that
+  vanishes. Without the switch every report says "in view", so the game's occlusion culling cannot cull, and more
+  geometry is drawn than the Vulkan path draws. What it saves was not measured.
+* **Texture-to-buffer copies are made since this page was first written** ([its page](d3d12.md#817-a-texture-copied-into-a-buffer)), not
+  tried in the game yet. What is still left out is named there and in the log (`skipped(6, ...)`).
 * **Scaled texture copies are made since this page was first written**, by a compute pass (`scaled_copy`, `shaders/scaled_copy.comp`),
   but only from one 2D colour image into another. Those of a volume, of several layers, of multisampled, depth, integer or compressed
   formats, and copies between formats of other families, are still left out (`skipped(7, ...)`, the reason in the log).
 
 The Market run of section 1, with neither kind made, counted 5,512 copies made and 265 left out. It was not counted again.
+
+## 3b. What the GPU drew, in the game's memory
+
+On the console a texture the GPU drew is in memory once the drawing is done. The game draws each chunk of terrain's tile on the GPU and later
+moves it with a CPU copy of its memory. Here the texels are in the render target alone, and the copy of a tile was all zero.
+
+A small target with levels (1 MB at most, `gpu/vk/drawn_writeback.h`, the Vulkan back end's rule) that was drawn in one go is copied into a
+buffer two presents later, and into its memory once the GPU is past that (`d3d_texture.cpp`, `drawn_back_frame`; `d3d_drawn_back.h`).
+Nothing waits for the GPU. It goes only into memory still all zero or as its last write-back left it, whole or not at all, and never over what
+the CPU wrote since the drawing. The log: `small textures the GPU drew written into their memory`.
+
+What the game moves into the memory of such a target afterwards is the texture from then on (`moved_in`, looked at when it is sampled or copied): a
+drawn target was the texture for good before, so a tile moved into the slot of an older one showed the older one. The log: `the game moved ... textures
+into memory the GPU had drawn`.
+
+Both are off: `RX_D3D12_DRAWN_WRITE_BACK=1`, the launcher's **Ground tiles (test)** on the Advanced tab, turns them on. No console has run them.
 
 ## 4. How the numbers were taken, and honesty notes
 

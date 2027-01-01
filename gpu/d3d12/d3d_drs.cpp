@@ -55,7 +55,7 @@ void drs_present() {
     a.display_hz = (present_refresh_mhz() + 500) / 1000;
     a.framegen_active = making, a.fg_fixed_mult = making ? 2 : 0;
     a.fifo_vsync = making || s->vsync == 1;
-    a.upscaler = upscaler_here(s->dlss), a.saved_resolution = s->resolution;
+    a.upscaler = upscaler_here(s->dlss, temporal_xess_runs()), a.saved_resolution = s->resolution;
     a.min_percent = drs::min_percent_for_option(s->drs_min_scale);
     const drs::Result r = drs::update(state, a);
     stop.set(a.upscaler, state.resolution_id);

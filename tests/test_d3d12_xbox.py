@@ -59,9 +59,25 @@ heap = block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {")
 need("D3D12_HEAP_TYPE_CUSTOM" in heap and "D3D12_MEMORY_POOL_L0" in heap, "d3d_draw.cpp: shared_heap needs a GPU upload heap")
 need(draw.count("= shared_heap();") == 2, "d3d_draw.cpp: the storage ring or the page table is not in shared_heap's memory")
 
-calls = re.findall(r"= (?:indirect \? )?inplace_buffer\(([^;]*)\)", draw)
-need(len(calls) == 4 and all(c.count(",") >= 3 for c in calls),
+
+def arguments(text, name):
+    """How many arguments each call of name in text has (commas inside brackets of their own are not between two of them)."""
+    counts = []
+    for call in re.finditer(r"\b%s\(" % name, text):
+        depth, commas, at = 1, 0, call.end()
+        while depth:
+            depth += {"(": 1, ")": -1}.get(text[at], 0)
+            commas += text[at] == "," and depth == 1
+            at += 1
+        counts.append(commas + 1)
+    return counts
+
+
+calls = arguments(re.sub(r"//[^\n]*", "", draw), "inplace_buffer")
+need(len(calls) >= 4 and all(n >= 4 for n in calls),
      "d3d_draw.cpp: inplace_buffer is not told how many bytes are needed: a pool opened in parts may end inside them")
+need("inplace_buffer(a.ibuf, &at, &avail, indirect::kIndexRoom)" in draw,
+     "d3d_draw.cpp: an indirect draw's indices end where the open part of their pool does")
 
 shader = read("gpu/d3d12/d3d_shader.cpp")
 to_dxil = block(shader, "bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, Stage& st, std::string& why) {")

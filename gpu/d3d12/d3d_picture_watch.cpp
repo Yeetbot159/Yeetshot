@@ -1,16 +1,19 @@
 // (longshot) Nine texels of the 3D scene, of it upscaled and of the picture shown, copied into a buffer the CPU reads once the GPU is
-// past them: every other second, 27 copies of one texel. What they say, and when the log is told: d3d_picture_watch.h.
+// past them: ten times a second, 27 copies of one texel. What they say, and when the log is told: d3d_picture_watch.h.
 // RX_D3D12_PICTURE_WATCH=0: off.
 #include "d3d_picture_watch.h"
 
 #include <algorithm>
+#include <utility>
 
+#include "d3d_draw.h"
 #include "d3d_internal.h"
 
 namespace d3d {
 namespace {
 
-constexpr int64_t kEvery = 2'000'000'000;                             // (ns)
+constexpr int64_t kEvery = 100'000'000;                               // (ns)
+constexpr int64_t kWatchEvery = 2'000'000'000;                        // (PictureWatch's looks: what stays, not a flash)
 constexpr uint32_t kPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;       // (a row's: 256)
 constexpr uint32_t kStep = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;    // (from one texel's place to the next: 512)
 constexpr int kRounds = 3;                                            // (looks the GPU may not be past yet)
@@ -19,16 +22,18 @@ constexpr uint32_t kRoundBytes = kStep * kLooks * kPlaces;
 struct Round {
     TexelKind kinds[kPlaces]{};
     uint64_t value = 0;   // (0: free)
-    int64_t present = 0;
+    int64_t present = 0, ns = 0;
+    std::string left;     // (what was left out since the look before)
 };
 struct Watch {
     Ref<ID3D12Resource> buffer;
     const uint8_t* seen = nullptr;
     bool off = false, due = false;
-    int64_t last = 0;
+    int64_t last = 0, watched = 0;
     Round open, rounds[kRounds];
     int at = 0;   // (the round the open look's texels go to)
     PictureWatch log;
+    FlashWatch flash;
 };
 Watch& watch() {
     static Watch& w = *new Watch;   // (never destroyed, as the device)
@@ -114,8 +119,8 @@ void picture_watch_present(int64_t number, uint64_t value) {
     Watch& w = watch();
     if (w.due) {
         w.due = false;
-        w.open.value = value, w.open.present = number;
-        w.rounds[w.at] = w.open, w.open = {};
+        w.open.value = value, w.open.present = number, w.open.ns = work_clock(), w.open.left = left_out_lately();
+        w.rounds[w.at] = std::move(w.open), w.open = {};
         w.at = (w.at + 1) % kRounds;
     }
     const uint64_t done = dev.fence->GetCompletedValue();
@@ -130,11 +135,14 @@ void picture_watch_present(int64_t number, uint64_t value) {
             for (size_t j = 0; j < kLooks; j++) t[j] = texel_of(one.kinds[p], w.seen + kRoundBytes * (size_t)r + kStep * (kLooks * p + j));
             looks[p] = look_of(t);
         }
-        const int64_t present = one.present;
-        one = {};
-        if (const std::string line = w.log.saw(looks, present); !line.empty()) logf("d3d12: %s", line.c_str());
+        const Round was = std::exchange(one, {});
+        if (const std::string line = w.flash.saw(looks[(size_t)Place::scene], looks[(size_t)Place::shown], was.present, was.ns, was.left); !line.empty())
+            logf("d3d12: %s", line.c_str());
+        if (was.ns - w.watched < kWatchEvery) continue;
+        w.watched = was.ns;
+        if (const std::string line = w.log.saw(looks, was.present); !line.empty()) logf("d3d12: %s", line.c_str());
     }
-    // (the next frame is looked at once two seconds are over and a round is free)
+    // (the next frame is looked at once a tenth of a second is over and a round is free)
     if (const int64_t now = work_clock(); now - w.last >= kEvery && !w.rounds[w.at].value && ready(w)) w.last = now, w.due = true;
 }
 

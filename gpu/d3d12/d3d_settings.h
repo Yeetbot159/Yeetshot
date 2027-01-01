@@ -8,28 +8,32 @@
 namespace d3d {
 
 /// The Upscaler value whose Render resolution steps are drawn: Off's, MAKO Scaler's and FSR 3.1's their own; every other one's network does
-/// not run from the row here, so the game's own draws and its steps hold (a saved DLAA does not ask for the full size)
-inline int upscaler_here(int upscaler) {
+/// not run from the row here, so the game's own draws and its steps hold (a saved DLAA does not ask for the full size).
+/// xess: Intel XeSS runs here (temporal_xess_runs), and its two are theirs
+inline int upscaler_here(int upscaler, bool xess) {
     namespace ur = mkwvk::upscaler_rows;
+    if (ur::is_xess(upscaler)) return xess ? upscaler : ur::GAME;
     return upscaler == ur::OFF || upscaler == ur::MAKO || upscaler == ur::FSR3 ? upscaler : ur::GAME;
 }
 
 /// The 3D's share of the output the rows ask for, in 1/10000: its twelfth, as the Vulkan back end gives it (vk_drs.cpp
 /// effective_resolution_scale). Auto: that of automatic, the value it stands at (d3d_drs.h drs_resolution; 0: the full size)
-inline int settings_scale(const LsSettings& s, int automatic = 0) {
+inline int settings_scale(const LsSettings& s, bool xess, int automatic = 0) {
     namespace ur = mkwvk::upscaler_rows;
-    const int fixed = ur::percent(ur::snap_render(upscaler_here(s.dlss), s.resolution)), percent = fixed ? fixed : ur::percent(automatic);
-    if (!percent) return 10000;
+    const int upscaler = upscaler_here(s.dlss, xess), fixed = ur::percent(ur::snap_render(upscaler, s.resolution));
+    const int percent = fixed ? fixed : ur::percent(automatic);
+    if (!percent || ur::full_scale(upscaler)) return 10000;
     return (int)((float)ur::twelfths((float)percent / 100.0f) * 10000.0f / 12.0f + 0.5f);
 }
 
 /// What the upscaler that draws adds to the mip bias of the game's world materials, by the Vulkan back end's rule
-/// (upscaler_rows.h upscale_lod_bias_for). drawing: its value of the Upscaler row (temporal_drawing; GAME: none, 0). Auto is the full size
-/// here (settings_scale), not the three quarters the rule takes it for
-inline float settings_lod_bias(const LsSettings& s, int drawing) {
+/// (upscaler_rows.h upscale_lod_bias_for). drawing: its value of the Upscaler row (temporal_drawing; GAME: none, 0). Auto is the size
+/// automatic stands for (settings_scale; 0: the full one), not the three quarters the rule takes it for
+inline float settings_lod_bias(const LsSettings& s, int drawing, int automatic = 0) {
     const int set = s.dlss_lod_offset_centi;   // (0 Auto, -1; else n - 1 hundredths of a step below 0: vk_draw.cpp upscale_lod_bias)
     const float offset = set > 0 ? std::clamp(-(float)(set - 1) / 100.0f, -3.0f, 0.0f) : -1.0f;
-    return mkwvk::upscaler_rows::upscale_lod_bias_for(drawing, settings_scale(s), offset);
+    namespace ur = mkwvk::upscaler_rows;
+    return ur::upscale_lod_bias_for(drawing, settings_scale(s, ur::is_xess(drawing), automatic), offset);   // (XeSS that draws runs here)
 }
 
 /// The Anisotropic filtering row's value as so many times (0: the game's own), as the Vulkan back end's anisotropy_row

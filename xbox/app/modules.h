@@ -16,6 +16,7 @@
 // (xbox/app/test) drives it with Dozen on a desktop GPU.
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>

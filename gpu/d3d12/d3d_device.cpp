@@ -340,6 +340,7 @@ uint64_t cmd_flush() {
     if (Slot* s = open_slot) {
         const int64_t sent_at = work_clock();   // (the frame trace's lists and send_ms: the list closed, its copies back, sent)
         draws_list_closing(s->now);                    // (the bounce's live copies back to their pools)
+        occ_list_closing(s->now, dev.signaled + 1);    // (the game's occlusion queries: their counts copied out)
         diag_list_closing(s->now, dev.signaled + 1);   // (its events end, its timestamps resolve)
         if (s->timed) {   // (the FPS counter's GPU time: the list's end, both resolved for cmd to read)
             s->now->EndQuery(gt_heap.get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s->index + 1);

@@ -11,6 +11,7 @@
 #include "d3d_options.h"
 #include "d3d_settings.h"
 #include "d3d_temporal.h"
+#include "../vk/xess_rules.h"
 
 namespace mkwvk {
 extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp)
@@ -25,8 +26,9 @@ std::atomic<const LsSettings*> settings_at{nullptr};
 int settings_taken(const LsSettings* now) {
     if (!now || now->size != sizeof(LsSettings) || now->layout != LS_SETTINGS_LAYOUT) return 0;
     const LsSettings* before = settings_at.exchange(now, std::memory_order_acq_rel);   // (valid for the run: vk_api.h settings_apply)
+    if (before && (before->dlss != now->dlss || before->resolution != now->resolution)) temporal_retry();   // (as on Vulkan)
     if (!before || before->dlss != now->dlss || before->resolution != now->resolution || before->game_aa != now->game_aa) {
-        const int share = settings_scale(*now);
+        const int share = settings_scale(*now, temporal_xess_runs());
         logf("d3d12: settings: the 3D at %d.%02d %% of the output (Render resolution %d, Upscaler %d)%s; the game's own "
              "anti-aliasing %s",
              share / 100, share % 100, (int)now->resolution, (int)now->dlss,
@@ -47,16 +49,34 @@ uint32_t settings_anisotropy() {
     return s ? anisotropy_times(s->anisotropic_filtering) : 0;
 }
 
+/// RX_VK_XESS, as the Vulkan back end reads it (vk/xess_rules.h env_mode): -1 the row chooses, 0 no XeSS, 1 XeSS, 2 and up its Native AA
+static int xess_env() {
+    static const int env = mkwvk::xess_rules::env_mode(getenv("RX_VK_XESS"));
+    return env;
+}
+bool options_xess_never() { return xess_env() == 0; }
+bool options_xess() {
+    const LsSettings* s = settings_now();
+    return xess_env() >= 0 ? xess_env() > 0 : s && ur::is_xess(s->dlss);
+}
+bool options_xess_native() {
+    const LsSettings* s = settings_now();
+    return xess_env() >= 0 ? xess_env() > 1 : s && s->dlss == ur::XESS_AA;
+}
+
+/// Where dynamic resolution stands for the upscaler the rows ask for (d3d_drs.h): Auto's share
+static int automatic_now(const LsSettings& s) { return drs_resolution(upscaler_here(s.dlss, temporal_xess_runs())); }
+
 float upscale_lod_bias(int drawing) {
     static const bool off = getenv("RX_VK_UPSCALE_LOD_BIAS") && atoi(getenv("RX_VK_UPSCALE_LOD_BIAS")) == 0;
     const LsSettings* s = settings_now();
     if (off || !s || drawing == ur::GAME) return 0.0f;
-    struct Asked { int drawing, dlss, resolution, offset; };
-    static Asked last{-1, 0, 0, 0};   // (asked for every stage of every draw)
+    struct Asked { int drawing, dlss, resolution, offset, automatic; };
+    static Asked last{-1, 0, 0, 0, 0};   // (asked for every stage of every draw)
     static float bias = 0.0f;
-    const Asked now{drawing, s->dlss, s->resolution, s->dlss_lod_offset_centi};
+    const Asked now{drawing, s->dlss, s->resolution, s->dlss_lod_offset_centi, automatic_now(*s)};
     if (std::memcmp(&now, &last, sizeof now)) {
-        last = now, bias = settings_lod_bias(*s, drawing);
+        last = now, bias = settings_lod_bias(*s, drawing, now.automatic);
         logf("d3d12: textures: the upscaler adds %.2f to the mip bias of the game's world materials", (double)bias);
     }
     return bias;
@@ -103,13 +123,13 @@ void settings_status(LsRendererStatus* out) {
         return;
     }
     out->dynres = 0;
-    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s, drs_resolution(upscaler_here(s->dlss)));
+    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s, temporal_xess_runs(), automatic_now(*s));
     static_assert(LS_RES_VALUES == ur::kValues, "LsRendererStatus.render_size: one per Render resolution value");
     uint32_t ow = 0, oh = 0;
     if (mkwvk::host && mkwvk::host->output_picture) mkwvk::host->output_picture(&ow, &oh);
     for (int v = 0; v < LS_RES_VALUES; v++) {   // (the row's notes: the 3D's size at each value)
         uint32_t w = 0, h = 0;
-        ur::render_size(upscaler_here(s->dlss), v, ow, oh, w, h);
+        ur::render_size(upscaler_here(s->dlss, temporal_xess_runs()), v, ow, oh, w, h);
         out->render_size[v][0] = (uint16_t)std::min(w, 65535u), out->render_size[v][1] = (uint16_t)std::min(h, 65535u);
     }
 }

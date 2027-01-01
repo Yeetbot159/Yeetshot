@@ -47,6 +47,7 @@ int64_t gpu_time_total() { return gpu_ns; }
 int present_refresh_mhz() { return refresh; }
 bool framegen_making() { return making; }
 bool temporal_full_scale() { return full; }
+bool temporal_xess_runs() { return false; }
 const LsSettings* settings_now() { return no_rows ? nullptr : &rows; }
 void logf(const char*, ...) { steps++; }
 }

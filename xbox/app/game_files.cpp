@@ -204,6 +204,10 @@ fs::path original_of(const fs::path& copy, const std::vector<fs::path>& found) {
 fs::path work_folder(const fs::path& drive) { return drive / "Longshot" / "work"; }
 fs::path game_out(const fs::path& drive) { return drive / "Longshot" / "game"; }
 fs::path module_path(const fs::path& drive) { return game_out(drive) / "longshot_game.dll"; }
+fs::path log_folder(const fs::path& drive, const fs::path& local_state, const std::string& log_storage) {
+    if (log_storage == "internal" || drive.empty()) return local_state.empty() ? fs::path{} : local_state / "Longshot";
+    return drive / "Longshot";
+}
 
 fs::path built_with_path(const fs::path& drive) { return game_out(drive) / "built_with.txt"; }
 

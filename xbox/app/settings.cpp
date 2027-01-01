@@ -76,6 +76,8 @@ void reset_tuning_defaults(AppSettings& s) {
     s.skip_movies = d.skip_movies;
     s.reclaim_zero = d.reclaim_zero;
     s.split_sparse = d.split_sparse;
+    s.occlusion_queries = d.occlusion_queries;
+    s.ground_tiles = d.ground_tiles;
     s.vram_log = d.vram_log;
 }
 
@@ -102,6 +104,10 @@ AppSettings parse_settings(const std::string& ini) {
         else if (line.rfind("build_storage=", 0) == 0) {
             const std::string v = line.substr(14);
             if (v == "internal" || v == "external") s.build_storage = v;
+        }
+        else if (line.rfind("log_storage=", 0) == 0) {
+            const std::string v = line.substr(12);
+            if (v == "internal" || v == "external") s.log_storage = v;
         }
         else if (line.rfind("game_language=", 0) == 0) {
             for (const Language& l : game_languages())
@@ -135,6 +141,8 @@ AppSettings parse_settings(const std::string& ini) {
         else if (line.rfind("skip_movies=", 0) == 0) s.skip_movies = parse_bool(line.substr(12), s.skip_movies);
         else if (line.rfind("reclaim_zero=", 0) == 0) s.reclaim_zero = parse_bool(line.substr(13), s.reclaim_zero);
         else if (line.rfind("split_sparse=", 0) == 0) s.split_sparse = parse_bool(line.substr(13), s.split_sparse);
+        else if (line.rfind("ground_tiles=", 0) == 0) s.ground_tiles = parse_bool(line.substr(13), s.ground_tiles);
+        else if (line.rfind("occlusion_queries=", 0) == 0) s.occlusion_queries = parse_bool(line.substr(18), s.occlusion_queries);
         else if (line.rfind("vram_log=", 0) == 0) s.vram_log = parse_bool(line.substr(9), s.vram_log);
     }
     if (s.romfs.empty() && !s.legacy_game.empty()) s.romfs = child(s.legacy_game, "romfs");
@@ -159,12 +167,15 @@ std::string format_settings(const AppSettings& s) {
     if (s.skip_movies != d.skip_movies) out += std::string("skip_movies=") + (s.skip_movies ? "1\n" : "0\n");
     if (s.reclaim_zero != d.reclaim_zero) out += std::string("reclaim_zero=") + (s.reclaim_zero ? "1\n" : "0\n");
     if (s.split_sparse != d.split_sparse) out += std::string("split_sparse=") + (s.split_sparse ? "1\n" : "0\n");
+    if (s.ground_tiles != d.ground_tiles) out += std::string("ground_tiles=") + (s.ground_tiles ? "1\n" : "0\n");
+    if (s.occlusion_queries != d.occlusion_queries) out += std::string("occlusion_queries=") + (s.occlusion_queries ? "1\n" : "0\n");
     if (s.vram_log != d.vram_log) out += std::string("vram_log=") + (s.vram_log ? "1\n" : "0\n");
     if (!s.game_language.empty()) out += "game_language=" + s.game_language + "\n";
     if (!s.overlay.empty()) out += "overlay=" + s.overlay + "\n";
     if (!s.upscaler.empty()) out += "upscaler=" + s.upscaler + "\n";
     if (!s.frame_generation.empty()) out += "frame_generation=" + s.frame_generation + "\n";
     if (s.build_storage != d.build_storage) out += "build_storage=" + s.build_storage + "\n";
+    if (s.log_storage != d.log_storage) out += "log_storage=" + s.log_storage + "\n";
     return out;
 }
 
