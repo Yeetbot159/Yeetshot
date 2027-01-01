@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../../../gpu/d3d12/d3d_prepare_api.h"
@@ -819,6 +820,34 @@ int main(int argc, char** argv) {
             if (near_by(last_pixel[0]) && near_by(last_pixel[1])) printf("a scaled copy, %s: %08x\n", k.what, last_pixel[0]);
             else printf("FAILED: a scaled copy, %s, shows %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
         }
+    }
+    // a clear of the bound target reaches what the scissor leaves of it: the pixel at the middle, and the last corner's
+    for (const auto& [scissor, mask, middle, corner, what] :
+         {std::tuple{nvn_p_scissor{600, 300, 100, 100}, 15, 0xFF00FF00u, 0xFF0000FFu, "cut by the scissor"},
+          {nvn_p_scissor{600, 300, 2000, 2000}, 15, 0xFF00FF00u, 0xFF00FF00u, "a scissor past the edge"},
+          {nvn_p_scissor{1280, 0, 8, 8}, 15, 0xFF0000FFu, 0xFF0000FFu, "a scissor outside"},
+          {nvn_p_scissor{0, 0, 0, 0}, 15, 0xFF00FF00u, 0xFF00FF00u, "no scissor"},
+          {nvn_p_scissor{600, 300, 100, 100}, 2, 0xFF00FFFFu, 0xFF0000FFu, "of green, cut by the scissor"},
+          {nvn_p_scissor{0, 0, 0, 0}, 1 | 8, 0xFF000000u, 0xFF000000u, "of red and alpha"},
+          {nvn_p_scissor{0, 0, 0, 0}, 4, 0xFF0000FFu, 0xFF0000FFu, "of blue"},
+          {nvn_p_scissor{0, 0, 0, 0}, 0, 0xFF0000FFu, 0xFF0000FFu, "of no channel"}}) {
+        const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        Commands c;
+        nvn_p_set_rt rt{};
+        rt.n = 1, rt.color[0] = &shown;
+        c.add(NOP_SET_RT, rt), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 0, 0});
+        c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {1, 0, 0, 1}});
+        c.add(NOP_SCISSOR, scissor), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, mask, {0, 1, 0, 1}});
+        c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 0, 0});
+        c.end();
+        const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+        s.r->nvn_submit_q(&handle, 1, 1);
+        const int crop[4] = {0, 0, 1280, 720};
+        s.r->nvn_present(&shown, crop);
+        NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+        const bool ok = last_pixel[0] == middle && last_pixel[1] == corner;
+        printf("%sa clear, %s: %08x and %08x%s", ok ? "" : "FAILED: ", what, last_pixel[0], last_pixel[1], ok ? "\n" : "");
+        if (!ok) printf(", not %08x and %08x\n", middle, corner), failures++;
     }
     {   // the game dispatches one of the shaders prepared: its pipeline is the one made then
         const MadeUp m(7);

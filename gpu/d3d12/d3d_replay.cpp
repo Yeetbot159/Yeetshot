@@ -12,6 +12,7 @@
 //    render conditions are read and written in stream order, as the Vulkan back end does (the game gates clears with them).
 #include "d3d_draw.h"
 #include "d3d_occlusion.h"
+#include "d3d_clear_rect.h"
 #include "d3d_stall.h"
 
 #include "../vk/hold_gpu.h"   // (the Vulkan back end's rule for queues stopped past hold_ms: overdue)
@@ -117,7 +118,6 @@ std::atomic<int> parked_count{0};
 std::atomic<int64_t> draws{0};                   // draws recorded (the control bridge guesses the game's state from them)
 std::atomic<int64_t> skipped{0};                 // draws and dispatches left out (M1 draws none)
 std::atomic<int64_t> dispatched{0};              // dispatches recorded (the FPS counter's Dev line)
-std::atomic<int64_t> masked_clears{0};
 std::atomic<int64_t> forced_waits{0};
 // (replay_mu) what makes a queue go past a wait that does not hold now (forced_by's index): a present, a fence wait that needs
 // the stopped work, the time it stopped for (settle)
@@ -261,35 +261,56 @@ bool occ_count(const Deferred& d) {
     return written;
 }
 
+/// The part of a bound target that the game's clear reaches: cut by the scissor, as its draws are (RX_D3D12_NO_CLEAR_SCISSOR: all of it)
+ClearPart clear_cut(const Queue& q, const Attachment& a, D3D12_RECT& r) {
+    static const bool off = env_on("RX_D3D12_NO_CLEAR_SCISSOR");
+    const Target& t = *a.t;
+    const uint32_t w = std::max(1u, (t.phys_w ? t.phys_w : (uint32_t)t.d.width) >> a.level);
+    const uint32_t h = std::max(1u, (t.phys_h ? t.phys_h : (uint32_t)t.d.height) >> a.level);
+    r = {0, 0, (LONG)w, (LONG)h};
+    if (off) return ClearPart::whole;
+    r = scissor_rect<D3D12_RECT>(q.s.scissor, t.scale_x, t.scale_y, w, h);
+    return clear_part(r, w, h);
+}
+
 void clear_color(Queue& q, const nvn_p_clear_color& c) {
     if (!q.render_enabled || c.index < 0 || c.index >= 8) return;
     const Attachment& a = q.color[c.index];
     Target* t = a.t;
     if (!t || t->depth) return;
-    if ((c.mask & 15) != 15) {   // (a clear of some channels is a draw: M2)
-        masked_clears++;
+    D3D12_RECT r{};
+    const ClearPart part = clear_cut(q, a, r);
+    const int mask = c.mask & 15;
+    if (part == ClearPart::none || !mask) return;
+    if (mask != 15) {   // (a clear of some channels is a draw)
+        static const bool off = env_on("RX_D3D12_NO_MASKED_CLEARS");
+        if (!off) clear_color_masked(a, mask, c.rgba, r);
         return;
     }
     target_level_state(t, a.level, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
     t->e5 = false;
     target_rendered(t);
-    if (ID3D12GraphicsCommandList* l = cmd()) l->ClearRenderTargetView(a.view, c.rgba, 0, nullptr);
+    const bool some = part == ClearPart::some;
+    if (ID3D12GraphicsCommandList* l = cmd()) l->ClearRenderTargetView(a.view, c.rgba, some ? 1 : 0, some ? &r : nullptr);
 }
 void clear_ds(Queue& q, const nvn_p_clear_ds& c) {
     Target* t = q.depth.t;
     if (!q.render_enabled || !t || !t->depth) return;
     const int flags = (c.depth_mask ? D3D12_CLEAR_FLAG_DEPTH : 0) | (c.stencil_mask && t->stencil ? D3D12_CLEAR_FLAG_STENCIL : 0);
-    if (!flags) return;
+    D3D12_RECT r{};
+    const ClearPart part = flags ? clear_cut(q, q.depth, r) : ClearPart::none;
+    if (part == ClearPart::none) return;
+    const bool some = part == ClearPart::some;
     target_level_state(t, q.depth.level, 1, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     target_rendered(t);
     if (ID3D12GraphicsCommandList* l = cmd())
-        l->ClearDepthStencilView(q.depth.view, (D3D12_CLEAR_FLAGS)flags, std::clamp(c.depth, 0.0f, 1.0f), (UINT8)c.stencil, 0,
-                                 nullptr);
+        l->ClearDepthStencilView(q.depth.view, (D3D12_CLEAR_FLAGS)flags, std::clamp(c.depth, 0.0f, 1.0f), (UINT8)c.stencil,
+                                 some ? 1 : 0, some ? &r : nullptr);
+    if (some && (flags & D3D12_CLEAR_FLAG_DEPTH)) return compute_depth_written(t);   // (what the rest of it holds is not known here)
     if (flags & D3D12_CLEAR_FLAG_DEPTH) compute_depth_clear(t, q.depth.level, std::clamp(c.depth, 0.0f, 1.0f)), depth_cleared(c.depth);
 }
 void clear_tex(const nvn_p_clear_tex& c) {   // (not gated by the render condition: the Vulkan back end's either)
-    if ((c.mask & 15) != 15) masked_clears++;   // (cleared whole, as the Vulkan back end's)
-    clear_texture(c);
+    clear_texture(c);   // (of some channels: cleared whole, as the Vulkan back end's)
 }
 
 uint64_t bind_clock = 0;   // (replay_mu) bind_gen's values: one clock for every queue's state (d3d_draw.cpp driver_bank)

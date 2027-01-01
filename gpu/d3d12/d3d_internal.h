@@ -398,6 +398,9 @@ struct Attachment {
 };
 /// (replay_mu) The game's clear of a texture's region: of the layers or slices it names alone (gpu/vk/vk_xfer.cpp clear_tex)
 void clear_texture(const nvn_p_clear_tex& c);
+/// (replay_mu) The game's clear of some color channels (mask, 1 to 14) of a bound target, in r: a triangle that writes those alone.
+/// false: not made (its shaders or pipeline are not there, or no list)
+bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r);
 /// (replay_mu) The game cleared a whole depth target to this: what a missing one is read as (d3d_depth_far.h)
 void depth_cleared(float depth);
 /// (replay_mu) Whether there was no room for a render target in the last pictures (d3d_depth_far.h refused_lately)
@@ -442,6 +445,7 @@ struct DrawColour {
 extern DrawColour draw_colour;
 void target_state(Target* t, D3D12_RESOURCE_STATES to);   // transition barriers on the open list: all its levels
 void compute_depth_clear(Target* t, uint32_t level, float depth);   // (d3d_draw.cpp) the compute rasteriser's depth copy
+void compute_depth_written(Target* t);   // (d3d_draw.cpp) part of it was cleared: the copy is no longer its depth
 void compute_depth_target_freed(Target* t);
 /// The same for `count` of its levels from `first` (all their layers): the others keep theirs. Asks for the open list only when
 /// a level's state changes (a mesh batch waiting stays so)
