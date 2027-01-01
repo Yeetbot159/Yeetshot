@@ -859,6 +859,58 @@ int main(int argc, char** argv) {
                 id++;
             }
     }
+    // a mod's screenshots (gfx.screenshot): the picture at its own size in a file, each asked for answered once, however fast they come
+    {
+        static std::atomic<int> written, refused;
+        const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial), other = texture(kPool + (8u << 20), 160, 90, NVN_FORMAT_RGBA8, ++serial);
+        char folder[MAX_PATH]{};
+        GetTempPathA(MAX_PATH, folder);
+        const std::string path = std::string(folder) + "longshot_test_shot_" + std::to_string(GetCurrentProcessId()) + "_";
+        constexpr int kShots = 24;
+        int taken = 0;
+        for (int k = 0; k < 400 && (k < kShots || written + refused < taken); k++) {
+            if (k < kShots) taken += s.r->shot_full((path + std::to_string(k) + ".png").c_str(), [](void*, int64_t, int ok) { (ok ? written : refused)++; }, nullptr);
+            Commands c;
+            nvn_p_set_rt rt{};
+            for (const nvn_tex* const t : {&shown, &other}) {
+                rt.n = 1, rt.color[0] = t;
+                c.add(NOP_SET_RT, rt);
+                c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {t == &shown ? 1.0f : 0.0f, 0, t == &shown ? 0.0f : 1.0f, 1}});
+            }
+            nvn_p_copy_tt x{};
+            x.src = &other, x.dst = &shown, x.sr = {0, 0, 0, 160, 90, 1}, x.dr = {1120, 0, 0, 160, 90, 1};   // (the first rows' last columns)
+            c.add(NOP_COPY_T2T, x);
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_submit_q(&handle, 1, 1), s.r->nvn_present(&shown, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            if (k >= kShots) Sleep(5);
+        }
+        CHECK(taken >= 16 && written == taken && !refused);
+        int right = 0;
+        for (int k = 0; k < kShots; k++) {
+            const std::string file = path + std::to_string(k) + ".png";
+            std::vector<uint8_t> b(3 << 20);
+            FILE* const f = fopen(file.c_str(), "rb");
+            if (!f) continue;
+            b.resize(fread(b.data(), 1, b.size(), f)), fclose(f), DeleteFileA(file.c_str());
+            // (a row's filter and its pixels, in stored blocks of 65,535 bytes, after the signature, the header and two bytes)
+            const auto pixel = [&](size_t x, size_t y) {
+                const size_t at = y * (1280 * 3 + 1) + 1 + x * 3;
+                uint32_t v = 0;
+                for (size_t c = 0; c < 3; c++) {
+                    const size_t in = 43 + at + c + 5 * ((at + c) / 65535 + 1);
+                    v |= (in < b.size() ? uint32_t(b[in]) : 0x99u) << (8 * c);
+                }
+                return v;
+            };
+            right += b.size() > 2'700'000 && b[18] == 5 && b[19] == 0 && b[22] == 2 && b[23] == 0xD0 && pixel(0, 0) == 0x0000FF && pixel(1119, 89) == 0x0000FF &&
+                     pixel(1120, 0) == 0xFF0000 && pixel(1279, 89) == 0xFF0000 && pixel(1279, 90) == 0x0000FF && pixel(1279, 719) == 0x0000FF;
+        }
+        printf("a mod's screenshots: %d asked for, one a frame: %d taken, %d written, %d right\n", kShots, taken, written.load(), right);
+        CHECK(right == taken);
+    }
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {

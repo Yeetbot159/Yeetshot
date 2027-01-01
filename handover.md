@@ -72,6 +72,10 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **Mods' screenshots on Direct3D 12 (branch `krzysztof/mod-screenshots`): `gfx.screenshot` writes its file on the Xbox instead of answering null.**
+  - It takes the control bridge's shots' way (`gpu/d3d12/d3d_shot.h`), which now keeps one copy of the picture at most and asks for its room under the limit; asking takes no lock of the replay's.
+  - Tested: `test_d3d12_shot.py`, and 24 shots in 24 frames in `xbox/app/test/test_renderer.cpp` (software device).
+  - **Not tested:** in the game, with a mod, on a console. Once `krzysztof/screen-effects` is merged too, a shot has to be taken after the output effects, as on Vulkan: it is the picture before them now.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

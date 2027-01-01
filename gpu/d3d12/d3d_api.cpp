@@ -264,7 +264,8 @@ int api_output_preview(int, uint32_t, uint32_t) { return 0; }
 int api_startup_view(LsStartupView*) { return 0; }
 int api_frame_stats(LsFrameStats* out, int detail) { return frame_stats(out, detail); }
 int api_turf_stats(MkwVkTurfStats*) { return 0; }
-int api_shot_full(const char*, void (*)(void*, int64_t, int), void*) { return 0; }
+/// (a mod's gfx.screenshot) The control bridge's are already the picture at its own size, without Longshot's overlays
+int api_shot_full(const char* path, void (*done)(void* ctx, int64_t present, int ok), void* ctx) { return shot(path, -1, done, ctx); }
 int api_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns) { return frame_samples(out, cap, since_ns); }
 int api_nvn_skip_tail_wait(uint64_t, uint64_t) { return -1; }   // (-1: the caller waits as before)
 int api_pipeline_list(LsPipelineList*) { return 0; }
