@@ -15,6 +15,7 @@
 // Portable: no WinRT, every system function past GetModuleHandleW / GetProcAddress looked up at run time, so the PC test
 // (xbox/app/test) drives it with Dozen on a desktop GPU.
 #pragma once
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <utility>
@@ -201,6 +202,11 @@ void* load_library(const char* name);
 /// One of these modules that is loaded, for proc_address; null: it is not. Windows' own GetModuleHandle knows none of them
 void* loaded(const char* name);
 void* proc_address(void* module, const char* name);
+
+// Lock-free, allocation-free lookup of a faulting address's module name and offset (for the launcher's crash VEH)
+bool module_at(const void* addr, char* name_out, size_t name_len, size_t* offset_out);
+// Runtime-resolved AddVectoredExceptionHandler (WindowsApp.lib does not export it for /APPCONTAINER links)
+void* add_veh(unsigned long first, void* handler);
 
 // What a name given to LoadLibrary opens here, for the log and the test: "pel <path>", "virtual", "system", "package"
 std::string where(const char* name);

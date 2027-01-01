@@ -275,6 +275,7 @@ struct Opened {
     // (parts: a split pool there was no room to copy whole. Its draws open the parts they use, and pools_fill the rest once there
     // is room, from fill_at on)
     bool parts = false;
+    bool zero_skipped = false;
     uint64_t fill_at = 0;
     uint32_t bare_gen = 0;        // (split: memory_generation when `bare` was last emptied)
     std::unordered_map<uint64_t, uint64_t> bare;   // (split: 64 KB block -> up to where nothing more of it was committed since)
@@ -594,19 +595,43 @@ std::unique_ptr<SubRun> run_open(const Opened& o, uint64_t lo, uint64_t hi, HRES
     return r;
 }
 
-/// (replay_mu) The committed blocks of [lo, hi) of a split pool: the end of the last one that holds a committed page; lo: none
-uint64_t committed_end(uint64_t lo, uint64_t hi) {
+/// (replay_mu) The committed blocks of [lo, hi) of a split pool: the end of the last one that holds a committed page (and, when
+/// skip_zero is set, non-zero bytes); lo: none
+uint64_t committed_end(uint64_t lo, uint64_t hi, bool skip_zero = false) {
     uint8_t* const base = host->guest_base();
-    uint64_t last = lo;
+    if (!skip_zero) {
+        uint64_t last = lo;
+        for (uint64_t a = lo; a < hi;) {
+            MEMORY_BASIC_INFORMATION mi{};
+            if (VirtualQuery(base + a, &mi, sizeof mi) != sizeof mi) break;
+            const uint64_t end = (uint64_t)(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize - base);
+            if (end <= a) break;
+            if (mi.State == MEM_COMMIT) last = std::min(end, hi);
+            a = end;
+        }
+        return last;
+    }
+    std::vector<std::pair<uint64_t, uint64_t>> spans;
     for (uint64_t a = lo; a < hi;) {
         MEMORY_BASIC_INFORMATION mi{};
         if (VirtualQuery(base + a, &mi, sizeof mi) != sizeof mi) break;
         const uint64_t end = (uint64_t)(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize - base);
         if (end <= a) break;
-        if (mi.State == MEM_COMMIT) last = std::min(end, hi);
+        if (mi.State == MEM_COMMIT) spans.push_back({a, std::min(end, hi)});
         a = end;
     }
-    return last;
+    for (size_t i = spans.size(); i-- > 0;) {
+        const auto [span_lo, span_hi] = spans[i];
+        const uint64_t first_block = span_lo & ~(kOpenAlign - 1);
+        const uint64_t last_block = (span_hi - 1) & ~(kOpenAlign - 1);
+        for (uint64_t b = last_block;; b -= kOpenAlign) {
+            const uint64_t s0 = std::max(b, span_lo);
+            const uint64_t s1 = std::min(b + kOpenAlign, span_hi);
+            if (!block_all_zero(base + s0, (size_t)(s1 - s0))) return std::min(b + kOpenAlign, hi);
+            if (b <= first_block) break;
+        }
+    }
+    return lo;
 }
 
 /// (replay_mu) A split pool opened further, so that one buffer holds [lo, lo + need): the game came to use pages that were only
@@ -626,7 +651,7 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
         const uint64_t block = lo & ~(kOpenAlign - 1);
         if (const auto it = o.bare.find(block); it != o.bare.end() && hi <= it->second) return true;
         if (no_room.waits(asked, room_to(hi), work_clock())) return false;   // (before the system is asked: some 0.2 ms on a console)
-        const uint64_t end = committed_end(lo, hi);
+        const uint64_t end = committed_end(lo, hi, o.zero_skipped);
         bool held = false;
         for (const auto& r : o.subs) held = held || (r->lo <= lo && r->hi >= end);
         if (end <= lo || held) {
@@ -751,10 +776,12 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
     bool split_done = false;
     if (!why) {
         static const bool split_sparse = env_on("RX_D3D12_SPLIT_SPARSE_POOLS");
+        static const bool skip_zero = env_int("RX_D3D12_COPY_SKIP_ZERO", 1) != 0;
         if (split_sparse || copy) {
             const uint64_t pool_sz = o->hi - o->lo;
+            const bool drop_zeros = copy && skip_zero && pool_sz >= (16ull << 20);
             std::vector<std::pair<uint64_t, uint64_t>> runs;
-            uint64_t comm_sum = 0;
+            uint64_t comm_sum = 0, committed_raw = 0, raw_end = 0;
             for (uint8_t* q = p; q < p + pool_sz;) {
                 MEMORY_BASIC_INFORMATION mi{};
                 if (VirtualQuery(q, &mi, sizeof mi) != sizeof mi || mi.State == MEM_FREE) break;
@@ -762,19 +789,36 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                 if (mi.State == MEM_COMMIT) {
                     const uint64_t r0 = (o->lo + (uint64_t)(q - p)) & ~(kOpenAlign - 1);
                     const uint64_t r1 = std::min(o->hi, (o->lo + (uint64_t)(r_end - p) + kOpenAlign - 1) & ~(kOpenAlign - 1));
-                    if (!runs.empty() && r0 <= runs.back().second + (256ull << 10))
-                        runs.back().second = std::max(runs.back().second, r1);
-                    else
-                        runs.push_back({r0, r1});
+                    if (r1 > raw_end) committed_raw += r1 - std::max(r0, raw_end), raw_end = r1;
+                    if (!drop_zeros) {
+                        if (!runs.empty() && r0 <= runs.back().second + (256ull << 10))
+                            runs.back().second = std::max(runs.back().second, r1);
+                        else
+                            runs.push_back({r0, r1});
+                    } else {
+                        for (uint64_t b = r0; b < r1; b += kOpenAlign) {
+                            const uint64_t b_end = std::min(b + kOpenAlign, o->hi);
+                            uint8_t* const s0 = std::max(p + (b - o->lo), q);
+                            uint8_t* const s1 = std::min(p + (b_end - o->lo), r_end);
+                            if (block_all_zero(s0, (size_t)(s1 - s0))) continue;
+                            if (!runs.empty() && b <= runs.back().second + (256ull << 10))
+                                runs.back().second = std::max(runs.back().second, b_end);
+                            else
+                                runs.push_back({b, b_end});
+                        }
+                    }
                 }
                 q = r_end > q ? r_end : q + 0x1000;
             }
+            if (drop_zeros && runs.size() > 64) coalesce_runs(runs, 64);
             for (const auto& [r0, r1] : runs) comm_sum += r1 - r0;
+            const uint64_t skipped_zero = drop_zeros && committed_raw > comm_sum ? committed_raw - comm_sum : 0;
             static const uint64_t split_min = (uint64_t)std::max(1, env_int("RX_D3D12_SPLIT_MIN_MB", 1)) << 20;
             static const uint64_t split_max = (uint64_t)std::max(0, env_int("RX_D3D12_SPLIT_MAX_MB", 0)) << 20;
             const bool size_ok = pool_sz >= split_min && (!split_max || pool_sz <= split_max);
             if (runs.empty() && pool_sz >= (1ull << 20)) {
                 o->split = split_done = true;   // (nothing of it used yet: pool_grow opens what comes to be)
+                if (skipped_zero >= (1ull << 20)) o->zero_skipped = true, o->parts = true, o->fill_at = o->hi;
             } else if (size_ok && !runs.empty() && runs.size() <= 64 && pool_sz >= (1ull << 20) && pool_sz - comm_sum >= (1ull << 20)) {
                 uint64_t total_added = 0;
                 bool ok = true;
@@ -793,12 +837,24 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                 if (!ok && copy && hr == E_OUTOFMEMORY) ok = o->parts = true, o->fill_at = o->lo;
                 if (ok) {
                     o->split = split_done = true;
+                    if (skipped_zero >= (1ull << 20)) {
+                        o->zero_skipped = true;
+                        if (!o->parts) o->parts = true, o->fill_at = o->hi;   // (pools_fill leaves the zero holes closed; CPU writes still open them)
+                    }
                     static int split_told = 0;
-                    if (split_told++ < 40)
-                        logf("d3d12: open_pool %#llx (%llu MB): split into %zu committed runs (%llu MB opened, %llu MB holes left uncommitted, %.1f MB pad-commit)",
-                             (unsigned long long)o->lo, (unsigned long long)(pool_sz >> 20), o->subs.size(),
-                             (unsigned long long)(comm_sum >> 20), (unsigned long long)((pool_sz - comm_sum) >> 20),
-                             total_added / 1048576.0);
+                    if (split_told++ < 40) {
+                        if (skipped_zero > 0)
+                            logf("d3d12: open_pool %#llx (%llu MB): split into %zu runs (%llu MB opened, %llu MB holes left uncommitted, %.1f MB zeros skipped, %.1f MB pad-commit)",
+                                 (unsigned long long)o->lo, (unsigned long long)(pool_sz >> 20), o->subs.size(),
+                                 (unsigned long long)(comm_sum >> 20),
+                                 (unsigned long long)((pool_sz > committed_raw ? pool_sz - committed_raw : 0) >> 20),
+                                 skipped_zero / 1048576.0, total_added / 1048576.0);
+                        else
+                            logf("d3d12: open_pool %#llx (%llu MB): split into %zu committed runs (%llu MB opened, %llu MB holes left uncommitted, %.1f MB pad-commit)",
+                                 (unsigned long long)o->lo, (unsigned long long)(pool_sz >> 20), o->subs.size(),
+                                 (unsigned long long)(comm_sum >> 20), (unsigned long long)((pool_sz - comm_sum) >> 20),
+                                 total_added / 1048576.0);
+                    }
                 } else {
                     for (const auto& r : o->subs)
                         if (r->copy_cpu) copies().drop(r->copy_cpu, r->hi - r->lo);
