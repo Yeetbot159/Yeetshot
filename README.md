@@ -80,8 +80,8 @@ and no console report has come back yet.
 - **The first start is slow.** The console makes the game's shaders as they are needed, so new areas can stutter or show pieces
   late the first time. They are kept for the next start. **Precompile** makes them before you play. The console's graphics driver has to
   get them ready again after each start, and on the consoles tried so far that cannot be saved: press Precompile each time you open YeetShot.
-- **Direct3D 12 does not answer the game's occlusion queries.** The game asks the GPU what is hidden and gets no real answer, so it
-  draws more than it has to. A few kinds of texture copies are left out and counted in the log.
+- **Direct3D 12 does not answer the game's occlusion queries yet.** The game asks the GPU what is hidden and is told that everything is in
+  view, so it draws more than it has to. Real answers are there to try with `RX_D3D12_OCC_QUERIES=1`, and nobody has in the game yet. A few kinds of texture copies are left out and counted in the log.
 - **AMD FSR 1 and FSR 3.1 with Direct3D 12, no DLSS, XeSS or FSR 4.** From 4.1.0 on, FSR 1 draws the picture up to its full size, and
   FSR 3.1 and its frame generation can be turned on. AMD gives FSR 4 for the Xbox only as part of Microsoft's kit for registered
   developers. DLSS, XeSS and ray tracing belong to the Vulkan renderer, on a PC.

@@ -5880,10 +5880,16 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     }
     if (!compute_only) {
         if (tg.ds && s.ds.dw) depth_write_seq[tg.ds]++;
+        // (the game's occlusion query, if it asks about this draw: d3d_occlusion.cpp. None when a stream or an input of it reads
+        // nothing: it is not where the game has it, and its count would hide what it stands for)
+        bool streams_there = !il.constant;
+        for (int j = 0; j < 16; j++) streams_there &= !(il.streams >> j & 1) || vbv[j].BufferLocation;
+        const bool query = streams_there && occ_draw_begin(l);
         if (indexed)
             l->DrawIndexedInstanced((UINT)index_count, (UINT)a.instances, 0, (INT)(base - first_vertex), (UINT)a.base_instance);
         else
             l->DrawInstanced((UINT)a.count, (UINT)a.instances, (UINT)(a.first - first_vertex), (UINT)a.base_instance);
+        if (query) occ_draw_end(l);
     }
     if (so_want_now) {
         capture_so();

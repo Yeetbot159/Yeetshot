@@ -557,6 +557,7 @@ int main(int argc, char** argv) {
     const std::string kept = std::string(argv[1]) + "\\cache", list = std::string(argv[1]) + "\\longshot_shaders.bin";
     CreateDirectoryA(kept.c_str(), nullptr);
     set_env("RX_D3D12_CACHE_DIR", kept.c_str());
+    set_env("RX_D3D12_OCC_QUERIES", "1");   // (off unless set)
     list_write(list);
     prepare(list);
 
@@ -719,6 +720,106 @@ int main(int argc, char** argv) {
         for (const std::string& l : said) begun |= l.find("0 programs being translated, 11 pipelines begun") != std::string::npos;
         if (begun) printf("the frame's other pipelines are begun at the first wait\n");
         else printf("FAILED: the frame's other pipelines are not begun at the first wait\n"), failures++;
+    }
+    // the game's occlusion queries: boxes drawn into the depth alone, behind a wall over the left half and beside it, and how many
+    // pixels of each passed, in the game's memory once its fence is (RX_D3D12_OCC_QUERIES=1). What is not certain reads 4096, in view
+    {
+        const uint32_t code[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                                 0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                                 0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+        MadeUp m(0);
+        uint8_t stage[0x80 + sizeof code]{};
+        const uint32_t header = 1 | 3 << 5 | 1 << 10, bytes = sizeof stage;   // (a vertex program's)
+        memcpy(stage, &header, 4), memcpy(stage + 0x80, code, sizeof code);
+        for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+        memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+        const uint64_t at = kPool + 0x3a80000, corners = at + 0x2000, slots = at + 0x3000;
+        memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, stage, sizeof stage);
+        nvn_prog prog{};
+        prog.magic = 1, prog.nstage = 1, prog.serial = 4000;
+        prog.sd[0] = {at + 0x1000, at};
+        struct Box {
+            float x0, y0, x1, y1, z;
+        };
+        constexpr Box boxes[] = {{-1, -1, 0, 1, 0.3f}, {-0.75f, -0.5f, -0.25f, 0.5f, 0.7f}, {0.25f, -0.5f, 0.75f, 0.5f, 0.7f}};
+        enum { kWall, kHidden, kSeen };
+        float corner[std::size(boxes) * 6][4];
+        for (size_t b = 0; b < std::size(boxes); b++)
+            for (int k = 0; k < 6; k++) {
+                const Box& x = boxes[b];
+                const bool right = k == 1 || k == 2 || k == 4, top = k == 2 || k == 4 || k == 5;
+                const float v[4] = {right ? x.x1 : x.x0, top ? x.y1 : x.y0, x.z, 1};
+                memcpy(corner[b * 6 + size_t(k)], v, sizeof v);
+            }
+        memcpy(guest + corners, corner, sizeof corner);
+        const nvn_tex depth = texture(kPool + (8u << 20), 64, 64, NVN_FORMAT_DEPTH32F, ++serial);
+        const nvn_tex colour = texture(kPool + (12u << 20), 64, 64, NVN_FORMAT_RGBA8, ++serial);
+        struct Run {
+            std::vector<int> drawn;
+            bool writes_colour, program;
+            uint64_t want;
+            const char* what;
+        };
+        const Run runs[] = {{{kHidden}, false, true, 0, "a hidden box"}, {{kSeen}, false, true, 16 * 32, "a box in view"},
+                            {{kHidden, kSeen}, false, true, 16 * 32, "both as one"}, {{}, false, true, 4096, "no draw"},
+                            {{kHidden}, true, true, 4096, "a draw that writes colour"}, {{kHidden}, false, false, 4096, "a draw left out"}};
+        Commands c;
+        nvn_p_set_rt rt{};
+        rt.n = 1, rt.color[0] = &colour, rt.depth = &depth;
+        c.add(NOP_SET_RT, rt);
+        c.add(NOP_CLEAR_DS, nvn_p_clear_ds{1, 1, 0, 0});
+        nvn_p_viewports v{0, 1, {{0, 0, 64, 64}}};
+        c.add(NOP_VIEWPORTS, v), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 64, 64}), c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+        const auto state = [&c](int kind, const auto& st) {
+            nvn_p_bind_state b{};
+            b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+            c.add(NOP_BIND_STATE, b);
+        };
+        const auto depths = [&](bool write) {
+            nvn_ds_st st{};
+            st.dt = 1, st.dw = write, st.df = NVN_DEPTH_FUNC_LESS;
+            state(5, st);
+        };
+        nvn_poly_st filled{};
+        filled.mode = NVN_POLYGON_MODE_FILL;
+        state(4, filled);   // (0 is points, drawn as lines)
+        nvn_va_st attribute{};
+        attribute.fmt = NVN_FORMAT_RGBA32F;
+        nvn_p_bind_vattr va{0, 1, {}};
+        memcpy(&va.st[0], &attribute, 4);
+        nvn_p_bind_vbuf vb{};
+        vb.n = 1, vb.r[0].address = corners, vb.r[0].size = sizeof corner;
+        c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{16, 0}}}), c.add(NOP_BIND_VBUF, vb);
+        const auto draw = [&c](int box) { c.add(NOP_DRAW, nvn_p_draw{NVN_DRAW_PRIMITIVE_TRIANGLES, box * 6, 6, 0, 1}); };
+        state(2, nvn_chmask_st{0}), depths(true);
+        c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 1});
+        draw(kWall), depths(false);
+        for (size_t i = 0; i < std::size(runs); i++) {
+            c.add(NOP_RESET_COUNTER, nvn_p_counter{NVN_COUNTER_TYPE_SAMPLES_PASSED, 0});
+            state(2, nvn_chmask_st{runs[i].writes_colour ? 15u : 0u});
+            c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{runs[i].program ? &prog : nullptr, 1});
+            for (const int box : runs[i].drawn) draw(box);
+            c.add(NOP_REPORT_COUNTER, nvn_p_counter{NVN_COUNTER_TYPE_SAMPLES_PASSED, slots + i * 16});
+        }
+        c.end();
+        const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+        uint64_t got[std::size(runs)][2]{};
+        const auto right = [&] {
+            for (size_t i = 0; i < std::size(runs); i++)
+                if (got[i][0] != runs[i].want || !got[i][1]) return false;
+            return true;
+        };
+        for (int go = 0; go < 100 && !right(); go++) {   // (the first time its pipelines are made on another thread)
+            if (go) Sleep(20);
+            s.r->nvn_submit_q(&handle, 1, 1);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            memcpy(got, guest + slots, sizeof got);
+        }
+        for (size_t i = 0; i < std::size(runs); i++) {
+            const bool ok = got[i][0] == runs[i].want && got[i][1];
+            printf("%san occlusion query, %s: %llu%s", ok ? "" : "FAILED: ", runs[i].what, (unsigned long long)got[i][0], ok ? "\n" : "");
+            if (!ok) printf(", not %llu\n", (unsigned long long)runs[i].want), failures++;
+        }
     }
     // a pass stores packed colours as 32-bit integers into an image of another format, as the game's does before its upscaler (RGB9E5
     // over the scene's R11G11B10F): what samples it next gets those colours. The second round stores over the first's
