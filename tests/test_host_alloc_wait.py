@@ -103,8 +103,22 @@ def check_sites():
             raise SystemExit("FAIL: %s frees before unregistering from host_objs" % fn)
     # (the sync objects' own tables are not waited for: they grow under locks that every wake takes, those of the threads that
     #  give memory back among them)
-    if "hos_xcalloc(" not in block((ROOT / "host/nn_os_sync.c").read_text(encoding="utf-8"), "static void queue_init("):
+    sync = (ROOT / "host/nn_os_sync.c").read_text(encoding="utf-8")
+    if "hos_xcalloc(" not in block(sync, "static void queue_init("):
         raise SystemExit("FAIL: a message queue's buffer is not waited for")
+    for head in (
+        "static void insert_locked(",
+        "HLE(_ZN2nn2os19LinkMultiWaitHolder",
+        "HLE(_ZN2nn2os22MoveAllMultiWaitHolder",
+    ):
+        body = block(sync, head)
+        if 'hos_fatal(NULL, "os: out of memory' not in body:
+            raise SystemExit("FAIL: %s does not check allocation failure with hos_fatal" % head)
+        if "hos_x" in body:
+            raise SystemExit("FAIL: %s waits for memory while holding a sync lock" % head)
+    unlink = block(sync, "HLE(_ZN2nn2os21UnlinkMultiWaitHolder")
+    if unlink.index("AcquireSRWLockExclusive(&mw_lock);") > unlink.index("h->mw"):
+        raise SystemExit("FAIL: UnlinkMultiWaitHolder reads h->mw before acquiring mw_lock")
     add_extra = block((ROOT / "host/nn_fs.c").read_text(encoding="utf-8"), "static void add_extra(")
     if "hos_xrealloc(" not in add_extra or re.search(r"\b(malloc|calloc|realloc)\(", add_extra):
         raise SystemExit("FAIL: add_extra in host/nn_fs.c reallocates without hos_xrealloc")

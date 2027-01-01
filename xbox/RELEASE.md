@@ -28,6 +28,18 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
   GPU ranges exist, and checks for integer overflow/underflow in GPU remap and buffer-mapping requests.
 - **Split memory pool locking and folder size check:** `pool_grow()` now updates a split pool's part list while holding `opened_mu`, and `folder_bytes()` ignores
   files whose size cannot be read instead of adding an error value.
+- **Large copied memory pools skip all-zero blocks:** on consoles where the GPU uses copies of game memory, large pools (16 MB or more) leave pure-zero 64 KB
+  blocks out of the copy until the game writes to them (`RX_D3D12_COPY_SKIP_ZERO=0` turns this off). A logged Series S pool held 70.8 MB of zeros out of 149.6 MB.
+- **Large compute pipelines stop piling up under memory pressure:** when compiling or stuck large pipelines leave too little room below the console limit,
+  another large pipeline waits instead of pushing memory past the limit, while small pipelines and translations keep running. Front-end shader translation
+  also defers cleanly at memory level 3.
+- **Xbox UWP crash logging:** the launcher now registers a last-chance exception handler writing faulting module and offset directly to `launcher.log`
+  (including `pe_loader`-loaded `longshot_game.dll` and `longshot_d3d12.dll`), and the host logs hardware exceptions on UWP without forcing a restart on
+  caught exceptions. `pe_loader` also pins the chunk before a vectored exception handler so crash logging stays in memory on stack overflow.
+- **Shared pipelines:** packed 3,769 pipelines from the owner's Series S run (`assets/pipeline_states/d3d12/Yeetbot159.txt`) alongside community pipelines gathered from issue 60.
+- **Sync object table and multi-wait checks:** `insert_locked()`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder` now stop cleanly with an out-of-memory
+  error instead of writing through NULL when table/link growth fails (without waiting while holding sync locks), and `UnlinkMultiWaitHolder` reads `h->mw`
+  under `mw_lock`.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,
