@@ -233,10 +233,10 @@ int main(void) {
 """
 
 APP = r"""
-#include <atomic>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
+// (C's headers alone: a runner's clang can be older than what Visual Studio's C++ library takes)
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #define WINAPI
 using DWORD = uint32_t;
 using HMODULE = void*;
@@ -245,7 +245,7 @@ using Lookup = void* (*)(const char*);
 using Motors = void (*)(uint32_t, uint16_t, uint16_t, uint16_t, uint16_t);
 Lookup g_win32 = nullptr;
 Motors g_motors = nullptr;
-std::atomic<bool> g_from_system[4];
+bool g_from_system[4];
 DWORD xinput_state(DWORD, void*) { return 0; }
 DWORD xinput_rumble(DWORD, void*) { return 0; }
 int asked_windows;
