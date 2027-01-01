@@ -1300,6 +1300,46 @@ void last_memory() {
     last_words(text);
 }
 
+// Last-resort Xbox UWP crash capture: SetUnhandledExceptionFilter is bypassed on consoles and pe_loader modules are invisible to
+// GetModuleHandleExA. Logs fatal hardware exceptions directly to launcher.log with no locks or heap allocations, leaving SEH intact.
+LONG CALLBACK launcher_crash_veh(EXCEPTION_POINTERS* info) {
+    if (!info || !info->ExceptionRecord || !info->ContextRecord || !S.file_now[0]) return EXCEPTION_CONTINUE_SEARCH;
+    const EXCEPTION_RECORD* rec = info->ExceptionRecord;
+    const DWORD code = rec->ExceptionCode;
+    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000094 && code != 0xC0000096 && code != 0xC00000FD &&
+        code != 0xC0000374 && code != 0xC0000409)
+        return EXCEPTION_CONTINUE_SEARCH;
+    static std::atomic<int> seen{0};
+    if (seen.fetch_add(1, std::memory_order_relaxed) >= 4) return EXCEPTION_CONTINUE_SEARCH;
+    const uint64_t rip = info->ContextRecord->Rip;
+    const uint64_t rsp = info->ContextRecord->Rsp;
+    const char* op = "fault";
+    uint64_t target = 0;
+    if (code == 0xC0000005 && rec->NumberParameters >= 2) {
+        op = rec->ExceptionInformation[0] == 1 ? "write" : rec->ExceptionInformation[0] == 8 ? "exec" : "read";
+        target = rec->ExceptionInformation[1];
+    }
+    char mod[64] = "?";
+    size_t off = static_cast<size_t>(rip);
+    lx::modules::module_at(reinterpret_cast<const void*>(static_cast<uintptr_t>(rip)), mod, sizeof mod, &off);
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char line[320];
+    const int n = snprintf(line, sizeof line,
+                           "%02u:%02u:%02u  CRASH: exception 0x%08lx (%s 0x%llx) at %s+0x%zx (tid %lu, rip 0x%llx rsp 0x%llx)\r\n",
+                           t.wHour, t.wMinute, t.wSecond, static_cast<unsigned long>(code), op,
+                           static_cast<unsigned long long>(target), mod, off, static_cast<unsigned long>(GetCurrentThreadId()),
+                           static_cast<unsigned long long>(rip), static_cast<unsigned long long>(rsp));
+    const HANDLE f = CreateFile2(S.file_now, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD wrote = 0;
+        if (n > 0) WriteFile(f, line, DWORD((std::min)(n, int(sizeof line) - 1)), &wrote, nullptr);
+        FlushFileBuffers(f);
+        CloseHandle(f);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 // One look at the app's memory, for the report of a crash. The MB in use
 uint64_t minute_sample() {
     const uint64_t used = console_memory() >> 20, round = g_window_round, at = GetTickCount64();
@@ -3060,6 +3100,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     d3d::ends::hooks = {last_words, nullptr, last_memory, [] { if (g_playing) game_crashed(); }};
     std::set_terminate(d3d::ends::nothing_caught);
     std::signal(SIGABRT, d3d::ends::aborted);
+    lx::modules::add_veh(0, reinterpret_cast<void*>(launcher_crash_veh));
     winrt::init_apartment();   // (CoreApplication refuses a main thread that is not in the multi-threaded apartment)
     CoreApplication::Run(make<App>());
     return 0;

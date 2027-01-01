@@ -81,6 +81,14 @@ inline bool pressure_holds(uint64_t used_mb, uint64_t limit_mb, int endless, int
     return endless > 0 || !long_enough || used_mb + takes_mb > limit_mb + kPastLimitMb;
 }
 
+/// Whether another large pipeline may start beside `active_large` compiling or stuck (< 60 s) large ones. Two or three huge
+/// compute pipelines started below level 1 pushed a Series S from ~4.0 GB past 5.1 GB (v4.4.0.193 OOM crashes)
+constexpr uint64_t kLargeBesideMb = 350;
+inline bool pressure_another_large(uint64_t used_mb, uint64_t limit_mb, int active_large) {
+    if (!limit_mb || active_large <= 0) return true;
+    return used_mb + kPastLimitMb + kLargeBesideMb * (uint64_t)(active_large + 1) <= limit_mb;
+}
+
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
 /// ahead: they filled it to the last MB, and a large shader's 100 MB and more went past the 96 MB the limit keeps to the console's
 constexpr uint64_t kCompilerMb = 96;

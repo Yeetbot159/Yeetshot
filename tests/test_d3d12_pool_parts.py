@@ -101,7 +101,7 @@ struct Device {
     HRESULT CreatePlacedResource(ID3D12Heap*, int, const D3D12_RESOURCE_DESC*, int, void*, ID3D12Resource**) { return -1; }
 };
 struct { Device* dev = new Device; uint64_t signaled = 0; bool lost = false; } dev;
-constexpr uint64_t BASE = 1 << 20, WINDOW = 96ull << 20, kVirtualBase = 1ull << 40;
+constexpr uint64_t BASE = 1 << 20, WINDOW = 160ull << 20, kVirtualBase = 1ull << 40;
 std::vector<uint8_t> window(WINDOW + 4096);
 uint8_t* const guest = (uint8_t*)(((uintptr_t)window.data() + 4095) & ~(uintptr_t)4095);
 std::vector<char> committed(WINDOW / 4096, 1);
@@ -285,6 +285,42 @@ int main() {
         pools_fill();
     }
     CHECK(in_use == was);
+    // a large all-committed pool with 12 MB of zeros: skipped at open, not backfilled by pools_fill, not grown by reads, opened on write
+    const uint64_t zbase = 96 * M, zsz = 24 * M;
+    pools.push_back({zbase, zbase + zsz});
+    memset(guest + zbase + 6 * M, 0, 12 * M);
+    uint64_t before_z = in_use;
+    room = in_use + 40 * M, clock_ns += NoRoom::kWaitNs, generation++;
+    CHECK(bound(zbase + 1024, 4096));
+    Opened* zo = opened[zbase];
+    CHECK(zo && zo->split && zo->zero_skipped && zo->parts && zo->fill_at == zo->hi);
+    CHECK(in_use - before_z <= 13 * M);
+    uint64_t z_use = in_use;
+    for (int i = 0; i < 10; i++) pools_fill();
+    CHECK(in_use == z_use);
+    // reading inside the zero hole does not open it
+    CHECK(!bound(zbase + 10 * M, 4096));
+    CHECK(in_use == z_use);
+    // reading across the tail of a non-zero run into the zero hole does not grow into zeros
+    CHECK(bound(zbase + 6 * M - 4096, 4096, 65536, false));
+    CHECK(in_use == z_use);
+    // writing non-zero bytes into a zero block opens only that neighborhood without re-copying the existing runs
+    guest[zbase + 10 * M + 16] = 0x42;
+    generation++;
+    const int64_t z_copied = copied;
+    CHECK(bound(zbase + 10 * M, 4096));
+    CHECK(copied - z_copied <= (int64_t)(2 * M) && in_use - z_use <= 2 * M && retired.empty());
+    // a large pool with > 64 non-zero 64 KB islands separated by > 256 KB zero gaps coalesces to <= 64 runs and saves memory
+    const uint64_t ibase = 120 * M, isz = 32 * M;
+    pools.push_back({ibase, ibase + isz});
+    memset(guest + ibase, 0, isz);
+    for (uint64_t i = 0; i < 70; i++) guest[ibase + i * (6 * 65536)] = (uint8_t)(i + 1);
+    uint64_t before_i = in_use;
+    room = in_use + 40 * M, generation++;
+    CHECK(bound(ibase, 64));
+    Opened* io = opened[ibase];
+    CHECK(io && io->split && io->zero_skipped && io->parts && io->fill_at == io->hi);
+    CHECK(io->subs.size() == 64 && in_use - before_i < 12 * M);
     puts("ok");
     fflush(stdout);
     _Exit(0);
