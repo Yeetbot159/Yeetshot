@@ -610,6 +610,9 @@ void ub_read(uint64_t gpu, void* out, size_t n);
 /// in COMMON between command lists (a buffer's state decays there) and is promoted at its first use in one.
 /// need: the bytes the caller binds from there, written: whether a shader writes them (a pool opened in parts opens what of them
 /// it had left out: pool_grow). RX_D3D12_NO_INPLACE=1: none
+/// kBareNeed | n: a bare pointer, which the shader reads on from, up to n bytes, as far as the pool is there: a pool in
+/// parts is made one buffer that far when there is room (pool_widen); without room, what its part holds
+constexpr uint64_t kBareNeed = 1ull << 63;
 ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, uint64_t need = 1, bool written = false);
 /// (replay_mu) Whether buf, a buffer inplace_buffer gave for guest memory [lo, hi), is still the one of a pool the game has: a
 /// pool freed leaves its buffer until it closes (pools_present), and a pool made again at the same start, no larger, before then

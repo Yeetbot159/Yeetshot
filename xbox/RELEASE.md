@@ -17,6 +17,8 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
 
 ## Also new
 None of these was seen on a console yet.
+- **A white haze over the whole picture** (fog, sky and ground far too bright) should be gone: the fog read nothing where it looks for its light, when the console held the game's
+  memory in pieces. If you still see it, send `longshot_log.txt`: it says whether there was room for the fix.
 - **Pictures the game copies into its own memory** at some changes of scene are really copied now. They were left out before.
 - **Clears stay inside the part of the picture the game names**, and clears of single colours are made. Both were wrong or left out before.
 - **Texture packs work here**: a mod that brings textures of its own is shown with them, held to a small part of the console's memory.
