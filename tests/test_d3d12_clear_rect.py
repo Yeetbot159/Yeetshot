@@ -83,6 +83,9 @@ int main(int argc, char**) {
     NEED(is(scissor_rect<D3D12_RECT>(part, 0.5f, 0.25f, 64, 64), 5, 5, 20, 15) && is(scissor_rect<D3D12_RECT>(none, 1, 1, 64, 64), 0, 0, 64, 64));
     NEED(is(scissor_rect<D3D12_RECT>(out, 1, 1, 64, 64), 0, 0, 15, 14) && clear_part(scissor_rect<D3D12_RECT>(past, 1, 1, 64, 64), 64, 64) == ClearPart::none);
 
+    const int32_t odd[4] = {0, 0, 3, 5};   // (half a texel more counts as one)
+    NEED(is(scissor_rect<D3D12_RECT>(odd, 0.5f, 0.5f, 64, 64), 0, 0, 2, 3));
+
     color(0, 0, 0, 0);
     NEED(did == " state written whole");
     color(0, 0, 64, 32);
