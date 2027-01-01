@@ -61,7 +61,7 @@ def compiled(cc, src):
         print("skip the compile: %s builds for %s, not Windows" % (cc, target.strip()))
         return
     start = src.index("typedef struct { uint64_t lo, hi; } StackRange;")
-    end = src.index("static void log_crash_details(")
+    end = src.index("\n}\n", src.index("static int unwind_step(")) + 3
     unit = "#include <stdint.h>\n#include <windows.h>\n" + src[start:end].replace("#endif", "") + (
         "int walk(CONTEXT *c) { return unwind_step(c, own_stack()) + unwind_step(c, thread_stack(GetCurrentThread())); }\n")
     with tempfile.TemporaryDirectory() as tmp:
