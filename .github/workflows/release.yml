@@ -399,9 +399,15 @@ jobs:
           } > notes.md
           files=(xbox/out/Longshot.msix xbox/out/LongshotXbox.cer xbox/out/SHA256SUMS xbox/out/SHA256SUMS.sig)
           if gh release view xbox-nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/xbox-nightly" -f sha="$SHA" -F force=true >/dev/null
-            gh release upload xbox-nightly "${files[@]}" --clobber
+            # (--clobber deletes a file before its new one goes up: GitHub's server failed between the two, and the nightly had no
+            # files. Tried again; the tag moves last, as `look` takes it for a nightly that is out)
+            for try in 1 2 3 4 5; do
+              if gh release upload xbox-nightly "${files[@]}" --clobber; then break; fi
+              if [ "$try" = 5 ]; then exit 1; fi
+              echo "the upload failed, try $try of 5"; sleep $((try * 15))
+            done
             gh release edit xbox-nightly --title "$title" --notes-file notes.md --prerelease
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/xbox-nightly" -f sha="$SHA" -F force=true >/dev/null
           else
             gh release create xbox-nightly "${files[@]}" --target "$SHA" --title "$title" --notes-file notes.md --prerelease --latest=false
           fi

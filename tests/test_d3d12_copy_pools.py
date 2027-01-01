@@ -258,6 +258,18 @@ int main() {
         asks = 0, s.collected(LO + 9 * P, LO + 10 * P, &two);
         CHECK(asks == 1 && c[9 * P] == 0);
         CHECK(run(nullptr, 3, 7) == 1 && run(nullptr, 4, 8) == 1);
+        // the next pass takes the answer on, until the game frees memory, and for so many passes at most
+        CopyPools::Pass kept;
+        kept.begin(7);
+        CHECK(run(&kept, 200, 9) == 1);
+        kept.begin(7);
+        CHECK(run(&kept, 201, 10) == 0);
+        hold(202, 1, false), kept.begin(8);
+        asks = 0, s.collected(LO + 202 * P, LO + 203 * P, &kept);
+        CHECK(asks == 1 && c[202 * P] == 0);
+        int asked = 0;
+        for (int i = 0; i < 200; i++) kept.begin(8), asked += run(&kept, 300, (uint8_t)i);
+        CHECK(asked >= 2 && asked <= 8);
         munmap(W, N);
     }
     {   // the draws' thread, the retirer and the game at once, each with words of its own: every last write on both sides

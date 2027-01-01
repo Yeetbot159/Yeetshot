@@ -277,6 +277,7 @@ struct Opened {
     bool parts = false;
     bool zero_skipped = false;
     uint64_t fill_at = 0;
+    int64_t wide_at = 0;          // (split: when pool_widen last tried to make one buffer of its parts, on work_clock)
     uint64_t missed_lo = 0, missed_hi = 0;   // (split: what the CPU wrote where nothing was open, and there was no room to open it)
     uint32_t bare_gen = 0;        // (split: memory_generation when `bare` was last emptied)
     std::unordered_map<uint64_t, uint64_t> bare;   // (split: 64 KB block -> up to where nothing more of it was committed since)
@@ -314,6 +315,7 @@ uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool ope
 // on an Xbox Series S, which refuses OpenExistingHeapFromAddress1 (0x80070057), and in a runtime without ID3D12Device13. Without
 // them a shader's writes were lost, and every indirect dispatch and mesh draw left out. Tried once, as the device is made
 // (copy_pools_decide); RX_D3D12_COPY_POOLS=1: always, 0: never
+std::atomic<uint64_t> memory_freed{0};   // (goes on before guest memory is freed: CopyPools::Pass::begin)
 std::atomic<bool> copies_on{false};
 bool copy_pools() { return copies_on.load(std::memory_order_relaxed); }
 /// (CopyPools::HeldAt) Guest memory from p on that is committed, or only reserved
@@ -640,6 +642,42 @@ uint64_t committed_end(uint64_t lo, uint64_t hi, bool skip_zero = false) {
     return lo;
 }
 
+/// (replay_mu) The whole blocks [a, b) of a split pool opened as one part, in place of the parts inside them (none reaches past
+/// them), which close once the GPU passed them. false: it did not open (hr)
+bool part_open(Opened& o, uint64_t a, uint64_t b, HRESULT& hr, uint64_t* added) {
+    const int64_t t0 = work_clock();
+    {
+        std::unique_lock lk(opened_mu);   // (as open_pool's: the pages the game frees meanwhile are zeroed, not decommitted)
+        opening_lo = a, opening_hi = b;
+    }
+    std::unique_ptr<SubRun> r = run_open(o, a, b, hr, added);
+    const bool opened_it = r != nullptr;
+    if (r) {
+        // (the runs it takes the place of, as a pool of their own that the game freed: they close as one does)
+        auto gone = std::make_unique<Opened>();
+        gone->split = true, gone->lo = a, gone->hi = b, gone->pool_lo = ~0ull;
+        // (a copy's: the pool's own pages, as the rest of its end blocks may be another pool's)
+        const bool copy = copy_pools();
+        pages_map_span(r->buf.get(), a, b, r->views, copy ? std::max(a, o.pool_lo) : a, copy ? std::min(b, o.pool_hi) : b);
+        std::unique_lock lk(opened_mu);
+        for (auto it = o.subs.begin(); it != o.subs.end();) {
+            if ((*it)->lo >= a && (*it)->hi <= b) gone->subs.push_back(std::move(*it)), it = o.subs.erase(it);
+            else ++it;
+        }
+        cover.add(a, b, 1);
+        const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
+        o.subs.insert(at, std::move(r));
+        if (!gone->subs.empty()) {
+            retire(gone.get(), false);
+            opened_all.push_back(std::move(gone));
+        }
+        work_add(kWorkPoolOpen, work_clock() - t0, (int64_t)(b - a));
+    }
+    std::unique_lock lk(opened_mu);
+    opening_lo = 0, opening_hi = 0;
+    return opened_it;
+}
+
 /// (replay_mu) A split pool opened further, so that one buffer holds [lo, lo + need): the game came to use pages that were only
 /// reserved when it opened (a pool opened before it was filled read as zeros there for good). What a shader writes is opened
 /// whether it is committed or not, what it reads as far as it is. With the runs that touch it, which close once the GPU passed
@@ -669,18 +707,12 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
     }
     const uint64_t asked_to = room_to(hi);
     if (no_room.waits(asked, asked_to, work_clock())) return false;
-    const int64_t t0 = work_clock();
     const auto [a, b] = next_run(o.subs, lo, hi, o.hi, kOpenAlign, o.parts);
-    {
-        std::unique_lock lk(opened_mu);   // (as open_pool's: the pages the game frees meanwhile are zeroed, not decommitted)
-        opening_lo = a, opening_hi = b;
-    }
     HRESULT hr = S_OK;
     uint64_t added = 0;
-    std::unique_ptr<SubRun> r = run_open(o, a, b, hr, &added);
     static int told, failed;
-    bool opened_it = false;
-    if (!r) {
+    const bool opened_it = part_open(o, a, b, hr, &added);
+    if (!opened_it) {
         if (hr == E_OUTOFMEMORY) {
             // (a copy open in runs is one in parts from here on, so that its blocks wait together: each tried for itself, with the system
             // asked for its pages, https://github.com/yeetbot159/yeetshot/issues/59. Only what its draws use of it is opened, as before)
@@ -695,30 +727,48 @@ bool pool_grow(Opened& o, uint64_t lo, uint64_t need, bool written) {
             logf("d3d12: pool %#llx (%llu MB): opened further, %#llx-%#llx (%.1f MB, %.1f MB of it not used yet)", (unsigned long long)o.lo,
                  (unsigned long long)((o.hi - o.lo) >> 20), (unsigned long long)a, (unsigned long long)b, (double)(b - a) / 1048576.0,
                  (double)added / 1048576.0);
-        // (the runs it takes the place of, as a pool of their own that the game freed: they close as one does)
-        auto gone = std::make_unique<Opened>();
-        gone->split = true, gone->lo = a, gone->hi = b, gone->pool_lo = ~0ull;
-        // (a copy's: the pool's own pages, as the rest of its end blocks may be another pool's)
-        const bool copy = copy_pools();
-        pages_map_span(r->buf.get(), a, b, r->views, copy ? std::max(a, o.pool_lo) : a, copy ? std::min(b, o.pool_hi) : b);
-        std::unique_lock lk(opened_mu);
-        for (auto it = o.subs.begin(); it != o.subs.end();) {
-            if ((*it)->lo >= a && (*it)->hi <= b) gone->subs.push_back(std::move(*it)), it = o.subs.erase(it);
-            else ++it;
-        }
-        cover.add(a, b, 1);
-        const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
-        o.subs.insert(at, std::move(r));
-        if (!gone->subs.empty()) {
-            retire(gone.get(), false);
-            opened_all.push_back(std::move(gone));
-        }
-        work_add(kWorkPoolOpen, work_clock() - t0, (int64_t)(b - a));
-        opened_it = true;
     }
-    std::unique_lock lk(opened_mu);
-    opening_lo = 0, opening_hi = 0;
     return opened_it;
+}
+
+/// (replay_mu) A shader reads a split pool from gpu on up to `to` through a pointer whose size nobody knows (kBareNeed): one
+/// buffer made of the part gpu is in and all there are up to there. A view reaches no further than its buffer, and past it a shader
+/// reads 0. The game's froxel fog finds its light probes up to ~130 MB past such a pointer and takes an overbright constant where
+/// they read 0: a white haze over the picture (gpu/vk/vk_draw.cpp, the same binding). A pool of 149 MB was in 33 parts on a Series
+/// S since the blocks of zeros are left out of its copy. Only with room for it, and tried again every kWideNs at most: the parts
+/// stay beside it until the GPU passed them
+void pool_widen(Opened& o, uint64_t gpu, uint64_t to) {
+    constexpr int64_t kWideNs = 2'000'000'000;
+    const SubRun *at = nullptr, *last = nullptr;
+    size_t n = 0;
+    for (const auto& r : o.subs) {   // (by address)
+        if (gpu >= r->lo && gpu < r->hi) at = r.get();
+        if (r->hi > gpu && r->lo < to) last = r.get(), n++;
+    }
+    if (!last || last == at) return;
+    const int64_t now = work_clock();
+    if (o.wide_at && now - o.wide_at < kWideNs) return;
+    o.wide_at = now;
+    const uint64_t a = at ? at->lo : gpu & ~(kOpenAlign - 1), end = last->hi;
+    // (some room past the last part, so that a pool still being filled is not copied whole again for each part that comes)
+    uint64_t b = std::min(o.hi, end + ((end - a) / 8 & ~(kOpenAlign - 1)));
+    for (const auto& r : o.subs)
+        if (r->lo >= end) b = std::min(b, r->lo);
+    const uint64_t needs = copy_pools() ? b - a : b - a - std::min(b - a, committed_bytes_in(a, b));
+    // (asked quietly: memory_room's refusal lets textures go, for something that waits)
+    constexpr uint64_t kSpareMb = 192;
+    const uint64_t limit = memory_limit_mb(), used = limit ? process_memory_mb() : 0;
+    HRESULT hr = S_OK;
+    uint64_t added = 0;
+    const bool room = !limit || used + (needs >> 20) + kSpareMb <= limit;
+    const uint64_t had = at ? at->hi - gpu : 0;   // (at goes with part_open)
+    const bool done = room && part_open(o, a, b, hr, &added);
+    static int told, refused;
+    if (done ? told++ < 32 : refused++ < 16)
+        logf("d3d12: pool %#llx (%llu MB): a shader reads on from %#llx through a pointer, past the %.1f MB of its part: %zu parts %s "
+             "%.1f MB%s", (unsigned long long)o.lo, (unsigned long long)((o.hi - o.lo) >> 20), (unsigned long long)gpu,
+             (double)had / 1048576.0, n, done ? "are one now, of" : "stay apart, and it reads 0 there (light probes: a white haze): no room for",
+             (double)(b - a) / 1048576.0, done ? "" : ", tried again");
 }
 
 /// The pool [lo, hi) opened (replay_mu held; null: it did not, and why is logged)
@@ -973,6 +1023,8 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
 ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, uint64_t need, bool written) {
     static const bool off = env_on("RX_D3D12_NO_INPLACE");
     if (off || gpu >= kVirtualBase || dev.lost) return nullptr;
+    const uint64_t reach = need & kBareNeed ? need & ~kBareNeed : 0;   // (a bare pointer's read: how far it may look)
+    if (reach) need = 1;
     // (the thread's last pools, while the host's maps and the opened pools stay as they were: a view in one of them takes no
     // lock. Three shared locks a view were 3 % of the replay thread's time in Zora's River; RX_D3D12_LOCKED_LOOKUPS=1: each
     // takes them. One pool kept was not enough: a draw's views go from pool to pool, and in Castle Town's market the locks of
@@ -1016,6 +1068,7 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
         if (!(o = open_pool(lo, hi))) return nullptr;
     }
     if (o->split) {
+        if (reach && !written) pool_widen(*o, gpu, gpu + std::min(reach, o->hi - gpu));
         const auto held = [&]() -> const SubRun* {
             for (const auto& sr : o->subs)
                 if (gpu >= sr->lo && gpu < sr->hi) return sr.get();
@@ -1185,6 +1238,7 @@ buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi) {
 }
 
 bool inplace_covers(uint64_t lo, uint64_t hi) {
+    memory_freed.fetch_add(1, std::memory_order_release);   // (the host asks before it frees)
     if (hi <= lo) return false;   // (empty: covers nothing, as vk_memory.cpp's memory_guest_imported; the host asks none)
     std::shared_lock lk(opened_mu);
     if (lo < opening_hi && opening_lo < hi) {   // (a pool being opened: its pages stay committed from before open_pool commits them)
@@ -1353,6 +1407,7 @@ void reclaim_zero_sweep(int64_t number, int mode) {
             continue;
         }
         uint64_t pool_decomm = 0;
+        memory_freed.fetch_add(1, std::memory_order_release);
         for (const uint64_t b : zero_blocks) {
             std::shared_lock lk(opened_mu);
             if ((b < opening_hi && opening_lo < b + 0x10000ull) || cover.any(b, b + 0x10000ull)) continue;
@@ -1524,7 +1579,8 @@ void copy_pools_collected(uint32_t before) {
             if (o->split || o->copy_cpu) at.push_back(o);
     }
     const auto t0 = std::chrono::steady_clock::now();
-    CopyPools::Pass pass;   // (the pools are in order of address, so one answer serves many runs)
+    static CopyPools::Pass pass;   // (the pools are in order of address, so one answer serves many runs)
+    pass.begin(memory_freed.load(std::memory_order_acquire));
     for (Opened* const o : at) {
         runs.clear();
         memory_written_runs(o->lo, o->hi - o->lo, before, &runs);
