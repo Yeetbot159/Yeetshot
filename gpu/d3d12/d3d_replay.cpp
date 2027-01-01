@@ -249,6 +249,7 @@ bool occ_count(const Deferred& d) {
     OccStats& st = occ_stats;
     (written ? st.counts : known ? st.stale : st.unknown)++;
     st.hidden += written && !sum;
+    if (written) left_lately_note(sum ? "occlusion reports in view" : "occlusion reports hidden");   // (a black flash's line)
     const int64_t t = host->now_ns();
     if (!st.said_at) st.said_at = t;
     if (t - st.said_at >= st.every) {   // (after 10 s, then less and less often)

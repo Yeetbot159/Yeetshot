@@ -20,6 +20,8 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
   black until the next count, up to half a second later. Freed memory now counts as free at once, and the last pictures' images are used again.
   Not seen on a console yet: tell us if the flashes are gone.
 - **A black scene after such a refusal:** a depth image made late started as "everything is hidden". It now starts as "nothing is in the way".
+- **The log catches a black flash:** if the scene still goes black for a moment, `longshot_log.txt` gets a line `the 3D scene was black for ... ms` that names what
+  was missing in that picture. Please send it.
 - **Things that stayed missing after the memory was full:** a draw whose pipeline there was no memory to make was left out until you started YeetShot again.
   Now it is made as soon as there is memory. The same goes for data the game wrote into a part of its memory that had no copy yet: it is copied once there is room.
 - **Keeping track of memory the graphics processor wrote when the copy cache is full:** if a new copy replaced an older one while that safety cache was full,

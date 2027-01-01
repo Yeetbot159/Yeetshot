@@ -523,9 +523,10 @@ bool logging_now() {
     frame_info(&p, nullptr, nullptr, nullptr);
     return p == log_frame();
 }
-WhyCount left_whys;   // (left_out_why)
+WhyCount left_whys;     // (left_out_why)
+WhyCount left_lately;   // (left_out_lately)
 bool left(std::atomic<int64_t>& counter, const char* why) {
-    counter++, left_whys.note(why);
+    counter++, left_whys.note(why), left_lately.note(why);
     left_why = why;
     return false;
 }
@@ -9031,6 +9032,8 @@ void barrier() {
 }
 
 std::string left_out_why() { return left_whys.line(); }
+std::string left_out_lately() { return left_lately.line(); }
+void left_lately_note(const char* why) { left_lately.note(why); }
 std::string pipelines_variety() {
     std::string s = pipe_variety.line();
     if (const int64_t same = st_pipes_same.load(std::memory_order_relaxed); same && !s.empty()) s += "; " + std::to_string(same) + " taken from another program";

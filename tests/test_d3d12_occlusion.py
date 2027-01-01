@@ -70,6 +70,8 @@ struct Host {
 } the_host, *host = &the_host;
 uint64_t ts_anchor_ns;
 void logf(const char*, ...) {}
+int hidden_said, seen_said;   // (for a black flash's line)
+void left_lately_note(const char* why) { (strstr(why, "hidden") ? hidden_said : seen_said)++; }
 @DEFERRED@
 struct Retire { std::vector<Deferred> ops; };
 struct Queue { OccRun occ; };
@@ -206,6 +208,7 @@ int main() {
     // a list the device lost: its word is never written
     q.occ.reset(), draw(q.occ), reports(0), gpu_passed();
     NEED(memory[0] == 4096);
+    NEED(hidden_said > 0 && seen_said > 0);
     printf("ok: a hidden box reads 0, one in view its samples, and whatever is not certain stays visible\n");
 }
 '''
