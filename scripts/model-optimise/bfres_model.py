@@ -466,7 +466,7 @@ class Bfres:
             raise BfresError('not little endian')
         self.file_size = u32(self.data, 0x1c)
         self.pool_info_off = u64(self.data, 0xb0)
-        if not 0 < self.pool_info_off < len(self.data):
+        if not 0 < self.pool_info_off <= len(self.data) - 16:
             raise BfresError('no memory-pool info')
         self.gpu_off = u64(self.data, self.pool_info_off + 8)
         self.gpu_size = u32(self.data, self.pool_info_off + 4)
@@ -749,8 +749,8 @@ class Bfres:
         # header: file size, GPU region, relocation table
         out = head + gpu + tail
         _patch_u32(out, 0x1c, len(out))
-        _patch_u32(out, 0x16c, new_gpu_size)
-        _patch_u64(out, 0x170, self.gpu_off)
+        _patch_u32(out, self.pool_info_off + 4, new_gpu_size)
+        _patch_u64(out, self.pool_info_off + 8, self.gpu_off)
         _patch_u32(out, 0x18, new_rlt_off)
         return bytes(out)
 

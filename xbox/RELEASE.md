@@ -20,6 +20,8 @@ Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the s
 - **Opening a folder when memory is tight:** reading a folder's extra entries now waits at the memory limit instead of crashing if the allocation is refused.
 - **ROMFS tools reading `.nup` files:** four tools (`compress_all_models.py`, `compress_extra_assets.py`, `bntx_downscale.py`, `bntx_ui_hq.py`) now handle
   entries that the index reader already decompressed, and `bntx_ui_hq.py` loads the bundled `zstandard` helper properly in isolated Python mode (`-I`).
+- **Model optimiser memory-pool header:** `bfres_model.py` now checks that the full 16-byte memory-pool info fits in the file and updates it at its own offset
+  when rebuilding a model instead of writing to a fixed offset.
 
 ## If the picture freezes, or YeetShot closes
 Send the newest file in `Longshot\crash_reports`. If there is none, or the picture only froze, send `longshot_log.txt`,

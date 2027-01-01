@@ -315,6 +315,29 @@ def check_synthetic():
     combined = bfres_model.Bfres(model.rebuild(bfres_model.plan_reduce(model, keep_lods=1, cell=2.0)))
     check_no_problems(combined, 'keeping one LOD and welding together validates')
 
+    # (pool info at an offset other than 0x168: rebuild must patch that header, not 0x168)
+    moved = bytearray(data)
+    moved_off = 0x170
+    moved[moved_off:moved_off + 16] = moved[0x168:0x178]
+    moved[0x168:0x170] = b'\xAA' * 8
+    struct.pack_into('<Q', moved, 0xb0, moved_off)
+    moved_model = bfres_model.Bfres(bytes(moved))
+    moved_kept = moved_model.rebuild(bfres_model.plan_reduce(moved_model, keep_lods=1))
+    check(moved_kept[0x16c:0x170] == b'\xAA' * 4, 'rebuild does not overwrite 0x16c when pool info is elsewhere')
+    check_no_problems(bfres_model.Bfres(moved_kept), 'rebuilding with pool info at 0x170 validates')
+    check(struct.unpack_from('<I', moved_kept, moved_off + 4)[0] < model.gpu_size,
+          'rebuild updates gpu_size at pool_info_off + 4')
+
+    trunc = damaged(data, 0xb0, len(data) - 8, 8)
+    try:
+        bfres_model.Bfres(trunc)
+    except bfres_model.BfresError:
+        check(True, 'a truncated pool_info_off raises BfresError')
+    except Exception as exc:
+        check(False, 'a truncated pool_info_off raised %s instead of BfresError' % type(exc).__name__)
+    else:
+        check(False, 'a truncated pool_info_off was accepted')
+
 
 def damaged(data, offset, value, size=4):
     out = bytearray(data)

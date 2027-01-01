@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 00:51 UTC)
+## Where things stand (2027-01-01, 01:16 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
-- Nightly: `xbox/RELEASE.md` bumped to `v4.4.1.0` for the first post-4.4.0 nightly. Previous nightly was **4.3.0.188** (`bc584fe6`, run `53058662563`).
+- Nightly: **4.4.0.190** (`070deb74`, run `53065062690`), all 6 jobs passed, 4 assets checked; copied to CodeFloe (`53067255748`, `xbox-nightly copied`) and website updated (`53067255762`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
 
@@ -60,6 +60,9 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Nightly 4.4.0.190 verified; Batch 3 BFRES memory-pool header fix.**
+  - Nightly `v4.4.0.190` (`070deb74`, run `53065062690`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,329 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53067255748`, `xbox-nightly copied`) and website (`53067255762`) succeeded.
+  - `scripts/model-optimise/bfres_model.py`: bounds-check `self.pool_info_off <= len(self.data) - 16` before reading `+4`/`+8`, and patch `self.pool_info_off + 4` / `+ 8` in `rebuild()` instead of hardcoded `0x16c` / `0x170`. Test: `test_model_optimise.py` (moved pool info and truncated `pool_info_off`), both verified with break-on-purpose checks (failed when reverted, passed when restored).
 - **Stable 4.4.0 verified; `xbox/RELEASE.md` bumped to `v4.4.1.0`; Batch 1 + Batch 2 bug fixes.**
   - `xbox-v4.4.0` (`807d9191`, run `53062513778`): all 6 jobs passed, all 4 assets checked (`Longshot.msix`, `LongshotXbox.cer`, `SHA256SUMS`, `SHA256SUMS.sig`); CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website (`53064556970`) succeeded.
   - `gpu/d3d12/d3d_copy_pools.h`: retry `third()` for tracked `written` and `large` ranges when `drop()` or `retired()` frees base pages after hitting `cap` (`cap_hit`, `retry_third`). Test: `test_d3d12_copy_pools.py`.
