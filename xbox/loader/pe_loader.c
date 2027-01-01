@@ -297,6 +297,7 @@ static PVOID WINAPI module_add_handler(ULONG first, PVECTORED_EXCEPTION_HANDLER 
     AcquireSRWLockExclusive(&g_demand_lock);
     /* (its code read now: it may run on the last page of a stack, with no room for a fault of its own) */
     demand_keep(&m->code, p);
+    if (p >= m->code.lo + PEL_CHUNK) demand_keep(&m->code, p - PEL_CHUNK);
     if (p + PEL_CHUNK < m->code.hi) demand_keep(&m->code, p + PEL_CHUNK);
     if (first && g_nhandlers < PEL_MAX_HANDLERS) {
         g_handlers[g_nhandlers] = h;
