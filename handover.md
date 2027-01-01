@@ -126,6 +126,11 @@ from the game.
   compare `the replay's last 5.0 s` near the limit. In those logs the time under "presents under the lock" is only the wait for the replay.
 - **Next for the memory itself:** wait for the `hold nothing but zeros` line. If much of the 214 MB pool is empty, leave the empty blocks out of its copy (they read as 0 either
   way), but a block the game writes to later must be opened then.
+- **Xbox: the controller's trigger motors play, with the Controls page's Xbox direct rumble on. Not tried on a console.**
+  - That row did nothing there: RenHDrum, which mixes a PC's four motors, is in the game's module, but only SDL's pads fed it, and the package has no SDL. `host/pad_sdl.c` (`hos_pad_four`, `rh_follow`), `host/nn_hid.c` (`xinput_motors`), `xbox/app/modules.cpp` (`xinput_four`, which the game asks for as `LongshotSetMotors`), `xbox/app/platform.cpp` (`platform_motors`). The app's table is unchanged, so an older game module or app goes on as before, with two motors.
+  - **Off by default, and off it plays as before.** A PC's Auto (RenHDrum's translation) was left out on purpose: run here with values like the game's (0.06), it gives the grips 2 to 6 % and the triggers nothing, where the console gives the grips about 22 % now; the direct mix gives 10 % and the triggers 2 %, and 78 % and 15 % for a strong hit (0.5).
+  - Tests: `tests/test_xinput_rumble.py`, 14 faults put in by hand, all found. The host's two files and `modules.cpp` were compiled for Windows here; `platform.cpp` and `launcher.cpp` were not (no C++/WinRT headers).
+  - **Next:** a tester turns the row on and says whether the triggers shake, and how strong the grips are beside the row off.
 
 ### 2026-12-31
 - **Issue 59's logs read (Series S, 4.3.0.180, Hyrule Field).** From the log: 498 to 501 large pipelines waited for 40 minutes at 4,933 to 4,949 MB, as one only began under 4,920.
