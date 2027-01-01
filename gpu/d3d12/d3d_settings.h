@@ -5,6 +5,13 @@
 #include "../../game/game.h"   // (LsSettings and the settings' capabilities)
 #include "../vk/upscaler_rows.h"
 
+// (gpu/vk/settings/settings.h's, for the files of gpu/vk built in here: the same snapshots; zeros before the first)
+namespace mkwvk {
+const LsSettings& settings_now();
+const LsSettings& settings_start();
+bool settings_start_ready();
+}
+
 namespace d3d {
 
 /// The Upscaler value whose Render resolution steps are drawn: Off's, MAKO Scaler's and FSR 3.1's their own; every other one's network does
@@ -39,7 +46,8 @@ inline uint32_t anisotropy_times(int row) {
 }
 
 /// The game's settings snapshot taken (0: another layout's, refused; the one before stays), and the one now (null: none yet)
-int settings_taken(const LsSettings* now);
+/// at_start: the run's as it started, for what takes a restart (null: the first taken)
+int settings_taken(const LsSettings* now, const LsSettings* at_start = nullptr);
 const LsSettings* settings_now();
 /// The Anti-aliasing row's Off: the game's own anti-aliasing left out (d3d_draw.cpp game_aa_left_out)
 bool game_aa_off();
@@ -52,5 +60,8 @@ float upscale_lod_bias(int drawing);
 /// The status's part the rows decide: the 3D's scale, which the host gives the game (host/nn_vi.c realtime_step), and the 3D's
 /// size at each Render resolution value
 void settings_status(LsRendererStatus* out);
+/// The status's language, the menu's now, and the capabilities' lists for the two Language rows (d3d_lang.cpp)
+void language_status(LsRendererStatus* out);
+void languages_caps(LsCapabilities* out);
 
 }  // namespace d3d

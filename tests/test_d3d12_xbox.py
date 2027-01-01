@@ -73,7 +73,7 @@ for name in ("d3d_pointer_table.h", "d3d_dxil_hash.h"):
 
 # (the Fog page: the snapshot kept, applied at each present, and no import the console may lack)
 api, fog = read("gpu/d3d12/d3d_api.cpp"), read("gpu/d3d12/d3d_fog.cpp")
-need("return settings_taken(now);" in api, "d3d_api.cpp: the game's settings snapshot is dropped, so the Fog page does nothing")
+need("return settings_taken(now, at_start);" in api, "d3d_api.cpp: the game's settings snapshot is dropped, so the Fog page does nothing")
 shown = block(api, "void api_present(const nvn_tex* t, const int crop[4]) {")
 need("fog_present();" in shown and shown.index("fog_present();") < shown.index("present(t, crop);"),
      "d3d_api.cpp: the fog's settings are not applied at the present")

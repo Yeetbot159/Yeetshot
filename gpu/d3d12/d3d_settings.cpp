@@ -18,11 +18,14 @@ extern const MkwVkHost* host;   // (d3d_perf_stubs.cpp)
 namespace d3d {
 namespace {
 namespace ur = mkwvk::upscaler_rows;
-std::atomic<const LsSettings*> settings_at{nullptr};
+std::atomic<const LsSettings*> settings_at{nullptr}, start_at{nullptr};
+bool ours(const LsSettings* s) { return s && s->size == sizeof(LsSettings) && s->layout == LS_SETTINGS_LAYOUT; }
 }  // namespace
 
-int settings_taken(const LsSettings* now) {
-    if (!now || now->size != sizeof(LsSettings) || now->layout != LS_SETTINGS_LAYOUT) return 0;
+int settings_taken(const LsSettings* now, const LsSettings* at_start) {
+    if (!ours(now)) return 0;
+    const LsSettings* none = nullptr;
+    start_at.compare_exchange_strong(none, ours(at_start) ? at_start : now, std::memory_order_acq_rel);
     const LsSettings* before = settings_at.exchange(now, std::memory_order_acq_rel);   // (valid for the run: vk_api.h settings_apply)
     if (!before || before->dlss != now->dlss || before->resolution != now->resolution || before->game_aa != now->game_aa) {
         const int share = settings_scale(*now);
@@ -35,6 +38,17 @@ int settings_taken(const LsSettings* now) {
 }
 
 const LsSettings* settings_now() { return settings_at.load(std::memory_order_acquire); }
+}  // namespace d3d
+
+namespace mkwvk {
+static const LsSettings no_settings{};
+static const LsSettings& or_none(const LsSettings* s) { return s ? *s : no_settings; }
+const LsSettings& settings_now() { return or_none(d3d::settings_now()); }
+const LsSettings& settings_start() { return or_none(d3d::start_at.load(std::memory_order_acquire)); }
+bool settings_start_ready() { return d3d::start_at.load(std::memory_order_acquire) != nullptr; }
+}  // namespace mkwvk
+
+namespace d3d {
 
 bool game_aa_off() {
     const LsSettings* s = settings_now();

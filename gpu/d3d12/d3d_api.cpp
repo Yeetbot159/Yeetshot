@@ -13,6 +13,7 @@
 #include "d3d_options.h"
 #include "d3d_prepare.h"
 #include "d3d_settings.h"
+#include "../vk/vk_lang.h"
 #include "d3d_stats.h"
 #include "d3d_framegen.h"
 #include "d3d_fsr3.h"
@@ -224,7 +225,7 @@ int api_output_preview_retired(uint64_t) { return 0; }
 int api_output_trial_phase(uint64_t, int) { return 0; }
 int api_output_trial_publish(uint64_t, void (*)(void*, uint64_t), void*) { return 0; }
 void api_nvn_present_trial(const nvn_tex*, const int[4], uint64_t) {}
-int api_settings_apply(const LsSettings* now, const LsSettings*) { return settings_taken(now); }   // (1: the snapshot taken)
+int api_settings_apply(const LsSettings* now, const LsSettings* at_start) { return settings_taken(now, at_start); }   // (1: the snapshot taken)
 int api_capabilities(LsCapabilities* out) {
     // (what the menu offers: AMD FSR 3.1 unless its passes were refused, Intel XeSS where its library is. The rest stays 0: no first
     // start's choices, no sizes and no Auto (this PC) from here)
@@ -239,6 +240,7 @@ int api_capabilities(LsCapabilities* out) {
     out->framegen_most = made ? 1 : 0;
     out->vendor = dev.vendor;
     out->auto_preset_off = 1;
+    languages_caps(out);
     return 1;
 }
 int api_renderer_status(LsRendererStatus* out) {
@@ -255,6 +257,7 @@ int api_renderer_status(LsRendererStatus* out) {
     out->render_state = mkwvk::ui_modal() ? HOS_RENDER_MENU_OPEN : 0;
     if (const LsSettings* s = settings_now()) out->fg_running = (uint8_t)std::clamp((int)s->frame_generation, 0, 2);
     out->fg_maker = framegen_making() ? 3 : 0;   // (vk_framegen.h FgMaker: FSR 3.1)
+    language_status(out);
     settings_status(out);   // (the 3D's scale: the Render resolution and Upscaler rows)
     return 1;
 }
@@ -394,6 +397,7 @@ const MkwVkRenderer* mkwvk_init(const MkwVkHost* host) {
     if (!d3d::dev.dev && !d3d::device_create()) return nullptr;   // (there already: longshot_d3d12_prepare made it)
     d3d::host = d3d::copy_pools_decide(host);
     d3d::description = d3d::dev.name + " (Direct3D 12)";
+    mkwvk::i18n::played_language = host->game_language;   // (the language the game plays in, as the host chose it)
     d3d::settings_load();   // (Intel XeSS and the preparation start with the back end: api_start, the swapchain made)
     return &d3d::table;
 }

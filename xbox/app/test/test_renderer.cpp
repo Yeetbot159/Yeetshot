@@ -883,7 +883,15 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 2; k++) {
             rows[k].size = sizeof rows[k], rows[k].layout = LS_SETTINGS_LAYOUT, rows[k].resolution = 4, rows[k].dlss = 1;
             rows[k].sharpness = k ? 50 : 0;
+            LsRendererStatus now{};
+            if (!k) {   // (the menu's language: none before the settings, then the game's, then the row's, a list with its own names)
+                CHECK(s.r->renderer_status(&now) == 1 && !now.menu_lang[0]);
+                rows[0].game_language = 11;
+            } else rows[1].menu_language = 11;
             CHECK(s.r->settings_apply(&rows[k], &rows[k]) == 1);
+            const LsCapabilities lists = [&] { LsCapabilities c{}; return s.r->capabilities(&c), c; }();
+            CHECK(s.r->renderer_status(&now) == 1 && !strcmp(now.menu_lang, k ? "ja" : "pl"));
+            CHECK(lists.n_menu_langs == 14 && lists.n_game_langs == 16 && !strcmp(lists.menu_langs[8], "Polski") && !strcmp(lists.game_langs[10], "Polski"));
             Commands c;
             nvn_p_bind_handles t{};
             t.stage = 5, t.n = 1, t.h[0] = 400;
