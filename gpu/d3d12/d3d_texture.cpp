@@ -3125,7 +3125,8 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
         for (const auto& x : at) all.push_back(x.get()), widest = std::max(widest, x->size);
     std::sort(all.begin(), all.end(), [](const Target* a, const Target* b) { return a->gpu < b->gpu; });
     for (Target* y : all) {
-        if (y->levels != 1 || target_slices(y->d) != 1 || !y->size || y->used_present >= now) continue;
+        if (!y->size || y->used_present >= now) continue;
+        const bool single = y->levels == 1 && target_slices(y->d) == 1;
         // (the timeline's value at the present after its last use; one older than the 64 kept: the oldest kept, later still)
         const uint64_t need = now - y->used_present < 63 ? signaled_at[(y->used_present + 1) % 64] : signaled_at[(now - 62) % 64];
         if (done < need) continue;
@@ -3139,8 +3140,8 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
             const Target* x = *j;
             if (x == y || x->written_present <= y->used_present) continue;
             if (x->gpu == lo) {
-                over = long_unused;
-            } else {
+                over = long_unused && (single || x->size >= y->size);
+            } else if (single) {
                 shifted.add(x->gpu, x->gpu + x->size, x->written_present);
                 over = shifted.an_eighth();
             }
@@ -3332,9 +3333,11 @@ bool memory_there(size_t bytes, int ms) {
     return false;
 }
 
-void pipeline_memory(size_t dxil) {
+bool pipeline_memory(size_t dxil) {
     static PipelineWaits waits;
-    waits.ended(memory_there(pipeline_bytes(dxil), waits.next()));
+    const bool there = memory_there(pipeline_bytes(dxil), waits.next());
+    waits.ended(there);
+    return there;
 }
 
 int memory_level() { return hard_limit_level(); }
@@ -3445,7 +3448,7 @@ void textures_frame(int64_t present) {
         signaled_at[p % 64] = dev.signaled;
     recorded = tex_now;
     const int hlevel = hard_limit_level();
-    pool_trim(hlevel >= 2 ? 0 : pool_most());   // (the pooled resources kept kPoolPresents let go; near the limit, all of them)
+    pool_trim(hlevel >= 2 ? 0 : hlevel == 1 ? std::min<uint64_t>(pool_most(), 16ull << 20) : pool_most());   // (the pooled resources kept kPoolPresents let go; near the limit, fewer or none)
     packs_frame(hlevel);      // (the texture packs' images: decoded ones to the GPU, those nothing uses let go)
     tex_heaps_trim();         // (the placed textures' ranges the GPU is past back, the empty heaps but one let go)
     if (dev.fence) targets_dead(tex_now, dev.fence->GetCompletedValue(), signaled_at);
@@ -3675,6 +3678,7 @@ void targets_pressure(int64_t present) {
     const uint64_t cap_mb = (uint64_t)std::max(0, env_int("RX_D3D12_VRAM_BUDGET_MB", 0));
     const uint64_t stale_idle_presents = hlevel >= 3 ? 120 : (hlevel == 2 ? 180 : (hlevel == 1 ? 300 : (cap_mb > 0 ? 600 : 0)));
     const uint64_t soft = released_soft(hlevel);   // (the console, some 400 MB before its limit: these alone, however much video memory there is)
+    const uint64_t console_idle = released_console(memory_limit_mb(), hlevel);
     static std::vector<Target*> gone;
     gone.clear();
     for (const auto& [addr, at] : targets)
@@ -3682,6 +3686,10 @@ void targets_pressure(int64_t present) {
             if (x->released_present >= 0 && x->used_present <= (uint64_t)x->released_present) finalized++, finalized_bytes += x->bytes;
             const bool fin_idle = released_idle(x->released_present, x->used_present, now);
             if (soft && fin_idle && now >= (uint64_t)x->released_present + soft && !target_bound(x.get())) {
+                gone.push_back(x.get());
+                continue;
+            }
+            if (console_idle && fin_idle && now >= (uint64_t)x->released_present + console_idle && !target_bound(x.get())) {
                 gone.push_back(x.get());
                 continue;
             }

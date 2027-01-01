@@ -58,7 +58,7 @@ public:
 private:
     std::atomic<bool> vain_{false};
 };
-/// (d3d_texture.cpp; a worker) Room for the driver to make a pipeline of so many bytes of DXIL, waited for
-void pipeline_memory(size_t dxil);
+/// (d3d_texture.cpp; a worker) Room for the driver to make a pipeline of so many bytes of DXIL, waited for. false: none left, skip compiling
+bool pipeline_memory(size_t dxil);
 
 }  // namespace d3d
