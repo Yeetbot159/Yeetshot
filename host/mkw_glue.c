@@ -371,6 +371,14 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, int reason) {
     hos_crash_record_write(&context);
 }
 
+#ifdef LONGSHOT_UWP
+#ifdef _MSC_VER
+static __declspec(thread) int uwp_veh_skip_restart;
+#else
+static __thread int uwp_veh_skip_restart;
+#endif
+#endif
+
 #ifdef _WIN32
 /* (longshot) The x64 stack walks below (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's) go one frame at a time
    through unwind_step, which reads only the walked thread's own stack. RtlVirtualUnwind reads the frame's saved registers
@@ -459,7 +467,7 @@ static DWORD WINAPI ran_out_main(void *unused) {
 }
 #endif
 
-static void log_crash_details(EXCEPTION_POINTERS *info, int restart) {
+static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     record_exception(info);
     EXCEPTION_RECORD *rec = info->ExceptionRecord;
     const uint64_t rip = info->ContextRecord->Rip;
@@ -547,17 +555,11 @@ static void log_crash_details(EXCEPTION_POINTERS *info, int restart) {
     void hos_hostcall_stats(void);
     hos_hostcall_stats();   /* (HOS_HOSTCALL_STATS=1: the host calls made, and the last 256 of them) */
 #ifdef LONGSHOT_UWP
-    if (restart) {
+    if (!uwp_veh_skip_restart) {
         void hos_uwp_crashed(void);
         hos_uwp_crashed();
     }
-#else
-    (void)restart;
 #endif
-}
-
-static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
-    log_crash_details(info, 1);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -596,13 +598,15 @@ static DWORD WINAPI stats_after(void *p) {
    bypassed for hardware exceptions too, so log them here without forcing restart in case SEH catches one */
 static LONG CALLBACK report_fatal(EXCEPTION_POINTERS *info) {
     const DWORD code = info->ExceptionRecord->ExceptionCode;
-    if (code == 0xC0000374 || code == 0xC0000409) {
-        log_crash_details(info, 1);
-    }
+    if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);
 #ifdef LONGSHOT_UWP
     else if (code == 0xC0000005 || code == 0xC000001D || code == 0xC0000094 || code == 0xC0000096 || code == 0xC00000FD) {
         static volatile LONG seen = 0;
-        if (InterlockedIncrement(&seen) <= 4) log_crash_details(info, 0);
+        if (InterlockedIncrement(&seen) <= 4) {
+            uwp_veh_skip_restart = 1;
+            report_crash(info);
+            uwp_veh_skip_restart = 0;
+        }
     }
 #endif
     return EXCEPTION_CONTINUE_SEARCH;
