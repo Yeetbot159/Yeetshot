@@ -4,12 +4,13 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 11:57 UTC)
+## Where things stand (2027-01-01, 14:18 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
 - Nightly: **4.4.0.197** (`2264484a`, run `53132876308`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,427,595 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); copied to CodeFloe (`53134974556`) and website updated (`53134974609`). Previous nightly was **4.4.0.196** (`ddd07622`, run `53124917120`, CodeFloe `53127056604`, website `53127056605`, `3769 pipelines of 2 players in longshot_d3d12_pipelines.txt`). Carries Batch 6 (`nn_os_sync.c` NULL guards & `UnlinkMultiWaitHolder` lock order), the Series S `v4.4.0.193` log fixes, Xbox UWP crash capture for issue 61, and the owner's 3,769 shared pipelines. `xbox/RELEASE.md` stays at `v4.4.1.0`.
 - **Console confirmations so far:** Owner's `v4.4.0.193` Series S logs confirmed the handle-table fix in logs (`handle tables: 6 of 384 elements are the game's`; feedback copies dropped from up to `17,314` in 5 s to `4–56` in 5 s). Visual confirmation of water and all other 4.3.0+ fixes is still pending. Never say a fix works before a tester has confirmed it.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines. Issue 60 was updated after 4.4.0.194 picked up 3,269 pipelines from `cainhofilho2018-blip`. Issue 61 was updated (comment `8279173313`) pointing `aaronm702563-ctrl` at nightly `v4.4.0.196` for low-level Xbox UWP crash capture and full logs.
+- **Open external PRs for the owner to review (left untouched):** `brushesm` opened 13 mergeable PRs against `xbox-series-5gb` at `12:59Z–13:04Z` — 3 ready for review (`#62` tests, `#63` CI checks, `#64` docs/templates) and 10 drafts (`#65`–`#74` D3D12/Xbox features).
 
 ## Open
 | What | Known | Next step |
@@ -40,8 +41,9 @@ from the game.
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
   `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
   `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
-  `test_lifter` stops at two old complaints: clippy's in `game/crates/content/src/ainb/add.rs:1086`, and `the_renderer_names_no_program_of_ours`
-  (widescreen mod), as the ray tracing files in `gpu/vk` name the fog's program `1a7482c0ec9991ea` and always have; `cargo test --no-fail-fast` runs the rest. `test_pipeline_tour` can fail in the full run and passes alone.
+  `test_pipeline_tour` can fail in the full run and passes alone.
+- **GitHub runs the checks** (`.github/workflows/checks.yml`) on each pull request and push: every game-free check but the known failures it names, the Rust
+  workspace, the launcher's tests, and the renderer built and run on Windows' software device. It publishes nothing. A check that fails on purpose goes in its `KNOWN`, with why.
 - **A renderer file's compile errors show here** with MinGW and a clone of microsoft/DirectX-Headers (`$H` its `include`): `x86_64-w64-mingw32-g++ -std=c++20 -fsyntax-only -w -fpermissive
   -I $H -I $H/directx -I gpu/d3d12 -I gpu -I gpu/vk -I gpu/vk/compat -I host -I . gpu/d3d12/<file>.cpp`. Errors about `rpcndr.h`, `assert_reports_` and
   `operator|(D3D12_RESOURCE_STATES` are the headers', not ours. The nightly is still the real build.
@@ -61,10 +63,18 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Issue Watch Checks #5–#7.**
+  - Check #5 (`10:18:19Z`): 0 new issues; `#61` had known tester reply `8276947889` and owner reply `8278524662`.
+  - Check #6 (`12:18:10Z`): 0 new issues, 0 new external comments (only our `#61` comment `8279173313`).
+  - Check #7 (`14:18:10Z`): 0 new issues, 0 new issue comments; `brushesm` opened 13 mergeable PRs against `xbox-series-5gb` (`#62`–`#64` ready for review, `#65`–`#74` drafts). Left untouched for the owner to review.
 - **Batch 6: `host/nn_os_sync.c` NULL guards and `UnlinkMultiWaitHolder` lock race.**
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **Three checks that failed for no fault of the code pass again.**
+  - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
+  - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
+  - `test_mesh_fallback_capacity` still fails 2 of 6, on purpose (the table above): the owner's to decide.
 - **Series S `v4.4.0.193` log fixes, Xbox UWP crash capture for issue #61, and owner's 3,769 shared pipelines.**
   - Read owner's Series S `v4.4.0.193` logs: handle-table fix confirmed in logs (`handle tables: 6 of 384 elements are the game's`, feedback copies `4–56` in 5 s down from up to `17,314`); large copied pool `0x1068744000-0x1071cda000` held `70.8 of 149.6 MB` zeros; both OOM crashes (`00:48` and `00:52`, `5,117 MB`) happened when 3 huge compute pipelines (`102`, `117`, `144 KB`) were compiling/stuck and a 4th (`77–95 KB`) started at level 0 (`pressure_making` ignored `slow` at level 0), plus 5 `refused 60 KB` hits inside `translate_into` at level 3; `build.log` (`v4.3.0.180`) showed `ld.lld` failing try 1 (`Not enough space`) and try 2 (`undefined symbol`) before succeeding on try 3 (`784 MB`, `201s`).
   - `gpu/d3d12/d3d_copy_pools.h`, `gpu/d3d12/d3d_memory.cpp`: skip all-zero 64 KB blocks inside `MEM_COMMIT` spans of `>= 16 MB` copied pools (`RX_D3D12_COPY_SKIP_ZERO`, default `1`), coalescing to at most 64 runs and setting `zero_skipped`/`parts`/`fill_at=hi`; `committed_end(..., skip_zero)` stops read-only binds from re-copying zero tails while CPU writes still open blocks on demand.
@@ -72,6 +82,9 @@ from the game.
   - `xbox/app/modules.{h,cpp}`, `xbox/app/launcher.cpp`, `host/mkw_glue.c`, `xbox/loader/pe_loader.c`: add lock-free `module_at()` and `launcher_crash_veh()` logging fatal hardware exceptions directly to `launcher.log`; extend `report_fatal()` under `LONGSHOT_UWP` to log hardware exceptions (`0xC0000005`, `0xC000001D`, `0xC0000094`, `0xC0000096`, `0xC00000FD`) without calling `hos_uwp_crashed()`; pin `p - PEL_CHUNK` in `module_add_handler()`.
   - Packed owner's `pipelines_to_share.txt` (`3,769` pipelines of `2,147` programs) into `assets/pipeline_states/d3d12/Yeetbot159.txt` via `scripts/d3d12_pipelines.py`.
   - Tests: `test_d3d12_pool_parts.py`, `test_d3d12_copy_pools.py`, `test_d3d12_pressure.py`, `test_d3d12_memory_failures.py`, `test_d3d12_shader_stamp.py`, `test_d3d12_shared_pipelines.py`, `test_doc_links.py`, `xbox/app/test/test_app.cpp` all passed; MinGW `-fsyntax-only` clean on `mkw_glue.c`, `pe_loader.c`, `modules.cpp` (only known DirectX-Headers errors on `d3d_memory.cpp` and `d3d_jobs.cpp`); 6 in-memory break-on-purpose checks caught.
+- **GitHub has issue forms and a pull request template** (`.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`): they ask for the console, the version
+  and the logs by name, and say that a crash dump is never attached. Until now the only ones were Forgejo's, in `.forgejo/`, which GitHub does not read. Blank issues stay possible.
+  Out-of-date lines changed: Hyrule Field in the README, the state in `xbox/README.md`, and scaled texture copies, made by now, in `docs/d3d12-memory-and-visibility.md`.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
@@ -153,7 +166,6 @@ from the game.
   (`host/hos_setjmp.c`), threads and fibers (`host/hos_thread.c`), opened files (`host/romfs.c`, `host/nn_fs.c`), message queues, all of Rust's allocations
   (`longshot-rs/src/lib.rs`), through `hos_memory_wait` in `host/mkw_glue.c`. **Not** the sync objects' tables (`host/nn_os_sync.c`): they grow under locks that
   every wake takes. Tests: `test_setjmp_context` (failed before), `test_host_alloc_wait`. Not run on a console.
-- `tests/test_lifter.py` fails here on a clippy complaint in `game/crates/content/src/ainb/add.rs:1086` (a newer clippy than the project's), not on a fault.
 - Asked by the owner: a **Recommended** button (launcher, Graphics tab) and a start with the same settings: the 3D at 50 %, 640x360 of 1280x720
   (`xbox/app/profiles.cpp` `series_s`, `settings.cpp` `recommend`, `launcher.cpp` `kRecommended`; `xbox/app/test/test_app.cpp`). In Dev Mode a Series X on Auto gets
   them too; the Series X mode keeps 75 %. The logs say the processor is the limit, so little more speed is expected; not measured on a console.

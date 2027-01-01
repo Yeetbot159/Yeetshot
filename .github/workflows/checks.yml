@@ -1,0 +1,218 @@
+name: Checks
+
+# What a change is checked with before it is merged: the game-free checks (tests/run_all.py), the Rust workspace, the launcher's portable
+# parts, and the Direct3D 12 renderer built for Windows and run on its software device. .forgejo/workflows/ci.yml is the same for Longshot,
+# whose jobs GitHub does not read; the tools are its too (scripts/linux/ci_setup.sh), at the same pinned versions. Nothing here needs the
+# game or a secret, the token only reads, and nothing is published: a pull request from a fork runs it safely.
+
+on:
+  pull_request:
+    branches: [xbox-series-5gb]
+  push:
+    branches: [xbox-series-5gb]
+    paths-ignore: [handover.md]   # (written several times a day, and no check reads what it says)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: '0'   # (each crate is built once: no incremental state, which would only be written)
+
+jobs:
+  # (every check in exactly one part, split by tests/run_all_times.json. --strict: a check whose tool is missing fails instead of being
+  # skipped)
+  tests:
+    name: Game-free checks (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b   # (scripts/linux/checks.Dockerfile's)
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
+    env:
+      # Checks that fail on purpose until somebody decides, with why. They run in a step of their own, which shows their result and does
+      # not fail the job. Take a line out when its check passes.
+      #   test_mesh_fallback_capacity.py: the grass at 4x needs a records buffer of 128 MB, this fork has 32 MB (handover.md, "White grass
+      #   blades")
+      KNOWN: tests/test_mesh_fallback_capacity.py
+    steps:
+      - name: Git, for the checkout
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The tools
+        run: scripts/linux/ci_setup.sh --github-env --image checks
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
+      # (the checks that run longshot-builder or crash's example build it with cargo first: from cold, beside other checks, that takes
+      # longer than a check may. Built here, alone, they find it made)
+      - name: The builds the checks run
+        run: |
+          cargo build --locked -q -p longshot-builder
+          cargo build --locked -q --release -p longshot-builder
+          cargo build --locked -q -p crash --example record_child
+      # (without test_lifter.py: it is the rust job's rustfmt, clippy and cargo test again)
+      - name: Every check of this part
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/run_all.py --list --shard "$SHARD" > "$RUNNER_TEMP/all"
+          printf '%s\n' tests/test_lifter.py $KNOWN > "$RUNNER_TEMP/apart"
+          grep -vxFf "$RUNNER_TEMP/apart" "$RUNNER_TEMP/all" > "$RUNNER_TEMP/part"
+          xargs -a "$RUNNER_TEMP/part" -x -n 5000 python3 -I -B tests/run_all.py --strict --timeout 1200 --exact
+      - name: The checks known to fail
+        if: ${{ !cancelled() && startsWith(matrix.shard, '1/') }}
+        continue-on-error: true
+        run: if [ -n "$KNOWN" ]; then python3 -I -B tests/run_all.py --strict --exact $KNOWN; fi
+
+  rust:
+    name: Rust (rustfmt, clippy, cargo test)
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b   # (as above)
+    timeout-minutes: 90
+    env:
+      LLVM_MC: /usr/bin/llvm-mc   # (named, the a64 decoder's check against it runs rather than skips)
+    steps:
+      - name: Git, for the checkout
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The tools
+        run: scripts/linux/ci_setup.sh --github-env --image checks
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
+      - name: rustfmt
+        run: cargo fmt --all --check
+      # (modtool apart: it runs the game's crates on host-sys's fake host, which one invocation would unify into the game's crates and
+      # compile their real host paths out of the checks: mise.toml's rust task)
+      - name: clippy
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings
+          cargo clippy -p modtool --all-targets --locked -- -D warnings
+      - name: The generated files
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run -q -p schema-gen --locked -- --check
+          cargo run -q -p ffi-gen --locked -- --check
+      - name: cargo test
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --workspace --exclude modtool --locked --no-fail-fast
+          cargo test -p modtool --locked --no-fail-fast
+
+  # (release.yml's "renderer" part without the package: the same steps, so that what a nightly would stop at is seen before the merge.
+  # Change them in both)
+  windows:
+    name: Launcher and Direct3D 12 renderer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false
+
+      # (first, so a broken launcher fails before the minutes the builds take; it needs only Visual Studio's cl)
+      - name: Test the launcher's portable parts
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File xbox\app\test\run.ps1
+
+      - uses: ./.github/actions/xbox-setup
+
+      - name: Test the ROMFS optimiser
+        shell: pwsh
+        run: |
+          python -I -B tests\test_romfs_optimise.py
+          if ($LASTEXITCODE) { throw "the ROMFS optimiser fails its test ($LASTEXITCODE)" }
+        env:
+          LONGSHOT_NEED_DECODER: 1   # (the package carries it: a skip here would leave the logo a mosaic unsaid)
+
+      - name: Test the module loader
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File xbox\loader\test\run.ps1
+          if ($LASTEXITCODE) { throw "the module loader's test failed ($LASTEXITCODE)" }
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+
+      - name: Test the console's stand-ins
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File host\uwp\test\run.ps1
+          if ($LASTEXITCODE) { throw "the console's stand-ins fail their test ($LASTEXITCODE)" }
+          python -I -B tests\test_xbox_input_focus.py
+          if ($LASTEXITCODE) { throw "the game drops the controller on the console ($LASTEXITCODE)" }
+          python -I -B tests\test_xinput_rumble.py
+          if ($LASTEXITCODE) { throw "the game's vibration does not reach the controller ($LASTEXITCODE)" }
+          python -I -B tests\test_resource_budget.py --cc "$env:CC"
+          if ($LASTEXITCODE) { throw "the game is told wrongly of the memory that is free ($LASTEXITCODE)" }
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          CC: ${{ env.TOOLS }}\llvm-mingw\bin\clang.exe
+
+      - name: Run the renderer's console path on WARP
+        shell: pwsh
+        run: |
+          $glslang = (Get-ChildItem "$env:RUNNER_TEMP\glslang" -Recurse -Filter glslang.exe | Select-Object -First 1).FullName
+          python -I -B tests\test_d3d12_warp.py --mingw "$env:TOOLS\llvm-mingw" --directx "$env:TOOLS\directx-headers" --glslang $glslang
+          if ($LASTEXITCODE) { throw "the console's path does not run ($LASTEXITCODE)" }
+
+      - name: Test that the launcher's settings reach the game
+        shell: pwsh
+        run: |
+          . .\xbox\common.ps1
+          Enter-VsEnv
+          python -I -B tests\test_xbox_renderer_start.py --settings --directx "$env:TOOLS\directx-headers"
+          if ($LASTEXITCODE) { throw "the launcher's settings do not reach the game ($LASTEXITCODE)" }
+
+      - name: Fetch Intel's XeSS D3D12 and XeLL headers (MIT, not carried in the repository)
+        shell: pwsh
+        run: |
+          # (third_party/xess carries the Vulkan path's MIT headers only; the Direct3D 12 back end's d3d_xess.cpp and
+          # d3d_xell.cpp also include xess_d3d12.h and xell/*.h of the same pinned Intel commit, which are MIT and are
+          # fetched here rather than kept in the repository (third_party/xess/PROVENANCE.md))
+          $ErrorActionPreference = 'Stop'
+          $commit = 'de0fb9c1c510661c571164e1418ceca8101dab69'
+          $files = @(
+            @('inc/xess/xess_d3d12.h', 'e740a3fc97e3e42faf7b3cbf23d64c5484a297e70523fc44b98433d31774fb98'),
+            @('inc/xell/xell.h', 'd6d713a708b546a7189277923f28c9b7f746eb033f1ebc80ba76c9f57a93b398'),
+            @('inc/xell/xell_d3d12.h', 'd948779f3cd9f0e31652377346017b9feffea5d1a64346149c048b218e2bd84b')
+          )
+          foreach ($file in $files) {
+            $dst = Join-Path 'third_party\xess' $file[0].Replace('/', '\')
+            New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+            Invoke-WebRequest "https://raw.githubusercontent.com/intel/xess/$commit/$($file[0])" -OutFile $dst `
+              -MaximumRetryCount 6 -RetryIntervalSec 10   # (a 503 of GitHub's file server failed a build)
+            $sha = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
+            if ($sha -ne $file[1]) { throw "$($file[0]): sha256 $sha is not the pinned commit's" }
+          }
+
+      - name: Build the D3D12 renderer (longshot_d3d12.dll)
+        shell: pwsh
+        run: |
+          python -I gpu/d3d12/build.py --out renderer-d3d12
+          if ($LASTEXITCODE) { throw "the renderer did not build ($LASTEXITCODE)" }
+          New-Item -ItemType Directory -Force release-parts | Out-Null
+          Copy-Item renderer-d3d12\longshot_d3d12.dll release-parts
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          RX_CPM: ${{ env.TOOLS }}\cpm
+          LONGSHOT_DIRECTX_HEADERS: ${{ env.TOOLS }}\directx-headers
+
+      - name: Start the renderer as the console does and look at its picture
+        shell: pwsh
+        run: |
+          . .\xbox\common.ps1
+          Enter-VsEnv
+          python -I -B tests\test_xbox_renderer_start.py --renderer release-parts\longshot_d3d12.dll --directx "$env:TOOLS\directx-headers"
+          if ($LASTEXITCODE) { throw "the renderer shows no picture as the console starts it ($LASTEXITCODE)" }
