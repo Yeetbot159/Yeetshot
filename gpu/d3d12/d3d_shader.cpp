@@ -2442,6 +2442,14 @@ bool builtin_program(const uint32_t* spirv, size_t words, Program& p, std::strin
     return to_dxil(w, DXIL_SPIRV_SHADER_COMPUTE, st, why);
 }
 
+bool builtin_stage(std::vector<uint32_t> w, bool vertex, Stage& st, std::string& why) {   // stamp:
+    st.nvn_stage = vertex ? 0 : 1;   // stamp:
+    Rebound rb;   // stamp:
+    if (!rebind(w, rb, why)) return false;   // stamp:
+    std::memcpy(st.count, rb.count, sizeof st.count);   // stamp:
+    return to_dxil(w, vertex ? DXIL_SPIRV_SHADER_VERTEX : DXIL_SPIRV_SHADER_FRAGMENT, st, why);   // stamp:
+}   // stamp:
+
 uint32_t stage_cbuf_word(const State& s, const Stage& st, uint32_t index, uint32_t offset) {
     if (index == 1) {
         uint32_t v = 0;

@@ -71,6 +71,12 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **Mods' output effects on Direct3D 12 (branch `krzysztof/screen-effects`): the CRT filter and Colour vision rows do something on the Xbox.**
+  - Drawn at present in the copy's place, under the menu, over made frames too (`gpu/d3d12/d3d_effects.cpp`, `docs/d3d12.md` section 10.1). `RX_VK_FX=0` draws none.
+  - Memory: 48 MB at most for all their images on a console; CRT with Colour vision takes 3.9 MB at 1280x720, nothing with both rows off.
+  - Tested: `test_d3d12_effects.py`, `test_d3d12_effects_shaders.py`, and the two mods' own shaders in `xbox/app/test/test_renderer.cpp` (software device).
+  - **Not tested:** in the game, on a real GPU, on a console. What the CRT filters cost a Series S is not known: after 60 frames the log says it (`takes ... ms of GPU time a frame`).
+  - Open: `gfx.effect` and `gfx.programs.afterDraw` (ReShade presets among them) are not drawn on Direct3D 12; their mods are told so.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

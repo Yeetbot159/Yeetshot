@@ -115,6 +115,17 @@ int64_t now_ns() {
     return int64_t(double(a.QuadPart) / double(f.QuadPart) * 1e9);
 }
 
+// ---- the mods' output effects, as the game side lists them (game.h GamePassList) ----
+std::atomic<const GamePassList*> passes{nullptr};
+std::atomic<int> world_drawn{1};
+struct Told {
+    int state = -1;
+    uint32_t us = 0;
+    std::string why;
+};
+std::mutex told_mu;
+std::map<uint64_t, Told> told;   // (what the renderer made of each, its last word)
+
 MkwVkHost make_host() {
     MkwVkHost h{};   // (what is not here is null: the renderer asks before it calls)
     h.version = MKWVK_API_VERSION;
@@ -135,6 +146,12 @@ MkwVkHost make_host() {
     h.gpu_pools = gpu_pools;
     h.maps_generation = h.vmap_generation = [] { return uint32_t(1); };
     h.options_path = [] { return ""; };
+    h.game_post_passes = []() -> const GamePassList* { return passes; };
+    h.game_post_report = [](uint64_t id, int state, uint32_t us, const char* why) {
+        std::lock_guard g(told_mu);
+        told[id] = {state, us, why ? why : ""};
+    };
+    h.wide_sides = [](MkwVkWideSides* out) { *out = {}, out->world = world_drawn; };
     return h;
 }
 
@@ -145,6 +162,8 @@ std::atomic<int> presents{0}, handed{0};
 uint32_t last_pixel[2];          // (the last present's: at its middle and in its last corner)
 uint32_t before_pixel[2];        // (the present's before it)
 D3D12_RESOURCE_DESC last_desc;
+std::vector<uint32_t> last_picture;   // (the last present's, whole)
+uint32_t shown_at(uint32_t x, uint32_t y) { return last_picture[size_t(y) * size_t(last_desc.Width) + x]; }
 
 template <class F>
 void patch(void* object, int slot, F now, F* was) {
@@ -212,6 +231,8 @@ void buffer_read(IDXGISwapChain3* s) {
     memcpy(&last_pixel[0], p + (bd.Height / 2) * foot.Footprint.RowPitch + bd.Width / 2 * 4, 4);
     memcpy(&last_pixel[1], p + (bd.Height - 1) * foot.Footprint.RowPitch + (bd.Width - 1) * 4, 4);
     last_desc = bd;
+    last_picture.resize(size_t(bd.Width) * bd.Height);
+    for (UINT y = 0; y < bd.Height; y++) memcpy(&last_picture[size_t(y) * size_t(bd.Width)], p + y * foot.Footprint.RowPitch, size_t(bd.Width) * 4);
     rb->Unmap(0, nullptr), rb->Release(), b->Release();
 }
 
@@ -527,6 +548,97 @@ int settings() {
 }
 
 }  // namespace
+
+// ---- the mods' output effects: the CRT filter's and Colour vision's own shaders, as the builder compiles them ----
+std::vector<uint32_t> spirv(const std::string& folder, const char* name) {
+    std::vector<uint32_t> w;
+    FILE* f = fopen((folder + "\\" + name + ".glsl.spv").c_str(), "rb");
+    if (!f) return printf("FAILED: no %s.glsl.spv\n", name), failures++, w;
+    uint32_t v;
+    while (fread(&v, 4, 1, f) == 1) w.push_back(v);
+    fclose(f);
+    return w;
+}
+/// An effect as a mod makes it: its passes, each with its shader, its block of params and how its image is made
+struct MadeEffect {
+    uint64_t id = 0;
+    const char* owner = "";
+    bool on = true;
+    uint32_t when = GAME_OUT_ALWAYS;
+    float split = -1.0f;
+    struct Pass {
+        const std::vector<uint32_t>* words;
+        std::vector<float> block;
+        GameOutStep out;
+    };
+    std::vector<Pass> steps;
+};
+/// The list of these effects, kept for the rest of the run (the renderer reads the last one at its next present)
+void list_effects(const std::vector<MadeEffect>& effects) {
+    struct Listed {
+        std::vector<MadeEffect> effects;
+        std::vector<GamePass> rows;
+        GamePassList list;
+    };
+    static uint64_t generation = 0;
+    auto* const l = new Listed{effects, {}, {}};
+    for (const MadeEffect& e : l->effects)
+        for (size_t k = 0; k < e.steps.size(); k++) {
+            GamePass g{};
+            g.id = e.id, g.kind = GAME_PASS_OUTPUT_FX, g.point = GAME_PASS_PRESENT, g.enabled = e.on, g.owner = e.owner;
+            g.step = uint32_t(k), g.steps = uint32_t(e.steps.size()), g.when = e.when, g.split = e.split;
+            g.spirv = e.steps[k].words->data(), g.spirv_words = uint32_t(e.steps[k].words->size());
+            g.block = reinterpret_cast<const uint8_t*>(e.steps[k].block.data()), g.block_len = uint32_t(e.steps[k].block.size() * 4);
+            g.out = &e.steps[k].out;
+            l->rows.push_back(g);
+        }
+    l->list.generation = ++generation, l->list.count = uint32_t(l->rows.size()), l->list.passes = l->rows.data();
+    passes = &l->list;
+}
+/// A pass that reads uv, and its second input alone (glslangValidator -V -g0, tools.lock's):
+///     layout(set = 0, binding = 1) uniform sampler2D second;
+///     layout(location = 0) in vec2 uv;
+///     layout(location = 0) out vec4 colour;
+///     void main() { colour = vec4(uv, textureLod(second, uv, 0.0).b, 1.0); }
+const std::vector<uint32_t> kUvShader = {
+    0x07230203, 0x00010000, 0x0008000b, 0x0000001d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b, 0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e,
+    0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000c, 0x00030010,
+    0x00000004, 0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00040047, 0x0000000c, 0x0000001e, 0x00000000, 0x00040047, 0x00000011,
+    0x00000021, 0x00000001, 0x00040047, 0x00000011, 0x00000022, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016,
+    0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x0004003b, 0x00000008,
+    0x00000009, 0x00000003, 0x00040017, 0x0000000a, 0x00000006, 0x00000002, 0x00040020, 0x0000000b, 0x00000001, 0x0000000a, 0x0004003b, 0x0000000b,
+    0x0000000c, 0x00000001, 0x00090019, 0x0000000e, 0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x0003001b,
+    0x0000000f, 0x0000000e, 0x00040020, 0x00000010, 0x00000000, 0x0000000f, 0x0004003b, 0x00000010, 0x00000011, 0x00000000, 0x0004002b, 0x00000006,
+    0x00000014, 0x00000000, 0x00040015, 0x00000016, 0x00000020, 0x00000000, 0x0004002b, 0x00000016, 0x00000017, 0x00000002, 0x0004002b, 0x00000006,
+    0x00000019, 0x3f800000, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x0000000a, 0x0000000d,
+    0x0000000c, 0x0004003d, 0x0000000f, 0x00000012, 0x00000011, 0x0004003d, 0x0000000a, 0x00000013, 0x0000000c, 0x00070058, 0x00000007, 0x00000015,
+    0x00000012, 0x00000013, 0x00000002, 0x00000014, 0x00050051, 0x00000006, 0x00000018, 0x00000015, 0x00000002, 0x00050051, 0x00000006, 0x0000001a,
+    0x0000000d, 0x00000000, 0x00050051, 0x00000006, 0x0000001b, 0x0000000d, 0x00000001, 0x00070050, 0x00000007, 0x0000001c, 0x0000001a, 0x0000001b,
+    0x00000018, 0x00000019, 0x0003003e, 0x00000009, 0x0000001c, 0x000100fd, 0x00010038,
+};
+GameOutStep made_step(std::initializer_list<GameOutFill> fills) {
+    GameOutStep o{};
+    o.scale = 1.0f, o.ninputs = 1;
+    for (const GameOutFill& f : fills) o.fills[o.nfills++] = f;
+    return o;
+}
+/// (game/mods/colour-vision: { vec4 OutputSize; float hdr; float mode; })
+MadeEffect colour_vision(uint64_t id, const std::vector<uint32_t>& correct, int mode) {
+    MadeEffect e;
+    e.id = id, e.owner = "system/colour-vision";
+    e.steps = {{&correct, {0, 0, 0, 0, 0, float(mode)}, made_step({{GAME_FILL_OUTPUT_SIZE, 0}, {GAME_FILL_HDR, 16}})}};
+    return e;
+}
+/// (game/mods/crt: the raster of so many lines, then the filter: { vec4 SourceSize; vec4 OutputSize; float style; })
+MadeEffect crt(uint64_t id, const std::vector<uint32_t>& raster, const std::vector<uint32_t>& filter, int style, uint32_t lines) {
+    MadeEffect e;
+    e.id = id, e.owner = "system/crt";
+    GameOutStep first = made_step({{GAME_FILL_OUTPUT_SIZE, 0}}), last = made_step({{GAME_FILL_SOURCE_SIZE, 0}, {GAME_FILL_OUTPUT_SIZE, 16}});
+    first.size = GAME_OUT_SIZE_LINES, first.lines = lines, first.max_scale = 0.5f, first.format = GAME_OUT_RGBA8;
+    last.inputs[0].nearest = style != 4, last.inputs[0].black_edge = 1;
+    e.steps = {{&raster, {0, 0, 0, 0}, first}, {&filter, {0, 0, 0, 0, 0, 0, 0, 0, float(style)}, last}};
+    return e;
+}
 
 int main(int argc, char** argv) {
     SetUnhandledExceptionFilter(crashed);
@@ -859,6 +971,163 @@ int main(int argc, char** argv) {
                 id++;
             }
     }
+    // the mods' output effects, over a picture of one colour with a patch of another in its last corner: the CRT filter's own passes
+    // and Colour vision's, alone, in a row, behind a before/after line, by the frame's world, switched off, and refused
+    const std::string effects = std::string(argv[1]) + "\\effects";
+    const std::vector<uint32_t> correct = spirv(effects, "correct"), raster = spirv(effects, "downsample"), lottes = spirv(effects, "lottes"),
+                                hyllian = spirv(effects, "hyllian"), zfast = spirv(effects, "zfast");
+    {
+        const auto rgb = [](uint32_t r, uint32_t g, uint32_t b) { return r | g << 8 | b << 16 | 255u << 24; };
+        const auto near_to = [](uint32_t a, uint32_t b, int by) {
+            for (int c = 0; c < 24; c += 8)
+                if (abs(int(a >> c & 255) - int(b >> c & 255)) > by) return false;
+            return true;
+        };
+        const auto lit = [](uint32_t p) { return int(p & 255) + int(p >> 8 & 255) + int(p >> 16 & 255); };
+        // (Colour vision's own arithmetic, game/mods/colour-vision/effects/correct.glsl, worked out apart)
+        const uint32_t base = rgb(200, 60, 40), patch = rgb(40, 160, 220), base_deutan = rgb(197, 45, 142), patch_deutan = rgb(47, 162, 207),
+                       base_tritan = rgb(198, 63, 40);
+        const nvn_tex t = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        const nvn_tex small = texture(kPool + (40u << 20), 64, 64, NVN_FORMAT_RGBA8, ++serial);
+        for (uint64_t i = 0; i < small.L.size / 4; i++) memcpy(guest + small.gpu + i * 4, &patch, 4);
+        const auto present = [&](const int (&crop)[4]) {
+            Commands c;
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &t;
+            c.add(NOP_SET_RT, rt);
+            c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {200 / 255.0f, 60 / 255.0f, 40 / 255.0f, 1.0f}});
+            nvn_p_copy_tt x{};
+            x.src = &small, x.dst = &t, x.sr = {0, 0, 0, 64, 64, 1}, x.dr = {1280 - 64, 720 - 64, 0, 64, 64, 1};
+            c.add(NOP_COPY_T2T, x);
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            s.r->nvn_present(&t, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+        };
+        const int all[4] = {0, 0, 1280, 720};
+        const auto show = [&](const std::vector<MadeEffect>& e, int frames = 2) {
+            list_effects(e);
+            for (int i = 0; i < frames; i++) present(all);
+        };
+        const auto state = [](uint64_t id) {
+            std::lock_guard g(told_mu);
+            return told[id];
+        };
+        const auto is = [&](const char* what, bool right) {
+            if (right) return void(printf("output effects: %s: %08x, in the corner %08x\n", what, shown_at(8, 8), shown_at(1270, 710)));
+            printf("FAILED: output effects: %s: %08x %08x %08x, in the corner %08x; the first is told as %d (%s)\n", what, shown_at(8, 8),
+                   shown_at(639, 360), shown_at(640, 360), shown_at(1270, 710), state(1).state, state(1).why.c_str());
+            failures++;
+        };
+        const auto plain = [&] { return shown_at(8, 8) == base && shown_at(1270, 710) == patch && shown_at(1270, 8) == base && shown_at(8, 710) == base; };
+        present(all);
+        is("none", plain());
+        MadeEffect deutan = colour_vision(1, correct, 2);
+        show({deutan});
+        // (the patch is in the last corner alone: the picture is neither turned over nor moved)
+        const auto recoloured = [&](uint32_t b, uint32_t p) {
+            return near_to(shown_at(8, 8), b, 1) && near_to(shown_at(1270, 710), p, 1) && near_to(shown_at(1270, 8), b, 1) && near_to(shown_at(8, 710), b, 1) &&
+                   near_to(shown_at(1216, 656), p, 1) && near_to(shown_at(1215, 655), b, 1);
+        };
+        is("Colour vision", recoloured(base_deutan, patch_deutan) && state(1).state == GAME_PASS_RUNNING);
+        list_effects({colour_vision(1, correct, 3)}), present(all);
+        is("its param set", near_to(shown_at(8, 8), base_tritan, 1));
+        const int part[4] = {80, 20, 1280, 720};
+        list_effects({deutan}), present(part);
+        is("of a part of the game's texture", last_desc.Width == 1200 && last_desc.Height == 700 && near_to(shown_at(8, 8), base_deutan, 1) &&
+                                                  near_to(shown_at(1199, 699), patch_deutan, 1) && near_to(shown_at(1135, 635), base_deutan, 1));
+        deutan.split = 0.5f;
+        show({deutan});
+        is("a before/after line", shown_at(8, 8) == base && shown_at(639, 360) == base && near_to(shown_at(640, 360), base_deutan, 1) &&
+                                      near_to(shown_at(1270, 710), patch_deutan, 1));
+        deutan.split = -1.0f, deutan.when = GAME_OUT_NO_WORLD;
+        show({deutan}, 5);
+        is("for menus alone, in the world", plain() && state(1).state == GAME_PASS_WAITING);
+        world_drawn = 0;
+        show({deutan}, 2);
+        is("for menus alone, in one", recoloured(base_deutan, patch_deutan));
+        world_drawn = 1, deutan.when = GAME_OUT_ALWAYS;
+
+        // (uv from the picture's top left; a pass's image in half floats; the second input, the shader having no first)
+        MadeEffect by_uv = colour_vision(2, correct, 2);
+        GameOutStep second = made_step({});
+        second.ninputs = 2, second.inputs[0].from = GAME_OUT_FROM_PICTURE, second.inputs[1].from = GAME_OUT_FROM_STEP;
+        by_uv.steps.push_back({&kUvShader, {}, second});
+        show({by_uv});
+        is("a pass by its uv, of the pass before it", near_to(shown_at(0, 0), base_deutan & 0xFF0000, 1) && near_to(shown_at(1279, 0), (base_deutan & 0xFF0000) | 255, 1) &&
+               near_to(shown_at(0, 719), (base_deutan & 0xFF0000) | 255 << 8, 1) && near_to(shown_at(1279, 719), (patch_deutan & 0xFF0000) | 0xFFFF, 1));
+
+        // (the scan lines: a picture of one colour shows each line of a raster of 240 as three rows, the middle one the brightest)
+        const auto lines = [&] {
+            const auto row = [&](uint32_t y) {
+                int sum = 0;
+                for (uint32_t x = 400; x < 424; x++) sum += lit(shown_at(x, y));
+                return sum;
+            };
+            bool right = true;
+            for (uint32_t y = 330; y < 360; y += 3) right &= row(y + 1) * 10 > row(y) * 11 && row(y + 1) * 10 > row(y + 2) * 11 && row(y) > 24 * 40;
+            return right;
+        };
+        const auto blue = [&](uint32_t x, uint32_t y) {   // (the patch's colour and not the picture's: a mask darkens some texels)
+            int r = 0, b = 0;
+            for (uint32_t i = 0; i < 12; i++)
+                for (uint32_t k = 0; k < 12; k++) r += int(shown_at(x + i, y + k) & 255), b += int(shown_at(x + i, y + k) >> 16 & 255);
+            return b > r;
+        };
+        const struct {
+            const char* what;
+            const std::vector<uint32_t>& filter;
+            int style;
+        } filters[] = {{"the CRT filter, Lottes aperture grille", lottes, 1}, {"the CRT filter, Lottes consumer TV", lottes, 2},
+                       {"the CRT filter, Hyllian Fast", hyllian, 3}, {"the CRT filter, zfast CRT", zfast, 4}};
+        for (const auto& f : filters) {
+            show({crt(10 + f.style, raster, f.filter, f.style, 240)});
+            // (the curved screen leaves the corners black: what is sampled past the raster's edge)
+            const bool corner = f.style == 2 ? !lit(shown_at(0, 0)) && !lit(shown_at(1279, 719)) : blue(1250, 690) && !blue(1250, 20) && !blue(20, 690);
+            is(f.what, lines() && corner && state(10 + f.style).state == GAME_PASS_RUNNING);
+        }
+        const std::vector<uint32_t> filtered = last_picture;
+        show({crt(14, raster, zfast, 4, 240), deutan});
+        bool both = last_picture.size() == filtered.size() && !filtered.empty();
+        for (size_t i = 0; both && i < filtered.size(); i += 9973) both = abs(lit(filtered[i]) - lit(last_picture[i])) < 200;
+        is("the CRT filter, then Colour vision", both && last_picture != filtered && lines() && state(1).state == GAME_PASS_RUNNING && state(14).state == GAME_PASS_RUNNING);
+
+        // the Mods tab: a mod's effects listed, and the player's switch of one
+        LsEffectStatus row{};
+        show({deutan});
+        CHECK(s.r->renderer_effects("system/colour-vision", &row, 1) == 1 && row.state == GAME_PASS_RUNNING && row.on && row.player_on);
+        CHECK(s.r->renderer_effects("system/crt", &row, 1) == 0);
+        LsRendererAction act{};
+        act.size = sizeof act, act.layout = LS_CAPS_LAYOUT, act.kind = LS_ACTION_EFFECT, act.key = "system/colour-vision";
+        CHECK(s.r->renderer_action(&act) == 1);
+        show({deutan});
+        is("switched off by the player", plain() && state(1).state == GAME_PASS_WAITING);
+        CHECK(s.r->renderer_effects("system/colour-vision", &row, 1) == 1 && !row.player_on && row.why[0]);
+        act.on = 1;
+        CHECK(s.r->renderer_action(&act) == 1);
+        show({deutan});
+        is("switched on again", recoloured(base_deutan, patch_deutan));
+
+        // refused, each with its reason, the others drawn: images past a console's memory, and a shader that is none
+        MadeEffect big = crt(20, raster, zfast, 4, 240);
+        big.steps[0].out.size = GAME_OUT_SIZE_SCALE, big.steps[0].out.scale = 4.0f, big.steps[0].out.format = GAME_OUT_RGBA32F;
+        MadeEffect bad = colour_vision(21, correct, 2);
+        std::vector<uint32_t> broken = correct;
+        broken[0] ^= 1, bad.steps[0].words = &broken;
+        show({big, bad, deutan});
+        is("one too large, one of no shader, and one drawn", recoloured(base_deutan, patch_deutan) && state(20).state == GAME_PASS_UNSUPPORTED &&
+               state(20).why.find(" MB") != std::string::npos && state(21).state == GAME_PASS_STOPPED && !state(21).why.empty());
+        show({deutan}, 70);   // (long enough for its GPU time to be told and logged)
+        bool timed = false;
+        {
+            std::lock_guard g(said_mu);
+            for (const std::string& l : said) timed |= l.find("ms of GPU time a frame") != std::string::npos;
+        }
+        is("its GPU time", timed && state(1).us > 0);
+        show({});
+        is("none again", plain());
+    }
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {
@@ -970,6 +1239,21 @@ int main(int argc, char** argv) {
             else printf("FAILED: AMD FSR 3.1's frame generation: %s, %s, the made frame shows %08x and %08x, the game's %08x and %08x\n",
                         refused ? "refused" : ready ? "ready" : "no answer", made ? "made" : "none made", before_pixel[0], before_pixel[1],
                         last_pixel[0], last_pixel[1]), failures++;
+
+            // the mods' output effects over both, the made frame too (grey stays grey and this picture's colours do not)
+            const uint32_t uncorrected = last_pixel[0];
+            list_effects({colour_vision(30, correct, 2)});
+            for (int go = 0; go < 3; go++) {
+                s.r->nvn_submit_q(&hud_handle, 1, 1);
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            }
+            const auto same_colour = [](uint32_t a, uint32_t b) { return !((a ^ b) & 0xFFFFFF); };
+            const bool each = !same_colour(last_pixel[0], uncorrected) && same_colour(last_pixel[0], before_pixel[0]) && same_colour(last_pixel[1], before_pixel[1]);
+            if (each) printf("output effects: over a made frame %08x, over the game's %08x\n", before_pixel[0], last_pixel[0]);
+            else printf("FAILED: output effects: over a made frame %08x %08x, over the game's %08x %08x, without %08x\n", before_pixel[0], before_pixel[1],
+                        last_pixel[0], last_pixel[1], uncorrected), failures++;
+            list_effects({});
 
             // a picture shown smaller than the upscale's: its images are made once for it, not again in each frame
             const auto images_made = [&] {

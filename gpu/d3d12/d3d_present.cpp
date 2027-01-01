@@ -3,6 +3,7 @@
 // picture's size and format and DXGI stretches them to the window; the scaling pass (black bars, the aspect ratio, HDR) comes
 // with the first shaders (M2).
 #include "d3d_draw.h"
+#include "d3d_effects.h"
 #include "d3d_framegen.h"
 #include "d3d_options.h"
 #include "d3d_recorder.h"
@@ -594,11 +595,17 @@ static bool present_between(pass_image::Image& im, const mkwvk::PresentSourceRec
     const UINT i = swap->GetCurrentBackBufferIndex();
     ID3D12GraphicsCommandList* c = cmd();
     if (!c || !buffers[i]) return false;
-    std::vector<D3D12_RESOURCE_BARRIER> b;
-    pass_image::to(im, D3D12_RESOURCE_STATE_COPY_SOURCE, b), pass_image::flush_barriers(c, b);
-    barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
-    c->CopyResource(buffers[i].get(), im.res.get()), list_copied();
-    barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+    const auto state = [&](D3D12_RESOURCE_STATES s) {
+        std::vector<D3D12_RESOURCE_BARRIER> b;
+        pass_image::to(im, s, b), pass_image::flush_barriers(c, b);
+    };
+    // (the mods' output effects over it, as over the game's own)
+    if (!effects_on() || !effects_draw({im.res.get(), im.format, 0, 0, sw_w, sw_h, true, state}, buffers[i].get(), buffer_views[i], sw_format)) {
+        state(D3D12_RESOURCE_STATE_COPY_SOURCE);
+        barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
+        c->CopyResource(buffers[i].get(), im.res.get()), list_copied();
+        barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+    }
     menu_frame(buffers[i].get(), buffer_views[i], sw_format, sw_w, sw_h, r.w, r.h);
     const uint64_t gpu = cmd_flush();
     rec::settle();
@@ -616,7 +623,14 @@ static bool present_between(pass_image::Image& im, const mkwvk::PresentSourceRec
     return true;
 }
 
+/// Whether the part shown is all of a render target's first level: what reads it by 0 to 1 sees nothing else
+static bool whole_shown(const Target* t, const mkwvk::PresentSourceRect& r) {
+    const D3D12_RESOURCE_DESC d = desc_of(t->res.get());
+    return !r.x && !r.y && r.w == d.Width && r.h == d.Height;
+}
+
 void present(const nvn_tex* t, const int crop[4]) {
+    static std::atomic<bool> world_drawn{true};   // (the frame before drew the game's 3D world, as the host says)
     static FrameTrace trace = frame_trace_open();   // (RX_VK_FRAME_TRACE: replay_mu)
     xell_present_begins();   // (XeLL: the frame's simulation ends, its submission starts)
     // (at most RX_D3D12_FRAME_LATENCY frames queued, 2 by default: the swapchain's latency. Not with XeLL's latency reduction
@@ -663,6 +677,7 @@ void present(const nvn_tex* t, const int crop[4]) {
         const DXGI_FORMAT family = src ? swap_format_for(src->format) : DXGI_FORMAT_UNKNOWN;
         const bool picture = src && r.w && r.h && family != DXGI_FORMAT_UNKNOWN;
         diag_pass(Pass::present);
+        effects_present(world_drawn);
         FramegenPace pace;
         bool between = false;   // (a made frame was presented before the game's)
         int64_t blocked = 0;    // (the time the frame's presents waited)
@@ -678,7 +693,12 @@ void present(const nvn_tex* t, const int crop[4]) {
             const UINT i = swap->GetCurrentBackBufferIndex();
             ID3D12GraphicsCommandList* c = cmd();
             if (c && buffers[i]) {
-                if (shown) {
+                if (shown && effects_on() &&
+                    effects_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r),
+                                  [src](D3D12_RESOURCE_STATES s) { target_state(src, s); }},
+                                 buffers[i].get(), buffer_views[i], sw_format)) {
+                    // (the mods' output effects drew the picture into the buffer: d3d_effects.h)
+                } else if (shown) {
                     target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
                     barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
                     D3D12_TEXTURE_COPY_LOCATION to{}, from{};
@@ -831,9 +851,9 @@ void present(const nvn_tex* t, const int crop[4]) {
         xell_sleep();   // (XeLL: until it wants the next frame begun; then that frame's simulation starts)
     }
     // (main renamed wide_menus to wide_sides (v73): the host fills the ultrawide sides; this back end's own HUD does not
-    // read them yet, so the call only keeps the host's layout fresh)
+    // read them yet. Whether the frame drew the game's world is the next present's output effects')
     MkwVkWideSides sides{};
-    if (host->wide_sides) host->wide_sides(&sides);
+    if (host->wide_sides) host->wide_sides(&sides), world_drawn = sides.world != 0;
 }
 
 void frame_info(int64_t* p, int64_t* draws, int* width, int* height) {
