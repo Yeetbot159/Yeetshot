@@ -84,8 +84,9 @@ from the game.
 - **A tester's video of their Claude reading two Series S logs** (told to be of an occlusion test build): `d3d12_gpu_last.txt` there names the renderer `a3a3924`, which is nightly 4.4.0.195, from before every
   occlusion build. So that run says nothing about the occlusion culling. In it: the picture black from present 2 to 639, one compute pipeline made in 26 s and the replay standing still 16 s for it; later 5 to 20 s
   standstills. They prepare an issue with the full logs. **Next:** the program's key in the lines `is not made after` and `standing still`, and the app's version in `launcher.log`.
-- **GitHub's Windows job failed once on the merged tree, by its tests alone** (`test_renderer.cpp`, WARP): `#66`'s clear was cut by the scissor the occlusion test left (right since `#67`), and `#72`'s test wrote
-  its bytes where `#71`'s test had already opened the pool. Each has its own scissor and its own part of the pool now.
+- **GitHub's Windows job failed once on the merged tree, by its tests alone** (`test_renderer.cpp`, WARP): `#66`'s clear was cut by the scissor the occlusion test left (right since `#67`), and `#72`'s test used
+  a part of the pool that was zero when `#71`'s test opened it: zero 64 KB blocks get no copy on the GPU (`RX_D3D12_COPY_SKIP_ZERO`), so copies into one are the CPU's, late, as
+  without `RX_D3D12_GPU_COPIES`. That part is not zero from the start now, and the test says what it writes later. (A first fix, another part of the pool, did not help: run `53200223976`.)
 - **36 MB less memory on a console** (the owner: RAM and VRAM next). Worked out from the sizes, not measured on a console.
   - The GPU's ASTC decoder held 32 MB from the first texture on, where the logs show one texture of under 1 MB at a time: 4 MB at first now, larger only for a texture whose layer needs it,
     and on the CPU where that is refused (`d3d_astc_room.h`, `astc_room`, `astc_has_room`; `test_d3d12_astc_room.py`). A PC keeps its 32 MB.

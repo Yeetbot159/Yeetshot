@@ -108,6 +108,12 @@ int gpu_write(uint64_t at, const void* from, uint64_t n) {
     return memcpy(p, from, size_t(n)), 1;
 }
 std::vector<uint32_t> touched;   // (the pages the game's CPU wrote since the last collection, where a check says so)
+void wrote(uint64_t at, uint64_t n) {
+    for (uint64_t page = at >> 12; page <= (at + n - 1) >> 12; page++) touched.push_back(uint32_t(page));
+}
+// (the buffer copies' part of the pool: not zero as the pool is opened, by whichever check comes first. A pool's zero 64 KB blocks get no copy
+// on the GPU, and a game's buffer copy into one is the CPU's, late)
+constexpr uint64_t kCopies = kPool + 0x3e00000, kCopiesSize = 0x30000;
 int64_t collect_written(uint32_t** pages) {
     *pages = nullptr;
     if (touched.empty()) return 0;
@@ -694,6 +700,7 @@ int main(int argc, char** argv) {
     own_swapchain = argc > 2 && !strcmp(argv[2], "--own-swapchain");
     guest = static_cast<uint8_t*>(VirtualAlloc(nullptr, kWindow, MEM_RESERVE, PAGE_READWRITE));
     NEED(guest && VirtualAlloc(guest + kPool, kPoolsEnd - kPool, MEM_COMMIT, PAGE_READWRITE));
+    memset(guest + kCopies, 0xAB, kCopiesSize);
 
     // what the launcher's play() sets, then the console's limits: shader model 6.4, no GPU upload heap, copies of the pools,
     // no format casting
@@ -933,17 +940,14 @@ int main(int argc, char** argv) {
             NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
             return last_pixel[0];
         };
-        const auto wrote = [&] {
-            for (uint64_t p = tile.gpu >> 12; p <= (tile.gpu + tile.L.size - 1) >> 12; p++) touched.push_back(uint32_t(p));
-        };
         fill(from, 0xFF0000FF), fill(tile, 0);
         uint32_t drawn = frame(true);
         for (int k = 0; k < 7; k++) drawn = frame(false);
         uint32_t there;
         memcpy(&there, guest + tile.gpu, 4);
-        fill(tile, 0xFF00FF00), wrote();
+        fill(tile, 0xFF00FF00), wrote(tile.gpu, tile.L.size);
         const uint32_t moved = frame(false), again = frame(false);
-        fill(tile, 0), wrote();
+        fill(tile, 0), wrote(tile.gpu, tile.L.size);
         const uint32_t cleared = frame(false);
         const bool ok = drawn == 0xFF0000FF && there == 0xFF0000FF && moved == 0xFF00FF00 && again == moved && cleared == moved;
         printf("%sa tile moved over a drawn one: %08x drawn, %08x in memory, then %08x, %08x, and %08x as its memory is cleared\n", ok ? "" : "FAILED: ",
@@ -1835,8 +1839,7 @@ int main(int argc, char** argv) {
                                   0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
                                   0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
                                   0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
-        // (a part of the pool nothing used yet: of one in use the GPU has its copy, and no host says here what the CPU writes later)
-        const uint64_t at = kPool + 0x3e00000, from = at + 0x8000, used = at + 0x18000, on = at + 0x28000;
+        const uint64_t at = kCopies, from = at + 0x8000, used = at + 0x18000, on = at + 0x28000;
         constexpr uint64_t kBytes = 1024;
         nvn_prog prog{};
         prog.magic = 1, prog.nstage = 2, prog.serial = 5000;
@@ -1865,8 +1868,10 @@ int main(int argc, char** argv) {
         };
         const Way ways[] = {{from, false, "a copy within a pool"}, {kSecond + 0x100, false, "a copy from a pool the GPU has not used"},
                             {kThird + 0x100, false, "a copy from another pool"}, {from, true, "a clear"}};
-        // (all the game writes, before the first use: no host says here what the CPU writes later)
+        // (all the game writes)
+        memset(guest + from, 0, kCopies + kCopiesSize - from);
         for (const Way& w : ways) memcpy(guest + w.src, corners, kBytes);
+        wrote(kCopies, kCopiesSize);
         for (uint32_t i = 0; i < std::size(ways); i++) {
             const Way& w = ways[i];
             const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
