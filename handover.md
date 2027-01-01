@@ -41,8 +41,7 @@ from the game.
   `test_coverage_run`, `test_shader_module_guard`, `test_precompile_compute_guard`, `test_sandbox_refusals_windows` (Windows), `test_dlssg_fatal_end`,
   `test_checks_container`, and on a machine with AVX10 the six `test_cloth_*` (`invalid feature combination: +avx10.1-256`, this clang's warning about
   `-march=native`; they pass with `-Wno-invalid-feature-combination`, not with g++).
-  `test_lifter` stops at two old complaints: clippy's in `game/crates/content/src/ainb/add.rs:1086`, and `the_renderer_names_no_program_of_ours`
-  (widescreen mod), as the ray tracing files in `gpu/vk` name the fog's program `1a7482c0ec9991ea` and always have; `cargo test --no-fail-fast` runs the rest. `test_pipeline_tour` can fail in the full run and passes alone.
+  `test_pipeline_tour` can fail in the full run and passes alone.
 - **A renderer file's compile errors show here** with MinGW and a clone of microsoft/DirectX-Headers (`$H` its `include`): `x86_64-w64-mingw32-g++ -std=c++20 -fsyntax-only -w -fpermissive
   -I $H -I $H/directx -I gpu/d3d12 -I gpu -I gpu/vk -I gpu/vk/compat -I host -I . gpu/d3d12/<file>.cpp`. Errors about `rpcndr.h`, `assert_reports_` and
   `operator|(D3D12_RESOURCE_STATES` are the headers', not ours. The nightly is still the real build.
@@ -70,6 +69,10 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **Three checks that failed for no fault of the code pass again.**
+  - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
+  - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.
+  - `test_mesh_fallback_capacity` still fails 2 of 6, on purpose (the table above): the owner's to decide.
 - **Series S `v4.4.0.193` log fixes, Xbox UWP crash capture for issue #61, and owner's 3,769 shared pipelines.**
   - Read owner's Series S `v4.4.0.193` logs: handle-table fix confirmed in logs (`handle tables: 6 of 384 elements are the game's`, feedback copies `4–56` in 5 s down from up to `17,314`); large copied pool `0x1068744000-0x1071cda000` held `70.8 of 149.6 MB` zeros; both OOM crashes (`00:48` and `00:52`, `5,117 MB`) happened when 3 huge compute pipelines (`102`, `117`, `144 KB`) were compiling/stuck and a 4th (`77–95 KB`) started at level 0 (`pressure_making` ignored `slow` at level 0), plus 5 `refused 60 KB` hits inside `translate_into` at level 3; `build.log` (`v4.3.0.180`) showed `ld.lld` failing try 1 (`Not enough space`) and try 2 (`undefined symbol`) before succeeding on try 3 (`784 MB`, `201s`).
   - `gpu/d3d12/d3d_copy_pools.h`, `gpu/d3d12/d3d_memory.cpp`: skip all-zero 64 KB blocks inside `MEM_COMMIT` spans of `>= 16 MB` copied pools (`RX_D3D12_COPY_SKIP_ZERO`, default `1`), coalescing to at most 64 runs and setting `zero_skipped`/`parts`/`fill_at=hi`; `committed_end(..., skip_zero)` stops read-only binds from re-copying zero tails while CPU writes still open blocks on demand.
@@ -153,7 +156,6 @@ from the game.
   (`host/hos_setjmp.c`), threads and fibers (`host/hos_thread.c`), opened files (`host/romfs.c`, `host/nn_fs.c`), message queues, all of Rust's allocations
   (`longshot-rs/src/lib.rs`), through `hos_memory_wait` in `host/mkw_glue.c`. **Not** the sync objects' tables (`host/nn_os_sync.c`): they grow under locks that
   every wake takes. Tests: `test_setjmp_context` (failed before), `test_host_alloc_wait`. Not run on a console.
-- `tests/test_lifter.py` fails here on a clippy complaint in `game/crates/content/src/ainb/add.rs:1086` (a newer clippy than the project's), not on a fault.
 - Asked by the owner: a **Recommended** button (launcher, Graphics tab) and a start with the same settings: the 3D at 50 %, 640x360 of 1280x720
   (`xbox/app/profiles.cpp` `series_s`, `settings.cpp` `recommend`, `launcher.cpp` `kRecommended`; `xbox/app/test/test_app.cpp`). In Dev Mode a Series X on Auto gets
   them too; the Series X mode keeps 75 %. The logs say the processor is the limit, so little more speed is expected; not measured on a console.
