@@ -23,8 +23,9 @@ a = p.parse_args()
 
 texture = (ROOT / "gpu/d3d12/d3d_texture.cpp").read_text(encoding="utf-8")
 draw = (ROOT / "gpu/d3d12/d3d_draw.cpp").read_text(encoding="utf-8")
-# (pipe_again only asks, and waits for nothing)
-if draw.replace("memory_there(pipeline_bytes(pe->bytes), 0)", "", 1).count("memory_there(") or draw.count("pipeline_memory(") != 3 or draw.count("if (!pipeline_memory(") != 3:
+# (pipe_again and a masked clear only ask, and wait for nothing: a clear with no memory for its pipeline is tried again at the next)
+asks = ("memory_there(pipeline_bytes(pe->bytes), 0)", "memory_there(pipeline_bytes(vertex.p.stages[0].dxil.size() + fs.p.stages[0].dxil.size()), 0)")
+if any(draw.count(s) != 1 for s in asks) or draw.count("memory_there(") != len(asks) or draw.count("pipeline_memory(") != 3 or draw.count("if (!pipeline_memory(") != 3:
     raise SystemExit("FAIL: a pipeline is not guarded by pipeline_memory() (d3d_draw.cpp)")
 
 gets = ("return pipe_again(it->second.get());", 2), ("return st_pipes_memo++, pipe_again(pe);", 1), ("job_push(pipe_job(pe, [pe, d", 2)

@@ -79,6 +79,8 @@ from the game.
   - Fixed while merging: a masked clear's pipeline and a texture-to-buffer copy's buffer were made without asking for the memory (on a Series S at its limit that can close the app); the texture packs' decode
     thread read an image the replay may have freed; with `RX_D3D12_GPU_COPIES` a copy of the GPU's could overtake a texture's rows or an occlusion count the CPU writes late; an indirect draw leaves its
     occlusion count unknown, so the object stays. Tests: `test_d3d12_clear_rect`, `test_d3d12_texels_back`, `test_d3d12_texture_packs`; each of the five was broken on purpose and caught.
+  - Two checks failed in the whole suite and are fixed: `test_d3d12_pool_parts` did not compile, on main too (`uint64_t{16}` in `d3d_pressure.h`, from `b6a74775`), and `test_d3d12_pipeline_memory` did not know
+    the masked clear's own question for memory.
   - Read in the source alone: the shaders' stamp is the same (`test_d3d12_shader_stamp`), so players keep their shaders.
 - **Occlusion culling is in the default branch, OFF by default** (the owner asked for it). `xbox-occlusion-test` merged in; the launcher's row, the reset and the ini default to OFF.
   - Found on the way and fixed, for main's black scenes too: only targets our own count of the memory refused were noted. One the **driver** refuses, or with no free view, was not: the depth target
