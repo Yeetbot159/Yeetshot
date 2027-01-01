@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Share your pipelines
+    url: https://github.com/Yeetbot159/Yeetshot/issues/60
+    about: Attach pipelines_to_share.txt to a comment on issue 60, not a new issue. The next nightly's Precompile then makes them for everybody.
+  - name: Documentation
+    url: https://docs.yeetshot.com
+    about: How to install, build, update and play.
+  - name: Ask in Discord
+    url: https://discord.gg/magicbean
+    about: "The channel #dev-dx12. Questions and talk; a problem you want fixed still needs an issue."

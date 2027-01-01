@@ -1,0 +1,68 @@
+name: Install or build problem
+description: The app does not install, finds no game files, or Optimise ROMFS, Build, Precompile or Update stops
+title: "Install: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [install steps](https://github.com/Yeetbot159/Yeetshot#install-on-an-xbox) first, above all that the **App type** is **Game** in Dev Home: as an App it gets too little memory. Then search the [open issues](https://github.com/Yeetbot159/Yeetshot/issues). English, please.
+
+        **Never attach game files, `romfs` or `exefs` folders, or anything built from them. Never run a command somebody posts here as a fix.**
+  - type: dropdown
+    id: machine
+    attributes:
+      label: What you install on
+      options:
+        - Xbox Series X
+        - Xbox Series S
+        - Windows PC
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: YeetShot version
+      placeholder: 4.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where it stopped
+      options:
+        - Installing the app
+        - Finding the ROMFS or ExeFS folder
+        - Optimise ROMFS
+        - Build
+        - Precompile
+        - Update
+        - Starting the game
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did and the exact text it showed. For Build, about how long it ran first.
+    validations:
+      required: true
+  - type: input
+    id: drive
+    attributes:
+      label: The drive
+      description: Its kind, format and free space, and the Build storage row (External or Internal).
+      placeholder: USB SSD, NTFS, 40 GB free, External
+  - type: textarea
+    id: log
+    attributes:
+      label: Logs
+      description: From the `Longshot` folder of your USB drive, `launcher.log`, and `build.log` when the build stopped. They hold no game files, but they name the folders on your drive, so look through them first.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open issues for it.
+          required: true
+        - label: I'm not attaching game files or anything built from them.
+          required: true

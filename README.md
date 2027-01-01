@@ -69,7 +69,7 @@ and no console report has come back yet.
 | Title screen, menus, opening movies | Works. Series S reports give 44 to 120 frames a second there |
 | Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one run lasted 112 minutes without a crash, mostly at about 37 pictures a second, and at 10 to 18 once the memory was nearly full. **Full memory is the main problem now**: textures stay away, the game gets slow, and it can close ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [44](https://github.com/Yeetbot159/Yeetshot/issues/44), [45](https://github.com/Yeetbot159/Yeetshot/issues/45)) |
 | Great Deku Tree | **Works, roughly.** Players have been inside on both consoles, and on a Series S one finished it. It can be very dark until its textures arrive, and on a Series X a later build crashed while loading it ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [42](https://github.com/Yeetbot159/Yeetshot/issues/42), [43](https://github.com/Yeetbot159/Yeetshot/issues/43)) |
-| Hyrule Field | **Reached once.** A player got out of the forest to it on a Series S. How well it runs there is not reported yet |
+| Hyrule Field | **Reached, and very slow.** Series S reports give 5 to 12 frames a second there, and one run closed with the memory full after 78 minutes ([48](https://github.com/Yeetbot159/Yeetshot/issues/48), [59](https://github.com/Yeetbot159/Yeetshot/issues/59)). Changes for both are in 4.3.0 and the nightlies after it, not confirmed on a console |
 | Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Both times it ended seconds after the same large shader was due to be ready. That is a suspicion, not proof ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
 | The whole game, start to finish | Nobody has reported it |
 
@@ -81,7 +81,8 @@ and no console report has come back yet.
   late the first time. They are kept for the next start. **Precompile** makes them before you play. The console's graphics driver has to
   get them ready again after each start, and on the consoles tried so far that cannot be saved: press Precompile each time you open YeetShot.
 - **Direct3D 12 does not answer the game's occlusion queries.** The game asks the GPU what is hidden and gets no real answer, so it
-  draws more than it has to. A few kinds of texture copies are left out and counted in the log.
+  draws more than it has to. A few kinds of texture copies (a texture into a buffer, and some that scale or change the format) are
+  left out and counted in the log.
 - **AMD FSR 1 and FSR 3.1 with Direct3D 12, no DLSS, XeSS or FSR 4.** From 4.1.0 on, FSR 1 draws the picture up to its full size, and
   FSR 3.1 and its frame generation can be turned on. AMD gives FSR 4 for the Xbox only as part of Microsoft's kit for registered
   developers. DLSS, XeSS and ray tracing belong to the Vulkan renderer, on a PC.
