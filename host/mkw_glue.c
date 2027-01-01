@@ -459,7 +459,7 @@ static DWORD WINAPI ran_out_main(void *unused) {
 }
 #endif
 
-static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
+static void log_crash_details(EXCEPTION_POINTERS *info, int restart) {
     record_exception(info);
     EXCEPTION_RECORD *rec = info->ExceptionRecord;
     const uint64_t rip = info->ContextRecord->Rip;
@@ -470,8 +470,10 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
         GetModuleFileNameA(mod, name, MAX_PATH);
     const char *base = strrchr(name, '\\');
     const uint64_t addr = rec->NumberParameters > 1 ? rec->ExceptionInformation[1] : 0;
-    hos_log("CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", rec->ExceptionCode,
-            rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 1 ? "write" : "read",
+    const char *op = rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 1   ? "write"
+                     : rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 8 ? "exec"
+                                                                                      : "read";
+    hos_log("CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", rec->ExceptionCode, op,
             (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
             (unsigned long long)(rip - (uint64_t)mod));
     hos_log_flush();   /* (what crashed is kept even when the report below crashes in turn) */
@@ -545,9 +547,17 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     void hos_hostcall_stats(void);
     hos_hostcall_stats();   /* (HOS_HOSTCALL_STATS=1: the host calls made, and the last 256 of them) */
 #ifdef LONGSHOT_UWP
-    void hos_uwp_crashed(void);
-    hos_uwp_crashed();
+    if (restart) {
+        void hos_uwp_crashed(void);
+        hos_uwp_crashed();
+    }
+#else
+    (void)restart;
 #endif
+}
+
+static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
+    log_crash_details(info, 1);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -582,10 +592,19 @@ static DWORD WINAPI stats_after(void *p) {
 }
 
 /* heap corruption and fail-fast reports go to the process's end without reaching the unhandled filter: reported here
-   first (the backtrace is where the heap noticed, after the bad write) */
+   first (the backtrace is where the heap noticed, after the bad write). On Xbox UWP, SetUnhandledExceptionFilter is
+   bypassed for hardware exceptions too, so log them here without forcing restart in case SEH catches one */
 static LONG CALLBACK report_fatal(EXCEPTION_POINTERS *info) {
     const DWORD code = info->ExceptionRecord->ExceptionCode;
-    if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);
+    if (code == 0xC0000374 || code == 0xC0000409) {
+        log_crash_details(info, 1);
+    }
+#ifdef LONGSHOT_UWP
+    else if (code == 0xC0000005 || code == 0xC000001D || code == 0xC0000094 || code == 0xC0000096 || code == 0xC00000FD) {
+        static volatile LONG seen = 0;
+        if (InterlockedIncrement(&seen) <= 4) log_crash_details(info, 0);
+    }
+#endif
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
