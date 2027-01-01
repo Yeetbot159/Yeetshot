@@ -32,9 +32,11 @@ def block(text, marker):
 def source_contract():
     glue = (ROOT / "host/mkw_glue.c").read_text(encoding="utf-8")
     threads = (ROOT / "host/hos_thread.c").read_text(encoding="utf-8")
-    report = block(glue, "static LONG WINAPI report_crash(")
+    report = block(glue, "static void log_crash_details(")   # (what report_crash, the unhandled filter, and report_fatal both write)
     assert report.index("record_exception(info);") < report.index("GetModuleHandleExA(")
-    assert 'if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);' in glue
+    assert "log_crash_details(info, 1);" in block(glue, "static LONG WINAPI report_crash(")
+    fatal = " ".join(block(glue, "static LONG CALLBACK report_fatal(").split())
+    assert "if (code == 0xC0000374 || code == 0xC0000409) { log_crash_details(info, 1); }" in fatal
     assert 'SetUnhandledExceptionFilter(report_crash);' in glue
     assert 'AddVectoredExceptionHandler(1, commit_on_touch);' in glue
     for line in ('CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx',

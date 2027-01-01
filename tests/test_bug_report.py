@@ -164,7 +164,11 @@ def wiring():
     listed = re.findall(r'"([A-Z]+_)"', re.search(r"const PREFIXES: \[&str; \d+\] = \[([^\]]*)\]", report).group(1))
     check(listed == allowed, "the report lists switches by %s, longshot_env.txt takes %s" % (listed, allowed))
     form = (ROOT / ".forgejo" / "ISSUE_TEMPLATE" / "1-game-problem.yml").read_text(encoding="utf-8")
-    check(not (ROOT / ".github" / "ISSUE_TEMPLATE").exists(), "the GitHub issue forms are back beside Forgejo's")
+    # (this fork's own forms, for the console: no link of the game's fills them in, and each says what must never be attached)
+    for own, kept in (("1-game-problem.yml", "crash dump"), ("2-install-or-build-problem.yml", "game files")):
+        text = (ROOT / ".github" / "ISSUE_TEMPLATE" / own).read_text(encoding="utf-8")
+        check("Never attach game files" in text and kept in text, "GitHub's %s does not say what never to attach" % own)
+    check("github.com" not in report, "the report's link goes to GitHub, whose form has other fields")
     for label in ("Longshot version", "Where in the game", "Graphics card and driver version", "CPU, RAM and operating system",
                   "Changes from the defaults", "longshot_log.txt", "Screenshots or video"):
         check("label: " + label + "\n" in form, "the issue form has no field " + label)

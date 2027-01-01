@@ -72,6 +72,7 @@ from the game.
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
 - **`RX_D3D12_COPY_SKIP_ZERO` has its row in `gpu/vk/switches.def`** (branch `krzysztof/switch-row`): it is read since `ddd0762`, and without the row `test_switch_table` failed on every pull request.
+  Three more failed there: `test_crash_record` and `test_sampler_stack_walk` looked for the crash report in `report_crash`, which `ddd0762` moved to `log_crash_details`, and `test_bug_report` forbade the GitHub issue forms.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

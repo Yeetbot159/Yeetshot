@@ -41,7 +41,7 @@ def sources():
     need('"NtQueryInformationThread"' in stack and "tbi.teb->StackLimit" in stack and "tbi.teb->StackBase" in stack,
          "the walked thread's stack is not taken from its TEB")
     # (each walk steps through it, on the right stack)
-    walks = (("static LONG WINAPI report_crash(", "const StackRange stack = own_stack();", "unwind_step(&ctx, stack)"),
+    walks = (("static void log_crash_details(", "const StackRange stack = own_stack();", "unwind_step(&ctx, stack)"),
              ("static DWORD WINAPI sample_thread(void *p)", "thread_stack(th)", "unwind_step(&ctx, stack)"),
              ("static DWORD WINAPI sample_all_thread(void *p)", "thread_stack(th[i])", "unwind_step(&ctx, stack)"))
     for marker, stack_of, call in walks:
@@ -61,7 +61,7 @@ def compiled(cc, src):
         print("skip the compile: %s builds for %s, not Windows" % (cc, target.strip()))
         return
     start = src.index("typedef struct { uint64_t lo, hi; } StackRange;")
-    end = src.index("static LONG WINAPI report_crash(")
+    end = src.index("static void log_crash_details(")
     unit = "#include <stdint.h>\n#include <windows.h>\n" + src[start:end].replace("#endif", "") + (
         "int walk(CONTEXT *c) { return unwind_step(c, own_stack()) + unwind_step(c, thread_stack(GetCurrentThread())); }\n")
     with tempfile.TemporaryDirectory() as tmp:
