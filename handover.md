@@ -4,12 +4,12 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 01:59 UTC)
+## Where things stand (2027-01-01, 04:44 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
 - Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
-- Nightly: **4.4.0.192** (`5e174472`, run `53070421827`), all 6 jobs passed, 4 assets checked; copied to CodeFloe (`53072329056`) and website updated (`53072329026`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
+- Nightly: **4.4.0.194** (`4a1301d0`, run `53087488547`), all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,368,815 bytes, includes 3,269 shared pipelines from issue 60 comment `8271018844`); copied to CodeFloe (`53089975391`) and website updated (`53089975405`). Previous nightly was **4.4.0.193** (`4a1301d0`, run `53072740153`, CodeFloe `53074517789`, website `53074517738`). `xbox/RELEASE.md` stays at `v4.4.1.0` for the next nightly.
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
-- The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
+- The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines. Issue 60 was updated after 4.4.0.194 picked up 3,269 pipelines from `cainhofilho2018-blip`.
 
 ## Open
 | What | Known | Next step |
@@ -28,7 +28,7 @@ from the game.
 | Issue 47 (and 43): the linker stands still | Not a slow drive: it was the console's own. 4.3.0 only works around it | The `build.log` lines about it: how far it came, the memory it held |
 | Owl without a body in Hyrule Field (the owner's video) | Large shaders waited for memory without end; changed in 4.3.0 | The owner sends that run's `longshot_log.txt` and says which build it was |
 | White grass blades; `tests/test_mesh_fallback_capacity.py` fails 2 of 6 cases | On purpose: the records buffer is 32 MB here, 128 MB in Longshot, to save a console's memory (`emit_spirv.h`, `MESH_FALLBACK_RECORD_WORDS`). It fits 381,300 records of the blades; 1.02 million were measured at Grass distance 4x. The default, Game's, should stay well under it | Ask a player with white grass for that setting. Then decide with the owner: no 4x on a console, or a larger buffer for the grass alone |
-| Shared pipelines (the owner's wish): [issue 60](https://github.com/Yeetbot159/Yeetshot/issues/60) | Players **attach** `pipelines_to_share.txt` to a comment there (the owner wants the file, not pasted text). Every package build takes the files in by itself (`release.yml`, "Take in the pipelines players shared"), which has not run with a real attachment yet: if it can't be fetched, the build goes on without it | After the first file is attached, read that step's log (`comment N of NAME: X pipelines, Y of them new`). To keep lists for good, commit what `gather` wrote where attachments can be fetched. Then a log with `other players shared` and the memory after it |
+| Shared pipelines (the owner's wish): [issue 60](https://github.com/Yeetbot159/Yeetshot/issues/60) | Players **attach** `pipelines_to_share.txt` to a comment there (the owner wants the file, not pasted text). Every package build takes the files in by itself (`release.yml`, "Take in the pipelines players shared"). **First real attachment worked in nightly 4.4.0.194** (run `53087488547`): `comment 8271018844 of cainhofilho2018-blip: 3269 pipelines, 3269 of them new`, packed as `longshot_d3d12_pipelines.txt` | To keep lists for good, commit what `gather` wrote where attachments can be fetched. Wait for a log with `other players shared` and the memory after it |
 | Freezing while Precompile can't save pipelines | On one Series X the driver refuses to save them | `launcher.log` lines with `shared memory:` and about saving, from other consoles |
 | Security, all low or accepted | `crypto-bigint` 0.5.5 through `p256`, unmaintained crates, pillow 13.0.0, the website's build tools | Update them when upstream allows it |
 
@@ -60,6 +60,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Nightlies 4.4.0.193 and 4.4.0.194 verified; first real shared-pipeline attachment gathered on issue #60.**
+  - Nightly `v4.4.0.193` (`4a1301d0`, run `53072740153`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,113 bytes); CodeFloe (`53074517789`) and website (`53074517738`) succeeded.
+  - Issue Watch Check #1 (`02:18:20Z`): 0 new issues or comments. Check #2 (`04:18:25Z`): comment `8271018844` on issue #60 by `cainhofilho2018-blip` attaching `pipelines_to_share.txt`.
+  - Dispatched nightly `v4.4.0.194` (`4a1301d0`, run `53087488547`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,368,815 bytes), CodeFloe (`53089975391`) and website (`53089975405`) succeeded. `"Take in the pipelines players shared"` logged: `comment 8271018844 of cainhofilho2018-blip: 3269 pipelines, 3269 of them new`, packed as `longshot_d3d12_pipelines.txt`. Replied on issue #60 (comment `8273285962`).
 - **Nightly 4.4.0.192 verified; Batch 5 `pool_grow` locking and `folder_bytes` error-check fixes.**
   - Nightly `v4.4.0.192` (`5e174472`, run `53070421827`): all 6 jobs passed, 4 assets checked (`Longshot.msix` 253,321,447 bytes, `LongshotXbox.cer` 784 bytes, `SHA256SUMS` 162 bytes, `SHA256SUMS.sig` 96 bytes); CodeFloe (`53072329056`) and website (`53072329026`) succeeded.
   - `gpu/d3d12/d3d_memory.cpp`: move the `gone->subs` erase loop inside `std::unique_lock lk(opened_mu)` in `pool_grow()` so it cannot race with `pool_spans()`. Test: `test_d3d12_pool_parts.py` (added lock-order check, verified with break-on-purpose check).
