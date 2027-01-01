@@ -28,7 +28,8 @@ bool start() {
     rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     void* p = nullptr;
     const D3D12_RANGE all{0, (SIZE_T)rd.Width};
-    if (!device_ok(dev.dev->CreateQueryHeap(&qd, IID_PPV_ARGS(heap.put())), "CreateQueryHeap (the game's occlusion queries)") ||
+    if (!memory_room(rd.Width * 2, "the game's occlusion queries") ||
+        !device_ok(dev.dev->CreateQueryHeap(&qd, IID_PPV_ARGS(heap.put())), "CreateQueryHeap (the game's occlusion queries)") ||
         !device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                     IID_PPV_ARGS(counts.put())),
                    "CreateCommittedResource (the game's occlusion queries)") ||

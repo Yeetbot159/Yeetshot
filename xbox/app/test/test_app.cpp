@@ -1275,6 +1275,7 @@ int main() {
         CHECK(std::string(lx::skipped_threads(custom)) == "VibrationThread", "Rumble OFF: the vibration thread does not");
         custom.reclaim_zero = false;
         custom.split_sparse = false;
+        custom.occlusion_queries = false;
         custom.vram_log = true;
         custom.build_storage = "internal";
         const lx::AppSettings parsed = lx::parse_settings(lx::format_settings(custom));
@@ -1282,7 +1283,8 @@ int main() {
                   parsed.vram_budget_mb == 512 &&
                   parsed.tex_budget_mb == 32 && parsed.max_rt_dim == 1600 && parsed.max_vol_dim == 256 &&
                   parsed.max_vol_depth == 64 && parsed.hard_limit_mb == 4800 && parsed.skip_title && parsed.skip_movies &&
-                  !parsed.reclaim_zero && !parsed.split_sparse && parsed.vram_log && parsed.build_storage == "internal",
+                  !parsed.reclaim_zero && !parsed.split_sparse && !parsed.occlusion_queries && parsed.vram_log &&
+                  parsed.build_storage == "internal",
               "launcher.ini round-trips all Graphics and Advanced tuning settings");
         lx::AppSettings reset = parsed;
         lx::reset_tuning_defaults(reset);
@@ -1290,7 +1292,8 @@ int main() {
                   reset.rt_pool_mb == 0 && reset.vram_budget_mb == 0 && reset.tex_budget_mb == 512 &&
                   reset.max_rt_dim == 1024 && reset.shadow_res == 1024 && reset.hard_limit_mb == 5024 &&
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
-                  reset.split_sparse && !reset.skip_movies && !reset.vram_log && reset.build_storage == "internal",
+                  reset.split_sparse && reset.occlusion_queries && !reset.skip_movies && !reset.vram_log &&
+                  reset.build_storage == "internal",
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");
     }
 
