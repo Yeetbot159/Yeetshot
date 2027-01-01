@@ -33,8 +33,12 @@ def need(ok, why):
 
 
 TEST = r'''
+#include <algorithm>
+#include <cstdint>
+@KEEP@
 #include "d3d_target_age.h"
 using namespace d3d;
+static_assert(pressure_pool_keep(0, 96 << 20) == 96 << 20 && pressure_pool_keep(1, 96 << 20) == 16 << 20 && pressure_pool_keep(1, 8 << 20) == 8 << 20);
 static_assert(replaced_unused(false, 0, 0) == 60 && replaced_unused(true, 0, 0) == 8);
 static_assert(replaced_unused(false, 5024, 0) == 8 && replaced_unused(false, 5024, 1) == 4 && replaced_unused(true, 5024, 3) == 4);
 static_assert(released_soft(0) == 0 && released_soft(1) == 180 && released_soft(2) == 0 && released_soft(3) == 0);
@@ -43,7 +47,9 @@ int main() {}
 '''
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / "a.cpp"
-    src.write_text(TEST, encoding="utf-8")
+    pressure = (D3D / "d3d_pressure.h").read_text(encoding="utf-8")
+    keep = "constexpr uint64_t kPoolPressedMb = 32;\n" + block(pressure, "inline uint64_t pressure_pool_keep(int level, uint64_t most) {").replace("inline", "constexpr", 1)
+    src.write_text(TEST.replace("@KEEP@", keep), encoding="utf-8")
     head = (D3D / "d3d_target_age.h").read_text(encoding="utf-8").replace("inline uint64_t", "constexpr uint64_t")
     (Path(d) / "d3d_target_age.h").write_text(head, encoding="utf-8")
     subprocess.run([a.cxx, "-std=c++20", "-Wall", "-fsyntax-only", str(src)], check=True)
@@ -53,8 +59,7 @@ dead = block(tex, "void targets_dead(uint64_t now, uint64_t done, const uint64_t
 need(re.search(r"kept_for = replaced_unused\([^;]*memory_limit_mb\(\), memory_level\(\)\)", dead) and "now - y->used_present >= kept_for" in dead,
      "a replaced target is kept as long near the limit as with room")
 need("single || x->size >= y->size" in dead, "fully overwritten multi-mip/array targets are not reclaimed")
-need("pool_trim(pressure_pool_keep(hlevel, pool_most()), pressure_pool_presents(hlevel, kPoolPresents));" in tex and
-     "level == 1 ? (std::min)(most, uint64_t{16} << 20) : most" in (ROOT / "gpu/d3d12/d3d_pressure.h").read_text(encoding="utf-8"), "idle render-target pool is not trimmed at soft memory pressure")
+need("pool_trim(pressure_pool_keep(hlevel, pool_most()), pressure_pool_presents(hlevel, kPoolPresents));" in tex, "idle render-target pool is not trimmed at soft memory pressure")
 press = block(tex, "void targets_pressure(int64_t present)")
 soft = press[press.index("const uint64_t soft = released_soft(hlevel);"):]
 pick = soft.index("if (soft && fin_idle && now >= (uint64_t)x->released_present + soft")
