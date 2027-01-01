@@ -4,10 +4,10 @@ What was done last, what is open and how to go on, for whoever continues: a pers
 (newest entry on top of the log, "Open" kept true, in the same commit as the work). This repository is public: no keys, no personal details, nothing made
 from the game.
 
-## Where things stand (2027-01-01, 00:18 UTC)
+## Where things stand (2027-01-01, 00:51 UTC)
 - Branch `xbox-series-5gb` is the default branch, and the only one to push to. No pull requests unless the owner asks.
-- Stable: **4.3.0** (`xbox-v4.3.0`, commit `5419fd97`). **4.4.0** (`xbox-v4.4.0`) is being built from this commit (`xbox/RELEASE.md`).
-- Nightly: **4.3.0.188** (`bc584fe6`, run `53058662563`), all jobs passed and its 4 assets verified; CodeFloe in-place update (`53060720097`) succeeded (`xbox-nightly copied`).
+- Stable: **4.4.0** (`xbox-v4.4.0`, commit `807d9191`, run `53062513778`), all 6 jobs passed, 4 assets and checksums checked; copied to CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website updated (`53064556970`).
+- Nightly: `xbox/RELEASE.md` bumped to `v4.4.1.0` for the first post-4.4.0 nightly. Previous nightly was **4.3.0.188** (`bc584fe6`, run `53058662563`).
 - **No console has confirmed what is new in 4.3.0 or after.** Never say a fix works before a tester has said so.
 - The testers were told about 4.3.0 on issues 45 and 47, about 4.3.0.180 on issue 48 and about 4.3.0.186 on issues 45 and 60. Issue 59 was told about 4.3.0.187 and asked for three log lines.
 
@@ -60,6 +60,14 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Stable 4.4.0 verified; `xbox/RELEASE.md` bumped to `v4.4.1.0`; Batch 1 + Batch 2 bug fixes.**
+  - `xbox-v4.4.0` (`807d9191`, run `53062513778`): all 6 jobs passed, all 4 assets checked (`Longshot.msix`, `LongshotXbox.cer`, `SHA256SUMS`, `SHA256SUMS.sig`); CodeFloe (`53064557102`, `xbox-v4.4.0 copied`) and website (`53064556970`) succeeded.
+  - `gpu/d3d12/d3d_copy_pools.h`: retry `third()` for tracked `written` and `large` ranges when `drop()` or `retired()` frees base pages after hitting `cap` (`cap_hit`, `retry_third`). Test: `test_d3d12_copy_pools.py`.
+  - `gpu/d3d12/d3d_texture.cpp`: on `CreateCommittedResource` `E_OUTOFMEMORY` in `tex_make()`, record `no_room.refused(...)` and `slot.reset()` instead of leaving a dead `res == nullptr` entry. Test: `test_d3d12_target_room.py`.
+  - `gpu/d3d12/d3d_pipestore.cpp`: keep the store lock across a second `file_open()` after a trial pass (`static int lock = -2; if (lock != 1) lock = cache_lock(path);`). Test: `test_d3d12_store_trial.py`.
+  - `host/nn_fs.c`: `add_extra()` uses `hos_xrealloc()` instead of unchecked `realloc()`. Test: `test_host_alloc_wait.py`.
+  - `scripts/romfs-optimise/{compress_all_models,compress_extra_assets,bntx_downscale,bntx_ui_hq}.py`: guard `read_entry()` output with `is_zstd()` before `frame_info()`/`decompress()` (matching `compress_extra_assets.py:83`); in `bntx_ui_hq.py`, move `import zstandard as zstd` below `sys.path.insert(0, HERE)` so Python `-I` finds the bundled shim. Tests: `test_romfs_optimise.py` on Python 3.14 (`LONGSHOT_NEED_DECODER=1`).
+  - All fixes verified with break-on-purpose checks (fail when reverted, pass when restored). `tests/run_all.py` (7 suites) and `xbox/app/test/test_app.cpp` passed.
 - **Nightly 4.3.0.188 checked, CodeFloe confirmed, stable 4.4.0 started.** Run `53058662563` passed all jobs and published the 4 assets. CodeFloe run `53060720097`
   succeeded in place (`xbox-nightly copied`). `xbox/RELEASE.md` bumped to `v4.4.0.0` and stable release `xbox-v4.4.0` dispatched as asked by the owner.
 - **Work done for nothing at the memory limit (issue 59's logs).** 56,000 requests refused in 5 s, 1,600 a picture at 7 fps, each asked of the driver again; and

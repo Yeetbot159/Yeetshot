@@ -31,6 +31,9 @@ texture = (ROOT / "gpu/d3d12/d3d_texture.cpp").read_text(encoding="utf-8")
 frame = block(texture, "void textures_frame(int64_t present) {")
 if not "pressure_textures_go(tex_bytes, room_refused)" in frame or "room_refused = false;" not in frame:
     sys.exit("d3d_texture.cpp: textures_frame lets no texture go where something was refused")
+tex_make_body = block(texture, "Tex* tex_make(")
+if "if (hr == E_OUTOFMEMORY) no_room.refused(t->gpu, storage_end, work_clock()), slot.reset();" not in tex_make_body:
+    sys.exit("d3d_texture.cpp: tex_make leaves a dead slot or retries at once after CreateCommittedResource E_OUTOFMEMORY")
 
 CPP = r"""
 #include "d3d_pressure.h"

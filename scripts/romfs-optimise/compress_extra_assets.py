@@ -150,8 +150,11 @@ def main():
         f = get_file()
         raw_zs = read_entry(f, offset, size, stored, zstd_flag)
         try:
-            did, _ = frame_info(raw_zs)
-            dec = dicts.decompress(raw_zs, max_output_size=1 << 30)
+            if is_zstd(raw_zs):
+                did, _ = frame_info(raw_zs)
+                dec = dicts.decompress(raw_zs, max_output_size=1 << 30)
+            else:
+                did, dec = 0, raw_zs
         except Exception as exc:
             return ("skip_dec", rel, 0, 0, str(exc))
         passes = args.ui_passes if rel.lower().startswith("ui/") else args.other_passes

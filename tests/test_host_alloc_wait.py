@@ -95,6 +95,9 @@ def check_sites():
     #  give memory back among them)
     if "hos_xcalloc(" not in block((ROOT / "host/nn_os_sync.c").read_text(encoding="utf-8"), "static void queue_init("):
         raise SystemExit("FAIL: a message queue's buffer is not waited for")
+    add_extra = block((ROOT / "host/nn_fs.c").read_text(encoding="utf-8"), "static void add_extra(")
+    if "hos_xrealloc(" not in add_extra or re.search(r"\b(malloc|calloc|realloc)\(", add_extra):
+        raise SystemExit("FAIL: add_extra in host/nn_fs.c reallocates without hos_xrealloc")
 
 
 def main():

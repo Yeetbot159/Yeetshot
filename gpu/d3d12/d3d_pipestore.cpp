@@ -201,7 +201,8 @@ void file_open() {
     const int mb = std::max(env_int("RX_D3D12_PIPELINE_STORE_MB", 4096), 1);
     // (on trial another translator's file starts again: its shaders are asked for no more, and would keep the room from the new ones)
     const std::string path = cache_file("longshot_d3d12_pipelines.bin");
-    const int lock = cache_lock(path);
+    static int lock = -2;
+    if (lock != 1) lock = cache_lock(path);   // (once held: a second trial pass would be refused by its own lock)
     if (!lock) return logf("d3d12: the pipeline store: another Longshot uses %s (its lock is held): off for this run", path.c_str());
     if (lock < 0) logf("d3d12: the pipeline store: %s.lock does not open: the file is used without its lock", path.c_str());
     const int64_t t0 = work_clock();

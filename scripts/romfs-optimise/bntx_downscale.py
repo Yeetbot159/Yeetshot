@@ -23,7 +23,7 @@ import console_progress
 import ui_shrink
 import zstandard as zstd
 from compress_extra_assets import parse_index, read_entry
-from hookymod.zs import frame_info
+from hookymod.zs import frame_info, is_zstd
 
 # format high byte ((fmt >> 8) & 0xFF) -> bytes per 4x4 block
 BLOCK_BYTES = {
@@ -326,10 +326,13 @@ def main():
             else:
                 f = get_file()
                 raw_zs = read_entry(f, src_or_off, size, stored, zstd_flag)
-            did, _ = frame_info(raw_zs)
-            if did != 0:
-                return ("skip_dict", rel, 0, 0, 0, 0, 0)
-            dec = zstd.ZstdDecompressor().decompress(raw_zs, max_output_size=1 << 30)
+            if is_zstd(raw_zs):
+                did, _ = frame_info(raw_zs)
+                if did != 0:
+                    return ("skip_dict", rel, 0, 0, 0, 0, 0)
+                dec = zstd.ZstdDecompressor().decompress(raw_zs, max_output_size=1 << 30)
+            else:
+                dec = raw_zs
             is_ui = rel.lower().startswith("ui/")
             out_dec, changed = downscale_bntx(dec, is_ui=is_ui)
             if out_dec is None:

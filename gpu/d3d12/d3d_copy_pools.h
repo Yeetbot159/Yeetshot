@@ -165,6 +165,7 @@ public:
     /// rest, with the game's pool freed, dropped
     void drop(const uint8_t* c, uint64_t n) {
         const Front lk(*this);
+        bool freed = false;
         const auto in = [&](const Run& r) { return r.c >= c && r.c < c + n; };
         for (size_t i = 0; i < old.size();) {
             if (!in(*old[i])) {
@@ -172,7 +173,7 @@ public:
                 continue;
             }
             bring(*old[i]);
-            free_bases(*old[i]);
+            if (free_bases(*old[i])) freed = true;
             old.erase(old.begin() + (std::ptrdiff_t)i);
         }
         for (auto it = runs.begin(); it != runs.end();) {
@@ -181,9 +182,10 @@ public:
                 continue;
             }
             flag(*it->second, false);
-            free_bases(*it->second);
+            if (free_bases(*it->second)) freed = true;
             it = runs.erase(it);
         }
+        if (freed && cap_hit) retry_third();
     }
 
     /// Work recorded for fence value `value` may write [lo, hi). One thread at a time (the replay's: a draw's written views, most of
@@ -246,13 +248,14 @@ public:
         {
             std::lock_guard lk(mu);
             passed = std::max(passed, value);
+            bool freed = false;
             for (size_t i = 0; i < old.size();) {
                 if (old[i]->until > value) {
                     i++;
                     continue;
                 }
                 bring(*old[i]);
-                free_bases(*old[i]);
+                if (free_bases(*old[i])) freed = true;
                 old.erase(old.begin() + (std::ptrdiff_t)i);
             }
             due.clear();
@@ -266,6 +269,7 @@ public:
                 else due.push_back({lo, hi});
                 it = it->second < value ? written.erase(it) : std::next(it);
             }
+            if (freed && cap_hit) retry_third();
         }
         for (const auto& [lo, hi] : due)
             for (uint64_t p = lo; p < hi; p += kSlice) {
@@ -395,13 +399,23 @@ private:
     void third(uint64_t lo, uint64_t hi) {
         each(lo, hi, [&](Run& r, uint64_t p) {
             auto& b = r.base[(p - r.lo) / kPage];
-            if (b || bases + kPage > cap) return;
+            if (b) return;
+            if (bases + kPage > cap) {
+                cap_hit = true;
+                return;
+            }
             b = std::make_unique<uint8_t[]>(kPage);
             // (the copy, not guest memory: a word the CPU wrote since the last collection still has to go across)
             std::memcpy(b.get(), r.c + (p - r.lo), kPage);
             bases += kPage;
             flag(p, true);
         });
+    }
+    /// Re-try third copies for tracked ranges once retiring or dropping freed base pages (mu held)
+    void retry_third() {
+        cap_hit = false;
+        for (const auto& [range, last] : written) third(range.first, range.second);
+        for (const Marked& m : large) third(m.lo, m.hi);
     }
     /// What the GPU wrote in page p, if anything (whether it did), to guest memory: which is not looked at otherwise, as what the
     /// CPU wrote there comes with the collection of its writes
@@ -440,9 +454,11 @@ private:
             }
         }
     }
-    void free_bases(Run& r) {
+    bool free_bases(Run& r) {
+        bool freed = false;
         for (auto& b : r.base)
-            if (b) b.reset(), bases -= kPage;
+            if (b) b.reset(), bases -= kPage, freed = true;
+        return freed;
     }
     void flag(Run& r, bool on) {
         for (uint64_t p = r.lo; p < r.hi; p += kPage)
@@ -472,6 +488,7 @@ private:
     std::array<Marked, 256> marked{};                // (mark's: the ranges marked last)
     std::atomic<int> waiting{0};
     std::atomic<uint64_t> bases{0};
+    bool cap_hit = false;
     const uint64_t cap;
     const HeldAt held_at;
     std::atomic<std::atomic<uint64_t>*> flags[kChunks]{};

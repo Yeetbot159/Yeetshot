@@ -354,6 +354,57 @@ with tempfile.TemporaryDirectory() as tmp:
           "a texture packed with the game's dictionary is read from the .nup and made smaller: %s" % (ran.stdout + ran.stderr)[-300:])
     ran, made = from_nup("bad", zs.compress(b"no archive"))
     check(ran.returncode not in (0, None) and "ZsDic" in ran.stderr and not made.exists(), "with no dictionary to read the tool stops and says so")
+    import compress_all_models  # noqa: E402
+    pack_raw = pack.build()
+    nup_dec = Path(tmp) / "models_dec.nup"
+    nup_dec.write_bytes(zs.compress(pack_raw))
+    raw_zs_len = nup_dec.stat().st_size
+    dicts_dec, raw_by_id = compress_all_models._load_dicts_from_nup(
+        str(nup_dec), [("Pack/ZsDic.pack.zs", 0, len(pack_raw), raw_zs_len, 1)])
+    check(bool(raw_by_id) and bool(dicts_dec.by_id), "compress_all_models loads a dictionary pack already decompressed by the index")
+    # (zstd_flag=1: read_entry already decompressed the outer frame, yielding raw BNTX/FRES bytes)
+    raw_bntx = bntx([chain, other])
+    comp_bntx = zs.compress(raw_bntx)
+    nup_z1, idx_z1 = Path(tmp) / "z1.nup", Path(tmp) / "z1.idx"
+    nup_z1.write_bytes(comp_bntx)
+    z1_name = "ui/layout2archive/common.product.a.bntx.zs"
+    z1_rows = struct.pack("<QQQIHBB", 0, len(raw_bntx), len(comp_bntx), 0, len(z1_name), 1, 0)
+    z1_path = str(nup_z1).encode()
+    z1_head = bytearray(0x40)
+    z1_head[:4] = b"LSRI"
+    struct.pack_into("<II", z1_head, 4, 1, 1)
+    struct.pack_into("<Q", z1_head, 0x10, len(comp_bntx))
+    struct.pack_into("<II", z1_head, 0x38, len(z1_path), len(z1_name))
+    idx_z1.write_bytes((bytes(z1_head) + z1_path).ljust((0x40 + len(z1_path) + 7) // 8 * 8, b"\0") + z1_rows + z1_name.encode())
+    ran_z1 = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "compress_extra_assets.py"), str(idx_z1),
+                             str(Path(tmp) / "z1_out"), "--jobs", "1", "--ui-passes", "1"],
+                            capture_output=True, text=True, timeout=120)
+    z1_made = Path(tmp) / "z1_out" / z1_name
+    check(ran_z1.returncode == 0 and z1_made.exists() and textures(zstandard.ZstdDecompressor().decompress(z1_made.read_bytes())) == [(32, 32, "CD"), (64, 64, "FGH")],
+          "compress_extra_assets handles a .nup entry already decompressed by read_entry: %s" % (ran_z1.stdout + ran_z1.stderr)[-300:])
+    r_ds = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "bntx_downscale.py"), str(idx_z1),
+                           str(Path(tmp) / "z1_ds"), "--jobs", "1"],
+                          capture_output=True, text=True, timeout=120)
+    check(r_ds.returncode == 0 and "err=0" in r_ds.stdout and "ERR " not in r_ds.stdout,
+          "bntx_downscale handles a .nup entry already decompressed by read_entry: %s" % (r_ds.stdout + r_ds.stderr)[-300:])
+    ui_hq_src = (SCRIPTS / "bntx_ui_hq.py").read_text(encoding="utf-8")
+    check(ui_hq_src.index("sys.path.insert(0, HERE)") < ui_hq_src.index("import zstandard as zstd"),
+          "bntx_ui_hq.py inserts its folder on sys.path before importing zstandard")
+    ui_out, old_ui = io.StringIO(), (sys.stdout, sys.argv)
+    sys.stdout, sys.argv = ui_out, ["bntx_ui_hq.py", str(idx_z1), str(Path(tmp) / "z1_ui")]
+    try:
+        bntx_ui_hq.main()
+    finally:
+        sys.stdout, sys.argv = old_ui
+    check("SKIP " in ui_out.getvalue(),
+          "bntx_ui_hq handles a .nup entry already decompressed by read_entry: %s" % ui_out.getvalue()[-300:])
+    compress_all_models._FILE = open(nup_z1, "rb")
+    try:
+        res_m = compress_all_models._work(("x.bfres.zs", str(Path(tmp) / "z1_m.bfres.zs"), 0, len(raw_bntx), len(comp_bntx), 1))
+        check(res_m[0] == "skip_bfres",
+              "compress_all_models._work handles a .nup entry already decompressed by read_entry: %s" % (res_m,))
+    finally:
+        compress_all_models._FILE.close()
 
     lights = Path(tmp) / "lights/Tex"
     lights.mkdir(parents=True)

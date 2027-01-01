@@ -1888,14 +1888,15 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
         }
         D3D12_HEAP_PROPERTIES hp{};
         hp.Type = D3D12_HEAP_TYPE_DEFAULT;
-        if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                        IID_PPV_ARGS(x->res.put())),
-                       "CreateCommittedResource (a sampled texture)")) {
+        const HRESULT hr = dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                            IID_PPV_ARGS(x->res.put()));
+        if (!device_ok(hr, "CreateCommittedResource (a sampled texture)")) {
             static int logged;
             if (logged++ < 32)
                 logf("d3d12: (that texture: NVN format %#x as DXGI %d, target %d, %ux%ux%u, %u levels)", t->d.format, (int)f.res,
                      target, w, h, rd.DepthOrArraySize, levels);
             st_refused++;
+            if (hr == E_OUTOFMEMORY) no_room.refused(t->gpu, storage_end, work_clock()), slot.reset();
             return nullptr;
         }
         const D3D12_RESOURCE_ALLOCATION_INFO ai = allocation_of(rd);

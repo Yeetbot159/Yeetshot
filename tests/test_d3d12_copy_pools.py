@@ -127,6 +127,25 @@ int main() {
         wr(G, P, 5), s.collected(LO + P, LO + P + 1);
         CHECK(rd(C, P) == 5);
     }
+    {   // replacing a run while bases == cap: once the old run retires, the new copy regains its third copy (written and large)
+        for (int is_large = 0; is_large < 2; is_large++) {
+            const uint64_t len = is_large ? 100 * P : P;
+            CopyPools s(len);
+            std::vector<uint8_t> g(N), c1(N), c2(N);
+            s.add(LO, LO + N, g.data(), c1.data(), 1);
+            s.mark(LO, LO + len, 1);
+            CHECK(s.base_bytes() == len && s.shared(LO, LO + len));
+            s.add(LO, LO + N, g.data(), c2.data(), 2);
+            s.mark(LO, LO + len, 2);
+            CHECK(!s.shared(LO, LO + len));   // (old still holds the cap's bytes)
+            s.retired(2);
+            CHECK(s.base_bytes() == len && s.shared(LO, LO + len));   // (retired freed old: restored)
+            wr(c2, 0, 123);
+            s.retired(3);
+            if (is_large) s.step(len);
+            CHECK(rd(g, 0) == 123);
+        }
+    }
     {   // a copy over the end, then one over the middle, of another's range: what is left of that one stays in step
         CopyPools s(64 << 20);
         std::vector<uint8_t> g(N), c(N), e(N), m(N);
