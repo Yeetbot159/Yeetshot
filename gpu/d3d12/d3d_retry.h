@@ -58,6 +58,23 @@ public:
 private:
     std::atomic<bool> vain_{false};
 };
+/// When a pipeline there was no memory for is made after all: a second after it was skipped, and where there was still no room for one,
+/// none is looked at for a quarter of a second (each draw asks). One thread (replay_mu)
+class SkippedPipelines {
+public:
+    static constexpr int64_t kAgainNs = 1'000'000'000, kNoRoomNs = 250'000'000;
+    /// Whether one skipped at `skipped_at` is tried now. room(): whether there is memory for it, asked only when it is its time
+    template <class Room>
+    bool again(int64_t skipped_at, int64_t now, Room&& room) {
+        if (now - skipped_at < kAgainNs || now < next_) return false;
+        if (room()) return true;
+        next_ = now + kNoRoomNs;
+        return false;
+    }
+
+private:
+    int64_t next_ = 0;
+};
 /// (d3d_texture.cpp; a worker) Room for the driver to make a pipeline of so many bytes of DXIL, waited for. false: none left, skip compiling
 bool pipeline_memory(size_t dxil);
 

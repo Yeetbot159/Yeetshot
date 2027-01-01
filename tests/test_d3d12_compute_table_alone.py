@@ -54,9 +54,9 @@ for start in ("void mesh_batch_emit() {", "static bool mesh_one("):
     need("CsPush(" in part and not re.search(r"SetComputeRoot32BitConstants\(0, kPushWords, (x\.)?push,", part), start + " pushes the bit")
 for make in ("compute_pipe_make(", "Pipe* graphics_pipeline_keyed("):
     at = draw.index(make)
-    part = draw[at:draw.index("job_push([pe, d", at)]
+    part = draw[at:draw.index("job_push(pipe_job(pe, [pe, d", at)]
     need("program_endless(" in part, make + " asks for a pipeline the driver never finished")
-need(len(re.findall(r"job_push\(\[pe, d", draw)) == 2, "another pipeline made on a worker: is it left out too?")
+need(len(re.findall(r"job_push\(pipe_job\(pe, \[pe, d", draw)) == 2, "another pipeline made on a worker: is it left out too?")
 need(len(re.findall(r"if \(there && !device_there\(\)\)\s+pipeline_lost\(p?key, ns, shaders_mark\(", draw)) == 2,
      "a pipeline that took the driver with it is not named, nor left out at the next start")
 # (their writes: the search of the single storage buffers in a loop, compute stages' alone, the registers told so as well)
