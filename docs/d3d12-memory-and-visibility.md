@@ -123,13 +123,13 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   runs per report, the copies at a recording's end, the pool reads, the queue state) brought onto
   `d3d12_recorder`/`d3d12_replay`'s command stream, and it was not implemented and verified in the
   session that wrote this page.
-* **Some texture copies are left out** (`d3d_texture.cpp`), each counted and the first of a kind logged; the
-  600-present summary reports them (`copies: N made, M left out`). When this page was measured those were every
-  texture-to-buffer copy and every scaled one, 265 of 5,777 in a Market run, so a feature that reads one of those
-  buffers read stale data. Both are made now: a texture into a buffer
-  ([its page](d3d12.md#816-a-texture-copied-into-a-buffer), not tried in the game yet) and a scaled one between 2D
-  colour textures. What is still left out is named there and in the log. The Vulkan path leaves none of these out but
-  a decoded ASTC texture into a buffer.
+* **Texture-to-buffer copies are made since this page was first written** ([its page](d3d12.md#816-a-texture-copied-into-a-buffer)), not
+  tried in the game yet. What is still left out is named there and in the log (`skipped(6, ...)`).
+* **Scaled texture copies are made since this page was first written**, by a compute pass (`scaled_copy`, `shaders/scaled_copy.comp`),
+  but only from one 2D colour image into another. Those of a volume, of several layers, of multisampled, depth, integer or compressed
+  formats, and copies between formats of other families, are still left out (`skipped(7, ...)`, the reason in the log).
+
+The Market run of section 1, with neither kind made, counted 5,512 copies made and 265 left out. It was not counted again.
 
 ## 4. How the numbers were taken, and honesty notes
 
