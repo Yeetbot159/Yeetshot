@@ -2,6 +2,7 @@
 (gpu/vk/vk_draw.cpp sampler_make): at least so many times for a linear filter with mip levels, the game's own where it asks for more.
 Not for a texture that shows one level (the game's pictures it reads back: a slanted filter there takes texels across an object's
 edge), nor for a min / max sampler. A change of the row makes a stage's kept sampler table anew. The Xbox modes start with the game's own.
+And what the upscaler that draws adds to the mip bias of the game's world materials (docs/dev/reference/upscalers.md, texture LOD bias).
 
 Compiles the back end's own functions with stand-ins; no GPU, driver or game file:
 
@@ -76,7 +77,7 @@ int main() {
     game[6].aniso = 8;
     std::vector<D3D12_SAMPLER_DESC> s;
     const auto of = [&](uint32_t id, bool several, uint32_t times) {
-        samplers_of({sampler_key(h(id), false, several && times)}, times, s);
+        samplers_of({sampler_key(h(id), false, several && times)}, times, 0, s);
         return s[0];
     };
     for (uint32_t id = 1; id <= 6; id++) {   // (the row at the game's own: nothing changes, whatever the texture)
@@ -88,13 +89,32 @@ int main() {
     NEED(of(2, true, 0).MaxAnisotropy == 1 && of(2, true, 8).MaxAnisotropy == 8 && of(2, true, 8).Filter == 0x55);
     NEED(of(3, true, 16).MaxAnisotropy == 1 && of(4, true, 16).MaxAnisotropy == 1 && of(5, true, 16).MaxAnisotropy == 1);
     NEED(of(6, true, 4).MaxAnisotropy == 8);                  // (the game asks for more)
-    samplers_of({0u, sampler_key(0, true, false)}, 16, s);    // (no texture: the default samplers)
+    samplers_of({0u, sampler_key(0, true, false)}, 16, 0, s);    // (no texture: the default samplers)
     NEED(s[0].Filter == D3D12_FILTER_MIN_MAG_MIP_LINEAR && s[1].Filter == D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR);
     // (a stage's kept table: taken again while nothing moved, made anew for another anisotropy)
     const std::vector<uint32_t> keys{sampler_key(h(1), false, true)};
-    const uint32_t first = stage_samplers(stage, keys, 4, s);
-    NEED(stage_samplers(stage, keys, 4, s) == first && made == 1 && last[0].MaxAnisotropy == 4);
-    NEED(stage_samplers(stage, keys, 16, s) != first && made == 2 && last[0].MaxAnisotropy == 16);
+    const uint32_t first = stage_samplers(stage, keys, 4, 0, s);
+    NEED(stage_samplers(stage, keys, 4, 0, s) == first && made == 1 && last[0].MaxAnisotropy == 4);
+    NEED(stage_samplers(stage, keys, 16, 0, s) != first && made == 2 && last[0].MaxAnisotropy == 16);
+    // (the upscaler's mip bias, over the game's own where that is below 0 and nowhere else; part of what the kept table was made of)
+    game[1].lod_bias = -0.5f, game[2].lod_bias = 0.25f, game[3].lod_bias = NAN, game[4].lod_bias = -15.5f;
+    const auto biased = [&](uint32_t id) { samplers_of({sampler_key(h(id), false, false)}, 0, -1.25f, s); return s[0].MipLODBias; };
+    NEED(biased(1) == -1.75f && biased(2) == 0.25f && biased(3) == 0 && biased(4) == -16 && biased(5) == 0);
+    NEED(stage_samplers(stage, keys, 16, -1.25f, s) && made == 3 && last[0].MipLODBias == -1.75f);
+    NEED(stage_samplers(stage, keys, 16, -1.25f, s) && made == 3);
+    NEED(stage_samplers(stage, keys, 16, 0, s) && made == 4 && last[0].MipLODBias == -0.5f);
+    // (and its size: the game's -0.5 is for three quarters of the output. Auto is the full size on this back end)
+    namespace ur = mkwvk::upscaler_rows;
+    const auto adds = [](int drawing, int dlss, int percent, int offset) {
+        LsSettings v{};
+        v.dlss = dlss, v.dlss_lod_offset_centi = offset;
+        for (int k = 0; k < ur::kValues; k++) if (ur::percent(k) == percent) v.resolution = k;
+        return d3d::settings_lod_bias(v, drawing);
+    };
+    const auto near_to = [](float a, float b) { return std::abs(a - b) < 0.001f; };
+    NEED(near_to(adds(ur::FSR3, ur::FSR3, 0, 0), std::log2(1 / 0.75f) - 1) && near_to(adds(ur::FSR3, ur::FSR3, 50, 0), std::log2(0.5f / 0.75f) - 1));
+    NEED(near_to(adds(ur::FSR3, ur::FSR3, 50, 1), std::log2(0.5f / 0.75f)) && near_to(adds(ur::FSR3, ur::FSR3, 50, 51), std::log2(0.5f / 0.75f) - 0.5f));
+    NEED(adds(ur::GAME, ur::GAME, 50, 0) == 0 && adds(ur::XESS_AA, ur::XESS_AA, 50, 0) == 0 && adds(ur::XESS, ur::XESS, 0, 0) == 0);
     return 0;
 }
 '''
@@ -108,8 +128,8 @@ def main():
     assert "anisotropy_times(" in (D3D / "d3d_settings.h").read_text(encoding="utf-8"), \
         "the Anisotropic filtering row does not reach the samplers"
     tables = block(draw, "bool stage_tables(const State& s, const Stage& st, Tables* t) {")
-    assert "const uint32_t aniso = settings_anisotropy();" in tables
-    assert "sampler_key(h, d.is_depth, aniso && several)" in tables and "stage_samplers(st, skeys, aniso, samps)" in tables
+    assert "const uint32_t aniso = settings_anisotropy();" in tables and "const float bias = upscale_lod_bias(temporal_drawing());" in tables
+    assert "sampler_key(h, d.is_depth, aniso && several)" in tables and "stage_samplers(st, skeys, aniso, bias, samps)" in tables
     assert "view_levels(" in block(draw, "bool texture_view(const State&, uint32_t h,"), "a texture of one level is not told apart"
     modes = re.findall(r'\{\{"quality_preset".*?\}\}', (ROOT / "xbox" / "app" / "profiles.cpp").read_text(encoding="utf-8"), re.S)
     assert len(modes) == 2 and all('{"anisotropic_filtering", "0"}' in m for m in modes), "the Xbox modes start at the menu's 16x"

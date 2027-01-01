@@ -611,17 +611,22 @@ uint64_t committed_end(uint64_t lo, uint64_t hi, bool skip_zero = false) {
         }
         return last;
     }
-    std::vector<std::pair<uint64_t, uint64_t>> spans;
+    struct Span { uint64_t lo, hi; bool readable; };
+    std::vector<Span> spans;
     for (uint64_t a = lo; a < hi;) {
         MEMORY_BASIC_INFORMATION mi{};
         if (VirtualQuery(base + a, &mi, sizeof mi) != sizeof mi) break;
         const uint64_t end = (uint64_t)(static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize - base);
         if (end <= a) break;
-        if (mi.State == MEM_COMMIT) spans.push_back({a, std::min(end, hi)});
+        if (mi.State == MEM_COMMIT) {
+            const bool readable = mi.Protect != 0 && (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
+            spans.push_back({a, std::min(end, hi), readable});
+        }
         a = end;
     }
     for (size_t i = spans.size(); i-- > 0;) {
-        const auto [span_lo, span_hi] = spans[i];
+        const auto [span_lo, span_hi, readable] = spans[i];
+        if (!readable) return std::min(span_hi, hi);
         const uint64_t first_block = span_lo & ~(kOpenAlign - 1);
         const uint64_t last_block = (span_hi - 1) & ~(kOpenAlign - 1);
         for (uint64_t b = last_block;; b -= kOpenAlign) {
@@ -790,7 +795,8 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
                     const uint64_t r0 = (o->lo + (uint64_t)(q - p)) & ~(kOpenAlign - 1);
                     const uint64_t r1 = std::min(o->hi, (o->lo + (uint64_t)(r_end - p) + kOpenAlign - 1) & ~(kOpenAlign - 1));
                     if (r1 > raw_end) committed_raw += r1 - std::max(r0, raw_end), raw_end = r1;
-                    if (!drop_zeros) {
+                    const bool readable = mi.Protect != 0 && (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
+                    if (!drop_zeros || !readable) {
                         if (!runs.empty() && r0 <= runs.back().second + (256ull << 10))
                             runs.back().second = std::max(runs.back().second, r1);
                         else

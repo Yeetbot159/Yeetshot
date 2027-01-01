@@ -56,6 +56,8 @@ typedef DWORD(WINAPI *XInputSetStateFn)(DWORD, XINPUT_VIBRATION *);
 static volatile int motors_set;
 static DWORD WINAPI fake_motors(DWORD user, XINPUT_VIBRATION *v) { if (!user && v->wLeftMotorSpeed == 77) motors_set++; return ERROR_SUCCESS; }
 static XInputSetStateFn xinput_set = fake_motors;
+static DWORD(WINAPI *xinput_set_four)(DWORD, const uint16_t motors[4]);   /* (NULL: a PC) */
+int hos_pad_four(int slot, int use, int64_t now, uint16_t out[4]) { (void)slot, (void)use, (void)now, (void)out; return 0; }
 void hos_pad_motors(uint16_t out[2]) { out[0] = 77, out[1] = 0; }   /* (pad_sdl.c's: the game's vibration) */
 
 /* the game's thread, and what the fake XInput saw */
