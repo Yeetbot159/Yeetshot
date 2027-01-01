@@ -144,6 +144,9 @@ from the game.
     most, and the least counts, as for the other limits. The limits are the same.
   - `build-driver` `the_game_runs_with_the_saves_held_and_waits_for_an_edit_of_them`: a fault of the builder's. The lock on the saves was let go by
     closing its file, which a program started at that moment still had; it is unlocked now (`builder/crates/build-core/src/lock.rs`).
+- **What the menu reads on Direct3D 12 (branch `krzysztof/menu-facts`): the display's refresh and the upscaler that runs.**
+  - The frame generation rows give their advice by the refresh, Visual FPS target ends at it and names it, and the About page shows the vendor's line of the upscaler in use.
+  - Tested: `test_d3d12_menu_status.py`, and the values in `xbox/app/test/test_renderer.cpp`. **Not tested:** in the game or on a console.
 - **Three checks that failed for no fault of the code pass again.**
   - `test_fs_save_commit`: its stand-ins had no `hos_xrealloc`, which `host/nn_fs.c` calls since the allocations wait for memory (it did not link).
   - `test_lifter`: clippy's complaint in `game/crates/content/src/ainb/add.rs` (`needless_range_loop`), and the widescreen mod's `the_renderer_names_no_program_of_ours`, which now lets the four ray tracing files name the fog's program they always named, and no other file.

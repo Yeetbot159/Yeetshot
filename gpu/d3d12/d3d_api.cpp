@@ -233,7 +233,10 @@ int api_capabilities(LsCapabilities* out) {
     out->size = sizeof(LsCapabilities);
     out->layout = LS_CAPS_LAYOUT;
     const bool fsr3 = fsr3_state() != 3, xess = temporal_xess_runs(), made = fsr3 && fsr3fi_state() != 3;
-    out->generation = 1 + fsr3 + 2 * xess + 4 * made;
+    // (the display's refresh: the Frame generation rows' hints and Visual FPS target's choices go by it. In the generation too: a
+    // display that changes its mode has the rows read again)
+    out->refresh_mhz = (uint32_t)std::max(0, present_refresh_mhz());
+    out->generation = 1 + fsr3 + 2 * xess + 4 * made + ((uint64_t)out->refresh_mhz << 8);
     out->has = (fsr3 ? (uint32_t)LS_CAP_FSR3 : 0u) | (xess ? (uint32_t)LS_CAP_XESS | (uint32_t)LS_CAP_XESS_AA : 0u) |
                (made ? (uint32_t)LS_CAP_FSR3_FG | (uint32_t)LS_CAP_FRAMEGEN : 0u);
     out->framegen_most = made ? 1 : 0;
@@ -255,6 +258,8 @@ int api_renderer_status(LsRendererStatus* out) {
     out->render_state = mkwvk::ui_modal() ? HOS_RENDER_MENU_OPEN : 0;
     if (const LsSettings* s = settings_now()) out->fg_running = (uint8_t)std::clamp((int)s->frame_generation, 0, 2);
     out->fg_maker = framegen_making() ? 3 : 0;   // (vk_framegen.h FgMaker: FSR 3.1)
+    static_assert((int)mkwvk::upscaler_rows::FAMILY_FSR == LS_RUNNING_FSR && (int)mkwvk::upscaler_rows::FAMILY_XESS == LS_RUNNING_XESS);
+    out->upscaler = (uint8_t)mkwvk::upscaler_rows::family(temporal_drawing());   // (LS_RUNNING_*: the About page's line)
     settings_status(out);   // (the 3D's scale: the Render resolution and Upscaler rows)
     return 1;
 }
