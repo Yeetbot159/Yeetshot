@@ -29,6 +29,8 @@ bool options_xess();
 /// Its Native AA asked for: the row's Intel XeSS Native AA, or RX_VK_XESS=2 (and up) over the row (the render size then the
 /// output's: the anti-aliasing alone)
 bool options_xess_native();
+/// RX_VK_XESS=0: no XeSS in this run, Intel's library not loaded
+bool options_xess_never();
 /// AMD FSR 3.1 asked for: the Upscaler row, or RX_VK_FSR over it (0 never, 1 always), as on Vulkan (d3d_settings.cpp)
 bool options_fsr3();
 /// AMD FSR 3.1's frame generation asked for: the Frame generation row, or RX_VK_FSR_FG over it (d3d_settings.cpp)

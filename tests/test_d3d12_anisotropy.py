@@ -115,6 +115,8 @@ int main() {
     NEED(near_to(adds(ur::FSR3, ur::FSR3, 0, 0), std::log2(1 / 0.75f) - 1) && near_to(adds(ur::FSR3, ur::FSR3, 50, 0), std::log2(0.5f / 0.75f) - 1));
     NEED(near_to(adds(ur::FSR3, ur::FSR3, 50, 1), std::log2(0.5f / 0.75f)) && near_to(adds(ur::FSR3, ur::FSR3, 50, 51), std::log2(0.5f / 0.75f) - 0.5f));
     NEED(adds(ur::GAME, ur::GAME, 50, 0) == 0 && adds(ur::XESS_AA, ur::XESS_AA, 50, 0) == 0 && adds(ur::XESS, ur::XESS, 0, 0) == 0);
+    // (XeSS: the share its own row draws at, as it runs here while it draws)
+    NEED(near_to(adds(ur::XESS, ur::XESS, 50, 0), std::log2(0.5f / 0.75f)));
     return 0;
 }
 '''

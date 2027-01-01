@@ -196,6 +196,11 @@ from the game.
   - `host/nn_fs.c`: `add_extra()` uses `hos_xrealloc()` instead of unchecked `realloc()`. Test: `test_host_alloc_wait.py`.
   - `scripts/romfs-optimise/{compress_all_models,compress_extra_assets,bntx_downscale,bntx_ui_hq}.py`: guard `read_entry()` output with `is_zstd()` before `frame_info()`/`decompress()` (matching `compress_extra_assets.py:83`); in `bntx_ui_hq.py`, move `import zstandard as zstd` below `sys.path.insert(0, HERE)` so Python `-I` finds the bundled shim. Tests: `test_romfs_optimise.py` on Python 3.14 (`LONGSHOT_NEED_DECODER=1`).
   - All fixes verified with break-on-purpose checks (fail when reverted, pass when restored). `tests/run_all.py` (7 suites) and `xbox/app/test/test_app.cpp` passed.
+- **Direct3D 12, a PC: Intel XeSS can be chosen in the menu again. Not tried with Intel's library.**
+  - Since the old renderer rows went (`d3d_menu_stubs.cpp`), `options_xess` always said no and nothing asked `temporal_probe`, so the row never offered XeSS, and `RX_VK_XESS` did nothing. Both now follow the settings (`d3d_settings.cpp`), and `api_capabilities` asks for the library once. XeSS has its own Render resolution steps, its Native AA the full size.
+  - `temporal_retry` had no caller either: an upscaler that failed stayed out for the whole run. The Upscaler and Render resolution rows call it, as on Vulkan.
+  - Test: `test_d3d12_render_resolution.py` (g++ and clang++). XeSS Frame Generation and XeLL still have no row here.
+  - **Next:** a PC with `libxess.dll` beside the game and `RX_D3D12=1`: choose Intel XeSS, then its Native AA, then another upscaler.
 - **Nightly 4.3.0.188 checked, CodeFloe confirmed, stable 4.4.0 started.** Run `53058662563` passed all jobs and published the 4 assets. CodeFloe run `53060720097`
   succeeded in place (`xbox-nightly copied`). `xbox/RELEASE.md` bumped to `v4.4.0.0` and stable release `xbox-v4.4.0` dispatched as asked by the owner.
 - **Work done for nothing at the memory limit (issue 59's logs).** 56,000 requests refused in 5 s, 1,600 a picture at 7 fps, each asked of the driver again; and

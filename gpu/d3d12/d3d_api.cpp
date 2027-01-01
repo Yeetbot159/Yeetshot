@@ -232,6 +232,7 @@ int api_capabilities(LsCapabilities* out) {
     *out = LsCapabilities{};
     out->size = sizeof(LsCapabilities);
     out->layout = LS_CAPS_LAYOUT;
+    temporal_probe();   // (XeSS: looked for the first time the menu asks; offered from the answer on, the generation then another)
     const bool fsr3 = fsr3_state() != 3, xess = temporal_xess_runs(), made = fsr3 && fsr3fi_state() != 3;
     // (the display's refresh: the Frame generation rows' hints and Visual FPS target's choices go by it. In the generation too: a
     // display that changes its mode has the rows read again)
