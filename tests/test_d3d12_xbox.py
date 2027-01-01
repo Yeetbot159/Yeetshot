@@ -59,9 +59,11 @@ heap = block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {")
 need("D3D12_HEAP_TYPE_CUSTOM" in heap and "D3D12_MEMORY_POOL_L0" in heap, "d3d_draw.cpp: shared_heap needs a GPU upload heap")
 need(draw.count("= shared_heap();") == 2, "d3d_draw.cpp: the storage ring or the page table is not in shared_heap's memory")
 
-calls = re.findall(r"= (?:indirect \? )?inplace_buffer\(([^;]*)\)", draw)
-need(len(calls) == 4 and all(c.count(",") >= 3 for c in calls),
+calls = [line.split("inplace_buffer(", 1)[1] for line in draw.splitlines() if "inplace_buffer(" in line]
+need(len(calls) == 9 and all(c.count(",") >= 3 for c in calls),
      "d3d_draw.cpp: inplace_buffer is not told how many bytes are needed: a pool opened in parts may end inside them")
+need("inplace_buffer(a.ibuf, &at, &avail, indirect::kIndexRoom)" in draw,
+     "d3d_draw.cpp: an indirect draw's indices end where the open part of their pool does")
 
 shader = read("gpu/d3d12/d3d_shader.cpp")
 to_dxil = block(shader, "bool to_dxil(const std::vector<uint32_t>& spirv, dxil_spirv_shader_stage stage, Stage& st, std::string& why) {")

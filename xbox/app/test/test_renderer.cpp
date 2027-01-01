@@ -720,6 +720,106 @@ int main(int argc, char** argv) {
         if (begun) printf("the frame's other pipelines are begun at the first wait\n");
         else printf("FAILED: the frame's other pipelines are not begun at the first wait\n"), failures++;
     }
+    // the game's indirect draws: their counts and bases are words in its memory. One box covers the picture's middle, the other its last corner
+    {
+        const uint32_t place[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                                  0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                                  0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+        const uint32_t white[] = {0x00007802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R0, 1
+                                  0x00017802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R1, 1
+                                  0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
+                                  0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
+                                  0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+        const uint64_t at = kPool + 0x3a90000, corners = at + 0x8000, indices = at + 0x9000, args = at + 0xa000, counts = at + 0xb000;
+        nvn_prog prog{};
+        prog.magic = 1, prog.nstage = 2, prog.serial = 4100;
+        const auto stage = [&](int k, uint32_t type, const uint32_t* code, uint32_t n) {
+            MadeUp m(0);
+            uint8_t b[0x80 + sizeof white]{};
+            const uint32_t header = (type == 5 ? 2 : 1) | 3 << 5 | type << 10, bytes = 0x80 + n, all = 15;
+            memcpy(b, &header, 4), memcpy(b + 0x80, code, n);
+            if (type == 5) memcpy(b + 0x48, &all, 4);   // (it writes target 0's four channels)
+            for (const int o : {0x38, 0x40, 0x44}) memcpy(m.control + o, &bytes, 4);
+            memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+            const uint16_t which = uint16_t(k);
+            memcpy(m.control + 0x56, &which, 2);
+            const uint64_t here = at + uint64_t(k) * 0x4000;
+            memcpy(guest + here, m.control, sizeof m.control), memcpy(guest + here + 0x1000, b, sizeof b);
+            prog.sd[k] = {here + 0x1000, here};
+        };
+        stage(0, 1, place, sizeof place), stage(1, 5, white, sizeof white);
+        float corner[12][4];
+        uint16_t index[12];
+        for (int k = 0; k < 12; k++) {
+            const bool right = k % 6 == 1 || k % 6 == 2 || k % 6 == 4, top = k % 6 == 2 || k % 6 == 4 || k % 6 == 5;
+            const float v[4] = {k < 6 ? (right ? 0.5f : -0.5f) : right ? 1.0f : 0.6f, top ? 1.0f : -1.0f, 0.5f, 1};
+            memcpy(corner[k], v, sizeof v), index[k] = uint16_t(k % 6);
+        }
+        memcpy(guest + corners, corner, sizeof corner), memcpy(guest + indices, index, sizeof index);
+        struct Run {
+            bool indexed;
+            int max, stride, count;   // (count -1: no buffer with one)
+            bool middle, last;
+            const char* what;
+        };
+        const Run runs[] = {{false, 1, 16, -1, true, false, "one"}, {false, 2, 16, -1, true, true, "two"}, {false, 2, 48, 1, true, false, "two, a count of one"},
+                            {false, 2, 16, 0, false, false, "a count of none"}, {true, 2, 32, -1, true, true, "two, indexed"},
+                            {true, 2, 20, 1, true, false, "two, indexed, a count of one"}};
+        // (all of them before the first draw: no host says here what the CPU writes later, and the renderer may have a copy of the pool)
+        for (size_t i = 0; i < std::size(runs); i++) {
+            const Run& r = runs[i];
+            for (uint32_t k = 0; k < 2; k++) {
+                // (indexed: the second box by its base vertex; not: by its first vertex)
+                const uint32_t arrays[5] = {6, 1, k * 6, 0, 0xFFFFFFFF}, indexed[5] = {6, 1, 0, k * 6, 0};
+                memcpy(guest + args + i * 256 + k * uint64_t(r.stride), r.indexed ? indexed : arrays, r.indexed ? 20 : 16);
+            }
+            memcpy(guest + counts + i * 16, &r.count, 4);
+        }
+        for (size_t i = 0; i < std::size(runs); i++) {
+            const Run& r = runs[i];
+            const uint64_t here = args + i * 256, count = counts + i * 16;
+            const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+            Commands c;
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &shown;
+            c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {0, 0, 1, 1}});
+            c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 1280, 720}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 1280, 720});
+            c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+            const auto state = [&c](int kind, const auto& st) {
+                nvn_p_bind_state b{};
+                b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+                c.add(NOP_BIND_STATE, b);
+            };
+            nvn_poly_st filled{};
+            filled.mode = NVN_POLYGON_MODE_FILL;
+            state(4, filled), state(5, nvn_ds_st{}), state(2, nvn_chmask_st{15});
+            nvn_va_st attribute{};
+            attribute.fmt = NVN_FORMAT_RGBA32F;
+            nvn_p_bind_vattr va{0, 1, {}};
+            memcpy(&va.st[0], &attribute, 4);
+            nvn_p_bind_vbuf vb{};
+            vb.n = 1, vb.r[0].address = corners, vb.r[0].size = sizeof corner;
+            c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{16, 0}}}), c.add(NOP_BIND_VBUF, vb);
+            c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 3});
+            nvn_p_draw_indirect d{};
+            d.indexed = r.indexed, d.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, d.itype = 1, d.max = r.max, d.stride = r.stride;
+            d.ibuf = r.indexed ? indices : 0, d.indirect = here, d.count_addr = r.count < 0 ? 0 : count;
+            c.add(NOP_DRAW_INDIRECT, d);
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            const uint32_t want[2] = {r.middle ? 0xFFFFFFFF : 0xFFFF0000, r.last ? 0xFFFFFFFF : 0xFFFF0000};
+            bool ok = false;
+            for (int go = 0; go < 60 && !ok; go++) {   // (the first time its pipelines are made on another thread)
+                if (go) Sleep(20);
+                const int crop[4] = {0, 0, 1280, 720};
+                s.r->nvn_submit_q(&handle, 1, 1), s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                ok = last_pixel[0] == want[0] && last_pixel[1] == want[1];
+            }
+            printf("%san indirect draw, %s: %08x and %08x%s", ok ? "" : "FAILED: ", r.what, last_pixel[0], last_pixel[1], ok ? "\n" : "");
+            if (!ok) printf(", not %08x and %08x\n", want[0], want[1]), failures++;
+        }
+    }
     // a pass stores packed colours as 32-bit integers into an image of another format, as the game's does before its upscaler (RGB9E5
     // over the scene's R11G11B10F): what samples it next gets those colours. The second round stores over the first's
     {

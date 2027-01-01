@@ -61,6 +61,10 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **Direct3D 12: the game's indirect draws are drawn. They were left out, all of them. Not tried in the game, and not known whether it has any.**
+  - `d3d_draw_indirect.h`, `d3d_draw.cpp` (`draw_args_why`, `draw_args_take`, `draw_args_issue`), `NOP_DRAW_INDIRECT` in `d3d_replay.cpp`. What is still left out, and the switch (`RX_D3D12_NO_DRAW_INDIRECT`): [4.4](docs/d3d12.md#44-indirect-draws). A mesh draw with a count buffer stays left out, as in Vulkan's fallback.
+  - Tests: `test_d3d12_draw_indirect.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` draws two boxes so, with the real DLL under Wine (vkd3d-proton 2.14.1 on llvmpipe). That driver has no root constants from arguments: **programs that read the vertex's number are not tested anywhere**.
+  - **Next:** look in a game log for `d3d12: an indirect draw` and the `ops:` line's `indirect`. None: nothing of this matters.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.

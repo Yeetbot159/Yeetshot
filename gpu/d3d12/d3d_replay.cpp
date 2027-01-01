@@ -677,17 +677,22 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         if (!draw_mesh(q.s, q.color, q.depth, m)) skipped++, work.ops[kOpLeftOut]++;
         break;
     }
-    case NOP_DRAW_INDIRECT:   // (M3)
+    case NOP_DRAW_INDIRECT: {
         draws++;
         work.ops[kOpIndirect]++;
-        if (draw_log_on()) {   // (where its arguments are)
-            const auto d = payload_or_zero<nvn_p_draw_indirect>(h);
-            logf("d3d12: an indirect draw, program %llu: left out (%s, max %d, stride %d%s)%s", (unsigned long long)q.s.prog.serial,
-                 d.indexed ? "indexed" : "arrays", d.max, d.stride, d.count_addr ? ", a count" : "",
-                 q.render_enabled && !q.s.raster_discard ? "" : " (not drawn here either)");
-        }
-        if (q.render_enabled && !q.s.raster_discard) skipped++, work.ops[kOpLeftOut]++;
+        const auto d = payload_or_zero<nvn_p_draw_indirect>(h);
+        static int told = 0;   // (whether the game has any: nobody has seen one in a log yet)
+        if (told < 8 && ++told)
+            logf("d3d12: an indirect draw, program %llu: %s, primitive %d, at most %d, %d bytes apart%s", (unsigned long long)q.s.prog.serial,
+                 d.indexed ? "indexed" : "arrays", d.prim, d.max, d.stride, d.count_addr ? ", with a count" : "");
+        if (!q.render_enabled || q.s.raster_discard) break;
+        DrawArgs a;
+        a.prim = d.prim, a.indexed = d.indexed != 0, a.itype = d.itype, a.ibuf = d.ibuf, a.count = 1;
+        a.indirect = d.indirect, a.count_addr = d.count_addr, a.max = d.max, a.stride = d.stride;
+        diag_draws(q.color, q.depth);
+        if (!d.indirect || !draw(q.s, q.color, q.depth, a)) skipped++, work.ops[kOpLeftOut]++;
         break;
+    }
     case NOP_DISPATCH: {
         work.ops[kOpDispatch]++;
         const auto d = payload_or_zero<nvn_p_dispatch>(h);
@@ -1101,7 +1106,7 @@ void translate_ahead() {
                 case NOP_SET_RT:
                     if (const auto* rt = payload<nvn_p_set_rt>(h)) target_formats_ahead(*rt, &a.targets);
                     break;
-                case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_MESH:   // (an indirect draw is left out: M3)
+                case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_MESH: case NOP_DRAW_INDIRECT:
                 case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT: {
                     AheadOp o;
                     if (h->op == NOP_DISPATCH || h->op == NOP_DISPATCH_INDIRECT) o.kind = AheadOp::kDispatch;
@@ -1109,6 +1114,9 @@ void translate_ahead() {
                     else if (h->op == NOP_DRAW) {
                         const auto d = payload_or_zero<nvn_p_draw>(h);
                         o.draw.prim = d.prim, o.draw.count = d.count, o.draw.instances = d.instances;
+                    } else if (h->op == NOP_DRAW_INDIRECT) {
+                        const auto d = payload_or_zero<nvn_p_draw_indirect>(h);
+                        o.draw.prim = d.prim, o.draw.count = 1, o.draw.indexed = d.indexed != 0, o.draw.itype = d.itype;
                     } else {
                         const auto d = payload_or_zero<nvn_p_draw_idx>(h);
                         o.draw.prim = d.prim, o.draw.count = d.count, o.draw.instances = d.instances;
