@@ -23,6 +23,15 @@ inline int settings_scale(const LsSettings& s) {
     return (int)((float)ur::twelfths((float)percent / 100.0f) * 10000.0f / 12.0f + 0.5f);
 }
 
+/// What the upscaler that draws adds to the mip bias of the game's world materials, by the Vulkan back end's rule
+/// (upscaler_rows.h upscale_lod_bias_for). drawing: its value of the Upscaler row (temporal_drawing; GAME: none, 0). Auto is the full size
+/// here (settings_scale), not the three quarters the rule takes it for
+inline float settings_lod_bias(const LsSettings& s, int drawing) {
+    const int set = s.dlss_lod_offset_centi;   // (0 Auto, -1; else n - 1 hundredths of a step below 0: vk_draw.cpp upscale_lod_bias)
+    const float offset = set > 0 ? std::clamp(-(float)(set - 1) / 100.0f, -3.0f, 0.0f) : -1.0f;
+    return mkwvk::upscaler_rows::upscale_lod_bias_for(drawing, settings_scale(s), offset);
+}
+
 /// The Anisotropic filtering row's value as so many times (0: the game's own), as the Vulkan back end's anisotropy_row
 inline uint32_t anisotropy_times(int row) {
     constexpr uint32_t times[] = {0, 2, 4, 8, 16};
@@ -38,6 +47,8 @@ bool game_aa_off();
 bool options_upscaler_off();
 /// The Anisotropic filtering row's now (anisotropy_times; no snapshot yet: the game's own)
 uint32_t settings_anisotropy();
+/// (replay_mu) settings_lod_bias of the settings now (RX_VK_UPSCALE_LOD_BIAS=0: 0)
+float upscale_lod_bias(int drawing);
 /// The status's part the rows decide: the 3D's scale, which the host gives the game (host/nn_vi.c realtime_step), and the 3D's
 /// size at each Render resolution value
 void settings_status(LsRendererStatus* out);
