@@ -38,6 +38,7 @@ using namespace d3d;
 static_assert(replaced_unused(false, 0, 0) == 60 && replaced_unused(true, 0, 0) == 8);
 static_assert(replaced_unused(false, 5024, 0) == 8 && replaced_unused(false, 5024, 1) == 4 && replaced_unused(true, 5024, 3) == 4);
 static_assert(released_soft(0) == 0 && released_soft(1) == 180 && released_soft(2) == 0 && released_soft(3) == 0);
+static_assert(released_console(0, 0) == 0 && released_console(5024, 0) == 600 && released_console(5024, 1) == 0 && released_console(5024, 2) == 0);
 int main() {}
 '''
 with tempfile.TemporaryDirectory() as d:
@@ -51,10 +52,14 @@ tex = re.sub(r"//[^\n]*", "", (D3D / "d3d_texture.cpp").read_text(encoding="utf-
 dead = block(tex, "void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64])")
 need(re.search(r"kept_for = replaced_unused\([^;]*memory_limit_mb\(\), memory_level\(\)\)", dead) and "now - y->used_present >= kept_for" in dead,
      "a replaced target is kept as long near the limit as with room")
+need("single || x->size >= y->size" in dead, "fully overwritten multi-mip/array targets are not reclaimed")
+need("hlevel == 1 ? std::min<uint64_t>(pool_most(), 16ull << 20)" in tex, "idle render-target pool is not trimmed at soft memory pressure")
 press = block(tex, "void targets_pressure(int64_t present)")
 soft = press[press.index("const uint64_t soft = released_soft(hlevel);"):]
 pick = soft.index("if (soft && fin_idle && now >= (uint64_t)x->released_present + soft")
 need("!target_bound(x.get())" in soft[pick:pick + 160] and "gone.push_back(x.get());" in soft[pick:pick + 220], "a bound target is let go, or none is")
 need(pick < soft.index("continue;", pick) < soft.index("idle.push_back(x.get())"), "a target is let go twice")
+need("released_console(memory_limit_mb(), hlevel)" in soft and "if (console_idle && fin_idle && now >= (uint64_t)x->released_present + console_idle && !target_bound(x.get()))" in soft,
+     "finalized idle targets on memory-limited consoles are not reclaimed at level 0")
 need(soft.index("for (Target* y : gone)") < soft.index("if (over && !idle.empty())"), "those picked are not let go")
 print("PASS: near the console's memory limit the render targets nothing needs any more go sooner")

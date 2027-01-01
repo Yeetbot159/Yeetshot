@@ -784,7 +784,7 @@ Opened* open_pool(uint64_t lo, uint64_t hi) {
         static const bool skip_zero = env_int("RX_D3D12_COPY_SKIP_ZERO", 1) != 0;
         if (split_sparse || copy) {
             const uint64_t pool_sz = o->hi - o->lo;
-            const bool drop_zeros = copy && skip_zero && pool_sz >= (16ull << 20);
+            const bool drop_zeros = copy && skip_zero && pool_sz >= (4ull << 20);
             std::vector<std::pair<uint64_t, uint64_t>> runs;
             uint64_t comm_sum = 0, committed_raw = 0, raw_end = 0;
             for (uint8_t* q = p; q < p + pool_sz;) {

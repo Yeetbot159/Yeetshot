@@ -197,10 +197,9 @@ private:
             if (show) notes.push_back(s);
             if (notes.size() > 14) notes.erase(notes.begin());
             about = about_locked();
-            if (romfs >= 0 && romfs < int(romfs_folders.size()) && !romfs_folders[romfs].drive_root.empty())
-                log = romfs_folders[romfs].drive_root / "Longshot" / "launcher.log";
-            else if (!local_folder.empty())
-                log = local_folder / "launcher.log";
+            const fs::path drive = romfs >= 0 && romfs < int(romfs_folders.size()) ? romfs_folders[romfs].drive_root : fs::path{};
+            const fs::path dir = lx::log_folder(drive, local_folder, tuning.log_storage);
+            if (!dir.empty()) log = dir / "launcher.log";
         }
         if (log.empty()) return;
         if (log.native().size() < 520) {
@@ -226,18 +225,19 @@ fs::path gpu_diary() { return lx::shader_cache_folder(local_folder) / "d3d12_gpu
 // A game that crashed: its report is saved, and the page shows the pop-up of it. now: it is still there, with no picture to come
 // copy_mb: what the console's copy of it took of the app's own storage, or 0
 void crash_shown(const std::string& version, const std::string& status, bool now, uint64_t copy_mb = 0) {
-    fs::path base, log;
+    fs::path log_dir, log;
     uint64_t allowed = 0;
     {
         std::lock_guard lk(S.m);
         allowed = S.memory_limit >> 20;
-        const bool drive = S.romfs >= 0 && S.romfs < int(S.romfs_folders.size());
-        if (drive) base = S.romfs_folders[S.romfs].drive_root.empty() ? S.romfs_folders[S.romfs].folder.root_path() : S.romfs_folders[S.romfs].drive_root;
-        if (S.tuning.build_storage == "internal" || !drive) base = local_folder;   // (as play(): the game's log is by its work folder)
+        fs::path drive;
+        if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size()))
+            drive = S.romfs_folders[S.romfs].drive_root.empty() ? S.romfs_folders[S.romfs].folder.root_path() : S.romfs_folders[S.romfs].drive_root;
+        log_dir = lx::log_folder(drive, local_folder, S.tuning.log_storage);
         log = S.file_now;
     }
     constexpr std::uintmax_t kGameLog = 256u << 10, kLauncherLog = 64u << 10;
-    const std::string game = lx::last_lines(base / "Longshot" / "longshot_log.txt", kGameLog), launcher = lx::last_lines(log, kLauncherLog);
+    const std::string game = lx::last_lines(log_dir / "longshot_log.txt", kGameLog), launcher = lx::last_lines(log, kLauncherLog);
     lx::CrashSaid said = lx::what_crashed(game, launcher);
     const std::vector<lx::LastMinute::Sample> memory = g_last_minute.read();
     if (!now) lx::judge_memory(said, memory, allowed), lx::judge_frozen(said, memory), lx::judge_copy(said, copy_mb);
@@ -245,8 +245,8 @@ void crash_shown(const std::string& version, const std::string& status, bool now
     std::tm at{};
     localtime_s(&at, &t);
     const std::string about = S.about(), gpu = lx::last_lines(gpu_diary(), 4096);
-    fs::path file = lx::save_crash_report(base / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
-    if (file.empty()) file = lx::save_crash_report(local_folder / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
+    fs::path file = lx::save_crash_report(log_dir / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
+    if (file.empty()) file = lx::save_crash_report(local_folder / "Longshot" / "crash_reports", at, said, about, version, status, game, launcher, memory, gpu);
     const std::string where = narrow(file.wstring());
     S.note("The game crashed (" + version + "). " + said.what + (where.empty() ? " The report could not be saved." : " The report: " + where));
     S.log("Its last status: " + status);
@@ -956,13 +956,18 @@ void run_or_measure_build() {
                            L"\" --out \"" + out.wstring() + L"\" --work \"" + work.wstring() +
                            L"\" --store \"" + store.wstring() +
                            L"\" --no-prepare-shaders --jobs " + std::to_wstring(p.compile_jobs) + L" --output json";
-        // (also write the build log to the ROMFS drive's Longshot\build.log: the work folder may be in the internal
-        // storage, where the log cannot be copied off the console)
-        if (!drive.empty()) {
+        // (write the build log to the chosen log storage: External = <drive>\Longshot\build.log, Internal = LocalState\Longshot\build.log)
+        std::string log_storage;
+        {
+            std::lock_guard lk(S.m);
+            log_storage = S.tuning.log_storage;
+        }
+        const fs::path log_dir = lx::log_folder(drive, local_folder, log_storage);
+        if (!log_dir.empty()) {
             std::error_code le;
-            fs::create_directories(drive / "Longshot", le);
+            fs::create_directories(log_dir, le);
             if (!le)
-                cmd += L" --log \"" + (drive / "Longshot" / "build.log").wstring() + L"\"";
+                cmd += L" --log \"" + (log_dir / "build.log").wstring() + L"\"";
         }
 
         // (a link that failed without the linker's own error, the objects not at fault, is retried once: the builder
@@ -1747,7 +1752,9 @@ void play() {
         unload_game();
         return;
     }
-    const fs::path work = lx::work_folder(base);
+    const fs::path log_dir = lx::log_folder(drive, local_folder, tuning.log_storage);
+    fs::create_directories(log_dir, ec);
+    const fs::path work = log_dir.empty() ? lx::work_folder(base) : log_dir / "work";
     const fs::path game_folder = romfs_folder.parent_path();
     lx::platform_set_log([](const std::string& s) {
         if (s == "status: closed") return g_last_run.ended();
@@ -1824,7 +1831,7 @@ void play() {
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
 enum GfxRow { kRecommended, kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
-enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kSharePipelines, kResetDefaults, kAdvRows };
+enum AdvRow { kSplitSparse, kReclaimZero, kSkipMovies, kVramLog, kLogStorage, kSharePipelines, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
     return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : kAdvRows;
@@ -2167,6 +2174,7 @@ private:
                 case kReclaimZero: S.tuning.reclaim_zero = !S.tuning.reclaim_zero; break;
                 case kSkipMovies: S.tuning.skip_movies = !S.tuning.skip_movies; break;
                 case kVramLog: S.tuning.vram_log = !S.tuning.vram_log; break;
+                case kLogStorage: S.tuning.log_storage = S.tuning.log_storage == "internal" ? "external" : "internal"; break;
                 default: return;
                 }
             }
@@ -2285,6 +2293,7 @@ private:
             {"Zero reclaim", t.reclaim_zero ? "ON" : "OFF", true, t.reclaim_zero},
             {"Rumble", t.skip_movies ? "OFF" : "ON", true, !t.skip_movies},
             {"VRAM log", t.vram_log ? "ON" : "OFF", true, t.vram_log},
+            {"Log storage", std::string("<  ") + (t.log_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
             {"Share pipelines", "Make the file to send", false, false, false, true},
             {"Reset defaults", "Restore <5 GB Series S profile", false, false, false, true},
         };
@@ -2423,6 +2432,10 @@ private:
             case kVramLog:
                 return {"VRAM census log", "When ON (RX_D3D12_VRAM_LOG=1), writes detailed render-target, pool, and heap "
                                            "breakdowns to the log for debugging."};
+            case kLogStorage:
+                return {"Log storage", "Where launcher.log, longshot_log.txt, build.log and crash reports are saved: "
+                                       "External (USB) = Longshot\\ on the ROMFS drive, Internal = Longshot\\ in the "
+                                       "app's local storage on the console's internal drive."};
             case kSharePipelines:
                 return {"Share pipelines", std::string("Writes the pipelines your game asked for on this console into Longshot\\") + lx::kShareFile +
                                                " on your drive. Attach that file to a comment at " + lx::kSharePage + ". The next nightly's Precompile then makes them "

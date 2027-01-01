@@ -22,4 +22,9 @@ inline uint64_t replaced_unused(bool budget, uint64_t limit_mb, int level) {
 constexpr uint64_t kReleasedSoft = 180;
 inline uint64_t released_soft(int level) { return level == 1 ? kReleasedSoft : 0; }
 
+/// Presents a finalized target goes unused before it is let go even at level 0 on a memory-limited console (limit_mb > 0);
+/// 0 without a hard limit. On Series S (v4.4.0.197), 21 targets (72 MB) sat untouched for 600+ presents below level 1
+constexpr uint64_t kReleasedConsole = 600;
+inline uint64_t released_console(uint64_t limit_mb, int level) { return limit_mb && level == 0 ? kReleasedConsole : 0; }
+
 }  // namespace d3d
