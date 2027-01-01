@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../../../gpu/d3d12/d3d_prepare_api.h"
@@ -660,6 +661,52 @@ int main(int argc, char** argv) {
             if (near_by(last_pixel[0]) && near_by(last_pixel[1])) printf("a scaled copy, %s: %08x\n", k.what, last_pixel[0]);
             else printf("FAILED: a scaled copy, %s, shows %08x and %08x, not %08x\n", k.what, last_pixel[0], last_pixel[1], k.want), failures++;
         }
+    }
+    // a small texture with levels that the GPU drew: its texels are in the game's memory some frames later, laid out as the game has them
+    // (the source's own bytes, all but what lies between its texels); what the CPU wrote there since stays
+    for (const auto& [format, cpu, what] : {std::tuple{NVN_FORMAT_RG8, 0, "RG8"}, {NVN_FORMAT_RGBA16F, 0, "RGBA16F"}, {NVN_FORMAT_RG8, 1, "written by the CPU since"}}) {
+        constexpr int kLevels = 4, kSide = 100;
+        const auto chain = [&](uint64_t at) {
+            nvn_tex t = texture(at, kSide, kSide, format, ++serial);
+            t.d.levels = kLevels;
+            nvn_tex_layout(&t.d, &t.L);
+            return t;
+        };
+        const uint64_t slot = uint64_t(format == NVN_FORMAT_RG8 ? cpu : 2) << 20;
+        const nvn_tex from = chain(kPool + (36u << 20) + slot), tile = chain(kPool + (40u << 20) + slot);
+        for (uint64_t k = 0; k < from.L.size; k++) guest[from.gpu + k] = uint8_t(1 + (k * 2654435761u >> 13) % 200);   // (no zero)
+        memset(guest + tile.gpu, 0, tile.L.size);
+        const nvn_tex shown = texture(kPool + (16u << 20), 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        Commands c;
+        uint64_t texels = 0;
+        for (int level = 0; level < kLevels; level++) {
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &tile, rt.has_cview[0] = 1, rt.cview[0].set_levels = 1, rt.cview[0].base_level = uint8_t(level), rt.cview[0].nlevels = 1;
+            c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {1, 1, 1, 1}});
+            nvn_p_copy_tt x{};
+            x.src = &from, x.dst = &tile, x.has_sv = x.has_dv = 1, x.sv = x.dv = rt.cview[0];
+            x.sr = x.dr = {0, 0, 0, kSide >> level, kSide >> level, 1};
+            c.add(NOP_COPY_T2T, x);
+            texels += uint64_t(kSide >> level) * (kSide >> level) * (format == NVN_FORMAT_RG8 ? 2 : 8);
+        }
+        c.end();
+        const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+        s.r->nvn_submit_q(&handle, 1, 1);
+        for (int frame = 0; frame < 8; frame++) {
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_present(&shown, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            if (cpu && !frame) guest[tile.gpu + 5000] = 7;
+        }
+        uint64_t same = 0, zero = 0, other = 0;
+        for (uint64_t k = 0; k < tile.L.size; k++) {
+            const uint8_t is = guest[tile.gpu + k];
+            (is == guest[from.gpu + k] ? same : is ? other : zero)++;
+        }
+        const bool ok = cpu ? guest[tile.gpu + 5000] == 7 && zero >= tile.L.size - 1 : same == texels && !other;
+        printf("%sa drawn texture in the game's memory, %s: %llu bytes of %llu, %llu of others\n", ok ? "" : "FAILED: ", what, (unsigned long long)same,
+               (unsigned long long)texels, (unsigned long long)other);
+        if (!ok) failures++;
     }
     {   // the game dispatches one of the shaders prepared: its pipeline is the one made then
         const MadeUp m(7);

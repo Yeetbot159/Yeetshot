@@ -132,6 +132,16 @@ what stays: the renderer's job is to give those asks the GPU's real samples-pass
   next; the texture-to-buffer one needs a readback staging buffer into guest memory, the scaled one a
   compute or a render pass (Vulkan's `/vk_xfer.cpp` blits).
 
+## 3b. What the GPU drew, in the game's memory
+
+On the console a texture the GPU drew is in memory once the drawing is done. The game draws each chunk of terrain's tile on the GPU and later
+moves it with a CPU copy of its memory. Here the texels are in the render target alone, and the copy of a tile was all zero.
+
+A small target with levels (1 MB at most, `gpu/vk/drawn_writeback.h`, the Vulkan back end's rule) that was drawn in one go is copied into a
+buffer two presents later, and into its memory once the GPU is past that (`d3d_texture.cpp`, `drawn_back_frame`; `d3d_drawn_back.h`).
+Nothing waits for the GPU. It goes only into memory still all zero or as its last write-back left it, whole or not at all, and never over what
+the CPU wrote since the drawing. `RX_D3D12_NO_DRAWN_WRITE_BACK=1` leaves memory as it is. The log: `small textures the GPU drew written into their memory`.
+
 ## 4. How the numbers were taken, and honesty notes
 
 * Run: `python -I scripts/longshot_ctl.py launch "C:\Users\barto\Games\Longshot\default"

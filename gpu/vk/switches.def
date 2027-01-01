@@ -418,6 +418,7 @@ SW(RX_D3D12_NO_COMPUTE_BLEND, diag, bool, "off", "The compute rasteriser does no
 SW(RX_D3D12_NO_COMPUTE_DEPTH_TEST, diag, bool, "off", "The compute rasteriser does not test depth.")
 SW(RX_D3D12_NO_COPY_SPLIT, kill, bool, "off: the work after a large copy has a list of its own", "=1 records it on the copy's.")
 SW(RX_D3D12_NO_DEPTH_READ_ONLY, kill, bool, "off: a depth target that is sampled and not written is read-only", "=1 is not.")
+SW(RX_D3D12_NO_DRAWN_WRITE_BACK, kill, bool, "off: a small texture with levels that the GPU drew goes into the game's memory two frames later", "=1 leaves its memory as it is.")
 SW(RX_D3D12_NO_DRAW_BOUNCE, kill, bool, "off: storage a draw writes is in video memory", "=1 writes it in place.")
 SW(RX_D3D12_NO_FOLLOW, kill, bool, "off: pointers in the storage buffers are followed through the page table", "=1 has no table.")
 SW(RX_D3D12_NO_GPU_UPLOAD, kill, bool, "off: the GPU upload heap where there is one", "=1 uses none.")
