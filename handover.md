@@ -232,6 +232,10 @@ from the game.
   - **Next:** a PC with `libxess.dll` beside the game and `RX_D3D12=1`: choose Intel XeSS, then its Native AA, then another upscaler.
 - **Nightly 4.3.0.188 checked, CodeFloe confirmed, stable 4.4.0 started.** Run `53058662563` passed all jobs and published the 4 assets. CodeFloe run `53060720097`
   succeeded in place (`xbox-nightly copied`). `xbox/RELEASE.md` bumped to `v4.4.0.0` and stable release `xbox-v4.4.0` dispatched as asked by the owner.
+- **Direct3D 12: the game's indirect draws are drawn. They were left out, all of them. Not tried in the game, and not known whether it has any.**
+  - `d3d_draw_indirect.h`, `d3d_draw.cpp` (`draw_args_why`, `draw_args_take`, `draw_args_issue`), `NOP_DRAW_INDIRECT` in `d3d_replay.cpp`. What is still left out, and the switch (`RX_D3D12_NO_DRAW_INDIRECT`): [4.4](docs/d3d12.md#44-indirect-draws). A mesh draw with a count buffer stays left out, as in Vulkan's fallback.
+  - Tests: `test_d3d12_draw_indirect.py` (g++ and clang++); `xbox/app/test/test_renderer.cpp` draws two boxes so, with the real DLL under Wine (vkd3d-proton 2.14.1 on llvmpipe). That driver has no root constants from arguments: **programs that read the vertex's number are not tested anywhere**.
+  - **Next:** look in a game log for `d3d12: an indirect draw` and the `ops:` line's `indirect`. None: nothing of this matters.
 - **Work done for nothing at the memory limit (issue 59's logs).** 56,000 requests refused in 5 s, 1,600 a picture at 7 fps, each asked of the driver again; and
   `memory_room` counted the process's own memory (some 50 ms) on the replay's thread every 250 ms, though the console's count is the larger. Now: a refused texture
   waits 100 ms (`tex_make`, `NoRoom`), the count is left to its thread where the console says (`own_wanted`), and a pool open in runs that finds no room becomes one

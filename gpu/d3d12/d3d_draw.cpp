@@ -39,6 +39,7 @@
 #include "d3d_retry.h"
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
+#include "d3d_draw_indirect.h"
 #include "d3d_upscale.h"
 #include "d3d_draw_depths.h"
 #include "d3d_handle_table.h"
@@ -4305,8 +4306,17 @@ bool geometry_in_place(const State& s, const DrawArgs& a, uint32_t streams, uint
         const uint32_t unit = a.itype == 1 ? 2 : a.itype == 2 ? 4 : 0;
         if (!unit || !a.ibuf || a.count <= 0 || (a.ibuf & (unit - 1))) return false;
         if (unit == 4 ? restart != ~0u : restart < 0xFFFFu) return false;   // (the copy would change some: upload_scanned)
-        const uint64_t bytes = (uint64_t)a.count * unit;
-        if (bytes > UINT32_MAX || !where(a.ibuf, bytes, &ibv->BufferLocation)) return false;
+        uint64_t bytes = (uint64_t)a.count * unit;
+        if (a.indirect) {   // (how many indices only the GPU knows: to the end of the pool, as the Vulkan back end binds it, and no mirror.
+            // Of a pool opened in parts kIndexRoom is asked for, not all of it: an index past what is open reads as 0)
+            uint64_t at = 0, avail = 0;
+            ID3D12Resource* r = inplace_buffer(a.ibuf, &at, &avail, indirect::kIndexRoom);
+            if (!r || avail < unit) return false;
+            bytes = std::min<uint64_t>(avail, UINT32_MAX) / unit * unit;
+            ibv->BufferLocation = r->GetGPUVirtualAddress() + at, pools->add(r), sysmem_reads++;
+        } else if (bytes > UINT32_MAX || !where(a.ibuf, bytes, &ibv->BufferLocation)) {
+            return false;
+        }
         ibv->SizeInBytes = (UINT)bytes;
         ibv->Format = unit == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT;
     }
@@ -5382,6 +5392,14 @@ struct ColourLeft {
 };
 }  // namespace
 
+namespace {
+// (below, with the indirect ring)
+const char* draw_args_why(const DrawArgs& a, indirect::Plan* plan);
+bool draw_args_take(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan);
+ID3D12CommandSignature* draw_args_signature(const Program& p, bool indexed);
+void draw_args_issue(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan, const Program& p);
+}  // namespace
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -5392,11 +5410,14 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     // (what it draws, and whether into colour or the depth alone: a depth with no colour comes out white, d3d_draw_depths.h)
     static const bool depths_held = env_int("RX_D3D12_DRAW_DEPTH_HOLD", 1) != 0;
-    const uint64_t thing = depths_held && a.indexed && !s.raster_discard
+    const uint64_t thing = depths_held && a.indexed && !a.indirect && !s.raster_discard
                                ? draw_thing(tg.ds, s.vbuf[0].address, a.ibuf, a.first, a.count, a.base_vertex) : 0;
     bool colours = false;
     for (UINT i = 0; i < tg.nrt && i < 8; i++) colours |= tg.ct[i] && (s.chmask.mask >> (4 * i) & 0xF);
     ColourLeft ends{colours ? thing : 0};
+    indirect::Plan plan;
+    if (a.indirect)
+        if (const char* why = draw_args_why(a, &plan)) return left(st_other, why);
     // the program, the topology, the pipeline
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
@@ -5532,6 +5553,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     int drawn_as = a.prim;
     if (!topology_of(a.prim, &topology, &drawn_as)) return left(st_other, "its primitive");
     const bool converted = prim_converted(a.prim, drawn_as);
+    if (a.indirect && converted) return left(st_other, "an indirect draw of a primitive whose indices are made here");
+    if (a.indirect && narrow_group) return left(st_other, "an indirect draw that needs the compute rasteriser");
+    if (a.indirect && !draw_args_signature(*p, a.indexed)) return left(st_other, "the driver can't give an indirect draw its base vertex");
     const bool indexed = a.indexed || converted;
     // (the index buffer D3D12 reads: 16-bit for the game's 8- and 16-bit indices, 32-bit for its 32-bit ones and the made ones)
     const bool wide = converted || a.itype == 2;
@@ -5565,7 +5589,11 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     D3D12_VERTEX_BUFFER_VIEW vbv[16]{};
     GeometryPools pools;
     const int64_t sysmem_before = sysmem_reads;
+    // (an indirect draw's may be anywhere in its pools, so what the GPU wrote goes back into them first)
+    if (a.indirect && !live.v.empty())
+        if (ID3D12GraphicsCommandList* l = cmd()) live_back_all(l);
     bool in_place = !converted && geometry_in_place(s, a, il.streams, restart, &ibv, vbv, &pools);
+    if (a.indirect && !in_place) return left(st_other, "an indirect draw whose indices or vertices can't be read in place");
     thread_local std::vector<uint32_t> indices, made;   // (kept: a draw whose indices are read or made allocates nothing)
     indices.clear(), made.clear();
     const std::vector<uint32_t>& draw_indices = converted ? made : indices;
@@ -5605,7 +5633,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         explicit DrawBounce(const Program* p) { bounce_draw = p; }
         ~DrawBounce() { bounce_draw = nullptr, live_settle(recorded); }
     } draw_bounce(no_draw_bounce || !homes_on() ? nullptr : p);
-    live_prepare(s, *p, 0, 0);
+    live_prepare(s, *p, a.indirect, plan.span());
+    // (before the take, which then begins a list after these copies: copy_split)
+    if (a.indirect && !draw_args_take(cmd(), a, plan)) return left(st_other, "its indirect arguments could not be copied");
     bool global = false;
     for (const Stage& st : p->stages) global |= st.info.uses_global_memory;
     // (whether it samples the level of its depth target it tests against, or a colour target at the level it draws into:
@@ -5625,7 +5655,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         if (taken && !pools.still_read()) {   // (its own views took a pool another way: its geometry copied after all)
             in_place = false;
             st_geo_given_up++;
-            if (const char* why = read_geometry()) {
+            if (const char* why = a.indirect ? "an indirect draw that writes where its indices or vertices are" : read_geometry()) {
                 draw_depth = nullptr, draw_colour.n = 0;
                 return left(st_other, why);
             }
@@ -5714,7 +5744,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
                  (unsigned long long)(tg.ds ? tg.ds->gpu : 0));
     }
     Pipe* resolve_pe = resolve_pipeline_for(resolve_kind, is_compute_resolve_array(tg.ct[0]));
-    const bool want_compute_only = auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe;
+    const bool want_compute_only = !a.indirect && auto_wave16 && wrap_want && wrap_ct_ok && resolve_kind != 0 && resolve_pe;
 
     // the commands
     ID3D12GraphicsCommandList* l = cmd();
@@ -5820,7 +5850,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (count_blocks && !blocks_copied) blocks_copy(l, 0);
     draw_bounce.recorded = true;
     if (indexed) l->IASetIndexBuffer(&ibv);
-    bool so_want_now = so_capture_want(*p);
+    bool so_want_now = !a.indirect && so_capture_want(*p);
     const auto capture_so = [&] {
         SoCaptureDraw sc{l,
                          p,
@@ -5841,7 +5871,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     static const char* const compute_only_env = getenv("RX_D3D12_COMPUTE_ONLY");
     static const bool so_full_env = env_on("RX_D3D12_SO_FULL");
     bool compute_only = false;
-    if (compute_only_env) {
+    if (compute_only_env && !a.indirect) {
         compute_only = strtoull(compute_only_env, nullptr, 16) == p->key && (so_want_now || geom_ready || so_pending_key == p->key) &&
                        wrap_want && wrap_ct_ok &&
                        so_full_env && resolve_kind != 0 && resolve_pe;
@@ -5923,7 +5953,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
         bool streams_there = !il.constant;
         for (int j = 0; j < 16; j++) streams_there &= !(il.streams >> j & 1) || vbv[j].BufferLocation;
         const bool query = streams_there && occ_draw_begin(l);
-        if (indexed)
+        if (a.indirect)
+            draw_args_issue(l, a, plan, *p);
+        else if (indexed)
             l->DrawIndexedInstanced((UINT)index_count, (UINT)a.instances, 0, (INT)(base - first_vertex), (UINT)a.base_instance);
         else
             l->DrawInstanced((UINT)a.count, (UINT)a.instances, (UINT)(a.first - first_vertex), (UINT)a.base_instance);
@@ -9001,6 +9033,123 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     st_mesh_fallback++;
     return ends.drawn = true;
 }
+
+// doc: docs/d3d12.md#45-indirect-draws
+// ---------------------------------------------------------------- the game's indirect draws (d3d_draw_indirect.h)
+namespace {
+// The records a call's draws are read from, and its count after them. Every call uses the same ones: a copy into them waits for the
+// draws that read them before (their state changes between the two). The draws' numbers go in once, and nothing writes them again
+struct {
+    Ref<ID3D12Resource> records, numbers;   // (numbers: indirect::numbered, in an upload heap)
+    Ref<ID3D12CommandSignature> signature[2][2];   // ([indexed][the runtime data's words set too])
+    bool tried = false, ready = false, numbered = false;
+} ind;
+constexpr uint64_t kCountAt = (uint64_t)indirect::kMostDraws * indirect::kRecordBytes;
+
+bool draw_args_ready() {
+    if (ind.tried) return ind.ready;
+    ind.tried = true;
+    void* at = nullptr;
+    const D3D12_RANGE none{0, 0};
+    if (!make_buffer(ind.records, kCountAt + 256, D3D12_HEAP_TYPE_DEFAULT, "CreateCommittedResource (the indirect draws' records)") ||
+        !make_buffer(ind.numbers, kCountAt, D3D12_HEAP_TYPE_UPLOAD, "CreateCommittedResource (the indirect draws' numbers)") ||
+        !device_ok(ind.numbers->Map(0, &none, &at), "Map (the indirect draws' numbers)"))
+        return false;
+    indirect::numbered(static_cast<uint32_t*>(at), indirect::kMostDraws);
+    ind.numbers->Unmap(0, nullptr);
+    static_assert(offsetof(dxil_spirv_vertex_runtime_data, first_vertex) == 0 && offsetof(dxil_spirv_vertex_runtime_data, base_instance) == 4,
+                  "the two words at indirect::kBase, set together");
+    for (const bool indexed : {false, true}) {
+        D3D12_INDIRECT_ARGUMENT_DESC d[3]{};
+        d[0].Type = d[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+        d[0].Constant.RootParameterIndex = d[1].Constant.RootParameterIndex = 1;   // (the runtime data)
+        d[0].Constant.Num32BitValuesToSet = 2;
+        d[1].Constant.DestOffsetIn32BitValues = offsetof(dxil_spirv_vertex_runtime_data, draw_id) / 4;
+        d[1].Constant.Num32BitValuesToSet = 1;
+        d[2].Type = indexed ? D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED : D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+        D3D12_COMMAND_SIGNATURE_DESC sd{};
+        sd.ByteStride = indirect::kRecordBytes, sd.NumArgumentDescs = 1, sd.pArgumentDescs = d + 2;
+        if (!device_ok(dev.dev->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(ind.signature[indexed][0].put())),
+                       "CreateCommandSignature (indirect draws)"))
+            return debug_messages(), false;
+        sd.NumArgumentDescs = 3, sd.pArgumentDescs = d;
+        const HRESULT hr = dev.dev->CreateCommandSignature(&sd, root_graphics.get(), IID_PPV_ARGS(ind.signature[indexed][1].put()));
+        if (FAILED(hr)) {   // (vkd3d-proton on a driver without VK_EXT_device_generated_commands)
+            ind.signature[indexed][1].reset();
+            logf("d3d12: indirect %s: the driver sets no root constants from their arguments (%#lx): those of programs that read the vertex's "
+                 "or the instance's number are left out", indexed ? "indexed draws" : "draws", (unsigned long)hr);
+        }
+    }
+    return ind.ready = true;
+}
+
+/// The signature a program's indirect draws take: the plain one when no stage reads the runtime data. null: the driver has none
+ID3D12CommandSignature* draw_args_signature(const Program& p, bool indexed) {
+    bool reads = false;
+    for (const Stage& st : p.stages) reads |= st.runtime_data;
+    return ind.signature[indexed][reads].get();
+}
+
+/// (draw_one) What keeps an indirect draw from being drawn, and its plan; null: nothing does
+const char* draw_args_why(const DrawArgs& a, indirect::Plan* plan) {
+    static const bool off = env_on("RX_D3D12_NO_DRAW_INDIRECT");
+    if (off) return "RX_D3D12_NO_DRAW_INDIRECT: an indirect draw";
+    *plan = indirect::plan(a.max, a.stride, a.indexed);
+    if (plan->why) return plan->why;
+    if (!draw_args_ready()) return "no records for indirect draws";
+    uint64_t at = 0, avail = 0;
+    if (!inplace_buffer(a.indirect, &at, &avail, plan->span()) || avail < plan->span()) return "its indirect arguments are in no pool opened in place";
+    if (a.count_addr && (!inplace_buffer(a.count_addr, &at, &avail, 4) || avail < 4)) return "its count is in no pool opened in place";
+    // (counts a dispatch that was left out was to write: d3d_unwritten.h)
+    if (unwritten.holds(a.indirect, plan->span(), presents_now()) || (a.count_addr && unwritten.holds(a.count_addr, 4, presents_now())))
+        return "the dispatch that writes its arguments was left out";
+    return nullptr;
+}
+
+/// (draw_one) The game's arguments and count copied into the records
+bool draw_args_take(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan) {
+    if (!l) return false;
+    const auto from = [&](uint64_t addr, uint64_t bytes, uint64_t* off) -> ID3D12Resource* {
+        uint64_t avail = 0;
+        ID3D12Resource* r = inplace_buffer(addr, off, &avail, bytes);
+        if (!r || avail < bytes) return nullptr;
+        live_source(addr, bytes, &r, off);
+        return r;
+    };
+    uint64_t args_at = 0, count_at = 0;
+    ID3D12Resource* const args = from(a.indirect, plan.span(), &args_at);
+    ID3D12Resource* const count = a.count_addr ? from(a.count_addr, 4, &count_at) : nullptr;
+    if (!args || (a.count_addr && !count)) return false;
+    if (!ind.numbered) {
+        ind.numbered = true;
+        buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyBufferRegion(ind.records.get(), 0, ind.numbers.get(), 0, kCountAt);
+        buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);   // (the copies below come after it)
+    }
+    buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_COPY_DEST);
+    buffer_use(l, args, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (uint32_t k = 0; k < plan.draws; k++) {
+        indirect::Copy c[2];
+        indirect::copies(plan, k, c);
+        for (const indirect::Copy& x : c) l->CopyBufferRegion(ind.records.get(), x.to, args, args_at + x.from, x.bytes);
+    }
+    if (count) {
+        buffer_use(l, count, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        l->CopyBufferRegion(ind.records.get(), kCountAt, count, count_at, 4);
+    }
+    list_copied();
+    buffer_use(l, args, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // (as the pools' views take them)
+    if (count) buffer_use(l, count, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    return true;
+}
+
+void draw_args_issue(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan, const Program& p) {
+    ID3D12CommandSignature* const sig = draw_args_signature(p, a.indexed);
+    const uint64_t at = sig == ind.signature[a.indexed][0].get() ? indirect::kArgs * 4 : 0;   // (the plain one: from the draw's own words)
+    buffer_use(l, ind.records.get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    l->ExecuteIndirect(sig, plan.draws, ind.records.get(), at, a.count_addr ? ind.records.get() : nullptr, a.count_addr ? kCountAt : 0);
+}
+}  // namespace
 
 bool draw_mesh(const State& s, const Attachment color[8], const Attachment& depth, const MeshArgs& m) {
     if (!logging_now()) return mesh_one(s, color, depth, m);
