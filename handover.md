@@ -61,6 +61,9 @@ from the game.
 
 ## Log
 ### 2027-01-01
+- **GitHub has issue forms and a pull request template** (`.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`): they ask for the console, the version
+  and the logs by name, and say that a crash dump is never attached. Until now the only ones were Forgejo's, in `.forgejo/`, which GitHub does not read. Blank issues stay possible.
+  Out-of-date lines changed: Hyrule Field in the README, the state in `xbox/README.md`, and scaled texture copies, made by now, in `docs/d3d12-memory-and-visibility.md`.
 - **Issue Watch Checks #3–#4; replied on new issue #61.**
   - Check #3 (`06:18:27Z`): 0 new issues, 0 new external comments.
   - Check #4 (`08:18:28Z`): new issue #61 (`aaronm702563-ctrl`, Series X on `v4.4.0.194` / `4a1301d0`, crashed twice on Play at `1610–1628 MB` of `5120 MB` after `QueueSubmitCommands #1` with a 2.8 s window hang). Replied directly (comment `8276874585`) asking for `crash_dump.py` text output, the first-try crash report, `optimised`/`other players shared` lines, and whether Play without Precompile crashes too.
