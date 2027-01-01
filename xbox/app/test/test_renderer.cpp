@@ -619,6 +619,7 @@ struct MadeEffect {
     bool on = true;
     uint32_t when = GAME_OUT_ALWAYS;
     float split = -1.0f;
+    uint32_t point = GAME_PASS_PRESENT;   // (another: a screen effect, gfx.effect, of one pass)
     struct Pass {
         const std::vector<uint32_t>* words;
         std::vector<float> block;
@@ -643,6 +644,7 @@ void list_effects(const std::vector<MadeEffect>& effects) {
             g.spirv = e.steps[k].words->data(), g.spirv_words = uint32_t(e.steps[k].words->size());
             g.block = reinterpret_cast<const uint8_t*>(e.steps[k].block.data()), g.block_len = uint32_t(e.steps[k].block.size() * 4);
             g.out = &e.steps[k].out;
+            if (e.point != GAME_PASS_PRESENT) g.kind = GAME_PASS_SHADER, g.point = e.point, g.step = g.steps = 0, g.out = nullptr;
             l->rows.push_back(g);
         }
     l->list.generation = ++generation, l->list.count = uint32_t(l->rows.size()), l->list.passes = l->rows.data();
@@ -669,6 +671,50 @@ const std::vector<uint32_t> kUvShader = {
     0x0000000d, 0x00000000, 0x00050051, 0x00000006, 0x0000001b, 0x0000000d, 0x00000001, 0x00070050, 0x00000007, 0x0000001c, 0x0000001a, 0x0000001b,
     0x00000018, 0x00000019, 0x0003003e, 0x00000009, 0x0000001c, 0x000100fd, 0x00010038,
 };
+/// A screen effect that turns the picture's colours round in its top left part (glslangValidator -V -g, tools.lock's, the source's text taken out):
+///     layout(set = 0, binding = 0) uniform sampler2D scene;
+///     layout(location = 0) in vec2 uv;
+///     layout(location = 0) out vec4 colour;
+///     layout(push_constant) uniform Params { vec3 gain; float part; } params;
+///     void main() {
+///         vec3 c = texture(scene, uv).rgb;
+///         if (uv.x < params.part && uv.y < params.part) c = c.brg * params.gain;
+///         colour = vec4(c, 0.25);
+///     }
+const std::vector<uint32_t> kToneShader = {
+    0x07230203, 0x00010000, 0x0008000b, 0x00000040, 0x00000000, 0x00020011, 0x00000001, 0x0006000b, 0x00000002, 0x4c534c47, 0x6474732e, 0x3035342e,
+    0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0007000f, 0x00000004, 0x00000005, 0x6e69616d, 0x00000000, 0x00000012, 0x00000039, 0x00030010,
+    0x00000005, 0x00000007, 0x00040005, 0x00000005, 0x6e69616d, 0x00000000, 0x00030005, 0x0000000a, 0x00000063, 0x00040005, 0x0000000e, 0x6e656373,
+    0x00000065, 0x00030005, 0x00000012, 0x00007675, 0x00040005, 0x0000001d, 0x61726150, 0x0000736d, 0x00050006, 0x0000001d, 0x00000000, 0x6e696167,
+    0x00000000, 0x00050006, 0x0000001d, 0x00000001, 0x74726170, 0x00000000, 0x00040005, 0x0000001f, 0x61726170, 0x0000736d, 0x00040005, 0x00000039,
+    0x6f6c6f63, 0x00007275, 0x00040047, 0x0000000e, 0x00000021, 0x00000000, 0x00040047, 0x0000000e, 0x00000022, 0x00000000, 0x00040047, 0x00000012,
+    0x0000001e, 0x00000000, 0x00030047, 0x0000001d, 0x00000002, 0x00050048, 0x0000001d, 0x00000000, 0x00000023, 0x00000000, 0x00050048, 0x0000001d,
+    0x00000001, 0x00000023, 0x0000000c, 0x00040047, 0x00000039, 0x0000001e, 0x00000000, 0x00020013, 0x00000003, 0x00030021, 0x00000004, 0x00000003,
+    0x00030016, 0x00000007, 0x00000020, 0x00040017, 0x00000008, 0x00000007, 0x00000003, 0x00040020, 0x00000009, 0x00000007, 0x00000008, 0x00090019,
+    0x0000000b, 0x00000007, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x0003001b, 0x0000000c, 0x0000000b, 0x00040020,
+    0x0000000d, 0x00000000, 0x0000000c, 0x0004003b, 0x0000000d, 0x0000000e, 0x00000000, 0x00040017, 0x00000010, 0x00000007, 0x00000002, 0x00040020,
+    0x00000011, 0x00000001, 0x00000010, 0x0004003b, 0x00000011, 0x00000012, 0x00000001, 0x00040017, 0x00000014, 0x00000007, 0x00000004, 0x00020014,
+    0x00000017, 0x00040015, 0x00000018, 0x00000020, 0x00000000, 0x0004002b, 0x00000018, 0x00000019, 0x00000000, 0x00040020, 0x0000001a, 0x00000001,
+    0x00000007, 0x0004001e, 0x0000001d, 0x00000008, 0x00000007, 0x00040020, 0x0000001e, 0x00000009, 0x0000001d, 0x0004003b, 0x0000001e, 0x0000001f,
+    0x00000009, 0x00040015, 0x00000020, 0x00000020, 0x00000001, 0x0004002b, 0x00000020, 0x00000021, 0x00000001, 0x00040020, 0x00000022, 0x00000009,
+    0x00000007, 0x0004002b, 0x00000018, 0x00000028, 0x00000001, 0x0004002b, 0x00000020, 0x00000033, 0x00000000, 0x00040020, 0x00000034, 0x00000009,
+    0x00000008, 0x00040020, 0x00000038, 0x00000003, 0x00000014, 0x0004003b, 0x00000038, 0x00000039, 0x00000003, 0x0004002b, 0x00000007, 0x0000003b,
+    0x3e800000, 0x00050036, 0x00000003, 0x00000005, 0x00000000, 0x00000004, 0x000200f8, 0x00000006, 0x0004003b, 0x00000009, 0x0000000a, 0x00000007,
+    0x0004003d, 0x0000000c, 0x0000000f, 0x0000000e, 0x0004003d, 0x00000010, 0x00000013, 0x00000012, 0x00050057, 0x00000014, 0x00000015, 0x0000000f,
+    0x00000013, 0x0008004f, 0x00000008, 0x00000016, 0x00000015, 0x00000015, 0x00000000, 0x00000001, 0x00000002, 0x0003003e, 0x0000000a, 0x00000016,
+    0x00050041, 0x0000001a, 0x0000001b, 0x00000012, 0x00000019, 0x0004003d, 0x00000007, 0x0000001c, 0x0000001b, 0x00050041, 0x00000022, 0x00000023,
+    0x0000001f, 0x00000021, 0x0004003d, 0x00000007, 0x00000024, 0x00000023, 0x000500b8, 0x00000017, 0x00000025, 0x0000001c, 0x00000024, 0x000300f7,
+    0x00000027, 0x00000000, 0x000400fa, 0x00000025, 0x00000026, 0x00000027, 0x000200f8, 0x00000026, 0x00050041, 0x0000001a, 0x00000029, 0x00000012,
+    0x00000028, 0x0004003d, 0x00000007, 0x0000002a, 0x00000029, 0x00050041, 0x00000022, 0x0000002b, 0x0000001f, 0x00000021, 0x0004003d, 0x00000007,
+    0x0000002c, 0x0000002b, 0x000500b8, 0x00000017, 0x0000002d, 0x0000002a, 0x0000002c, 0x000200f9, 0x00000027, 0x000200f8, 0x00000027, 0x000700f5,
+    0x00000017, 0x0000002e, 0x00000025, 0x00000006, 0x0000002d, 0x00000026, 0x000300f7, 0x00000030, 0x00000000, 0x000400fa, 0x0000002e, 0x0000002f,
+    0x00000030, 0x000200f8, 0x0000002f, 0x0004003d, 0x00000008, 0x00000031, 0x0000000a, 0x0008004f, 0x00000008, 0x00000032, 0x00000031, 0x00000031,
+    0x00000002, 0x00000000, 0x00000001, 0x00050041, 0x00000034, 0x00000035, 0x0000001f, 0x00000033, 0x0004003d, 0x00000008, 0x00000036, 0x00000035,
+    0x00050085, 0x00000008, 0x00000037, 0x00000032, 0x00000036, 0x0003003e, 0x0000000a, 0x00000037, 0x000200f9, 0x00000030, 0x000200f8, 0x00000030,
+    0x0004003d, 0x00000008, 0x0000003a, 0x0000000a, 0x00050051, 0x00000007, 0x0000003c, 0x0000003a, 0x00000000, 0x00050051, 0x00000007, 0x0000003d,
+    0x0000003a, 0x00000001, 0x00050051, 0x00000007, 0x0000003e, 0x0000003a, 0x00000002, 0x00070050, 0x00000014, 0x0000003f, 0x0000003c, 0x0000003d,
+    0x0000003e, 0x0000003b, 0x0003003e, 0x00000039, 0x0000003f, 0x000100fd, 0x00010038,
+};
 GameOutStep made_step(std::initializer_list<GameOutFill> fills) {
     GameOutStep o{};
     o.scale = 1.0f, o.ninputs = 1;
@@ -691,6 +737,121 @@ MadeEffect crt(uint64_t id, const std::vector<uint32_t>& raster, const std::vect
     last.inputs[0].nearest = style != 4, last.inputs[0].black_edge = 1;
     e.steps = {{&raster, {0, 0, 0, 0}, first}, {&filter, {0, 0, 0, 0, 0, 0, 0, 0, float(style)}, last}};
     return e;
+}
+
+/// A 3D scene for the temporal upscalers: a wall 5 m away in the left half, drawn with the game's camera into a colour and a depth of
+/// 640x360. Called once
+void a_scene(Commands& c, uint64_t& serial) {
+    const uint32_t code[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                             0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                             0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+    MadeUp m(0);
+    uint8_t stage[0x80 + sizeof code]{};
+    const uint32_t header = 1 | 3 << 5 | 1 << 10, bytes = sizeof stage;
+    memcpy(stage, &header, 4), memcpy(stage + 0x80, code, sizeof code);
+    for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+    memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+    const uint64_t at = kPool + 0x3500000, corners = at + 0x2000, camera = at + 0x3000;
+    memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, stage, sizeof stage);
+    static nvn_prog prog{};
+    prog.magic = 1, prog.nstage = 1, prog.serial = 4200;
+    prog.sd[0] = {at + 0x1000, at};
+    // (the camera's block as gpu/vk/scene_camera.h reads it: 0.1 m to 1 km, 90 degrees high)
+    constexpr float kNearZ = 0.1f, kFarZ = 1000.0f;
+    const float p[16] = {0.5625f, 0, 0, 0, 0, 1, 0, 0, 0, 0, -(kFarZ + kNearZ) / (kFarZ - kNearZ), -2 * kFarZ * kNearZ / (kFarZ - kNearZ), 0, 0, -1, 0};
+    float block[0x230 / 4]{};
+    memcpy(block + 0x30 / 4, p, sizeof p), memcpy(block + 0x70 / 4, p, sizeof p);
+    block[0x120 / 4] = 640, block[0x124 / 4] = 360;
+    memcpy(guest + camera, block, sizeof block);
+    const float wall = ((p[10] * -5 + p[11]) / 5 + 1) / 2;   // (5 m ahead: z is -5, w 5; the depth buffer has half of the ndc's and a half)
+    const float quad[6][4] = {{-1, -1, wall, 1}, {0, -1, wall, 1}, {0, 1, wall, 1}, {-1, -1, wall, 1}, {0, 1, wall, 1}, {-1, 1, wall, 1}};
+    memcpy(guest + corners, quad, sizeof quad);
+    static const nvn_tex colour = texture(kPool + (44u << 20), 640, 360, NVN_FORMAT_R11G11B10F, ++serial);
+    static const nvn_tex depth = texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial);
+    nvn_p_set_rt rt{};
+    rt.n = 1, rt.color[0] = &colour, rt.depth = &depth;
+    c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_DS, nvn_p_clear_ds{1, 1, 0, 0});
+    c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 640, 360}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 640, 360});
+    c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+    const auto state = [&c](int kind, const auto& st) {
+        nvn_p_bind_state b{};
+        b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+        c.add(NOP_BIND_STATE, b);
+    };
+    nvn_ds_st tests{};
+    tests.dt = 1, tests.dw = 1, tests.df = NVN_DEPTH_FUNC_LESS;
+    nvn_poly_st filled{};
+    filled.mode = NVN_POLYGON_MODE_FILL;
+    state(5, tests), state(4, filled), state(2, nvn_chmask_st{0});
+    nvn_va_st attribute{};
+    attribute.fmt = NVN_FORMAT_RGBA32F;
+    nvn_p_bind_vattr va{0, 1, {}};
+    memcpy(&va.st[0], &attribute, 4);
+    nvn_p_bind_vbuf vb{};
+    vb.n = 1, vb.r[0].address = corners, vb.r[0].size = sizeof quad;
+    c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{16, 0}}}), c.add(NOP_BIND_VBUF, vb);
+    c.add(NOP_BIND_UBO, nvn_p_bind_buf{0, 0, camera, sizeof block});
+    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 1});
+    c.add(NOP_DRAW, nvn_p_draw{NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 6, 0, 1});
+    c.end();
+}
+
+/// The mods' screen effects (gfx.effect) over the picture of the game's upscale, one colour all over. upscale: its commands, copy: its
+/// picture's into `shown`. with: the upscaler that must draw it, the game's own pass run twice a frame then, as the game does
+void screen_effects(const MkwVkRenderer& r, const nvn_tex& shown, uint64_t upscale, const nvn_p_copy_tt& copy, uint64_t& serial, const char* with) {
+    nvn_p_copy_tt all = copy;
+    all.sr = {1, 1, 0, 1279, 719, 1}, all.dr = {0, 0, 0, 1280, 720, 1};   // (near enough texel for texel: a copy between formats is a scaled one)
+    Commands over;
+    over.add(NOP_COPY_T2T, all), over.end();
+    std::vector<uint64_t> handles{upscale, uint64_t(uintptr_t(over.bytes.data()))};
+    Commands scene;
+    if (with) a_scene(scene, serial), handles.insert(handles.begin(), {uint64_t(uintptr_t(scene.bytes.data())), upscale});
+    const auto state = [](uint64_t id) {
+        std::lock_guard g(told_mu);
+        return told[id];
+    };
+    const auto frames = [&](int n) {
+        const int crop[4] = {0, 0, 1280, 720};
+        for (; n > 0; n--) {
+            r.nvn_submit_q(handles.data(), int(handles.size()), 1), r.nvn_present(&shown, crop);
+            NEED(r.nvn_wait(r.nvn_fence(), 30'000'000'000ull));
+        }
+    };
+    // (0xBBGGRR: top left, where both effects draw; where one does; where none does, across and down)
+    const auto is = [&](const char* what, uint32_t both, uint32_t one, bool right = true) {
+        const uint32_t kScene = 0x00FF40, want[4] = {both, one, kScene, kScene}, x[4] = {100, 500, 1000, 100}, y[4] = {60, 200, 60, 600};
+        for (int i = 0; i < 4; i++)
+            for (int k = 0; k < 24; k += 8) right &= abs(int(shown_at(x[i], y[i]) >> k & 255) - int(want[i] >> k & 255)) <= (with ? 6 : 2);   // (FSR's own history and rounding)
+        printf("%sscreen effects, %s, %s: %06x %06x %06x %06x\n", right ? "" : "FAILED: ", with ? with : "the game's own upscale", what, shown_at(100, 60) & 0xFFFFFF,
+               shown_at(500, 200) & 0xFFFFFF, shown_at(1000, 60) & 0xFFFFFF, shown_at(100, 600) & 0xFFFFFF);
+        if (!right) failures++;
+    };
+    if (with) {   // (without this frame's scene it is the stand-in that draws, which draws the picture again at each pass)
+        frames(4);
+        bool drew = false;
+        std::lock_guard g(said_mu);
+        for (const std::string& l : said) drew |= l.find(std::string(with) + " draws the game's upscale: 640x360 -> 1280x720") != std::string::npos;
+        if (!drew) printf("FAILED: screen effects: %s does not draw the upscale they go on\n", with), failures++;
+    }
+    static uint64_t id = 100;
+    // (a system mod's: a software device is past the GPU time another mod's effect may take)
+    const auto tone = [](uint32_t point, std::vector<float> block) {
+        MadeEffect e;
+        e.id = ++id, e.owner = "system/tone", e.point = point;
+        e.steps = {{&kToneShader, std::move(block), {}}};
+        return e;
+    };
+    // (beforeHud's listed first and drawn last: 0.25 1 0 is turned to 0 0.25 1, then in its part to 1 0 0.25, its red halved)
+    MadeEffect last = tone(GAME_PASS_OUTPUT, {0.5f, 1, 1, 0.25f}), first = tone(GAME_PASS_AFTER_UPSCALE, {1, 1, 1, 0.5f});
+    const MadeEffect before = tone(GAME_PASS_BEFORE_UPSCALE, {1, 1, 1, 1});
+    list_effects({last, first, before}), frames(4);
+    is("two and one before the upscale, which is refused", 0x400080, 0xFF4000, state(last.id).state == GAME_PASS_RUNNING &&
+           state(first.id).state == GAME_PASS_RUNNING && state(before.id).state == GAME_PASS_UNSUPPORTED && !state(before.id).why.empty());
+    first.steps[0].block = {1, 0, 1, 0.5f}, last.on = false;
+    list_effects({last, first}), frames(5);
+    is("one with another param, the other off", 0xFF0000, 0xFF0000, state(last.id).state == GAME_PASS_WAITING);
+    list_effects({}), frames(2);
+    is("none", 0x00FF40, 0x00FF40);
 }
 
 int main(int argc, char** argv) {
@@ -1979,7 +2140,10 @@ int main(int argc, char** argv) {
             }
             if (drawn && right(last_pixel[0]) && right(last_pixel[1])) printf("the game's upscale%s: %08x\n", k ? ", sharpened" : "", last_pixel[0]);
             else printf("FAILED: the game's upscale%s: %s, %08x and %08x\n", k ? ", sharpened" : "", drawn ? "drawn" : "not drawn", last_pixel[0], last_pixel[1]), failures++;
-            if (!k) continue;
+            if (!k) {
+                screen_effects(*s.r, shown, handle, x, serial, nullptr);
+                continue;
+            }
             rows[2] = rows[1], rows[2].dlss = 3;
             CHECK(s.r->settings_apply(&rows[2], &rows[2]) == 1);
             {
@@ -2003,6 +2167,7 @@ int main(int argc, char** argv) {
             CHECK(s.r->renderer_status(&runs) == 1 && runs.upscaler == (ready ? LS_RUNNING_FSR : LS_RUNNING_NONE));
             LsCapabilities caps{};
             CHECK(s.r->capabilities(&caps) == 1 && caps.refresh_mhz == 60000);
+            if (ready) screen_effects(*s.r, shown, handle, x, serial, "AMD FSR 3.1");
             const uint64_t before = caps.generation;
             CHECK(s.r->capabilities(&caps) == 1 && caps.generation == before);
             window_mhz = 119880;

@@ -100,6 +100,21 @@ inline uint64_t images_bytes(const std::vector<GameOutStep>& steps, uint32_t w, 
 /// console: a 4K picture and the CRT filter's largest raster fit), else 512 MB. A mod may ask for images of four times the picture
 /// each way, in full floats
 constexpr uint64_t images_most(bool limited) { return (limited ? 48ull : 512ull) << 20; }
+/// Whether a screen effect (gfx.effect) at this point is drawn here: after the gameplay upscale and before the HUD, which in this game
+/// is one moment. Null: it is; else why not, as its mod is told
+inline const char* point_why(int point) {
+    if (point == MKWVK_FX_AFTER_UPSCALE || point == MKWVK_FX_BEFORE_HUD) return nullptr;
+    return point == MKWVK_FX_BEFORE_UPSCALE ? "the Direct3D 12 renderer draws no effects before the upscale yet (afterUpscale and beforeHud work)"
+                                            : "the Direct3D 12 renderer draws no effects after a program's draws yet";
+}
+/// A screen effect as the one pass of an output effect: over the picture, as large as it, into the picture's own format
+inline GameOutStep screen_step() {
+    GameOutStep o{};
+    o.scale = 1.0f, o.ninputs = 1;
+    return o;
+}
+/// The memory the screen effects take, however many run: two images of the picture's size in its own R11G11B10F, drawn by turns
+inline uint64_t screen_bytes(uint32_t w, uint32_t h) { return 2 * (uint64_t)w * h * 4; }
 /// Direct3D 12's largest texture side
 constexpr uint32_t kSideMost = 16384;
 inline bool sides_fit(const std::vector<GameOutStep>& steps, uint32_t w, uint32_t h) {
