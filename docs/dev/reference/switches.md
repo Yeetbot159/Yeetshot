@@ -556,6 +556,8 @@ scene's parts, the two memory budgets, the debug pictures and the log) are liste
 | `RX_VK_VRAM_MB=<MB>` | The texture budget, in place of the hardware rule |
 | `RX_VK_WS_TRIM_MB=<MB>` | Every `RX_VK_WS_TRIM_PRESENTS` presents (60), trim the process's working set with `K32EmptyWorkingSet` when it is over this ceiling. Shader preparation happens before the first present, so it can use more RAM; once frames present, the game settles under this in-play limit (the D3D12 back end's `RX_D3D12_WS_TRIM_MB`). |
 | `RX_VK_WS_TRIM_PRESENTS=<n>` | Presents between the Vulkan working-set trims (60). |
+| `RX_D3D12_COPY_PARTS_LAZY=1` | Copy large copied pools a part at a time at memory level 0 too. At memory level 1 and up, pools of at least `RX_D3D12_COPY_PARTS_MIN_MB` MB are copied in parts by default. |
+| `RX_D3D12_COPY_PARTS_MIN_MB=<MB>` | The smallest copied pool copied in parts in lazy mode (32). `0` applies it to every size. |
 | `RX_VK_WS_CAP_MB=<MB>` | At the first present after shader preparation, set the process's working-set quota to this hard maximum (the launcher uses 1024 for its Optimised memory mode). Shader preparation is not capped; the quota starts with the first presented frame. |
 | `RX_VK_TEST_VRAM_MB=<MiB>` | Treat the card as having at most this much VRAM, the driver's allowance included, to play a smaller card's whole policy (4096 makes a small card: the textures' smaller top levels, half-float HDR nits) |
 | `RX_VK_TEST_ALLOWED_MB=<MiB>` | Cap the VRAM allowance the renderer sees, to exercise eviction |

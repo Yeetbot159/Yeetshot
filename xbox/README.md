@@ -313,7 +313,7 @@ Both are in the drive's `Longshot` folder; a report needs both, and `longshot_lo
 | `status: 21:14:03, 12:00 in: ...` (both, once a minute) | frames shown and asked for, memory in use and at most, the controller's presses read and those given to the game |
 | `status: ... THE PICTURE STANDS STILL` (both) | 45 s with no new picture: whether the game or the renderer stopped; `longshot_log.txt` then has a line for each game thread |
 | `longshot_log.txt`: `mem: the game is told of ... MB free` | when the game starts or stops letting go of the areas it left, and why |
-| `CRASH: exception ...` (both) | on UWP: the fault and, when the snapshot is available, the last memory counts: `mem used/limit MB level N, M making, W waiting` |
+| `CRASH: exception ...` (both) | the fault and the last memory counts: `mem used/limit MB level N, M making, W waiting`. The launcher line always has them; the host line has them when a snapshot is available |
 | `launcher.log`: `The game crashed (...)` | at the next start: a crash, or the console ended it, and where its report is |
 | `crash_reports\crash_<date>_<time>.txt` | why, as far as the logs show, the last status, the memory in use through the last minute with how long the window had not answered, the longest time nothing ran, and the last lines of both logs (`xbox/app/crash_report.h`) |
 | `launcher.log`: `The app's own storage has ... MB less than as the game started` | the console closed the game itself. It saves a copy of the game's memory first, then pauses the app and ends it, which looked like the player's own closing until 4.1.2 (issue 40) |

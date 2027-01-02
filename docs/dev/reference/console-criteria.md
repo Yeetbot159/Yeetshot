@@ -24,10 +24,12 @@ python -I xbox/tools/console_criteria.py <folder> --json
 | `--strict` | Make `NO DATA` also return exit code 1 |
 | `--json` | Print one compact JSON line instead of the text report |
 
-The tool finds the frame-time CSV for criterion 9 in the log folder or the folder of the given log files. It tries
-`longshot_frames.csv` first, then `RX_VK_FRAME_LOG`, and uses the first file with usable frame-time values. A missing or
-invalid file given with `--frame-times` returns exit code 2. The maximum frame time is not in either log, so criterion
-9 is `NO DATA` without a CSV.
+The tool finds the frame-time CSV for criterion 9 in the folders of the log files: by default the log folder, or the
+folders of the files given with `--launcher` and `--log`. Across both folders it tries `longshot_frames.csv` first,
+then `RX_VK_FRAME_LOG`, and uses the first file with usable frame-time values. It reads only these millisecond columns:
+`frametime_ms`, `frame_time_ms`, `frame_ms` and `ms`; values must be finite and not negative. A missing or invalid file
+given with `--frame-times` returns exit code 2. The maximum frame time is not in either log, so criterion 9 is `NO DATA`
+without a CSV.
 
 Exit code 0 means no criterion failed. Exit code 1 means a criterion failed, or `--strict` was given and a criterion
 has `NO DATA`. Exit code 2 means a file could not be read or an option is invalid.
@@ -62,7 +64,7 @@ The `--json` report has these keys:
 - `summary`: counts of `pass`, `fail`, `no_data` and `na`
 - `criteria`: each criterion's number, status and title
 - `measurements`: measured B6, B7, B8 and C0 values
-- `peaks`: memory, startup hitch, pipeline wait and oldest wait, copied pools, slow frame and frame time peaks
+- `peaks`: `memory_mb`, `pressure_level`, `storage_snapshot_ms`, `pools_opened_in_place_ms`, `startup_hitch_ms`, `pipeline_wait_ms`, `pipeline_oldest_wait_ms`, `copied_pools_mb`, `copied_pools_peak_mb`, `slow_frame_ms`, `frame_time_ms`, `dropped_draws_total` and `dropped_draws_per_window`
 - `copied_pool_lines`: each copied pool's address, size, lazy flag and reason
 - `failures`: each failed criterion's number, title and reasons
 
