@@ -101,6 +101,8 @@ from the game.
     and a later pass into it left it as it was, but for the sharpening over it. On Vulkan each pass draws the picture anew. Found by reading the code; how often the game makes
     such a pass is not known here. Now `temporal_kept` (`d3d_temporal.cpp`) says so and the row leaves that picture. `tests/test_d3d12_sharpen_once.py` fails without it.
     **Not run in the game or on a console:** with Sharpness at 30 % or more and FSR 3.1 or XeSS, edges may look softer than before, as they are on a PC.
+- **`build-driver`'s `nothing_is_said_after_the_game_ends` no longer fails now and then on GitHub (branch `krzysztof/steady-channel-test`; seen on `#75`: "Broken pipe").** The builder may see that the game ended
+  before the test sends its last message, and the channel is closed by then. That is the end the test asks for too. Forced by a delay on both sides: it failed, and passes now. A builder that still answers fails it as before.
 - **A draw with no target runs now, as on Vulkan** (looking for what the picture lacks, in the 4.5.2 log): every console log since 4.1.1 has `no target` in five of every six presents, with no line about a target that
   could not be made. The Vulkan back end has a rule for it (`bare_targets`: a fragment shader that only writes storage, over the viewport's area); D3D12 left it out. `d3d_bare_draw.h`, `tests/test_d3d12_bare_draw.py`,
   `docs/d3d12.md` 8.20, `RX_D3D12_BARE_DRAWS=0` for the old rule. **What it draws is not known**, and it did not run with the game. Next log: `a draw with no target, for what its shader stores: run over WxH`, and no
