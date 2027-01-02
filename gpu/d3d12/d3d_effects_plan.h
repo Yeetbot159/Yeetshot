@@ -100,12 +100,20 @@ inline uint64_t images_bytes(const std::vector<GameOutStep>& steps, uint32_t w, 
 /// console: a 4K picture and the CRT filter's largest raster fit), else 512 MB. A mod may ask for images of four times the picture
 /// each way, in full floats
 constexpr uint64_t images_most(bool limited) { return (limited ? 48ull : 512ull) << 20; }
-/// Whether a screen effect (gfx.effect) at this point is drawn here: after the gameplay upscale and before the HUD, which in this game
-/// is one moment. Null: it is; else why not, as its mod is told
-inline const char* point_why(int point) {
-    if (point == MKWVK_FX_AFTER_UPSCALE || point == MKWVK_FX_BEFORE_HUD) return nullptr;
-    return point == MKWVK_FX_BEFORE_UPSCALE ? "the Direct3D 12 renderer draws no effects before the upscale yet (afterUpscale and beforeHud work)"
-                                            : "the Direct3D 12 renderer draws no effects after a program's draws yet";
+/// Whether a screen effect (gfx.effect) at this point is drawn here: before the gameplay upscale, after it and before the HUD (in this
+/// game the last two are one moment). depth: it samples the scene's. Null: it is; else why not, as its mod is told
+inline const char* point_why(int point, bool depth) {
+    if (point != MKWVK_FX_BEFORE_UPSCALE && point != MKWVK_FX_AFTER_UPSCALE && point != MKWVK_FX_BEFORE_HUD)
+        return "the Direct3D 12 renderer draws no effects after a program's draws yet";
+    return depth ? "the Direct3D 12 renderer gives effects no scene depth yet" : nullptr;
+}
+/// A shader of the renderer's with its constant_id bool on, which is off in the words as they are (fx_load.comp's kSquare, fx_store.comp's
+/// kRoot: the picture before the upscale is the square root of the colour)
+inline std::vector<uint32_t> constant_on(const uint32_t* words, size_t n) {
+    std::vector<uint32_t> w(words, words + n);
+    for (size_t k = 5; k < w.size() && w[k] >> 16; k += w[k] >> 16)
+        if ((w[k] & 0xFFFF) == 49) w[k]--;   // (OpSpecConstantFalse; 48 is OpSpecConstantTrue)
+    return w;
 }
 /// A screen effect as the one pass of an output effect: over the picture, as large as it, into the picture's own format
 inline GameOutStep screen_step() {
@@ -113,7 +121,7 @@ inline GameOutStep screen_step() {
     o.scale = 1.0f, o.ninputs = 1;
     return o;
 }
-/// The memory the screen effects take, however many run: two images of the picture's size in its own R11G11B10F, drawn by turns
+/// The memory the screen effects of one side of the upscale take, however many run: two images of the picture's size in its own R11G11B10F, drawn by turns
 inline uint64_t screen_bytes(uint32_t w, uint32_t h) { return 2 * (uint64_t)w * h * 4; }
 /// Direct3D 12's largest texture side
 constexpr uint32_t kSideMost = 16384;

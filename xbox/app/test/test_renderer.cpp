@@ -803,8 +803,35 @@ void a_scene(Commands& c, uint64_t& serial) {
 }
 
 /// The mods' screen effects (gfx.effect) over the picture of the game's upscale, one colour all over. upscale: its commands, copy: its
-/// picture's into `shown`. with: the upscaler that must draw it, the game's own pass run twice a frame then, as the game does
-void screen_effects(const MkwVkRenderer& r, const nvn_tex& shown, uint64_t upscale, const nvn_p_copy_tt& copy, uint64_t& serial, const char* with) {
+/// picture's into `shown`, in: the picture it reads, which the game's pass before it stores. with: the upscaler that must draw it, the
+/// game's own pass run twice a frame then, as the game does
+void screen_effects(const MkwVkRenderer& r, const nvn_tex& shown, const nvn_tex& in, uint64_t upscale, const nvn_p_copy_tt& copy, uint64_t& serial, const char* with) {
+    // (that pass: RGB9E5's bits of 0.5, 1, 0, which is the square root of the scene's 0.25, 1, 0, as 32-bit integers)
+    const uint32_t code[] = {0x00027919, 0, 0x00002100, 0x000fe200,               // S2R R2, SR_TID.X
+                             0x00037919, 0, 0x00002200, 0x000fe200,               // S2R R3, SR_TID.Y
+                             0x00057919, 0, 0x00002500, 0x000fe200,               // S2R R5, SR_CTAID.X
+                             0x00067919, 0, 0x00002600, 0x000fe200,               // S2R R6, SR_CTAID.Y
+                             0x05027824, 16, 0x078e0202, 0x000fe200,              // IMAD R2, R5, 16, R2
+                             0x06037824, 16, 0x078e0203, 0x000fe200,              // IMAD R3, R6, 16, R3
+                             0x00047802, 0x80020080, 0x00000f00, 0x000fe200,      // MOV R4, bits
+                             0x02007b9b, 0x60804804, 0x00100f00, 0x000fe200,      // SUST.P.2D.RGBA image 0, [R2], R4
+                             0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+    MadeUp m(15);   // (16 x 16 threads)
+    const uint32_t bytes = sizeof code, side = 16;
+    for (const int o : {0x38, 0x40, 0x44}) memcpy(m.control + o, &bytes, 4);
+    memcpy(m.control + 0x5c, &side, 4);
+    const uint64_t code_at = kPool + 0x3580000;
+    memcpy(guest + code_at, m.control, sizeof m.control), memcpy(guest + code_at + 0x1000, code, sizeof code);
+    static nvn_prog storing{};
+    storing.magic = 1, storing.nstage = 1, storing.serial = 4300, storing.sd[0] = {code_at + 0x1000, code_at};
+    nvn_view ints{};
+    ints.set_format = 1, ints.format = NVN_FORMAT_R32UI;
+    r.nvn_register_texture(402, &in, &ints);
+    Commands stores;
+    nvn_p_bind_handles to{};
+    to.stage = 5, to.n = 1, to.h[0] = 402;
+    stores.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&storing, 32}), stores.add(NOP_BIND_IMG, to);
+    stores.add(NOP_DISPATCH, nvn_p_dispatch{40, 23, 1, 0}), stores.end();
     nvn_p_copy_tt all = copy;
     all.sr = {1, 1, 0, 1279, 719, 1}, all.dr = {0, 0, 0, 1280, 720, 1};   // (near enough texel for texel: a copy between formats is a scaled one)
     Commands over;
@@ -816,9 +843,11 @@ void screen_effects(const MkwVkRenderer& r, const nvn_tex& shown, uint64_t upsca
         std::lock_guard g(told_mu);
         return told[id];
     };
-    const auto frames = [&](int n) {
+    const auto frames = [&](int n, bool stored = false) {   // (stored: the input anew in each)
         const int crop[4] = {0, 0, 1280, 720};
+        const uint64_t first = uint64_t(uintptr_t(stores.bytes.data()));
         for (; n > 0; n--) {
+            if (stored) r.nvn_submit_q(&first, 1, 1);
             r.nvn_submit_q(handles.data(), int(handles.size()), 1), r.nvn_present(&shown, crop);
             NEED(r.nvn_wait(r.nvn_fence(), 30'000'000'000ull));
         }
@@ -849,15 +878,35 @@ void screen_effects(const MkwVkRenderer& r, const nvn_tex& shown, uint64_t upsca
     };
     // (beforeHud's listed first and drawn last: 0.25 1 0 is turned to 0 0.25 1, then in its part to 1 0 0.25, its red halved)
     MadeEffect last = tone(GAME_PASS_OUTPUT, {0.5f, 1, 1, 0.25f}), first = tone(GAME_PASS_AFTER_UPSCALE, {1, 1, 1, 0.5f});
-    const MadeEffect before = tone(GAME_PASS_BEFORE_UPSCALE, {1, 1, 1, 1});
-    list_effects({last, first, before}), frames(4);
-    is("two and one before the upscale, which is refused", 0x400080, 0xFF4000, state(last.id).state == GAME_PASS_RUNNING &&
-           state(first.id).state == GAME_PASS_RUNNING && state(before.id).state == GAME_PASS_UNSUPPORTED && !state(before.id).why.empty());
+    const MadeEffect drawn = tone(GAME_PASS_AFTER_DRAW, {1, 1, 1, 1});
+    list_effects({last, first, drawn}), frames(4);
+    is("two and one after a program's draws, which is refused", 0x400080, 0xFF4000, state(last.id).state == GAME_PASS_RUNNING &&
+           state(first.id).state == GAME_PASS_RUNNING && state(drawn.id).state == GAME_PASS_STOPPED && !state(drawn.id).why.empty());
     first.steps[0].block = {1, 0, 1, 0.5f}, last.on = false;
     list_effects({last, first}), frames(5);
     is("one with another param, the other off", 0xFF0000, 0xFF0000, state(last.id).state == GAME_PASS_WAITING);
     list_effects({}), frames(2);
     is("none", 0x00FF40, 0x00FF40);
+    // before the upscale: in its input, so the upscaler reads it there. The input as the game stores it, each frame anew
+    const auto upscaled = [&](const std::vector<MadeEffect>& effects, const char* what, uint32_t top, uint32_t below, const MadeEffect& of) {
+        list_effects(effects);
+        for (int go = 0; go < 60; go++) {   // (the first time the storing pass's pipeline is made on another thread)
+            frames(with ? 12 : 2, true);   // (FSR's history turns to another picture over some frames)
+            if (abs(int(shown_at(100, 60) & 255) - int(top & 255)) < 4 && state(of.id).state == GAME_PASS_RUNNING) break;
+            Sleep(10);
+        }
+        is(what, top, below, state(of.id).state == GAME_PASS_RUNNING);
+    };
+    const MadeEffect before = tone(GAME_PASS_BEFORE_UPSCALE, {1, 1, 1, 0.5f}), again = tone(GAME_PASS_BEFORE_UPSCALE, {1, 1, 0.5f, 0.25f});
+    upscaled({before}, "one before the upscale", 0xFF4000, 0xFF4000, before);
+    upscaled({before, again}, "two before it", 0x2000FF, 0xFF4000, again);
+    frames(5);
+    is("the input not stored again: they are not drawn over themselves", 0x2000FF, 0xFF4000, state(before.id).state == GAME_PASS_RUNNING);
+    first.steps[0].block = {1, 1, 1, 0.25f};
+    upscaled({first, before}, "one on each side of it", 0x4000FF, 0xFF4000, before);
+    CHECK(state(first.id).state == GAME_PASS_RUNNING);
+    list_effects({}), frames(with ? 12 : 2, true);
+    is("none before it", 0x00FF40, 0x00FF40);
 }
 
 int main(int argc, char** argv) {
@@ -2252,7 +2301,7 @@ int main(int argc, char** argv) {
             if (drawn && right(last_pixel[0]) && right(last_pixel[1])) printf("the game's upscale%s: %08x\n", k ? ", sharpened" : "", last_pixel[0]);
             else printf("FAILED: the game's upscale%s: %s, %08x and %08x\n", k ? ", sharpened" : "", drawn ? "drawn" : "not drawn", last_pixel[0], last_pixel[1]), failures++;
             if (!k) {
-                screen_effects(*s.r, shown, handle, x, serial, nullptr);
+                screen_effects(*s.r, shown, in, handle, x, serial, nullptr);
                 continue;
             }
             rows[2] = rows[1], rows[2].dlss = 3;
@@ -2278,7 +2327,7 @@ int main(int argc, char** argv) {
             CHECK(s.r->renderer_status(&runs) == 1 && runs.upscaler == (ready ? LS_RUNNING_FSR : LS_RUNNING_NONE));
             LsCapabilities caps{};
             CHECK(s.r->capabilities(&caps) == 1 && caps.refresh_mhz == 60000);
-            if (ready) screen_effects(*s.r, shown, handle, x, serial, "AMD FSR 3.1");
+            if (ready) screen_effects(*s.r, shown, in, handle, x, serial, "AMD FSR 3.1");
             const uint64_t before = caps.generation;
             CHECK(s.r->capabilities(&caps) == 1 && caps.generation == before);
             window_mhz = 119880;

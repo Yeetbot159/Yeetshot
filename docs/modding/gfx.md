@@ -94,12 +94,12 @@ built (the `gen-shaders` crate), and the system mods' trust hash covers them ([s
 | `beforeHud` | The same | Output | The last moment before the game's HUD. In this game the HUD is drawn right after the upscale, so this is `afterUpscale`'s moment, after the `afterUpscale` effects |
 | `beforeUpscale` | The 3D scene, before any upscaler takes it | Render size | What the upscaler then sharpens and keeps from frame to frame: a grade here is upscaled, a grain or a scanline is smeared by a temporal upscaler, so those go after |
 
-- **On the Xbox** (the Direct3D 12 renderer) `afterUpscale` and `beforeHud` are drawn; an effect at `beforeUpscale`, with the depth
-  or without, is not yet: its `info().state` is `unsupported`, with the reason.
+- **On the Xbox** (the Direct3D 12 renderer) all three are drawn, `beforeUpscale` at every Render resolution. An effect that asks for the scene's depth is
+  not yet: its `info().state` is `unsupported`, with the reason.
 - Effects of one point run in the mods' load order, then the order they were made in; `beforeUpscale` ones first.
 - They run only where the game draws its 3D scene through the gameplay upscale: not over menus, movies or loading
   screens (`info().state` is `waiting` there).
-- **`beforeUpscale` is not reached everywhere**: where the scene is kept in a format the renderer cannot write back (the
+- **`beforeUpscale` is not reached everywhere on a PC**: where the scene is kept in a format the renderer cannot write back (the
   Render resolution row's 67%, 58%, 50% and 33% networks read it as RGB9E5 bits), and on a GPU whose upscale network
   does not translate (the renderer's own stand-in then draws it). `info()` says `unsupported` with the reason, and the
   effect runs when the path changes. `afterUpscale` has no such limit.

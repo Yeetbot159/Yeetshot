@@ -8,8 +8,10 @@
 //
 // Screen effects (gfx.effect) at afterUpscale and beforeHud are drawn by the same passes over the picture the gameplay upscale made,
 // after the Sharpness row: the picture is copied, each effect draws into the other of two images in the picture's own format, and the
-// last one goes back through the Vulkan back end's pass that keeps it finite (fx_store.comp). Those at beforeUpscale and after a
-// program's draws are not drawn here yet: each is told to its mod as not supported, with why.
+// last one goes back through the Vulkan back end's pass that keeps it finite (fx_store.comp). Those at beforeUpscale are drawn the
+// same way into the upscale's input, before any upscaler reads it: it is the square root of the colour, squared on the way in
+// (fx_load.comp) and rooted again on the way back. Those that sample the scene's depth, and those after a program's draws, are not
+// drawn here yet: each is told to its mod as not supported, with why.
 #include "d3d_effects.h"
 
 #include <algorithm>
@@ -33,6 +35,7 @@
 
 #include "../vk/fx_spirv.h"
 #include "../vk/shaders/fx_copy_frag_spv.h"   // (an effect's before/after line: the picture as it was given, left of it)
+#include "../vk/shaders/fx_load_comp_spv.h"    // (the upscale's input as the colour it stands for)
 #include "../vk/shaders/fx_store_comp_spv.h"   // (the screen effects' picture back into the game's)
 #include "shaders/effect_uv_vert_spv.h"
 #include "shaders/effect_vert_spv.h"
@@ -112,8 +115,12 @@ struct Fx {
     const uint64_t* times_at = nullptr;
     uint64_t hz = 0;
     Image between[2];                                // (an effect's picture for the next one)
-    Image screen[2];                                 // (the screen effects' pictures, by turns)
-    uint64_t screen_at = 0, screen_into = 0;         // (the present they were last drawn in, and over which picture)
+    struct Turns {                                   // (one side of the upscale's screen effects)
+        Image im[2];                                 // (their pictures, by turns)
+        uint64_t at = 0, into = 0;                   // (the present they were last drawn in, and over which picture)
+    } screen, scene;
+    const Target* scene_in = nullptr;                // (the picture of scene's: compared until target_live, and its writes with them on it)
+    uint64_t scene_writes = 0;
     Image cropped;                                   // (the part of the game's texture that is shown, where that is not all)
     struct Dead {
         uint64_t at;
@@ -130,7 +137,7 @@ Fx& st() {
     return *s;
 }
 
-std::atomic<bool> screen_on{false};   // (a screen effect runs: what the upscale asks before anything else)
+std::atomic<bool> screen_on{false}, scene_on{false};   // (a screen effect runs after the upscale, before it: what the upscale asks first)
 
 bool kill_switch() {   // (RX_VK_FX=0, the Vulkan back end's: no mod's effect is drawn, for an A/B)
     static const bool off = env_int("RX_VK_FX", 1) == 0;
@@ -169,7 +176,7 @@ DXGI_FORMAT image_format(uint32_t f) {
 }
 
 /// An image of this size and format: the one there, or a new one in its place. false: not made (logged)
-bool make(Fx& s, Image& im, DXGI_FORMAT format, Size z, const char* what) {
+bool make(Fx& s, Image& im, DXGI_FORMAT format, Size z, const char* what, bool stored = false) {   // (stored: a compute pass writes it too)
     if (im.res && im.format == format && im.size.w == z.w && im.size.h == z.h) return true;
     drop(s, im);
     // (never the last of a console's memory: the driver does not outlive a refused allocation)
@@ -184,7 +191,7 @@ bool make(Fx& s, Image& im, DXGI_FORMAT format, Size z, const char* what) {
     rd.Width = z.w, rd.Height = z.h, rd.DepthOrArraySize = rd.MipLevels = 1;
     rd.Format = format;
     rd.SampleDesc.Count = 1;
-    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | (stored ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
     if (!rtv_heap.alloc(&im.rtv)) return im = {}, false;
     if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
                                                     IID_PPV_ARGS(&im.res)),
@@ -409,7 +416,7 @@ void refresh(Fx& s, const GamePassList* l) {
             if (!s.slots[k]) s.slots[k] = true, ef.slot = k;
         if (t.why) {
             ef.failed = true, ef.why = t.why;
-        } else if (const char* const why = output ? nullptr : fx_plan::point_why(ef.e.point)) {
+        } else if (const char* const why = output ? nullptr : fx_plan::point_why(ef.e.point, t.depth.depth)) {
             ef.unsupported = true, ef.why = why;
             logf("d3d12: screen effects: %s's effect %016llx is not drawn: %s", ef.e.mod, (unsigned long long)ef.e.id, ef.why.c_str());
         } else if (!make_shared(s)) {
@@ -550,35 +557,72 @@ void time_end(Fx& s, Effect& ef, ID3D12GraphicsCommandList* l, int timed) {
     ef.ring[timed].due = dev.signaled + 1;
 }
 
-/// The screen effects of run over the picture: null, or why none was drawn
-const char* screen(Fx& s, const std::vector<Effect*>& run, const nvn_tex& out, const nvn_view* view) {
+/// The screen effects of run over a picture of the gameplay upscale's: null, or why none was drawn. scene: its input, the square root of
+/// the colour, which the game's pass stores as RGB9E5 bits; it is left as R11G11B10F, as texture_srv then reads it. Else its output
+const char* screen(Fx& s, Fx::Turns& by, const std::vector<Effect*>& run, const nvn_tex& pic, const nvn_view* view, bool scene) {
     static const bool limited = env_int("RX_D3D12_HARD_LIMIT_MB", 0) > 0;
-    const uint32_t w = std::max(1u, (uint32_t)out.d.width), h = std::max(1u, (uint32_t)out.d.height);
-    Target* const t = target_for(&out);
-    if (!t || !t->res) return "the picture is no render target";
-    const D3D12_RESOURCE_DESC rd = desc_of(t->res.get());
-    if (rd.Width != w || rd.Height != h || rd.Format != kPicture || rd.SampleDesc.Count != 1 || rd.DepthOrArraySize != 1)
-        return "the picture is held in another shape";
-    if (fx_plan::screen_bytes(w, h) > fx_plan::images_most(limited)) return "its images would take more than effects may here";
-    static BuiltinPass* const store =
-        builtin_pass("the mods' screen effects' last pass (fx_store.comp)", FX_STORE_COMP_SPV, std::size(FX_STORE_COMP_SPV), 1, 1);
-    if (!store) return "the renderer's own pass does not translate";
+    const uint32_t w = std::max(1u, (uint32_t)pic.d.width), h = std::max(1u, (uint32_t)pic.d.height);
+    nvn_tex held = pic;
+    held.d.format = NVN_FORMAT_R11G11B10F;
+    if (pic.d.format != held.d.format && (!scene || pic.d.format != NVN_FORMAT_RGB9E5F)) return "the picture is of another format";
+    const auto shape_why = [&](const Target* t) -> const char* {
+        if (!t || !t->res) return "the picture is no render target";
+        const D3D12_RESOURCE_DESC rd = desc_of(t->res.get());
+        const bool same = rd.Width == w && rd.Height == h && rd.Format == kPicture && rd.SampleDesc.Count == 1 && rd.DepthOrArraySize == 1;
+        return same ? nullptr : "the picture is held in another shape";
+    };
+    Target* t = nullptr;
+    if (!scene)   // (the scene's below, once it was read: a picture with no target yet gets an empty one)
+        if (const char* const why = shape_why(t = target_for(&held))) return why;
+    const Fx::Turns& other = scene ? s.screen : s.scene;
+    const uint64_t beside = other.im[0].res ? fx_plan::screen_bytes(other.im[0].size.w, other.im[0].size.h) : 0;
+    if (fx_plan::screen_bytes(w, h) + beside > fx_plan::images_most(limited)) return "its images would take more than effects may here";
+    // (each kept: builtin_pass knows a shader by its words' place)
+    static const std::vector<uint32_t> load_words = fx_plan::constant_on(FX_LOAD_COMP_SPV, std::size(FX_LOAD_COMP_SPV)),
+                                       root_words = fx_plan::constant_on(FX_STORE_COMP_SPV, std::size(FX_STORE_COMP_SPV));
+    BuiltinPass* const store =
+        scene ? builtin_pass("the mods' screen effects' last pass before the upscale (fx_store.comp)", root_words.data(), root_words.size(), 1, 1)
+              : builtin_pass("the mods' screen effects' last pass (fx_store.comp)", FX_STORE_COMP_SPV, std::size(FX_STORE_COMP_SPV), 1, 1);
+    BuiltinPass* const load = scene ? builtin_pass("the mods' screen effects' first pass (fx_load.comp)", load_words.data(), load_words.size(), 1, 1) : nullptr;
+    if (!store || (scene && !load)) return "the renderer's own pass does not translate";
     const Size size{w, h};
-    for (Image& im : s.screen)
-        if (!make(s, im, kPicture, size, "a screen effect's picture")) return "no room for its images";
-    target_level_state(t, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    ID3D12GraphicsCommandList* const l = cmd();
-    if (!l) return "no command list";
+    for (Image& im : by.im)
+        if (!make(s, im, kPicture, size, scene ? "a screen effect's picture before the upscale" : "a screen effect's picture", scene && &im == by.im))
+            return "no room for its images";
+    const int32_t push[2] = {(int32_t)w, (int32_t)h};
+    D3D12_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT, sampler.MaxAnisotropy = 1, sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     std::vector<D3D12_RESOURCE_BARRIER> b;
-    to(s.screen[0], D3D12_RESOURCE_STATE_COPY_DEST, b), send(l, b);
-    D3D12_TEXTURE_COPY_LOCATION d{}, from{};
-    d.pResource = s.screen[0].res, d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    from.pResource = t->res.get(), from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    l->CopyTextureRegion(&d, 0, 0, 0, &from, nullptr), list_copied();
+    ID3D12GraphicsCommandList* l = nullptr;
+    if (scene) {
+        if (!(l = cmd())) return "no command list";
+        to(by.im[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b), send(l, b);
+        const bool loaded = builtin_dispatch(
+            load,
+            [&](const D3D12_CPU_DESCRIPTOR_HANDLE* views) {
+                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = kPicture, ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                view_uav(by.im[0].res, nullptr, &ud, views[1]);
+                return texture_srv(&pic, view, D3D12_SRV_DIMENSION_TEXTURE2D, views[0]);
+            },
+            &sampler, push, sizeof push, (w + 7) / 8, (h + 7) / 8);
+        if (!loaded) return "the picture was refused as a texture";
+        if (const char* const why = shape_why(t = target_for(&held))) return why;
+        if (!(l = cmd())) return "no command list";   // (the views may have sent the list on)
+    } else {
+        target_level_state(t, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        if (!(l = cmd())) return "no command list";
+        to(by.im[0], D3D12_RESOURCE_STATE_COPY_DEST, b), send(l, b);
+        D3D12_TEXTURE_COPY_LOCATION d{}, from{};
+        d.pResource = by.im[0].res, d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.pResource = t->res.get(), from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        l->CopyTextureRegion(&d, 0, 0, 0, &from, nullptr), list_copied();
+    }
     begin(s, l);
     int at = 0;
     for (Effect* ef : run) {
-        Image &given = s.screen[at], &made = s.screen[at ^ 1];
+        Image &given = by.im[at], &made = by.im[at ^ 1];
         Step& step = ef->steps[0];
         const int timed = time_begin(s, *ef, l);
         to(given, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, b), to(made, D3D12_RESOURCE_STATE_RENDER_TARGET, b), send(l, b);
@@ -590,15 +634,11 @@ const char* screen(Fx& s, const std::vector<Effect*>& run, const nvn_tex& out, c
         ef->ran = s.present;
         at ^= 1;
     }
-    Image& last = s.screen[at];
+    Image& last = by.im[at];
     to(last, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b), send(l, b);
     list_state_lost();
     ImageUse use;
     use.as = kPicture, use.written = true;
-    const int32_t push[2] = {(int32_t)w, (int32_t)h};
-    D3D12_SAMPLER_DESC sampler{};
-    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT, sampler.MaxAnisotropy = 1, sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
-    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     const bool stored = builtin_dispatch(
         store,
         [&](const D3D12_CPU_DESCRIPTOR_HANDLE* views) {
@@ -606,27 +646,46 @@ const char* screen(Fx& s, const std::vector<Effect*>& run, const nvn_tex& out, c
             sd.Format = kPicture, sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, sd.Texture2D.MipLevels = 1;
             view_srv(last.res, &sd, views[0]);
-            return texture_uav(&out, view, use, views[1]);
+            return texture_uav(&held, scene ? nullptr : view, use, views[1]);
         },
         &sampler, push, sizeof push, (w + 7) / 8, (h + 7) / 8);
-    return stored ? nullptr : "the picture was refused as a storage image";
+    if (!stored) return "the picture was refused as a storage image";
+    by.at = s.present, by.into = pic.gpu;
+    if (scene) s.scene_in = t, s.scene_writes = t->writes;
+    return nullptr;
 }
 
 }  // namespace
+
+void effects_scene(const nvn_tex& in, const nvn_view* view) {
+    if (!scene_on.load(std::memory_order_relaxed)) return;
+    Fx& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    std::vector<Effect*> run;
+    for (Effect& ef : s.fx)
+        if (ef.e.point == MKWVK_FX_BEFORE_UPSCALE && runs(s, ef)) run.push_back(&ef);
+    if (!s.made || run.empty()) return;
+    // (they are in the picture itself: nothing wrote it since, so they are not drawn over themselves)
+    if (s.scene.into == in.gpu && s.scene_in && target_live(in.gpu, s.scene_in) && s.scene_in->writes == s.scene_writes) {
+        for (Effect* ef : run) ef->ran = s.present;
+        return void(s.scene.at = s.present);
+    }
+    const char* const why = screen(s, s.scene, run, in, view, true);
+    for (Effect* ef : run) note_drawable(*ef, why);
+}
 
 void effects_screen(const nvn_tex& out, const nvn_view* view, bool kept) {
     if (!screen_on.load(std::memory_order_relaxed)) return;
     Fx& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
-    if (!s.made || (kept && s.screen_at == s.present && s.screen_into == out.gpu)) return;
+    if (!s.made || (kept && s.screen.at == s.present && s.screen.into == out.gpu)) return;
     std::vector<Effect*> run;
     for (const int point : {MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD})
         for (Effect& ef : s.fx)
             if (ef.e.point == point && runs(s, ef)) run.push_back(&ef);
     if (run.empty()) return;
-    const char* const why = screen(s, run, out, view);
+    const char* const why = screen(s, s.screen, run, out, view, false);
     for (Effect* ef : run) note_drawable(*ef, why);
-    if (!why) s.screen_at = s.present, s.screen_into = out.gpu;
 }
 
 void effects_present(bool world) {
@@ -647,10 +706,10 @@ void effects_present(bool world) {
         free_dead(s);
         if (gen != s.gen) s.gen = gen, refresh(s, l);
         const uint64_t done = dev.fence ? dev.fence->GetCompletedValue() : 0;
-        bool screen_runs = false;
+        bool screen_runs = false, scene_runs = false;
         for (Effect& ef : s.fx) {
             read_times(s, ef, done);
-            screen_runs |= !ef.output() && s.made && runs(s, ef);
+            if (!ef.output() && s.made && runs(s, ef)) (ef.e.point == MKWVK_FX_BEFORE_UPSCALE ? scene_runs : screen_runs) = true;
             if (!runs(s, ef))   // (its images' memory given back while it is off)
                 for (Step& t : ef.steps) drop(s, t.image);
             const char* why = nullptr;
@@ -660,10 +719,11 @@ void effects_present(bool world) {
             ef.told_state = state, ef.told_us = us, ef.told_at = s.present;
             reports.push_back({ef.e.id, state, us, why ? why : "", why != nullptr});
         }
-        screen_on = screen_runs;
+        screen_on = screen_runs, scene_on = scene_runs;
         // (their images' memory given back when none runs, and in the menus, where the game has no gameplay upscale)
-        if (!screen_runs || s.present - s.screen_at > kAgain)
-            for (Image& im : s.screen) drop(s, im);
+        for (const auto& [by, run] : {std::pair{&s.screen, screen_runs}, std::pair{&s.scene, scene_runs}})
+            if (!run || s.present - by->at > kAgain)
+                for (Image& im : by->im) drop(s, im);
     }
     for (const Report& r : reports) host->game_post_report(r.id, r.state, r.us, r.has_why ? r.why.c_str() : nullptr);
 }

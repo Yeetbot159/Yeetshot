@@ -208,10 +208,11 @@ from the game.
     `pipelines` in their name first. The next nightly's `Take in the pipelines` step says how many were new.
   - Memory: 1,910 to 2,623 large pipelines waited, 4.95 million refusals: the open lead, still open. The 4.4.0.193 end was `std::bad_alloc`.
   - A wrong number in `build.log`: `437 units changed`, then `compile: 51 of 623 units compiled now`. Not looked into.
-- **Mods' screen effects (`gfx.effect`: a tone, a vignette, sepia) are drawn on Direct3D 12 at `afterUpscale` (the default) and `beforeHud`; before, each was refused.** `effects_screen` in `d3d_effects.cpp`, [docs](docs/d3d12.md#102-the-mods-screen-effects).
-  - After the Sharpness row, before the HUD and frame generation. Two images of the picture's size however many effects (7 MB at 1280x720), asked for first and let go when none runs. Nothing changes without such a mod.
-  - Tested: `test_d3d12_effects.py`, and `test_renderer.cpp` on a software device (two effects and their order, a param, the switch; with FSR 1 and FSR 3.1). **Not run in the game, on a real GPU or on a console.**
-  - **Next:** the example mod `sepia-photo` on a console. Open: `beforeUpscale` and its depth, `gfx.programs.afterDraw`.
+- **Mods' screen effects (`gfx.effect`: a tone, a vignette, sepia) are drawn on Direct3D 12 at `beforeUpscale`, `afterUpscale` (the default) and `beforeHud`; before, each was refused.** `effects_scene` and `effects_screen` in `d3d_effects.cpp`, [docs](docs/d3d12.md#102-the-mods-screen-effects).
+  - `beforeUpscale`'s go into the upscale's input, which every upscaler then reads; the game's RGB9E5 bits there become R11G11B10F floats. They stay in it until the game writes it again. Vulkan refuses this point at the lower Render resolutions.
+  - The others: after the Sharpness row, before the HUD and frame generation. Two images of the picture's size however many effects (7 MB at 1280x720), asked for first and let go when none runs. Nothing changes without such a mod.
+  - Tested: `test_d3d12_effects.py`, and `test_renderer.cpp` on a software device (two effects and their order, a param, the switch, on each side of the upscale, its input stored as the game does; with FSR 1 and FSR 3.1). **Not run in the game, on a real GPU or on a console.**
+  - **Next:** the example mod `sepia-photo` on a console. Open: the scene's depth for `beforeUpscale`, `gfx.programs.afterDraw`.
 - **Nightly run 208 (`53201255931`) built and packed, then GitHub answered 500 while the nightly's files were exchanged: the release had none.** Its last job run again. The step tries five times now, and moves the tag
   `xbox-nightly` only after the files are up (`release.yml`): the night's run takes that tag for a nightly that is out.
 - **Pauses of 90 to 190 ms near the memory limit: the likely cause taken out, not measured on a console.** In the Series S log of 4.4.0.197 the pools' openings and the collections, which allocate, have one in nearly every

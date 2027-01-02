@@ -21,6 +21,8 @@ MAIN = r'''
 #include <cassert>
 #include <cstdio>
 #include "gpu/d3d12/d3d_effects_plan.h"
+#include "gpu/vk/shaders/fx_load_comp_spv.h"
+#include "gpu/vk/shaders/fx_store_comp_spv.h"
 using namespace d3d::fx_plan;
 
 static GameOutStep step(uint32_t size, float v, uint32_t format) {
@@ -81,12 +83,23 @@ int main() {
     assert(state_of(false, false, false, true, 0, 2) == MKWVK_FX_WAITING && state_of(false, false, false, false, 99, 100) == MKWVK_FX_WAITING);
     assert(state_of(true, true, true, true, 99, 100) == MKWVK_FX_STOPPED && state_of(false, true, true, true, 99, 100) == MKWVK_FX_WAITING);
     assert(state_of(false, false, true, true, 99, 100) == MKWVK_FX_UNSUPPORTED);
-    // a screen effect: drawn after the upscale, one pass over the picture; two images of its size, however many effects there are
-    assert(!point_why(MKWVK_FX_AFTER_UPSCALE) && !point_why(MKWVK_FX_BEFORE_HUD) && point_why(MKWVK_FX_BEFORE_UPSCALE) && point_why(MKWVK_FX_AFTER_DRAW));
+    // a screen effect: drawn before the upscale or after it, one pass over the picture; two images of its size on each side, however many
+    // effects there are
+    for (const int point : {MKWVK_FX_BEFORE_UPSCALE, MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD}) assert(!point_why(point, false));
+    assert(point_why(MKWVK_FX_AFTER_DRAW, false) && point_why(MKWVK_FX_OUTPUT, false) && point_why(MKWVK_FX_BEFORE_UPSCALE, true));
     const GameOutStep one = screen_step();
     assert(one.ninputs == 1 && source_of(one.inputs[0], 0) == -1 && !one.nfills && !images_bytes({one}, 1280, 720));
     assert(screen_bytes(1280, 720) == 2 * 1280 * 720 * 4 && screen_bytes(2560, 1440) < images_most(true) && screen_bytes(3840, 2160) > images_most(true));
 
+    // the shaders of the picture before the upscale: each has one constant, off, and nothing else of it changes as it is turned on
+    for (const auto& [words, n] : {std::pair{FX_LOAD_COMP_SPV, std::size(FX_LOAD_COMP_SPV)}, std::pair{FX_STORE_COMP_SPV, std::size(FX_STORE_COMP_SPV)}}) {
+        const std::vector<uint32_t> on = constant_on(words, n);
+        size_t changed = 0;
+        assert(on.size() == n);
+        for (size_t k = 0; k < n; k++)
+            if (on[k] != words[k]) assert((words[k] & 0xFFFF) == 49 && (on[k] & 0xFFFF) == 48 && words[k] >> 16 == on[k] >> 16), changed++;
+        assert(changed == 1);
+    }
     // the inputs
     assert(register_of(1, 0) == 0 && register_of(0b1011, 1) == 1 && register_of(0b1011, 3) == 2 && register_of(0b1000, 3) == 0);
     assert(source_of({GAME_OUT_FROM_PREVIOUS, 0, 0, 0}, 0) == -1 && source_of({GAME_OUT_FROM_PREVIOUS, 0, 0, 0}, 3) == 2);
@@ -175,6 +188,12 @@ need(not re.search(r"framegen_scene\(out\.t\);(?=[^}]*effects_screen)", draw), "
 screen = block(effects, "void effects_screen(const nvn_tex& out, const nvn_view* view, bool kept) {")
 need(screen.find("screen_on.load(") < screen.find("lock_guard"), "a frame with no screen effect takes the effects' lock")
 need("for (const int point : {MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD})" in screen, "beforeHud's effects do not come after afterUpscale's")
+# those before it: in the input of whichever upscaler runs, so before the first of them reads it, and never over themselves
+first = draw.find("if (gameplay) effects_scene(in.t, in_view);")
+need(0 < first < min(draw.find(x) for x in ("temporal_upscale(", "easu_upscale(", "stub_program(")), "an upscaler reads the scene before its effects are in it")
+scene = block(effects, "void effects_scene(const nvn_tex& in, const nvn_view* view) {")
+need(scene.find("scene_on.load(") < scene.find("lock_guard") < scene.find("s.scene_in->writes == s.scene_writes") < scene.find("screen(s, s.scene,"),
+     "the effects before the upscale are drawn over a picture that has them, or take the lock with none on")
 # (kept finite, as Vulkan's: what a mod's shader divides by 0 does not stay in the game's picture)
 need("FX_STORE_COMP_SPV" in block(effects, "const char* screen(Fx& s,"), "the picture goes back without the pass that keeps it finite")
 # a console's players have them off with one switch, as on Vulkan

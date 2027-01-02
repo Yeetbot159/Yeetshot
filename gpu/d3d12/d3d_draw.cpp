@@ -6229,6 +6229,7 @@ bool upscale_stub(const State& s) {
     // it cannot this frame, the stand-in)
     const nvn_view* const in_view = in.has_view ? &in.v : nullptr;
     const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
+    if (gameplay) effects_scene(in.t, in_view);   // (the mods' screen effects at beforeUpscale, whichever upscaler reads it then)
     if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
         sharpen_upscale(out.t, out_view);
         picture_watch_scene(in.t, out.t);
