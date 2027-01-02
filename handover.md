@@ -83,7 +83,7 @@ from the game.
 
 ## Log
 ### 2027-01-02
-- **Reviewed, not merged: `#91`** (the Sharpness row sharpened a picture again at each later pass with FSR 3.1 or XeSS; a draft by `brushesm`). Right by reading, with a test, no memory. Waits for the owner's word.
+- **Merged `#91`** (by `brushesm`, the owner's word): with FSR 3.1 or XeSS the Sharpness row sharpens a frame's picture once. Its test, the renderer's build and its start pass on the merged code. Not in nightly 225.
 - **Where a console keeps no pipelines, Precompile makes what its player has met first** (after the next entry's finding). In one long run 1,634 pipelines made ahead were never asked for. Play notes each compute
   program it dispatches (`d3d_seen_programs.h`, `longshot_d3d12_dispatched.bin`); with 100 or more noted, the pipelines' step makes those, then come the draws', then the unmet ones as a fourth
   step (`LONGSHOT_PREPARE_UNSEEN`) within the same 500 MB. So the bar says `What you have met is made, now the rest`. `tests/test_d3d12_seen_programs.py`, `docs/d3d12.md` 3.9. The renderer builds and starts here; the gain is
@@ -98,6 +98,10 @@ from the game.
   store's trial (Series S and X). That is the largest thing left in precompiling. The logs did not say which call does it. `d3d_pipestore.cpp` now logs `the driver says: a pipeline's blob ..., a library
   of them ..., the runtime's own cache ...` at each Precompile, and, in a trial, `the device was lost in its trial (...) as ...`. **Next:** if a console's line says yes to a library, give
   `ID3D12PipelineLibrary` a trial of its own in place of `GetCachedBlob`. Not tried now: a trial that fails costs the player a restart. Opening memory by a file mapping is refused there (`0x80070057`, two logs).
+- **The Sharpness row sharpened a picture again at each later pass of the game's upscale network (branch `krzysztof/sharpen-once`).** With XeSS or FSR 3.1 the picture is drawn once a frame,
+    and a later pass into it left it as it was, but for the sharpening over it. On Vulkan each pass draws the picture anew. Found by reading the code; how often the game makes
+    such a pass is not known here. Now `temporal_kept` (`d3d_temporal.cpp`) says so and the row leaves that picture. `tests/test_d3d12_sharpen_once.py` fails without it.
+    **Not run in the game or on a console:** with Sharpness at 30 % or more and FSR 3.1 or XeSS, edges may look softer than before, as they are on a PC.
 - **A draw with no target runs now, as on Vulkan** (looking for what the picture lacks, in the 4.5.2 log): every console log since 4.1.1 has `no target` in five of every six presents, with no line about a target that
   could not be made. The Vulkan back end has a rule for it (`bare_targets`: a fragment shader that only writes storage, over the viewport's area); D3D12 left it out. `d3d_bare_draw.h`, `tests/test_d3d12_bare_draw.py`,
   `docs/d3d12.md` 8.20, `RX_D3D12_BARE_DRAWS=0` for the old rule. **What it draws is not known**, and it did not run with the game. Next log: `a draw with no target, for what its shader stores: run over WxH`, and no
