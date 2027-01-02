@@ -192,6 +192,19 @@ std::map<uint32_t, PackPicture> pack_pictures;
 std::atomic<uint64_t> pack_generation{0};
 std::atomic<int> pack_decodes{0}, pack_given{0};
 
+// ---- the recording, as the menu's row asks for it and the app takes it (xbox/app/recorder.h) ----
+std::atomic<int> record_row{0}, record_says{longshot_record::kOff}, record_got{0}, record_asked[4]{};
+std::vector<uint8_t> record_nv12;   // (the last picture handed over)
+std::atomic<int64_t> record_at{0};
+int recorded(int what, const longshot_record::Picture* p) {
+    record_asked[what & 3]++;
+    if (what == longshot_record::kStart) record_says = longshot_record::kOn;
+    if (what == longshot_record::kStop) record_says = longshot_record::kOff;
+    if (what == longshot_record::kPicture && p && p->size == sizeof *p && p->bytes == longshot_record::kBytes && p->at > record_at)
+        record_nv12.assign(p->nv12, p->nv12 + p->bytes), record_at = p->at, record_got++;
+    return record_says;
+}
+
 MkwVkHost make_host() {
     MkwVkHost h{};   // (what is not here is null: the renderer asks before it calls)
     h.version = MKWVK_API_VERSION;
@@ -212,6 +225,10 @@ MkwVkHost make_host() {
     h.gpu_pools = gpu_pools;
     h.maps_generation = h.vmap_generation = [] { return uint32_t(1); };
     h.options_path = [] { return ""; };
+    h.game_setting_get = [](const char* key) { return strcmp(key, "record_gameplay") ? 0 : record_row.load(); };
+    h.game_setting_set = [](const char* key, int v) {
+        if (!strcmp(key, "record_gameplay")) record_row = v;
+    };
     h.ui_present = ui_present;
     h.game_post_passes = []() -> const GamePassList* { return passes; };
     h.game_post_report = [](uint64_t id, int state, uint32_t us, const char* why) {
@@ -1193,6 +1210,7 @@ int main(int argc, char** argv) {
     lx::modules::set_win32(no_desktop);
     lx::dcomp::set_show(show);
     lx::dcomp::set_display_hdr(tv_asked);
+    lx::dcomp::set_recorder(recorded);
 
     const std::string kept = std::string(argv[1]) + "\\cache", list = std::string(argv[1]) + "\\longshot_shaders.bin";
     CreateDirectoryA(kept.c_str(), nullptr);
@@ -2204,6 +2222,50 @@ int main(int argc, char** argv) {
         CHECK(s.r->renderer_action(&act) == 1);
         show({deutan});
         is("switched on again", recoloured(base_deutan, patch_deutan));
+
+        // the recording: the picture in the app's hands as NV12, with the mods' effects in it and without, told of in a corner of what is
+        // shown and not in the video; ended by the player, and by the app
+        {
+            using namespace longshot_record;
+            const auto luma = [](uint32_t c) { return int(16.5 + (0.2126 * (c & 255) + 0.7152 * (c >> 8 & 255) + 0.0722 * (c >> 16 & 255)) * 219 / 255); };
+            const auto holds = [&](int x, int y, uint32_t c) {   // (the recording's pixel, as this colour is)
+                if (record_nv12.size() != kBytes) return false;
+                const double r = (c & 255) / 255.0, g = (c >> 8 & 255) / 255.0, b = (c >> 16 & 255) / 255.0, l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                const int cb = int(128.5 + (b - l) / 1.8556 * 224), cr = int(128.5 + (r - l) / 1.5748 * 224);
+                const uint8_t* const uv = &record_nv12[size_t(kWidth) * kHeight + size_t(y / 2) * kWidth + size_t(x / 2) * 2];
+                return abs(record_nv12[size_t(y) * kWidth + x] - luma(c)) <= 2 && abs(uv[0] - cb) <= 2 && abs(uv[1] - cr) <= 2;
+            };
+            const auto pictures = [&](int n) {   // (until so many more came)
+                const int want = record_got + n;
+                for (int k = 0; k < 400 && record_got < want; k++) present(all), Sleep(5);
+                return record_got >= want;
+            };
+            const auto said_so = [&](const char* what, bool right) {
+                printf("%srecording: %s (%d pictures, row %d)\n", right ? "" : "FAILED: ", what, record_got.load(), record_row.load());
+                failures += !right;
+            };
+            show({});
+            const std::vector<uint32_t> unmarked = last_picture;
+            CHECK(record_got == 0 && !record_asked[kStart]);
+            record_row = 1;
+            said_so("the game's picture", pictures(3) && holds(8, 8, base) && holds(1270, 710, patch) && holds(1270, 8, base) && holds(1214, 654, base) &&
+                                              holds(1218, 658, patch));
+            said_so("its mark is over the picture shown", last_picture != unmarked && shown_at(8, 8) == base && shown_at(1270, 710) == patch);
+            list_effects({deutan});
+            said_so("with the mods' effects", pictures(6) && holds(8, 8, base_deutan) && holds(1270, 710, patch_deutan));
+            list_effects({});
+            const int part2[4] = {0, 0, 640, 720};   // (a narrow one: whole, black beside it)
+            const int want = record_got + 4;
+            for (int k = 0; k < 400 && record_got < want; k++) present(part2), Sleep(5);
+            said_so("another shape", record_got >= want && holds(640, 360, base) && holds(8, 360, 0xFF000000u) && holds(1270, 360, 0xFF000000u));
+            record_row = 0, present(all), present(all);
+            const int got = record_got;
+            for (int k = 0; k < 20; k++) present(all), Sleep(5);
+            said_so("ended by the player", record_asked[kStop] == 1 && record_got == got);
+            record_row = 1, pictures(1), record_says = kFailed, present(all), present(all);
+            said_so("ended by the app: the row is Off again", record_row == 0 && record_asked[kStart] == 2 && record_asked[kStop] == 1);
+            record_says = kOff;
+        }
 
         // refused, each with its reason, the others drawn: images past a console's memory, and a shader that is none
         MadeEffect big = crt(20, raster, zfast, 4, 240);

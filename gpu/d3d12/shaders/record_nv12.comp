@@ -1,0 +1,40 @@
+#version 450
+// (longshot) The picture as the recording takes it (d3d_record.cpp): 1280x720 NV12, BT.709 of limited range, for the video encoder. The
+// image is the buffer it is copied into, four bytes a texel: 320 x 720 of luma, then 320 x 360 of chroma, a pair for each 2 x 2 pixels
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+layout(binding = 1) uniform writeonly image2D dst;
+layout(push_constant) uniform P {
+    vec2 from, step;   // (the source's coordinates of the picture's corner, and a pixel of the recording's part of them)
+    ivec4 place;       // (where the picture lies in the recording: black around it)
+    uint fine;         // (the source has more pixels than the recording: four places of each are read)
+} pc;
+
+vec3 at(vec2 p) {   // (p: a place in the recording, in pixels)
+    const vec2 q = p - vec2(pc.place.xy);
+    if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, vec2(pc.place.zw)))) return vec3(0.0);
+    const vec2 uv = pc.from + q * pc.step;
+    if (pc.fine == 0u) return clamp(textureLod(src, uv, 0.0).rgb, 0.0, 1.0);
+    const vec2 d = pc.step * 0.25;
+    return clamp((textureLod(src, uv + vec2(-d.x, -d.y), 0.0).rgb + textureLod(src, uv + vec2(d.x, -d.y), 0.0).rgb +
+                  textureLod(src, uv + vec2(-d.x, d.y), 0.0).rgb + textureLod(src, uv + d, 0.0).rgb) * 0.25, 0.0, 1.0);
+}
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec2 chroma(vec3 c) {
+    const float y = luma(c);
+    return (vec2((c.b - y) / 1.8556, (c.r - y) / 1.5748) * 224.0 + 128.0) / 255.0;
+}
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (g.x >= 320 || g.y >= 1080) return;
+    vec4 v;
+    if (g.y < 720) {
+        for (int i = 0; i < 4; i++) v[i] = (luma(at(vec2(g.x * 4 + i, g.y) + 0.5)) * 219.0 + 16.0) / 255.0;
+    } else {
+        // (H.264's chroma lies on the left of its pair of pixels, between their rows)
+        const int y = (g.y - 720) * 2;
+        v = vec4(chroma(at(vec2(g.x * 4 + 0.5, y + 1))), chroma(at(vec2(g.x * 4 + 2.5, y + 1))));
+    }
+    imageStore(dst, g, v);
+}

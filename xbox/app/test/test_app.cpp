@@ -53,6 +53,7 @@
 #include "../save_backup.h"
 #include "../share_pipelines.h"
 #include "../settings.h"
+#include "../recorder_sound.h"
 #include "../speakers.h"
 #include "../update.h"
 #include "../waited_call.h"
@@ -463,6 +464,37 @@ static void test_speakers() {
           "what is not known is Windows' to mix");
 }
 
+// The recording's sound: mixed down and as loud as it is played, at the file's rate, and one run without a hole beside the picture
+static void test_recorder_sound() {
+    const int16_t two[] = {1000, -1000, 3000, -3000}, five[] = {100, 200, 1000, 0, 0, 400}, loud[] = {30000, 30000, 30000, 30000, 30000, 30000};
+    CHECK((lx::sound_to_stereo(two, 2, 2, 48000, 1) == std::vector<int16_t>{1000, -1000, 3000, -3000}), "two channels are as they are");
+    CHECK((lx::sound_to_stereo(two, 2, 2, 48000, 0.5f) == std::vector<int16_t>{500, -500, 1500, -1500}), "and as loud as the game plays them");
+    CHECK((lx::sound_to_stereo(two, 2, 2, 24000, 1) == std::vector<int16_t>{1000, -1000, 2000, -2000, 3000, -3000, 3000, -3000}), "another rate is made the file's");
+    CHECK((lx::sound_to_stereo(two, 4, 1, 48000, 1) == std::vector<int16_t>{1000, 1000, -1000, -1000, 3000, 3000, -3000, -3000}), "one channel is on both sides");
+    CHECK((lx::sound_to_stereo(five, 1, 6, 48000, 1) == std::vector<int16_t>{807, 1190}), "what people say is heard: 5.1's centre on both sides");
+    CHECK((lx::sound_to_stereo(loud, 1, 6, 48000, 1) == std::vector<int16_t>{32767, 32767}), "too loud is the loudest there is, not turned over");
+    CHECK(lx::sound_to_stereo(two, 1, 4, 48000, 1).empty() && lx::sound_to_stereo(two, 0, 2, 48000, 1).empty() && lx::sound_to_stereo(two, 1, 2, 0, 1).empty(),
+          "what nobody knows is left out");
+
+    lx::SoundClock c;
+    lx::SoundClock::Place p = c.place(4800, 1000);
+    CHECK(p.silence == 4800 && !p.drop && c.end() == 5800, "the first sound is where it was heard");
+    p = c.place(5800 + 2000, 1000);
+    CHECK(!p.silence && !p.drop && c.end() == 6800, "the next goes right behind it, not where a clock that is a little off says");
+    p = c.place(5000, 1000);
+    CHECK(!p.silence && !p.drop && c.end() == 7800, "nor is anything cut for that");
+    p = c.place(7800 + 48000, 1000);
+    CHECK(p.silence == 48000 && c.end() == 56800, "a second without sound is a second of silence");
+    CHECK(c.quiet(56800 + 20000) == 0 && c.quiet(56800 + 48000) == 36000 && c.end() == 92800, "while none comes, silence follows the picture a little behind");
+    p = c.place(92800 - 6000, 10000);
+    CHECK(p.drop == 6000 && c.end() == 96800, "sound that is late loses what its place has already");
+    p = c.place(96800 - 50000, 1000);
+    CHECK(p.drop == 1000 && c.end() == 96800, "all of it, when that is over");
+    lx::SoundClock early;
+    p = early.place(-300, 1000);
+    CHECK(p.drop == 300 && early.end() == 700, "what was heard before the recording began is not in it");
+}
+
 // (A held on Build for half a second was "A twice", and stopped the build)
 static void test_held_keys() {
     // held for 2 s, as the window sends it: 500 ms, then every 33. told: whether it says that they are repeats
@@ -756,6 +788,7 @@ int main() {
     test_last_work();
     test_lost_picture();
     test_speakers();
+    test_recorder_sound();
     test_write_file();
     test_copies_in_the_way();
     CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesS) == lx::Model::series_s, "Series S id");

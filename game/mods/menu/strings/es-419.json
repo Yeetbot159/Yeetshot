@@ -964,6 +964,8 @@
  "Fast-forward trigger": "Gatillo de avance rápido",
  "Fast-forward speed": "Velocidad de avance rápido",
  "Hold this trigger or key to speed up gameplay while held.": "Mantén presionado este gatillo o tecla para acelerar el juego mientras lo sostienes.",
+ "Record gameplay": "Grabar la partida",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "Hace un video de la imagen y el sonido del juego, sin este menú, hasta que lo desactives. REC en la esquina indica que está en marcha y no aparece en el video. Los videos están en tu unidad, en Longshot, videos. Ocupan alrededor de 1 GB por cada 16 minutos.",
  "How fast gameplay runs while holding the fast-forward trigger.": "Qué tan rápido corre el juego mientras mantienes presionado el gatillo de avance rápido.",
  "Built-in": "Integrados",
  "Keybinds": "Atajos",

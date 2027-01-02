@@ -970,6 +970,8 @@
  "Fast-forward trigger": "빨리 감기 트리거",
  "Fast-forward speed": "빨리 감기 속도",
  "Hold this trigger or key to speed up gameplay while held.": "이 트리거나 키를 누르고 있는 동안 게임이 빨라집니다.",
+ "Record gameplay": "게임 녹화",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "끌 때까지 게임의 화면과 소리를 이 메뉴 없이 동영상으로 만듭니다. 구석의 REC는 녹화 중이라는 표시이며 동영상에는 나오지 않습니다. 동영상은 드라이브의 Longshot, videos에 있습니다. 16분에 약 1 GB입니다.",
  "How fast gameplay runs while holding the fast-forward trigger.": "빨리 감기 트리거를 누르고 있는 동안의 게임 속도입니다.",
  "Built-in": "기본 제공",
  "Keybinds": "키 설정",

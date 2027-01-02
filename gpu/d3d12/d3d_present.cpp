@@ -7,6 +7,7 @@
 #include "d3d_framegen.h"
 #include "d3d_hdr.h"
 #include "d3d_options.h"
+#include "d3d_record.h"
 #include "d3d_recorder.h"
 #include "d3d_retry.h"
 #include "d3d_shot.h"
@@ -595,6 +596,7 @@ void present(const nvn_tex* t, const int crop[4]) {
         static const bool shot_menu = env_on("RX_D3D12_SHOT_MENU");
         std::function<void()> after;   // (the shots' files, once the GPU is done)
         bool effects_drew = false;
+        const bool recorded = record_present() && picture;   // (this picture goes into the recording, d3d_record.h)
         if (swap && !dev.lost) {
             // (the HDR row: the picture drawn into an HDR10 swapchain, d3d_hdr.cpp; else copied into one of its own format. Without a
             // picture the swapchain stays as it is)
@@ -618,6 +620,7 @@ void present(const nvn_tex* t, const int crop[4]) {
             const auto drew_effects = [&](ID3D12Resource* in) {
                 effects_drew = true;
                 if (!shot_menu) after = shots_take(src, r, number, in);
+                if (recorded) record_take(in, desc_of(in).Format, 0, 0, r.w, r.h, {});
             };
             // (the mods' output effects draw the picture into the buffer; in HDR10 under its pass, in hdr_draw)
             bool drawn = false;
@@ -658,6 +661,8 @@ void present(const nvn_tex* t, const int crop[4]) {
         // (with no output effect the shots take the game's picture, copied from the game's texture; RX_D3D12_SHOT_MENU=1 (a test of
         // the menu): the buffer the menu drew over. A texture with no picture: not written, shots_unwritten)
         if (!effects_drew || drawn_over) after = picture ? shots_take(src, r, number, drawn_over) : shots_unwritten(t, src, number);
+        if (recorded && !effects_drew)
+            record_take(src->res.get(), family, r.x, r.y, r.w, r.h, [src](D3D12_RESOURCE_STATES s) { target_state(src, s); });
         if (number - 1 == draw_log_frame()) {   // (RX_D3D12_DUMP_TARGETS: the logged frame's targets, as it left them)
             if (std::function<void()> dumped = targets_dump(number - 1))
                 after = [shots = std::move(after), dumped = std::move(dumped)] {

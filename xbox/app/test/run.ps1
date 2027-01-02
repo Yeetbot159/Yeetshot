@@ -36,4 +36,19 @@ if ($vs -and -not $Mingw) {
     }
 }
 & (Join-Path $out 'test_app.exe')
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+# the recorder (recorder.cpp): a video made by this Windows' own encoders and read back (test_recorder.cpp)
+$src = (Join-Path $here 'test_recorder.cpp'), (Join-Path $here '..\recorder.cpp')
+if ($vs -and -not $Mingw) {
+    cl /nologo /std:c++20 /EHsc /O2 /W3 /MT /permissive- /utf-8 /DUNICODE /D_UNICODE /Fo"$out\\" $src /link /OUT:"$out\test_recorder.exe" `
+        mfplat.lib mfreadwrite.lib mfuuid.lib ole32.lib
+} else {
+    & $cxx -std=c++20 -O2 -Wall -Wextra -static $src -o (Join-Path $out 'test_recorder.exe') -lmfplat -lmfreadwrite -lmfuuid -lole32
+}
+if ($LASTEXITCODE) { throw 'test_recorder.exe did not build' }
+$videos = Join-Path $out 'recorder'
+Remove-Item -Recurse -Force $videos -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $videos | Out-Null
+& (Join-Path $out 'test_recorder.exe') $videos
 exit $LASTEXITCODE

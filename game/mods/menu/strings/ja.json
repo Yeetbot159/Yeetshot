@@ -967,6 +967,8 @@
  "Fast-forward trigger": "早送りトリガー",
  "Fast-forward speed": "早送り速度",
  "Hold this trigger or key to speed up gameplay while held.": "このトリガーまたはキーを押している間、ゲームが速く進みます。",
+ "Record gameplay": "プレイを録画",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "オフにするまで、ゲームの映像と音声をこのメニュー抜きで動画にします。隅のRECは録画中の印で、動画には入りません。動画はドライブのLongshotのvideosにあります。16分で約1 GBになります。",
  "How fast gameplay runs while holding the fast-forward trigger.": "早送りトリガーを押している間のゲームの速さです。",
  "Built-in": "組み込み",
  "Keybinds": "キー割り当て",

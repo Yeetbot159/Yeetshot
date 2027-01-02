@@ -958,6 +958,8 @@
  "Fast-forward trigger": "Spust przewijania",
  "Fast-forward speed": "Szybkość przewijania",
  "Hold this trigger or key to speed up gameplay while held.": "Przytrzymaj ten spust lub klawisz, aby przyspieszyć grę, dopóki go trzymasz.",
+ "Record gameplay": "Nagrywaj rozgrywkę",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "Nagrywa wideo z obrazem i dźwiękiem gry, bez tego menu, dopóki tego nie wyłączysz. REC w rogu pokazuje, że nagrywanie trwa, i nie ma go w nagraniu. Nagrania są na Twoim dysku, w folderze Longshot, videos. Zajmują około 1 GB na 16 minut.",
  "How fast gameplay runs while holding the fast-forward trigger.": "Jak szybko działa gra, gdy przytrzymujesz spust przewijania.",
  "Built-in": "Wbudowane",
  "Keybinds": "Skróty",

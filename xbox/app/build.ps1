@@ -45,7 +45,7 @@ $sdkInc = Join-Path (Split-Path (Split-Path (Get-SdkBin))) '..\Include' | Resolv
 $ver = Split-Path (Split-Path (Get-SdkBin)) -Leaf
 $cppwinrt = Join-Path $sdkInc "$ver\cppwinrt"
 $src = 'launcher.cpp', 'platform.cpp', 'present.cpp', 'modules.cpp', 'dcomp_shim.cpp', 'profiles.cpp', 'game_files.cpp',
-    'settings.cpp' |
+    'settings.cpp', 'recorder.cpp' |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 $src += Join-Path $PSScriptRoot '..\loader\pe_loader.c'
 
@@ -53,7 +53,7 @@ $src += Join-Path $PSScriptRoot '..\loader\pe_loader.c'
 # the driver's compiler. 8 MB as the PC's executable has (builder/crates/build-compile): it was Windows' 1 MB. Only reserved)
 cl /nologo /MP /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /I $cppwinrt /Fo"$obj\\" $src `
     /link /SUBSYSTEM:WINDOWS /APPCONTAINER /STACK:8388608 /OUT:"$pkg\Longshot.exe" `
-    WindowsApp.lib d3d11.lib dxgi.lib d2d1.lib dwrite.lib windowscodecs.lib xaudio2.lib
+    WindowsApp.lib d3d11.lib dxgi.lib d2d1.lib dwrite.lib windowscodecs.lib xaudio2.lib mfuuid.lib
 if ($LASTEXITCODE) { throw "Longshot.exe did not build ($LASTEXITCODE)" }
 
 # (a real TLS index from Windows for the modules loaded by hand that have thread-locals: Dozen's, xbox/loader)

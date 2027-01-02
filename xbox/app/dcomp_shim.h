@@ -11,6 +11,8 @@
 #include <windows.h>
 #include <unknwn.h>
 
+#include "../../gpu/d3d12/d3d_record_abi.h"
+
 namespace longshot_xbox::dcomp {
 
 // The window handle Dozen's surface is made with: no window, a value Dozen only keeps, to give back to GetClientRect (the
@@ -37,7 +39,12 @@ enum class HdrScreen : int { none /* the TV has no such mode */, offered, asked,
 using DisplayHdr = HdrScreen (*)(int want);
 void set_display_hdr(DisplayHdr ask);
 
-// The DLL's exports by name (DCompositionCreateDevice, LongshotDisplayHdr), for modules::add_virtual("dcomp.dll", lookup)
+// The video of the game's picture (recorder.h), as the renderer asks for it at each present while it is on (gpu/d3d12/d3d_record.cpp):
+// another export of ours, LongshotRecord. None set: it answers that this app has no recorder
+using Record = int (*)(int what, const longshot_record::Picture* picture);
+void set_recorder(Record record);
+
+// The DLL's exports by name (DCompositionCreateDevice, LongshotDisplayHdr, LongshotRecord), for modules::add_virtual("dcomp.dll", lookup)
 void* lookup(const char* name);
 
 }  // namespace longshot_xbox::dcomp

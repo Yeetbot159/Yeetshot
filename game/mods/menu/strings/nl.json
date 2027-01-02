@@ -951,6 +951,8 @@
  "Fast-forward trigger": "Vooruitspoeltrigger",
  "Fast-forward speed": "Vooruitspoelsnelheid",
  "Hold this trigger or key to speed up gameplay while held.": "Houd deze trigger of toets ingedrukt om het spel te versnellen zolang je hem vasthoudt.",
+ "Record gameplay": "Gameplay opnemen",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "Maakt een video van het beeld en geluid van het spel, zonder dit menu, tot je het uitzet. REC in de hoek laat zien dat het loopt en staat niet in de video. De video's staan op je schijf, in Longshot, videos. Ze nemen ongeveer 1 GB in voor 16 minuten.",
  "How fast gameplay runs while holding the fast-forward trigger.": "Hoe snel het spel loopt terwijl je de vooruitspoeltrigger vasthoudt.",
  "Built-in": "Ingebouwd",
  "Keybinds": "Sneltoetsen",

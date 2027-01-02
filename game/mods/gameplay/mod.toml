@@ -2,7 +2,7 @@
 id = "system/gameplay"
 name = "Gameplay"
 version = "1.0.0"
-description = "The game's speed, NFC tags, the bug report, Restart and Quit."
+description = "The game's speed, NFC tags, the bug report, recording gameplay, Restart and Quit."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
@@ -16,6 +16,16 @@ label = "Bug report"
 help = "Saves what an issue needs in a new folder, bug-reports in the game folder: report.txt with the issue form's answers (this version, where you are, your graphics card and driver, CPU, RAM and system, the options and switches you changed), the logs of this run and the last one, and a picture of the game. Your user name and home folder are taken out of them. No saves or game files go in, and nothing is sent."
 verb = "Save"
 place = { tab = "gameplay" }
+
+[[settings]]
+id = "record_gameplay"
+type = "toggle"
+label = "Record gameplay"
+help = "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes."
+default = false
+store = "run"
+presetExempt = true
+place = { tab = "gameplay", after = "bug_report", order = 5 }
 
 [[settings]]
 id = "game_speed"

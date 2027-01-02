@@ -959,6 +959,8 @@
  "Fast-forward trigger": "Grilletto avanti veloce",
  "Fast-forward speed": "Velocità avanti veloce",
  "Hold this trigger or key to speed up gameplay while held.": "Tieni premuto questo grilletto o tasto per accelerare il gioco finché lo tieni premuto.",
+ "Record gameplay": "Registra la partita",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "Crea un video dell'immagine e dell'audio del gioco, senza questo menu, finché non lo disattivi. REC nell'angolo indica che è in corso e non compare nel video. I video sono sulla tua unità, in Longshot, videos. Occupano circa 1 GB ogni 16 minuti.",
  "How fast gameplay runs while holding the fast-forward trigger.": "Quanto velocemente scorre il gioco mentre tieni premuto il grilletto avanti veloce.",
  "Built-in": "Integrate",
  "Keybinds": "Scorciatoie",

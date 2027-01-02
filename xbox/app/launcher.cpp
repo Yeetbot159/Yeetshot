@@ -67,6 +67,7 @@
 #include "platform.h"
 #include "present.h"
 #include "profiles.h"
+#include "recorder.h"
 #include "recording_probe.h"
 #include "save_backup.h"
 #include "settings.h"
@@ -1833,12 +1834,15 @@ void play() {
     const fs::path work = log_dir.empty() ? lx::work_folder(base) : log_dir / "work";
     const fs::path game_folder = romfs_folder.parent_path();
     lx::platform_set_log([](const std::string& s) {
+        if (s == "status: closed" || s == "status: restart") lx::recorder::finish(2500);
         if (s == "status: closed") return g_last_run.ended();
         if (s == "status: restart") return lx::platform_restart();
         if (s == "status: crashed") return game_crashed();
         g_last_run.status(s);
         S.log(s);
     });
+    lx::recorder::setup({drive.empty() ? fs::path() : drive / "Longshot" / "videos", local_folder / "videos",
+                         [](const std::string& s) { S.log(s); }, lx::modules::load_library, lx::modules::proc_address});
     lx::PlatformPaths paths{narrow(local_folder.wstring()), narrow(game_folder.wstring()), narrow(work.wstring())};
     const LongshotUwpPlatform* table =
         lx::platform_init(g_window, paths, uint32_t(model), memory_limit, [](const std::string& s) {

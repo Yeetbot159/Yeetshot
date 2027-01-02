@@ -958,6 +958,8 @@
  "Fast-forward trigger": "Vorspul-Taste",
  "Fast-forward speed": "Vorspul-Tempo",
  "Hold this trigger or key to speed up gameplay while held.": "Halte diesen Trigger oder diese Taste gedrückt, um das Spiel zu beschleunigen, solange du sie hältst.",
+ "Record gameplay": "Spiel aufnehmen",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "Macht ein Video vom Bild und Ton des Spiels, ohne dieses Menü, bis du es ausschaltest. REC in der Ecke zeigt, dass es läuft, und ist nicht im Video. Die Videos liegen auf deinem Laufwerk unter Longshot, videos. Sie brauchen etwa 1 GB für 16 Minuten.",
  "How fast gameplay runs while holding the fast-forward trigger.": "Wie schnell das Spiel läuft, während die Vorspul-Taste gehalten wird.",
  "Built-in": "Eingebaut",
  "Keybinds": "Tastenbelegungen",

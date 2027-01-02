@@ -967,6 +967,8 @@
  "Fast-forward trigger": "快进扳机",
  "Fast-forward speed": "快进速度",
  "Hold this trigger or key to speed up gameplay while held.": "按住此扳机或按键时，游戏会加速运行。",
+ "Record gameplay": "录制游戏",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "录制游戏的画面和声音（不含此菜单），直到你将其关闭。角落里的 REC 表示正在录制，不会出现在视频中。视频保存在你的驱动器的 Longshot、videos 中。16 分钟约占 1 GB。",
  "How fast gameplay runs while holding the fast-forward trigger.": "按住快进扳机时的游戏运行速度。",
  "Built-in": "内置",
  "Keybinds": "按键绑定",

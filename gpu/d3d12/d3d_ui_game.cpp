@@ -22,6 +22,7 @@
 // windows are placed by the field's caret (text_area); a field's selection copied or cut goes on the clipboard (clipboard_put).
 // Headless (no window), the UI is ticked with no input at the shots' size and drawn into each shot by record_overlays_image, as
 // the overlays are. Not done: the Colour vision mod's correction (it applies, as to the painter's other vertex colours).
+#include "d3d_record.h"
 #include "d3d_ui.h"
 #include "d3d_ui_paint.h"
 #include "d3d_internal.h"
@@ -999,9 +1000,11 @@ void menu_frame(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_F
                 uint32_t, uint32_t, bool again) {
     mkwvk::ui_w = w, mkwvk::ui_h = h;
     if (!again) mkwvk::ui_tick();
-    if (mkwvk::ui_shown()) {
+    const bool shown = mkwvk::ui_shown(), mark = record_mark();   // (mark: that it records, d3d_record.h)
+    if (shown || mark) {
         if (mkwvk::ui::begin(w, h)) {
-            mkwvk::ui_draw(mkwvk::ui::frame_list());
+            if (shown) mkwvk::ui_draw(mkwvk::ui::frame_list());
+            if (mark) record_mark_draw(mkwvk::ui::frame_list(), w, h);
             mkwvk::ui::record(buffer, view, format, w, h);
         }
     } else {

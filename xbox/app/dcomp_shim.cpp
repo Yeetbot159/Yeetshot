@@ -16,6 +16,7 @@ namespace {
 
 std::atomic<Show> g_show{nullptr};
 std::atomic<DisplayHdr> g_display_hdr{nullptr};
+std::atomic<Record> g_record{nullptr};
 
 // (COM objects by hand: a vtable of dcomp.h's slots, IUnknown's three first. The slots Dozen does not call answer
 // E_NOTIMPL; on x64 one calling convention serves every signature)
@@ -165,10 +166,16 @@ int WINAPI LongshotDisplayHdr(int want) {
     return int(ask ? ask(want) : HdrScreen::none);
 }
 
+int WINAPI LongshotRecord(int what, const longshot_record::Picture* picture) {
+    const Record record = g_record.load();
+    return record ? record(what, picture) : longshot_record::kNone;
+}
+
 }  // namespace
 
 void set_show(Show show) { g_show = show; }
 void set_display_hdr(DisplayHdr ask) { g_display_hdr = ask; }
+void set_recorder(Record record) { g_record = record; }
 
 bool presented(IUnknown* swapchain) {
     IDXGISwapChain* s = nullptr;
@@ -201,6 +208,7 @@ int create_vk_surface(void* instance, void* surface_out) {
 void* lookup(const char* name) {
     if (name && !strcmp(name, "DCompositionCreateDevice")) return (void*)DCompositionCreateDevice;
     if (name && !strcmp(name, "LongshotDisplayHdr")) return (void*)LongshotDisplayHdr;
+    if (name && !strcmp(name, "LongshotRecord")) return (void*)LongshotRecord;
     return nullptr;
 }
 

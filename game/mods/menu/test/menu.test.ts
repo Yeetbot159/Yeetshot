@@ -425,7 +425,7 @@ const PLACED: Record<string, readonly string[]> = {
   gameplay: [
     "game_speed", "fast_forward_trigger", "fast_forward_speed",
     "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves",
-    "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "restart", "quit", "# interface",
+    "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "record_gameplay", "restart", "quit", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language",
   ],
   controls: [

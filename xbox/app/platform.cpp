@@ -27,6 +27,7 @@
 #include "dcomp_shim.h"
 #include "gamepad_keys.h"
 #include "hdr_mode.h"
+#include "recorder.h"
 #include "speakers.h"
 #include "waited_call.h"
 
@@ -225,6 +226,8 @@ void message(const char* title, const char* utf8) {
 struct Stream : IXAudio2VoiceCallback {
     IXAudio2SourceVoice* voice = nullptr;
     std::atomic<int> queued{0};
+    uint32_t rate = 0, channels = 0;       // (for the recording: recorder.h)
+    std::atomic<float> volume{1};
     std::mutex drain_mutex;
     std::condition_variable drained;
     void STDMETHODCALLTYPE OnBufferEnd(void* ctx) override {
@@ -302,6 +305,7 @@ void* audio_open(uint32_t rate, uint32_t channels, uint32_t bits) {
     WAVEFORMATEX f{WAVE_FORMAT_PCM, WORD(channels), rate, rate * channels * bits / 8, WORD(channels * bits / 8), WORD(bits), 0};
     auto* s = new (std::nothrow) Stream;
     if (!s) return nullptr;
+    s->rate = rate, s->channels = channels;
     HRESULT result = g_xaudio->CreateSourceVoice(&s->voice, &f, 0, XAUDIO2_DEFAULT_FREQ_RATIO, s);
     if (FAILED(result)) {
         log_audio_failure("CreateSourceVoice", result);
@@ -328,6 +332,8 @@ int audio_submit(void* stream, const void* data, uint32_t bytes, void (*done)(vo
     b.AudioBytes = bytes;
     b.pAudioData = static_cast<const BYTE*>(data);
     b.pContext = job;
+    const uint32_t frames = bytes / (2 * s->channels);
+    recorder::sound(s, static_cast<const int16_t*>(data), frames, s->channels, s->rate, s->volume, uint64_t(std::max(s->queued.load(), 0)) * frames);
     ++s->queued;
     const HRESULT result = s->voice->SubmitSourceBuffer(&b);
     if (FAILED(result)) {
@@ -358,6 +364,7 @@ void audio_reset(void* stream) {
 
 void audio_volume(void* stream, float v) {
     if (!stream) return;
+    static_cast<Stream*>(stream)->volume = v;
     const HRESULT result = static_cast<Stream*>(stream)->voice->SetVolume(v);
     if (FAILED(result)) log_audio_failure("source voice SetVolume", result);
 }
@@ -460,6 +467,7 @@ const LongshotUwpPlatform* platform_init(winrt::Windows::UI::Core::CoreWindow co
         return true;
     });
     dcomp::set_display_hdr(display_hdr);
+    dcomp::set_recorder(recorder::ask);
     g_table.version = LONGSHOT_UWP_PLATFORM_VERSION;
     g_table.window_size = window_size;
     g_table.refresh_mhz = refresh_mhz;
@@ -506,6 +514,7 @@ void platform_on_suspend() {
     for (uint32_t i = 0; i < 4; ++i) gamepad_rumble(i, 0, 0);   // (the game is frozen next, with its motors as they are)
     for (auto& k : g_keys) k = 0;                               // (and a button let go meanwhile sends no event)
     push(LONGSHOT_UWP_EV_SUSPEND);
+    recorder::finish(2500);   // (the console gives some seconds: the video is whole, also if the app is never resumed)
 }
 void platform_on_resume() {
     if (g_hdr.wanted()) hdr_post();   // (another app, or the console's own pages, may have had the TV in another mode meanwhile)
@@ -514,6 +523,7 @@ void platform_on_resume() {
 void platform_on_close(bool again) {
     if (g_hdr.close()) hdr_post();   // (the TV's own mode again, for what the console shows next)
     push(LONGSHOT_UWP_EV_CLOSE, again ? 1 : 0);
+    recorder::finish(2500);
 }
 void platform_window(winrt::Windows::UI::Core::CoreWindow const& window) { g_window = window; }
 void platform_restart() {
@@ -533,6 +543,7 @@ void platform_restart() {
 }
 void platform_on_picture_lost() {
     g_picture_lost = true;
+    recorder::ask(longshot_record::kStop, nullptr);
     for (auto& k : g_keys) k = 0;
     for (uint32_t i = 0; i < 4; ++i) gamepad_rumble(i, 0, 0);
     std::lock_guard lk(g_audio_mutex);

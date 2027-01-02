@@ -971,6 +971,8 @@
  "Fast-forward trigger": "Курок ускорения",
  "Fast-forward speed": "Скорость ускорения",
  "Hold this trigger or key to speed up gameplay while held.": "Удерживайте этот курок или клавишу, чтобы ускорить игру, пока они нажаты.",
+ "Record gameplay": "Запись игры",
+ "Makes a video of the game's picture and sound, without this menu, until you switch it off. REC in the corner shows that it runs, and is not in the video. The videos are on your drive, in Longshot, videos. They take about 1 GB for 16 minutes.": "Записывает видео с изображением и звуком игры, без этого меню, пока вы не выключите. REC в углу показывает, что запись идёт, и в видео не попадает. Видео лежат на вашем диске, в папке Longshot, videos. 16 минут занимают около 1 ГБ.",
  "How fast gameplay runs while holding the fast-forward trigger.": "Насколько быстро идёт игра, пока удерживается курок ускорения.",
  "Built-in": "Встроенные",
  "Keybinds": "Сочетания клавиш",

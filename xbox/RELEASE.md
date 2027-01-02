@@ -22,6 +22,11 @@ Then press **Update** on the Play tab: **the fix for the conversations is in the
 - **HDR, off until you turn it on** (Insert menu, HDR: Expanded), for an HDR TV. Nobody has seen it on one yet.
 - **More of what mods draw shows on the Xbox:** things in the 3D world, and screen effects such as sepia. A mod's screenshot has the effects in it. Thanks to brushesm for these four.
 
+## New: record your game
+**Record gameplay** (Insert menu, Gameplay tab) makes a video with sound, 1280x720 at 30 pictures a second, until you switch it off. REC in the corner shows that it runs and is not in the video.
+The videos are in `Longshot\videos` on your drive, about 1 GB for 16 minutes. The row comes with **Update**. It costs some memory, so it does not begin while the game has nearly none left.
+No console has tried it yet: if there is no video, send `launcher.log`.
+
 ## The launcher
 - **Play asks first when another version built your game:** press Update. Such an old game in a new YeetShot could close as a save loaded, as if the save were broken
   ([issue 89](https://github.com/Yeetbot159/Yeetshot/issues/89)). Press Play twice to start it all the same.
