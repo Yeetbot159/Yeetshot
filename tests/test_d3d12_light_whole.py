@@ -5,6 +5,7 @@ brightened the rest to white (issue 83). The mask that holds it beside the sun's
 clear it began as zeros, and the whole scene was black but for what glows:
 - an R8 storage image in the screen's shape there was no room for, or whose dispatch was left out, is whole until one is made or written there;
 - a colour target of 8 bits a channel there was no room for is whole once the game cleared it to ones, and not any more once to anything else;
+- any texel of it is 1, not the first alone: a fetch past the one texel that stands in for it read 0 (light_map);
 - one made there later begins with ones; any other begins with zeros, as before; another image at the address is not meant;
 - these images find room where larger ones do not (d3d_pressure.h pressure_room_mb);
 - RX_D3D12_LIGHT_WHOLE=0 has the reads of 0 back.
@@ -61,6 +62,10 @@ int main() {
             const uint64_t room = pressure_room_mb(5024, making, true, bytes);
             CHECK(room >= 5051 + 4 && room < 5024 + kPastLimitMb / 2);
         }
+    // (its view says 1 by itself, whatever texel is fetched: D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING, 0 to 3 a channel, 4 reads 0, 5 reads 1)
+    const auto map = [](uint32_t r, uint32_t g, uint32_t b, uint32_t alpha) { return r | g << 3 | b << 6 | alpha << 9 | 1u << 12; };
+    CHECK(light_map(false, map(0, 1, 2, 3)) == map(5, 5, 5, 5) && light_map(false, map(1, 0, 4, 5)) == map(5, 5, 4, 5));
+    CHECK(light_map(true, map(0, 1, 2, 3)) == map(5, 1, 2, 5) && light_map(true, map(0, 0, 0, 5)) == map(5, 5, 5, 5));
     CHECK(pressure_room_mb(5024, 1, true, 16 << 20) == 4976);         // (a large one leaves the compiler its room)
     std::puts("ok");
 }
@@ -87,7 +92,7 @@ def order(text, what, *parts):
 srv = block(texture, "bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at, int id,")
 order(srv, "texture_srv", "light_whole_srv(t, vf, map, dim, at)", 'refused("render targets of another shape or format there"',
       "light_whole_srv(t, vf, map, dim, at)", "tex_make(")
-order(block(texture, "bool light_whole_srv("), "light_whole_srv", 'env_int("RX_D3D12_LIGHT_WHOLE", 1)', "light_whole.holds(", "storage_written_since(", "ones_srv(")
+order(block(texture, "bool light_whole_srv("), "light_whole_srv", 'env_int("RX_D3D12_LIGHT_WHOLE", 1)', "light_whole.holds(", "storage_written_since(", "ones_srv(light_map(")
 order(block(texture, "Target* target_for(const nvn_tex* t) {"), "target_for", "light_begins(t)", "ClearRenderTargetView(x->view", "light_whole.made(t->gpu)")
 order(block(texture, "bool texture_uav("), "texture_uav", 'why = "no render target of it"', "light_unmade(t)")
 order(block(replay, "void clear_color(Queue& q, const nvn_p_clear_color& c) {"), "clear_color", "light_cleared(q.unmade[c.index], c.rgba)")

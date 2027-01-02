@@ -7,10 +7,13 @@ lines are shown: what opens has to hold what both wrote. A compute shader follow
 looked at. The device is asked for at feature level 11_0.
 
 python -I -B tests/test_d3d12_warp.py --mingw <llvm-mingw> --directx <DirectX-Headers> --glslang <glslang.exe>   (Windows;
---compile-only elsewhere)
+--compile-only elsewhere, or --wine <command> --d3d12 <vkd3d-proton's folder>: all but the trial and the swapchain, on Mesa's
+software GPU)
 """
 import argparse
+import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -100,7 +103,11 @@ int main(int c, char** v) {
     IDXGIFactory4* factory;
     IDXGIAdapter1* warp;
     OK(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
-    OK(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+    // (Wine: vkd3d-proton on the card there is, Mesa's software one; it has no swapchain for composition, and crashes in the trial
+    // of shared memory)
+    const bool wine = getenv("LONGSHOT_TEST_WINE") != nullptr;
+    if (wine) OK(factory->EnumAdapters1(0, &warp));
+    else OK(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
     OK(D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(dev.dev.put())));
     ID3D12Device* const d = dev.dev.get();
     D3D12_FEATURE_DATA_D3D12_OPTIONS o{};
@@ -110,6 +117,7 @@ int main(int c, char** v) {
     printf("WARP: binding tier %d, waves of %u to %u lanes\n", (int)o.ResourceBindingTier, o1.WaveLaneCountMin, o1.WaveLaneCountMax);
     CHECK(o.ResourceBindingTier == D3D12_RESOURCE_BINDING_TIER_3);
 
+    if (!wine) {
     _putenv("RX_D3D12_SHARE_TRIAL=1");
     CHECK(share_trial());
     FILE* const said_once = fopen("longshot_d3d12_share_trial.bin", "rb");
@@ -118,6 +126,7 @@ int main(int c, char** v) {
     fclose(said_once);
     puts("shared memory: asked again, it says nothing");
     CHECK(share_trial());
+    }
 
     ID3D12RootSignature *root = make_root(true), *graphics = make_root(false);
     CHECK(root && graphics);
@@ -306,6 +315,11 @@ int main(int c, char** v) {
             }
     puts("a compressed volume's blocks: drawn and copied into it");
 
+    if (wine) {
+        puts("ok");
+        fflush(stdout);
+        _exit(0);
+    }
     // the picture's swapchain, resized with the flags it was made with
     DXGI_SWAP_CHAIN_DESC1 sd{};
     sd.Width = 1280, sd.Height = 720, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc.Count = 1, sd.BufferCount = 3;
@@ -330,6 +344,8 @@ p.add_argument("--mingw", required=True, type=Path)
 p.add_argument("--directx", required=True, type=Path)
 p.add_argument("--glslang", required=True)
 p.add_argument("--compile-only", action="store_true")
+p.add_argument("--wine", help="run by this command, without the trial of shared memory and the swapchain")
+p.add_argument("--d3d12", type=Path, help="with --wine: the folder with vkd3d-proton's d3d12.dll and d3d12core.dll")
 a = p.parse_args()
 
 
@@ -369,10 +385,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     if a.compile_only:
         print("compiled, not run")
         raise SystemExit(0)
-    r = subprocess.run([str(d / "t.exe"), str(d / "t.spv"), str(MESA / "bin" / "spirv_to_dxil.dll")], capture_output=True, text=True,
-                       timeout=300, cwd=d)
+    for f in ("d3d12.dll", "d3d12core.dll") if a.d3d12 else ():
+        shutil.copy(a.d3d12 / f, d)
+    shutil.copy(MESA / "bin" / "spirv_to_dxil.dll", d)
+    r = subprocess.run([*(shlex.split(a.wine) + ["t.exe"] if a.wine else [str(d / "t.exe")]), "t.spv", "spirv_to_dxil.dll"],
+                       capture_output=True, text=True, timeout=300, cwd=d,
+                       env={**os.environ, **({"LONGSHOT_TEST_WINE": "1"} if a.wine else {})})
     print(r.stdout.strip())
-    if "are not what was written" in r.stdout or r.stdout.count("d3d12: shared memory:") < 2 or "d3d12:" in r.stdout.split("it says nothing")[-1]:
+    if a.wine:
+        pass
+    elif "are not what was written" in r.stdout or r.stdout.count("d3d12: shared memory:") < 2 or "d3d12:" in r.stdout.split("it says nothing")[-1]:
         raise SystemExit("the trial of shared memory is not right")
     if r.returncode or not r.stdout.strip().endswith("ok"):
         raise SystemExit("the console's path does not run on WARP (exit code %#x) %s" % (r.returncode & 0xFFFFFFFF, r.stderr.strip()))

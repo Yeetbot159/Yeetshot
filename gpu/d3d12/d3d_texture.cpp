@@ -25,6 +25,7 @@
 #include "d3d_block_target.h"
 #include "d3d_depth_far.h"
 #include "d3d_light_whole.h"
+#include "d3d_stand_in.h"
 #include "d3d_drawn_back.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
@@ -1463,6 +1464,8 @@ bool tex_place_res(const D3D12_RESOURCE_DESC& rd, Ref<ID3D12Resource>& res, uint
     return true;
 }
 
+uint64_t tex_stood = 0;   // (replay_mu) the bytes of the textures that went past the limit (stand_in)
+
 struct Tex {
     nvn_texdesc d{};
     nvn_texlayout L{};
@@ -1479,6 +1482,9 @@ struct Tex {
     bool uploaded = false;
     bool zeros = false;        // (its storage is all zero, and it is held small while it is: zero_size, tex_whole)
     bool zeros_over = false;   // (something was written there since, and there was no room for it at its own size yet)
+    uint32_t skip = 0;         // (held without so many of its largest levels, there being no room: stand_in)
+    uint64_t whole_bytes = 0, grow_at = 0;   // (such a one's bytes at its own size, and the present it is next tried at: stand_in_grow)
+    uint64_t stood = 0;        // (its part of tex_stood)
     bool astc_gpu = false;     // (made with unordered access: its ASTC blocks are decoded on the GPU, upload_astc)
     uint64_t bytes = 0;        // (its VRAM)
     uint64_t used_frame = 0;   // (the presents counted when a draw, a copy or an upload last took it: textures_frame's age)
@@ -1490,6 +1496,7 @@ struct Tex {
     uint64_t at = 0, span = 0, align = 0;
     uint64_t moved_at = 0;     // (the timeline's value of the list that copied it where it is, tex_move: let go once past it)
     ~Tex() {
+        tex_stood -= stood;
         if (heap >= 0) tex_let_go((uint32_t)heap, at, span);   // (its resource let go after: the range back once the GPU is past)
     }
 };
@@ -1745,7 +1752,7 @@ bool astc_has_room(const Tex& x) {
     const int bpb = host->fmt_bpb(x.d.format, &bw, &bh);
     uint64_t chain = 0;
     for (uint32_t level = 0; level < x.levels; level++) {
-        const LevelGeo g = level_geo(x.d, bw, bh, bpb, level);
+        const LevelGeo g = level_geo(x.d, bw, bh, bpb, level + x.skip);
         chain = std::max(chain, g.offset + g.swizzled);
     }
     const uint64_t stride = astc_stride(x.L, x.layers, chain);
@@ -1769,7 +1776,7 @@ bool upload_astc(Tex* x) {
     std::vector<AstcLevel> levels;
     uint64_t chain = 0;
     for (uint32_t level = 0; level < x->levels; level++) {
-        const LevelGeo g = level_geo(x->d, bw, bh, bpb, level);
+        const LevelGeo g = level_geo(x->d, bw, bh, bpb, level + x->skip);
         chain = std::max(chain, g.offset + g.swizzled);
         AstcLevel a;
         a.level = level, a.offset = g.offset;
@@ -1778,7 +1785,7 @@ bool upload_astc(Tex* x) {
     }
     const uint64_t stride = astc_stride(x->L, x->layers, chain);
     for (size_t i = 0; i < levels.size(); i++) {   // (as gpu/vk/vk_texture.cpp upload_astc_gpu pushes them)
-        const LevelGeo g = level_geo(x->d, bw, bh, bpb, (uint32_t)i);
+        const LevelGeo g = level_geo(x->d, bw, bh, bpb, (uint32_t)i + x->skip);
         uint32_t* push = levels[i].push;
         const uint32_t gobs_x = (g.tw * 16 + 63) >> 6;
         push[0] = (uint32_t)bw, push[1] = (uint32_t)bh;
@@ -1809,9 +1816,10 @@ bool upload_astc(Tex* x) {
 }
 
 /// The texels of a texture's storage in guest memory into res, through the upload ring: its first `levels` levels of each of its
-/// `layers` layers (a 3D texture's slices are in its one layer). res is in COPY_DEST. false: the ring had no room
+/// `layers` layers (a 3D texture's slices are in its one layer). res is in COPY_DEST. false: the ring had no room. skip: res is
+/// without so many of the largest levels (stand_in)
 bool upload_texels(ID3D12Resource* res, uint64_t gpu, const nvn_texdesc& d, const nvn_texlayout& L, const SampleFormat& f,
-                   uint32_t levels, uint32_t layers) {
+                   uint32_t levels, uint32_t layers, uint32_t skip = 0) {
     struct Timed {
         int64_t t0 = work_clock(), bytes0 = st_upload_bytes.load();
         ~Timed() { work_add(kWorkUpload, work_clock() - t0, st_upload_bytes.load() - bytes0); }
@@ -1824,7 +1832,7 @@ bool upload_texels(ID3D12Resource* res, uint64_t gpu, const nvn_texdesc& d, cons
     const D3D12_RESOURCE_DESC rd = desc_of(res);
     std::vector<uint8_t> scratch, blocks, out;
     for (uint32_t level = 0; level < levels; level++) {
-        const LevelGeo g = level_geo(d, bw, bh, bpb, level);
+        const LevelGeo g = level_geo(d, bw, bh, bpb, level + skip);
         for (uint32_t layer = 0; layer < layers; layer++) {
             const uint64_t from = g.offset + (uint64_t)layer * L.layer_size;
             const uint64_t block_bytes = (uint64_t)g.tw * g.th * g.td * bpb;
@@ -1894,6 +1902,33 @@ bool upload_texels(ID3D12Resource* res, uint64_t gpu, const nvn_texdesc& d, cons
 }
 
 bool storage_all_zero(uint64_t gpu, uint64_t size);
+
+// doc: docs/d3d12.md#819-a-texture-there-is-no-room-for
+/// (tex_make) There is no room for x, of `takes` bytes as rd has it: rd without its largest levels, for as long as there is none
+/// (d3d_stand_in.h). whole: a copy names its texels, all of it or none. false: it is left out
+bool stand_in(Tex* x, D3D12_RESOURCE_DESC& rd, uint64_t takes, bool whole, uint32_t bw, uint32_t bh) {
+    static const bool on = env_int("RX_D3D12_STAND_INS", 1) != 0;
+    const bool flat = rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && !x->zeros;
+    const bool blocks = bw > 1 && !x->f.astc && !unaligned_blocks;
+    const int skip = !on ? -1 : stand_in_skip(takes, x->d.width, x->d.height, flat ? rd.MipLevels : 1, blocks ? bw : 1, blocks ? bh : 1);
+    if (skip < 0) return false;
+    if (skip && whole) return false;
+    D3D12_RESOURCE_DESC less = rd;
+    if (skip) {
+        less.Width = std::max(1u, x->d.width >> skip), less.Height = std::max(1u, x->d.height >> skip);
+        less.MipLevels = (UINT16)(rd.MipLevels - skip);
+    }
+    const uint64_t bytes = allocation_of(less).SizeInBytes;
+    if (bytes == ~0ull || bytes > 2 * stand_in_most(takes) || !stand_in_room(bytes)) return false;
+    rd = less, x->skip = (uint32_t)skip, x->whole_bytes = takes, x->stood = bytes, tex_stood += bytes;
+    static int64_t n = 0;
+    if (skip && (++n <= 16 || n % 1000 == 0))
+        logf("d3d12: a texture of %.1f MB there is no room for (NVN format %#x, target %d, %ux%u, %u layers, %u levels) is held without its "
+             "%d largest levels until there is: %.2f MB (RX_D3D12_STAND_INS; %lld so far, %.1f MB in them now)", (double)takes / 1048576.0,
+             x->d.format, x->d.target, x->d.width, x->d.height, (unsigned)rd.DepthOrArraySize, x->d.levels, skip, (double)bytes / 1048576.0,
+             (long long)n, (double)tex_stood / 1048576.0);
+    return true;
+}
 
 /// A texture's resource made (null: none; logged). whole: at its own size, though its storage is all zero (a copy's side)
 Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot, bool whole = false) {
@@ -1970,7 +2005,7 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
         x->heap = (int32_t)heap, x->at = at, x->span = x->bytes = span, x->align = align;
     } else {
         const uint64_t takes = allocation_of(rd).SizeInBytes;
-        if (takes != ~0ull && !memory_room(takes, "a sampled texture")) {
+        if (takes != ~0ull && !memory_room(takes, "a sampled texture") && !stand_in(x, rd, takes, whole, (uint32_t)bw, (uint32_t)bh)) {
             no_room.refused(t->gpu, storage_end, work_clock());
             slot.reset();   // (nothing kept of it: asked for again, it is tried again)
             return nullptr;
@@ -1997,7 +2032,7 @@ Tex* tex_make(const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slo
     const Key key = key_of(t, f.res);
     if (tex_gone.count(KeyHash{}(key))) st_remade++;
     upload_other(key, t);
-    x->levels = levels;
+    x->levels = rd.MipLevels;
     x->layers = rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : layers;
     st_textures++;
     if (x->zeros) {   // (a new committed resource holds zeros: current with no upload)
@@ -2027,7 +2062,25 @@ bool tex_whole(Tex* x) {
     x->heap = made->heap, x->at = made->at, x->span = made->span, x->align = made->align, made->heap = -1;
     x->srvs.e.clear(), x->srvs.next = 0;   // (views of the small one)
     x->uploaded = x->zeros = x->zeros_over = false;
+    x->skip = 0, std::swap(x->stood, made->stood);
     return true;
+}
+
+/// (texture_srv) x, held without its largest levels, made at its own size once it fits: one a present, and each tried every half second
+void stand_in_grow(Tex* x) {
+    static uint64_t last = 0;
+    if (tex_now < x->grow_at || tex_now == last) return;
+    x->grow_at = tex_now + 15;
+    if (texture_fits(x->whole_bytes) && tex_whole(x)) last = tex_now;
+}
+
+/// v as a view of x, which has not its largest levels
+const nvn_view* stand_in_view(const Tex& x, const nvn_view* v, nvn_view* less) {
+    if (!x.skip || !v || !v->set_levels) return v;
+    uint32_t base = v->base_level, n = v->nlevels ? v->nlevels : 255;
+    stand_in_levels(x.skip, base, n);
+    *less = *v, less->base_level = (uint8_t)base, less->nlevels = (uint8_t)n;
+    return less;
 }
 
 // (the SRVs make_srv made of render targets and textures, in a CPU-only heap: one made again for the same view of the same
@@ -2232,7 +2285,7 @@ bool tex_refresh(Tex* x) {
             if (!upload_astc(x)) return false;
         } else {
             transition(x->res.get(), x->state, D3D12_RESOURCE_STATE_COPY_DEST);
-            if (!upload_texels(x->res.get(), x->gpu, x->d, x->L, x->f, x->levels, x->layers)) return false;
+            if (!upload_texels(x->res.get(), x->gpu, x->d, x->L, x->f, x->levels, x->layers, x->skip)) return false;
         }
     }
     x->uploaded = true;
@@ -2443,9 +2496,7 @@ bool light_whole_srv(const nvn_tex* t, const SampleFormat& f, UINT map, D3D12_SR
     static const bool on = env_int("RX_D3D12_LIGHT_WHOLE", 1) != 0;
     uint32_t since = 0;
     if (!on || is_integer(f.view) || !light_whole.holds(light_image(t), &since) || storage_written_since(t->gpu, t->L.size, since)) return false;
-    // (the texture of ones has one channel: each of a mask's reads it)
-    const UINT each = t->d.format == NVN_FORMAT_R8 ? map : D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 0, 0, 0);
-    if (!ones_srv(each, dim, at)) return false;
+    if (!ones_srv(light_map(t->d.format == NVN_FORMAT_R8, map), dim, at)) return false;
     static uint64_t n = 0;
     if (++n <= 8 || n % 20000 == 0)
         logf("d3d12: an image the light is multiplied by (NVN format %#x, %ux%u at %#llx) is not there: it reads as all of the light, not "
@@ -2495,7 +2546,7 @@ void copy_blocks(ID3D12GraphicsCommandList* c, ID3D12Resource* from, uint32_t fr
 /// texture; null: there was no room for it
 Tex* blocks_take(Target* y, const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot) {
     Tex* const x = slot ? slot.get() : tex_make(t, f, slot, true);
-    if (!x || !x->res || (x->zeros && !tex_whole(x)) || !tex_refresh(x)) return nullptr;
+    if (!x || !x->res || ((x->zeros || x->skip) && !tex_whole(x)) || !tex_refresh(x)) return nullptr;
     ID3D12GraphicsCommandList* const c = cmd();
     if (!c) return nullptr;
     const bool volume = t->d.target == NVN_TEXTURE_TARGET_3D;
@@ -2521,7 +2572,7 @@ bool pack_srv(Tex* x, const nvn_tex* t, const nvn_view* v, SampleFormat vf, D3D1
     }
     if (t->d.target != NVN_TEXTURE_TARGET_2D && t->d.target != NVN_TEXTURE_TARGET_2D_ARRAY) return false;
     if (dim != D3D12_SRV_DIMENSION_TEXTURE2D && dim != D3D12_SRV_DIMENSION_TEXTURE2DARRAY) return false;
-    const bool whole = (!v || !v->set_levels || (!v->base_level && (!v->nlevels || v->nlevels >= x->levels))) && (!v || !v->set_layers || !v->min_layer);
+    const bool whole = (!v || !v->set_levels || (!v->base_level && (!v->nlevels || v->nlevels >= x->levels + x->skip))) && (!v || !v->set_layers || !v->min_layer);
     const packs::PackFormat is = packs::pack_format(x->f.view, x->f.alpha_one), as = packs::pack_format(vf.view, vf.alpha_one);
     if (x->layers != 1 || t->d.samples > 1 || !whole || !as.kind) return false;
     SrvCache* views = nullptr;
@@ -2670,13 +2721,15 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
     }
     if (!x || !x->res) return false;
     tex_used(x);
+    if (x->skip) stand_in_grow(x);
     if (!tex_refresh(x)) return false;
     if (drawn && packs_on() && pack_srv(x, t, v, vf, dim, at)) return true;
     transition(x->res.get(), x->state, kSampled);
-    if (flat_wanted(t, v, dim) &&
+    if (!x->skip && flat_wanted(t, v, dim) &&
         flat_srv(x->res.get(), nullptr, x, x->gpu_wrote + x->upload_gen * 0x9e3779b97f4a7c15ull, x->flats, vf.view, map, v, dim, at))
         return true;
-    if (make_srv(x->res.get(), vf.view, map, v, dim, at, &x->srvs)) return true;
+    nvn_view less;
+    if (make_srv(x->res.get(), vf.view, map, stand_in_view(*x, v, &less), dim, at, &x->srvs)) return true;
     refused("its shape", t, dim);
     return false;
 }
@@ -2953,7 +3006,7 @@ bool held_for(const nvn_tex* t, bool all, Held& h) {
     } else {
         auto& slot = sampled[key_of(t, h.f.res)];
         Tex* x = slot ? slot.get() : tex_make(t, h.f, slot, true);
-        if (!x || !x->res || (x->zeros && !tex_whole(x))) return false;   // (a copy names its texels: at its own size)
+        if (!x || !x->res || ((x->zeros || x->skip) && !tex_whole(x))) return false;   // (a copy names its texels: at its own size)
         tex_used(x);
         // (a copy that writes all of a new one: not uploaded first. Current once the copy is recorded, Held::written; a copy
         // left out after this leaves it to be uploaded at its next use)
@@ -3607,6 +3660,19 @@ bool memory_room(uint64_t bytes, const char* what, bool target) {
     }
     memory.add(bytes);
     return true;
+}
+
+/// (replay_mu) Room for a texture that is held small, or is as small whole: past the limit, all of them together kStandInsMost
+bool stand_in_room(uint64_t bytes) {
+    if (!hard_limit_mb() || tex_stood + bytes > kStandInsMost || !memory.fits(bytes, (hard_limit_mb() + kStandInsPastMb) << 20)) return false;
+    memory.add(bytes);
+    return true;
+}
+/// (replay_mu) Whether a texture of so many bytes would find room now. No: others that no picture used lately go for it
+bool texture_fits(uint64_t bytes) {
+    const bool fits = memory.fits(bytes, pressure_room_mb(hard_limit_mb(), jobs_running(), false) << 20);
+    room_refused = room_refused || !fits;
+    return fits;
 }
 
 // For the launcher (xbox/app/launcher.cpp), by name: what the console counts of the app's memory, in bytes, 0 when it does not say.

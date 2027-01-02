@@ -1,15 +1,28 @@
-# YeetShot Xbox Series S and X D3D12 (v4.4.1.0) - Memory-limit, pipeline store and ROMFS tool fixes
+# YeetShot Xbox Series S and X D3D12 (v4.5.0.0) - Fixes for white ground, black flashes and things that do not load
 
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
 
-An experimental build. **No console has confirmed what is new here yet**: it was tested on a PC only. If something goes wrong, the last section says what to
+An experimental build. **No console has confirmed what is new here yet**: it was tested on a PC only, without the game. If something goes wrong, the last section says what to
 send. Everything in [4.4.0](https://github.com/Yeetbot159/Yeetshot/releases/tag/xbox-v4.4.0) is in it.
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
 Then press **Update** on the Play tab. **After this update run Precompile once more** (Advanced tab): the shaders your console
 has made are most likely made again this one time. Every update did that, which was our mistake; from this version on an update should keep them.
+
+## White ground, black shadows, black flashes and things that do not load (issues 83 and 90)
+Two players' logs, a Series S and a Series X, showed the same thing: the memory was full for most of the session, and YeetShot then left things out. Three changes:
+- **Too bright ground and pitch black shadows:** the images that hold the game's soft shadows and sunlight found no room. They then counted as "no light at all", and the
+  game brightened the dark picture until the ground was white. These images now find room first, and one that is still missing counts as "all of the light".
+  The same missing images are behind black flashes in those logs.
+- **Invisible blocks, missing ground and objects:** to save memory YeetShot threw away what Precompile had made, thousands at a time. That freed almost nothing, and the large ones
+  could not be made again in so little memory. The large ones now stay.
+- **Textures that never loaded:** some, up to 64 MB each, no longer fit once the memory was full, and were left out for the whole session. Now they are shown blurred until there is room,
+  then sharp.
+- **Shared pipelines from three more players** are in this version, and none are left out past 8,000 any more. Run Precompile to get them.
+
+Not solved: the memory still gets full, the frame rate in Hyrule Field is still low, and the cause of the crash in issue 90 is not known.
 
 ## New, and off until you turn it on
 - **Occlusion culling (test)** on the launcher's Advanced tab: the game leaves out what the graphics processor says is hidden, which may be faster. It is not finished:
@@ -37,7 +50,7 @@ None of these was seen on a console yet.
 - **About 36 MB less in use on a console:** the texture decoder kept 32 MB for good and now begins with 4, and a table of addresses lost 8 MB that were never used.
 - `longshot_log.txt` says every minute how much memory is held in small, middle and large pieces, to find what else can go.
 
-## Fixes in this nightly
+## More fixes
 - **Black flashes with the map and hearts still there:** close to the memory limit YeetShot threw the picture's working images away and made them again for
   every picture, and counted each new one as more memory without taking the old ones off. So it refused new ones though there was room, and the picture stayed
   black until the next count, up to half a second later. Freed memory now counts as free at once, and the last pictures' images are used again.

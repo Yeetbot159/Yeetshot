@@ -102,7 +102,7 @@ for ok, why in (("!whole && memory_limit_mb()" in make, "a texture of zeros is h
                 ("!x->zeros && tex_heaps_on()" in make, "a texture of zeros is placed where another one's texels are"),
                 (make.index("zeros_at = memory_generation()") < make.index("storage_all_zero("), "what is written as it is looked at is missed"),
                 (0 < refresh.find("!tex_whole(x)) return false") < refresh.index("upload_texels("), "an upload into the small one"),
-                ("tex_make(t, h.f, slot, true)" in held and "x->zeros && !tex_whole(x)" in held, "a copy into the small one")):
+                ("tex_make(t, h.f, slot, true)" in held and "(x->zeros || x->skip) && !tex_whole(x)" in held, "a copy into the small one")):
     if not ok:
         raise SystemExit("FAIL: " + why)
 print("PASS: copies stay inside a render target held smaller, and the colour ones are held whole; a texture of zeros is held small")

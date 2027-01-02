@@ -24,6 +24,18 @@ inline bool light_factor(const LightImage& i) {
     return i.format == kR8 && i.width >= 160 && off < 32 && off > -32;
 }
 
+/// A view's channels (D3D12_SHADER_RESOURCE_VIEW_DESC's Shader4ComponentMapping) over what stands in for such an image: each that the image
+/// holds is 1 by the view itself. The texture of ones is one texel: a fetch of any other, which is how a pass over the screen reads its
+/// images, is past its edge and was 0, no light as before, while the log said all of it
+inline uint32_t light_map(bool one_channel, uint32_t map) {
+    constexpr uint32_t kForceOne = 5;
+    for (uint32_t shift = 0; shift < 12; shift += 3) {
+        const uint32_t from = map >> shift & 7;   // (0 to 3: the image's channels; an R8 has no second or third, and reads 0 there)
+        if (from < 4 && !(one_channel && (from == 1 || from == 2))) map = (map & ~(7u << shift)) | kForceOne << shift;
+    }
+    return map;
+}
+
 class LightWhole {
 public:
     /// There is none of this one, as of this generation of the CPU's writes; whether that is news
