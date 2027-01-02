@@ -8,6 +8,10 @@
 </h4>
 
 <p align="center">
+  <a href="https://ko-fi.com/yeetbot159"><img src="https://storage.ko-fi.com/cdn/brandasset/v2/support_me_on_kofi_blue.png" alt="Support me on Ko-fi" height="44"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/Yeetbot159/Yeetshot/releases"><b>Releases</b></a> |
   <a href="#where-it-stands">Where it stands</a> |
   <a href="#install-on-an-xbox">Install on an Xbox</a> |
