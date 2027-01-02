@@ -20,6 +20,7 @@
 #include "d3d_int_image.h"
 #include "d3d_code.h"
 #include "d3d_pressure.h"
+#include "d3d_ir_waiting.h"
 #include "d3d_target_age.h"
 #include "d3d_block_target.h"
 #include "d3d_depth_far.h"
@@ -3436,8 +3437,8 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                     uint64_t gpu = 0, budget = 0;
                     video_memory_use(&gpu, &budget);
                     logf("d3d12: %llu MB in use of %llu, %d shaders and pipelines being made, %zu waiting; %llu MB of it the GPU's, %llu MB "
-                         "the shaders' code", (unsigned long long)mb, (unsigned long long)hard_limit_mb(), jobs_running(), jobs_waiting(),
-                         (unsigned long long)(gpu >> 20), (unsigned long long)(code_store().bytes().first >> 20));
+                         "the shaders' code, %llu MB the waiting shaders'", (unsigned long long)mb, (unsigned long long)hard_limit_mb(), jobs_running(), jobs_waiting(),
+                         (unsigned long long)(gpu >> 20), (unsigned long long)(code_store().bytes().first >> 20), (unsigned long long)(ir_waiting.bytes() >> 20));
                     told_mb = mb;
                 }
                 told_mb = std::min(told_mb, mb + 100);   // (come down since: the next rise is said again)

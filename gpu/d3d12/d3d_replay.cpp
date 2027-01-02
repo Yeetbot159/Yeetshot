@@ -14,6 +14,7 @@
 #include "d3d_occlusion.h"
 #include "d3d_clear_rect.h"
 #include "d3d_stall.h"
+#include "d3d_ir_waiting.h"
 
 #include "../vk/hold_gpu.h"   // (the Vulkan back end's rule for queues stopped past hold_ms: overdue)
 #include "../vk/vk_fps.h"     // (the FPS counter's Breakdown: the game's fence waits, a held present)
@@ -1253,7 +1254,9 @@ void translate_ahead() {
                     if (!a.s.has_prog || (o.kind != AheadOp::kDispatch && a.s.raster_discard)) break;
                     wants++;
                     if (const void* m = op_ahead(a.s, o, a.targets, pipes ? &begun : nullptr)) making.insert(m), a.missed = true;
-                    stop = work_clock() - t0 >= kAheadNs || making.size() >= most;
+                    // (nor past what waiting shaders may hold: the next ones would be made here, for later draws)
+                    stop = work_clock() - t0 >= kAheadNs || making.size() >= most ||
+                           (memory_limit_mb() && ir_waiting.full(2 << 20, memory_level()));
                     break;
                 }
                 default:

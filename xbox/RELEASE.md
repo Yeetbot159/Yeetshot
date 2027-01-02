@@ -8,7 +8,8 @@ send. Everything in [4.4.0](https://github.com/Yeetbot159/Yeetshot/releases/tag/
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
-Then press **Update** on the Play tab. An update from 4.1.0 or later keeps the shaders your console has made.
+Then press **Update** on the Play tab. **After this update run Precompile once more** (Advanced tab): the shaders your console
+has made are most likely made again this one time. Every update did that, which was our mistake; from this version on an update should keep them.
 
 ## New, and off until you turn it on
 - **Occlusion culling (test)** on the launcher's Advanced tab: the game leaves out what the graphics processor says is hidden, which may be faster. It is not finished:
@@ -29,6 +30,9 @@ None of these was seen on a console yet.
 - **Draws whose size the GPU works out itself** are drawn. No log has shown the game using one yet.
 
 ## Memory
+- **Updates should keep your shaders from now on:** YeetShot took each update for a new shader compiler and threw away everything Precompile had made, so the game made its
+  shaders again while you played, just when memory is shortest. A player's game closed near Hyrule Castle two minutes in, right after an update.
+- **Shaders that wait to be made hold less memory:** hundreds could wait at once, each with its data. Now only so many wait. We have not seen on a console how much it saves.
 - **Fewer short freezes when memory is nearly full** (we think): the count of the memory in use held up everything else for a tenth of a second at a time.
 - **About 36 MB less in use on a console:** the texture decoder kept 32 MB for good and now begins with 4, and a table of addresses lost 8 MB that were never used.
 - `longshot_log.txt` says every minute how much memory is held in small, middle and large pieces, to find what else can go.

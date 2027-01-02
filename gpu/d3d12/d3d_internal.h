@@ -903,6 +903,7 @@ using JobRef = std::shared_ptr<Job>;
 /// Queued, oldest first, but the pipelines nothing waits for by what the picture misses most (job_asked); urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers. program: whose pipeline
 /// it makes, for jobs_tick. small: a pipeline of kSmallPipe bytes at most, made beside the large ones near the memory's limit. bytes: its DXIL's (0: not known)
 JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0, bool small = false, size_t bytes = 0);
+JobRef job_here(std::function<void()> run);   // run now, on this thread, and done
 /// (d3d_stall.cpp, once a second) A worker whose job does not end (RX_D3D12_STUCK_S seconds; 0: never) is replaced by another
 void jobs_tick();
 /// The idle lane: run on a worker when no job is queued, two at a time at most, at the lowest priority; nothing waits for it.

@@ -368,6 +368,14 @@ JobRef job_push(std::function<void()> run, bool urgent, uint64_t program, bool s
     return j;
 }
 
+JobRef job_here(std::function<void()> run) {
+    auto j = std::make_shared<Job>();
+    j->run = std::move(run);
+    j->state.store(1, std::memory_order_relaxed);
+    run_here(*j);
+    return j;
+}
+
 void job_push_idle(std::function<void()> run) {
     {
         std::lock_guard<std::mutex> g(jobs_mu);

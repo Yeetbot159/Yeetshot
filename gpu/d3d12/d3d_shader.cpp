@@ -43,6 +43,8 @@
 #include "d3d_dxil_hash.h"
 #include "d3d_pointer_table.h"
 #include "d3d_retry.h"
+#include "d3d_file_id.h"   // stamp:
+#include "d3d_ir_waiting.h"   // stamp:
 
 #include "spirv_to_dxil.h"   // (third_party/mesa-spirv-to-dxil: the DLL's interface)
 #include "d3d_stall.h"
@@ -521,6 +523,18 @@ struct Translation {
     Pools pools;
     Shader::IR::Program program;
 };
+/// What a waiting translation's IR takes (nullptr: nothing)
+uint64_t ir_bytes(const std::unique_ptr<Translation>& t) {   // stamp:
+    return !t ? 0 : t->pools.insts.Bytes() + t->pools.blocks.Bytes() + t->pools.flow_blocks.Bytes();   // stamp:
+}   // stamp:
+
+/// The back half of p's translation, whose IR takes `bytes`, queued for a worker, or made here at once when those waiting hold too much
+/// (d3d_ir_waiting.h). Not Precompile's, which queues few, nor where there is no limit
+JobRef queue_back(Program& p, uint64_t bytes, std::function<void()> make) {   // stamp:
+    if (memory_limit_mb() && !p.prepared && ir_waiting.full(bytes, memory_level())) return job_here(std::move(make));   // stamp:
+    ir_waiting.add(bytes);   // stamp:
+    return job_push([bytes, make = std::move(make)] { ir_waiting.begun(bytes), make(); });   // stamp:
+}   // stamp:
 
 /// A part of a translation timed into its kind of work (work_report's line), however it ends
 struct WorkTimer {
@@ -743,7 +757,7 @@ struct Mesa {
     spirv_to_dxil_free_fn release = nullptr;
     std::string where;
     uint64_t version = 0;   // (spirv_to_dxil_get_version's, when it has one)
-    uint64_t file = 0;      // (the DLL's size and time written: translator_stamp holds them)
+    uint64_t file = 0;      // (the DLL's bytes, file_bytes_id: translator_stamp holds it)
 };
 
 std::wstring own_folder() {
@@ -788,8 +802,9 @@ const Mesa& mesa() {
             WIN32_FILE_ATTRIBUTE_DATA fa{};
             if (const DWORD n = GetModuleFileNameW(h, loaded, (DWORD)(sizeof loaded / sizeof *loaded));
                 n && n < (DWORD)(sizeof loaded / sizeof *loaded) && GetFileAttributesExW(loaded, GetFileExInfoStandard, &fa))
-                r.file = ((uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow) * 1099511628211ull ^
-                         ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime);
+                // (by its bytes: an update of the app writes the same DLL anew, and by its time every shader was made again)
+                if (r.file = file_bytes_id(_wfopen(loaded, L"rb")); !r.file)   // stamp: r.file = ((uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow) * 1099511628211ull ^
+                    r.file = (uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow;   // stamp: ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime);
             logf("d3d12: shaders: Mesa's spirv_to_dxil from %s%s", r.where.c_str(),
                  version ? (" (version " + std::to_string(r.version) + ")").c_str() : "");
             break;
@@ -2009,7 +2024,9 @@ void translate_into(Program& p, const State& s, const Code* vsc, const Code* fsc
     }
     back->front_ns = work_clock() - t0;
     Program* pp = &p;   // (it stays where it is: programs keeps it for the run)
-    p.making = job_push([pp, back] {
+    uint64_t held = 0;   // stamp:
+    for (const Back::One& o : back->stages) held += ir_bytes(o.t) + ir_bytes(o.s);   // stamp:
+    p.making = queue_back(p, held, [pp, back] {   // stamp: p.making = job_push([pp, back] {
         const Waiting why("the translation of program", pp->key);
         translate_back(*pp, *back);
     });
@@ -2341,7 +2358,9 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
     }
     back->front_ns = work_clock() - t0;
     Program* pp = &p;   // (it stays where it is: programs keeps it for the run)
-    p.making = job_push([pp, back] {
+    uint64_t held = 0;   // stamp:
+    for (const auto* t : {&back->task, &back->mesh, &back->fs, &back->task_s, &back->mesh_s, &back->fs_s}) held += ir_bytes(*t);   // stamp:
+    p.making = queue_back(p, held, [pp, back] {   // stamp: p.making = job_push([pp, back] {
         const Waiting why("the translation of mesh program", pp->key);
         translate_mesh_back(*pp, *back);
     });
