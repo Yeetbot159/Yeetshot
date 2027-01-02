@@ -381,7 +381,8 @@ jobs:
             xbox/out/SHA256SUMS.sig
 
       # (last, and only when all of the above passed. Its tag moves to this commit; not xbox-v*, so it starts no release, and a
-      # prerelease, so neither the page's "Latest" nor the launcher's Update row takes it for one)
+      # prerelease, so the page's "Latest" does not take it for one. A nightly's Update row
+      # reads the version in the title, xbox/app/update.h: it is set after the files are up)
       - name: Publish the nightly
         if: needs.look.outputs.nightly == 'yes'
         shell: bash
