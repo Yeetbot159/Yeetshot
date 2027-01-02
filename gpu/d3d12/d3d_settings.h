@@ -2,8 +2,18 @@
 // Direct3D in it: tests/test_d3d12_render_resolution.py compiles it.
 #pragma once
 
+#include <functional>
+#include <vector>
+
 #include "../../game/game.h"   // (LsSettings and the settings' capabilities)
 #include "../vk/upscaler_rows.h"
+
+// (gpu/vk/settings/settings.h's, for the files of gpu/vk built in here: the same snapshots; zeros before the first)
+namespace mkwvk {
+const LsSettings& settings_now();
+const LsSettings& settings_start();
+bool settings_start_ready();
+}
 
 namespace d3d {
 
@@ -42,7 +52,8 @@ inline uint32_t anisotropy_times(int row) {
 }
 
 /// The game's settings snapshot taken (0: another layout's, refused; the one before stays), and the one now (null: none yet)
-int settings_taken(const LsSettings* now);
+/// at_start: the run's as it started, for what takes a restart (null: the first taken)
+int settings_taken(const LsSettings* now, const LsSettings* at_start = nullptr);
 const LsSettings* settings_now();
 /// The Anti-aliasing row's Off: the game's own anti-aliasing left out (d3d_draw.cpp game_aa_left_out)
 bool game_aa_off();
@@ -55,5 +66,13 @@ float upscale_lod_bias(int drawing);
 /// The status's part the rows decide: the 3D's scale, which the host gives the game (host/nn_vi.c realtime_step), and the 3D's
 /// size at each Render resolution value
 void settings_status(LsRendererStatus* out);
+/// The status's language, the menu's now, and the capabilities' lists for the two Language rows (d3d_lang.cpp)
+void language_status(LsRendererStatus* out);
+void languages_caps(LsCapabilities* out);
+/// (the UI's thread, each frame) The letters of the menu's language looked for, once a language: until they are found the status says
+/// English. game_font: a font of the game's by name, empty without it; give: a font handed to the game side, which copies it
+using GameFont = std::function<std::vector<unsigned char>(const char* name)>;
+using GiveFont = std::function<void(const unsigned char* bytes, size_t size)>;
+void language_letters(const GameFont& game_font, const GiveFont& give);
 
 }  // namespace d3d

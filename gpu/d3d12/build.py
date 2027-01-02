@@ -138,9 +138,9 @@ LIBS = ["-ld3d12", "-ldxgi", "-ldxguid", "-luser32", "-lole32"]
 MENU_VK = ("vk_menu.cpp", "vk_menu_i18n.cpp", "menu_model.cpp", "vk_bug_report.cpp", "upscale_route.cpp", "vk_fps.cpp",
            "perf_report.cpp", "perf_curl.cpp", "perf_os_win.cpp")
 # (main removed the Insert menu's C++ side (gpu/vk/menu + Dear ImGui): the back end stubs the menu (d3d_menu_stubs.cpp) and
-# still reuses the Vulkan back end's measurement files that do not draw the menu. perf_report.cpp reads Vulkan device
+# still reuses the Vulkan back end's measurement files that do not draw the menu, and its languages (vk_lang.cpp). perf_report.cpp reads Vulkan device
 # properties and main's perf senders moved to the Rust launcher, so the back end stubs those too (d3d_perf_stubs.cpp))
-SHARED_VK = ("upscale_route.cpp", "vk_fps.cpp")
+SHARED_VK = ("upscale_route.cpp", "vk_fps.cpp", "vk_lang.cpp")
 # (Dear ImGui's core: no backend of its own, d3d_ui_game.cpp draws its lists. As nx2/build.py builds it: no shell, no Win32
 # clipboard or IME, no demo windows or debug tools)
 IMGUI_SOURCES = ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp")
