@@ -75,6 +75,14 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Things not loading, invisible blocks, missing ground near the memory limit** (issues 83 and 90). Cause, from both logs: Precompile's pipelines were thrown away as memory got
+  short (7,830 and 1,909 in issue 90, 6,471 and 1,810 in 83) and could not be made again there: one of more than 32 KB of DXIL takes 80 to 200 MB while it is made, so 1,400 to 1,767
+  waited (`large pipelines wait for memory`), often with `0 shaders and pipelines being made`. 13.0 million draws were left out with `its pipeline is being made`. Letting 7,830 go gave back
+  107 MB, 14 KB each. Now those of more than 32 KB stay (`warm_large`, `d3d_warm.h`); 256 at a time go only 48 MB past the limit (`pressure_large_go`). Test: `test_d3d12_warm.py`.
+  **Not run on a console.** In the next log: `too large to be made again now are kept` says how many, and far fewer should wait. What was never precompiled still waits.
+  - **Open:** 1,289 of the 8,800 listed draws are skipped by Precompile (`whose shaders are not made yet`): programs the game pairs in play, which the list of the game's shaders has not as
+    a pair. Their stages' keys would have to be noted and shared beside the state.
+  - **Open:** 840,901 draws had `no target`: see the next entry, whose fix is for them.
 - **Over-bright ground, black shades and black flashes near the memory limit** (issues 83 and 90; the owner's video and photo). Cause, from both logs: the screen's own images
   found no room. The game's ambient occlusion (R8, 640x360 and 320x180) was `not bound: no render target of it`, which reads 0, no ambient light at all: black shades, and the
   game brightens the dark picture to white. The light mask (1280x720) has the sun's shadows too: without it the whole scene is black. Issue 90 (Series X, 211): 4.0 MB targets

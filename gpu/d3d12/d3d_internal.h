@@ -893,6 +893,8 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);
 /// (any thread) Memory is short: those the game has not asked for go, the slow ones only when told to
 void warm_drop(bool slow_too);
+/// (any thread) Some of those too large to be made again near the limit, which the others leave (pressure_large_go)
+void warm_drop_large();
 /// (any thread) A render target has no room: the quick ones go, or once they are gone eight of the slow ones. false: there are none
 bool warm_give();
 /// (a worker) d's pipeline took ns to make: what makes it kept for the next run when that was long

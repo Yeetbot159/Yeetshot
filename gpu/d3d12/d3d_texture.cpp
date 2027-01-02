@@ -3500,6 +3500,7 @@ int hard_limit_level(uint64_t* out_priv_mb = nullptr) {
                 // the console's driver gave up in one, https://github.com/yeetbot159/yeetshot/issues/38)
                 // (and while a large one that is drawn with waits for the room)
                 if (pressure_level(mb, hard_limit_mb()) >= 3 || jobs_starved()) warm_drop(true);
+                if (pressure_large_go(mb, hard_limit_mb())) warm_drop_large();
                 if (pressure_level(mb, hard_limit_mb()) && (!gave_at || now - gave_at > 10'000'000'000)) {
                     warm_drop(false);
                     heaps_give_back();

@@ -90,6 +90,11 @@ inline bool pressure_another_large(uint64_t used_mb, uint64_t limit_mb, int acti
     return used_mb + kPastLimitMb + kLargeBesideMb * (uint64_t)(active_large + 1) <= limit_mb;
 }
 
+/// Whether even pipelines made ahead that are too large to be made again there go (d3d_warm.h warm_large): past where the picture's targets
+/// may still go, with less than half of what the limit leaves to the console's end
+constexpr uint64_t kLargeGoPastMb = 48;
+inline bool pressure_large_go(uint64_t used_mb, uint64_t limit_mb) { return limit_mb && used_mb >= limit_mb + kLargeGoPastMb; }
+
 /// What the renderer's own copies and textures leave free under the limit while a pipeline is made, whose memory it cannot count
 /// ahead: they filled it to the last MB, and a large shader's 100 MB and more went past the 96 MB the limit keeps to the console's
 constexpr uint64_t kCompilerMb = 96;
