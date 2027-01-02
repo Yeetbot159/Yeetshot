@@ -3,6 +3,7 @@
 // RX_D3D12_PICTURE_WATCH=0: off.
 #include "d3d_picture_watch.h"
 
+#include <optional>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -25,7 +26,7 @@ struct Round {
     uint64_t value = 0;   // (0: free)
     int64_t present = 0, ns = 0;
     std::string left;     // (what was left out since the look before)
-    float exposure = NAN; // (the game's own, its last pass's: how much it brightens the scene)
+    std::optional<float> exposure;   // (the game's own, its last pass's: how much it brightens the scene; none: not drawn)
     bool cut = false;     // (pools_read_short)
 };
 struct Watch {
@@ -36,7 +37,7 @@ struct Watch {
     Round open, rounds[kRounds];
     int at = 0;   // (the round the open look's texels go to)
     PictureWatch log;
-    float exposure = NAN;   // (the last one with a picture)
+    std::optional<float> exposure;   // (the last one with a picture)
     FlashWatch flash;
 };
 Watch& watch() {
@@ -106,11 +107,13 @@ void take_whole(Place place, Target* t) {
 bool looking() { return watch().due && !dev.lost; }
 
 /// What a white picture can come from: the game's exposure gone wrong, or light read as 0 past a pool's part (pool_widen)
-std::string causes(float now, float before, bool cut) {
-    const auto said = [](float v) {
+std::string causes(std::optional<float> now, std::optional<float> before, bool cut) {
+    const auto said = [](std::optional<float> v) -> std::string {
+        if (!v) return "not known";
+        if (std::isnan(*v)) return "not a number";   // (kept from picture to picture, it makes each one after it white)
         char b[32];
-        snprintf(b, sizeof b, "%.3g", (double)v);
-        return std::isnan(v) ? std::string("not known") : std::string(b);
+        snprintf(b, sizeof b, "%.3g", (double)*v);
+        return b;
     };
     return "; the game's exposure is " + said(now) + ", and was " + said(before) + " with a picture" +
            (cut ? "; what shaders read through a pointer is cut short (no room for a pool's parts as one)" : "");
@@ -161,7 +164,7 @@ void picture_watch_present(int64_t number, uint64_t value) {
         const Seen shown = looks[(size_t)Place::shown].seen;
         if (const std::string line = w.log.saw(looks, was.present); !line.empty())
             logf("d3d12: %s%s", line.c_str(), shown == Seen::white ? causes(was.exposure, w.exposure, was.cut).c_str() : "");
-        if (shown == Seen::picture && !std::isnan(was.exposure)) w.exposure = was.exposure;
+        if (shown == Seen::picture && was.exposure) w.exposure = was.exposure;
     }
     // (the next frame is looked at once a tenth of a second is over and a round is free)
     if (const int64_t now = work_clock(); now - w.last >= kEvery && !w.rounds[w.at].value && ready(w)) w.last = now, w.due = true;

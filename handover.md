@@ -75,6 +75,18 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **The full logs of issue 83** (Series S, 4.4.0.195 and its 193 crash) and older ones of 29 December, given by the owner. What they say:
+  - **White picture:** it began some 500 presents after a load, with the memory full, and stayed to the end, 21 minutes and more loads later. All eight
+    black pictures of loads and scene changes are before it, none after: black times a huge exposure is still black, black times one that is no number, or infinite, is not. The game carries its
+    exposure from picture to picture, so one bad value would stay. Not proven: 195 does not log it. The
+    line added in 210 would have said `not known` for a NaN, which hid just that: it says `not a number` now (`d3d_picture_watch.cpp`). If a log says so: find the read-back of the
+    light meter that was left out or read 0 (`no room for a copy of ...` came twice a second), and give the game its last good one.
+  - **Waiting shaders' memory, measured at last:** in the 193 crash 83 programs were read ahead at once and the use went from 4,634 to 4,880 MB: about 3 MB each, 285 waiting at the end.
+    So the 96 MB of `d3d_ir_waiting.h` (4.4.0.211) hold some 32 of them, and the pile of that crash was several hundred MB. It closed 2 minutes in with `std::bad_alloc`, as issue 89.
+  - One dispatch and three mesh draws are left out in **every** picture (`no pipeline`): on purpose, `RX_D3D12_LEAVE_OUT` in `xbox/app/modules.h`, a shader the console's driver stops in. What it
+    draws is not known.
+  - The three closes of 30 and 31 December (163, 168, 180) are all the memory full, 5,115 to 5,117 MB. The older logs hold nothing that is not fixed or known since.
+  - Its fifth pipeline list (4,169) is added; all of them were in the package through other lists already.
 - **Three shared pipeline lists** from the owner, those attached to issue 60 by `cainhofilho2018-blip` (1,803, in 210 already), `disgustingusting-web` (5,604, Series S) and
   `aaronm702563-ctrl` (1,190, Series X, 4.4.0.211): kept in `assets/pipeline_states/d3d12` under their names. With them a player's limit of 8,000 and the package's of 12,000 would have
   dropped pipelines without a word: both are 16,384 now, what the renderer reads (`DrawStates::kMost`), and `add`/`gather` say what is left out. Precompile still holds 250 MB of them at

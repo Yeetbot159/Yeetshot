@@ -213,11 +213,12 @@ int main(int argc, char**) {
     uint64_t value = 0;
     int64_t number = 0;
     float exposure = 2.5f;
+    bool drawn = true;   // (the game's last pass)
     std::map<uint64_t, std::vector<std::function<void()>>> sent;
     const auto frame = [&](int64_t ms, uint64_t behind) {   // (the GPU is `behind` presents late)
         clock_now += ms * 1'000'000, number++, value++;
         looked.clear(), written.clear();
-        if (picture_watch_looks() && !std::isnan(exposure)) picture_watch_exposure(exposure);
+        if (picture_watch_looks() && drawn) picture_watch_exposure(exposure);
         picture_watch_scene(scene, up);
         picture_watch_shown(&o, 320, 180, 640, 360);
         sent[value] = std::move(list), list.clear();
@@ -254,11 +255,18 @@ int main(int argc, char**) {
     NEED(lines.size() == 1 && lines[0].find("; the game's exposure is 9e+03, and was 2.5 with a picture; what shaders read through a pointer is cut short") != std::string::npos);
     o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080), exposure = 2.5f, read_short = false;
     for (int i = 0; i < 40; i++) frame(2500, 0);
-    lines.clear(), exposure = NAN;   // (its last pass was not drawn)
+    lines.clear(), drawn = false;   // (its last pass was not drawn)
     o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFFFFFFFF);
     for (int i = 0; i < 40; i++) frame(2500, 0);
     NEED(lines.size() == 1 && lines[0].find("; the game's exposure is not known, and was 2.5 with a picture") != std::string::npos && lines[0].find("cut short") == std::string::npos);
     o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080);
+    for (int i = 0; i < 40; i++) frame(2500, 0);
+    // (an exposure that is no number, what a white that stays through each load fits: said as such, not as one that is not known)
+    lines.clear(), drawn = true, exposure = NAN;
+    o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFFFFFFFF);
+    for (int i = 0; i < 40; i++) frame(2500, 0);
+    NEED(lines.size() == 1 && lines[0].find("; the game's exposure is not a number, and was 2.5 with a picture") != std::string::npos);
+    o = made(DXGI_FORMAT_R8G8B8A8_UNORM, 1280, 720, 0xFF406080), exposure = 2.5f;
     for (int i = 0; i < 40; i++) frame(2500, 0);
     Target lost = made(DXGI_FORMAT_R11G11B10_FLOAT, 853, 480, 0);   // (a flash of the scene, the HUD's picture still there)
     lines.clear(), left_now = "2 no pipeline";
