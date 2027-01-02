@@ -24,6 +24,7 @@
 #include "d3d_target_age.h"
 #include "d3d_block_target.h"
 #include "d3d_depth_far.h"
+#include "d3d_light_whole.h"
 #include "d3d_drawn_back.h"
 #include "d3d_retry.h"
 #include "../vk/vk_new.h"   // (NewNothrow)
@@ -722,6 +723,36 @@ void depth_lost(uint64_t gpu) {
 }
 }  // namespace
 void depth_cleared(float depth) { depth_far.cleared(depth); }
+
+// doc: docs/d3d12.md#818-light-that-is-not-there
+namespace {
+LightWhole light_whole;   // (replay_mu)
+bool light_whole_on() {
+    static const bool on = env_int("RX_D3D12_LIGHT_WHOLE", 1) != 0;
+    return on;
+}
+/// What a colour target just made holds: 0, or ones where the game cleared it to those while there was no room for it. What is drawn there
+/// with MIN stayed 0: no light in the whole scene
+float light_begins(const nvn_tex* t) {
+    uint32_t since = 0;
+    return light_whole_on() && light_whole.holds(light_image(t), &since) ? 1.0f : 0.0f;
+}
+}  // namespace
+LightImage light_image(const nvn_tex* t) {
+    if (!t || t->d.target != NVN_TEXTURE_TARGET_2D || t->d.samples > 1 || (t->d.format != NVN_FORMAT_R8 && t->d.format != NVN_FORMAT_RGBA8)) return {};
+    return {t->gpu, (int)t->d.format, (uint32_t)t->d.width, (uint32_t)t->d.height};
+}
+void light_unmade(const nvn_tex* t) {
+    const LightImage i = light_image(t);
+    if (!light_factor(i)) return;
+    if (const auto it = targets.find(i.gpu); it != targets.end())
+        for (const auto& x : it->second)
+            if (same(x->d, t->d)) return;   // (one is there, with an earlier picture's)
+    if (light_whole.lost(i, memory_generation())) found_gen++;
+}
+void light_cleared(const LightImage& i, const float rgba[4]) {
+    if (light_whole.cleared(i, rgba, memory_generation())) found_gen++;
+}
 static uint64_t target_refused_at = 0;   // (replay_mu) the presents counted as one was last refused, and 1; 0: none yet
 /// There was no room for a render target, by the count of the memory or by the driver's own word
 static void target_not_made(uint64_t gpu, bool depth) {
@@ -938,7 +969,7 @@ Target* target_for(const nvn_tex* t) {
         else if (volume) rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D, rv.Texture3D.WSize = rd.DepthOrArraySize;
         else rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
         view_rtv(x->res.get(), &rv, x->view);
-        const float zero[4] = {0, 0, 0, 0};
+        const float begins = light_begins(t), zero[4] = {begins, begins, begins, begins};
         if (c) target_state(x.get(), D3D12_RESOURCE_STATE_RENDER_TARGET);   // (a castable one from COMMON, a pooled one from its last)
         if (c) c->ClearRenderTargetView(x->view, zero, 0, nullptr);
     }
@@ -946,7 +977,7 @@ Target* target_for(const nvn_tex* t) {
     x->upload_gen = memory_generation();   // (what the CPU writes into it from here on is taken while no draw wrote it)
     // (in the map and counted once it is made: one that could not be leaves no address with none, and no bytes counted)
     n_targets++, target_bytes += x->bytes;
-    depth_far.made(t->gpu);
+    depth_far.made(t->gpu), light_whole.made(t->gpu);
     x->habit = target_habit(*x);
     auto& at = targets[t->gpu];
     at.push_back(std::move(x));
@@ -2385,6 +2416,43 @@ HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Res
     return S_OK;
 }
 
+/// A view of a texture of ones (far_texture), its channels by `map`. false: there is none
+bool ones_srv(UINT map, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    static Ref<ID3D12Resource> res;
+    static D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    static SrvCache srvs;
+    static bool tried = false;
+    if (!tried) {
+        ID3D12GraphicsCommandList* c = cmd();
+        if (!c) return false;
+        tried = true;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        if (rtv_heap.alloc(&rtv) && device_ok(far_texture(dev.dev.get(), rtv, res.put()), "CreateCommittedResource (the farthest depth)")) {
+            const float ones[4] = {1, 1, 1, 1};
+            c->ClearRenderTargetView(rtv, ones, 0, nullptr);
+        }
+    }
+    if (!res) return false;
+    transition(res.get(), state, kSampled);
+    return make_srv(res.get(), DXGI_FORMAT_R32_FLOAT, map, nullptr, dim, at, &srvs);
+}
+
+/// (texture_srv) The view of an image the light is multiplied by that is not there: ones (d3d_light_whole.h). false: not such a one, or
+/// the CPU wrote there since
+bool light_whole_srv(const nvn_tex* t, const SampleFormat& f, UINT map, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    static const bool on = env_int("RX_D3D12_LIGHT_WHOLE", 1) != 0;
+    uint32_t since = 0;
+    if (!on || is_integer(f.view) || !light_whole.holds(light_image(t), &since) || storage_written_since(t->gpu, t->L.size, since)) return false;
+    // (the texture of ones has one channel: each of a mask's reads it)
+    const UINT each = t->d.format == NVN_FORMAT_R8 ? map : D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 0, 0, 0);
+    if (!ones_srv(each, dim, at)) return false;
+    static uint64_t n = 0;
+    if (++n <= 8 || n % 20000 == 0)
+        logf("d3d12: an image the light is multiplied by (NVN format %#x, %ux%u at %#llx) is not there: it reads as all of the light, not "
+             "none (RX_D3D12_LIGHT_WHOLE; %llu so far)", t->d.format, t->d.width, t->d.height, (unsigned long long)t->gpu, (unsigned long long)n);
+    return true;
+}
+
 // doc: docs/d3d12.md#813-a-depth-texture-with-no-picture
 /// (texture_srv) The view of a depth texture whose picture is not there: the farthest depth (d3d_depth_far.h). false: not a depth
 /// texture's depth, or the game's farthest is not known to be 1
@@ -2396,23 +2464,7 @@ bool depth_far_srv(const nvn_tex* t, DXGI_FORMAT view, UINT map, D3D12_SRV_DIMEN
     if (!depth || !(view == DXGI_FORMAT_R32_FLOAT || view == DXGI_FORMAT_R16_UNORM || view == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
                     view == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS))
         return false;
-    static Ref<ID3D12Resource> res;
-    static D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    static SrvCache srvs;
-    static bool tried = false;
-    if (!tried) {
-        ID3D12GraphicsCommandList* c = cmd();
-        if (!c) return false;
-        tried = true;
-        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
-        if (rtv_heap.alloc(&rtv) && device_ok(far_texture(dev.dev.get(), rtv, res.put()), "CreateCommittedResource (the farthest depth)")) {
-            const float far_depth[4] = {1, 1, 1, 1};
-            c->ClearRenderTargetView(rtv, far_depth, 0, nullptr);
-        }
-    }
-    if (!res) return false;
-    transition(res.get(), state, kSampled);
-    if (!make_srv(res.get(), DXGI_FORMAT_R32_FLOAT, map, nullptr, dim, at, &srvs)) return false;
+    if (!ones_srv(map, dim, at)) return false;
     static uint64_t n = 0;
     if (++n <= 8 || n % 20000 == 0)
         logf("d3d12: a depth texture (NVN format %#x, %ux%u at %#llx) has no picture: it reads as the farthest depth, not the nearest "
@@ -2602,7 +2654,7 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
             const bool copied_since = had != sampled.end() && had->second && had->second->gpu_wrote &&
                                       (blocks || had->second->gpu_wrote > newest->used);
             if (!copied_since && !storage_written_since(t->gpu, t->L.size, newest->upload_gen)) {
-                if (depth_far_srv(t, vf.view, map, dim, at)) return true;
+                if (depth_far_srv(t, vf.view, map, dim, at) || light_whole_srv(t, vf, map, dim, at)) return true;
                 refused("render targets of another shape or format there", t, dim);
                 return false;
             }
@@ -2612,6 +2664,7 @@ bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D12_SRV_DIMENSION dim, D
         if (alone && depth_far.missing(t->gpu, &since) && !(slot && slot->gpu_wrote) && !storage_written_since(t->gpu, t->L.size, since) &&
             depth_far_srv(t, vf.view, map, dim, at))
             return true;
+        if (alone && !(slot && slot->gpu_wrote) && light_whole_srv(t, vf, map, dim, at)) return true;
         x = slot ? slot.get() : tex_make(t, tf, slot);
         if (x && alone) *found = {key, x, nullptr, found_gen}, remember(nullptr, x);
     }
@@ -2679,7 +2732,7 @@ bool texture_uav(const nvn_tex* t, const nvn_view* v, const ImageUse& u, D3D12_C
             x = target_for(t);
             fresh = x && n_targets != before;
         }
-        if (!x) why = "no render target of it";
+        if (!x) why = "no render target of it", light_unmade(t);
         else if (!x->uav) why = "its render target has no unordered access";
         else if (cast_u32 && !x->castable && (level || u.dim != D3D12_UAV_DIMENSION_TEXTURE2D || target_slices(x->d) != 1))
             why = "32-bit integers into another format, a later level or layer, and its render target is not castable";

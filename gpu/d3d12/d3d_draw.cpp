@@ -6971,6 +6971,17 @@ void args_unwritten(const State& s, const Program& p) {
 void args_written(const State& s, const Program& p) {
     if (!unwritten.empty()) written_ranges(s, p, [](uint64_t lo, uint64_t hi) { unwritten.written(lo, hi); });
 }
+/// The storage images p was to write (d3d_light_whole.h)
+void light_left_out(const State& s, const Program& p) {
+    for (const Stage& st : p.stages)
+        for (const auto& d : st.info.image_descriptors) {
+            nvn_tex t;
+            nvn_view v;
+            bool has_view = false;
+            const uint32_t h = d.is_written && d.count == 1 ? handle_of(s, st, d, 0) : 0;
+            if (h && texture_of((int)(h & 0xFFFFF), &t, &v, &has_view)) light_unmade(&t);
+        }
+}
 /// (dispatch_one) Whatever way a dispatch is left out (its pipeline being made, a program that does not translate or ran out of
 /// memory, one the driver refused, its own counts unwritten), what it was to write is unwritten, or the indirect work after it runs
 /// with counts nobody made; settled: it ran, was stood in for, or had nothing to write
@@ -6979,7 +6990,7 @@ struct LeftOut {
     const Program* p = nullptr;
     void settled() { p = nullptr; }
     ~LeftOut() {
-        if (p) args_unwritten(s, *p);
+        if (p) args_unwritten(s, *p), light_left_out(s, *p);
     }
 };
 }  // namespace

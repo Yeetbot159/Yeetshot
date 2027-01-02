@@ -75,12 +75,20 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Over-bright ground, black shades and black flashes near the memory limit** (issues 83 and 90; the owner's video and photo). Cause, from both logs: the screen's own images
+  found no room. The game's ambient occlusion (R8, 640x360 and 320x180) was `not bound: no render target of it`, which reads 0, no ambient light at all: black shades, and the
+  game brightens the dark picture to white. The light mask (1280x720) has the sun's shadows too: without it the whole scene is black. Issue 90 (Series X, 211): 4.0 MB targets
+  refused at 5,005 to 5,039 MB in use, up to 383 draws left out with `no target` before each black second, 829,325 refused in all. The fix, three parts:
+  - a target of 8 MB at most may go 32 MB past the limit, 5,056 of the console's 5,120 (`pressure_room_mb`; was 4,976 to 5,024);
+  - the occlusion and a mask cleared to ones read as ones where they are not there, and one made late begins with them (`d3d_light_whole.h`, `RX_D3D12_LIGHT_WHOLE`, docs/d3d12.md 8.18);
+  - a dispatch left out that was to write the occlusion counts too.
+  Tests: `test_d3d12_light_whole.py` (new), `target_room`, `target_churn`, `clear_rect`; each fails with its part broken. **Not run on a console or a GPU.** Look for the log line
+  `an image the light is multiplied by ... is not there`, and for `no room for a render target`, which should be rare now. The risk: 32 MB less for the driver's compiler.
+- **Issue 90's crash** (Series X, 211, 85 minutes, 5,022 MB in use): the game's own code reads 0x48 off a null pointer (guest lr `0x80060308`, `longshot_game.dll+0x2b22486`,
+  ModuleSystemWorker5). Cause not known. Not the crash of its text report (210: `abort()`, a library's own check).
 - **The full logs of issue 83** (Series S, 4.4.0.195 and its 193 crash) and older ones of 29 December, given by the owner. What they say:
-  - **White picture:** it began some 500 presents after a load, with the memory full, and stayed to the end, 21 minutes and more loads later. All eight
-    black pictures of loads and scene changes are before it, none after: black times a huge exposure is still black, black times one that is no number, or infinite, is not. The game carries its
-    exposure from picture to picture, so one bad value would stay. Not proven: 195 does not log it. The
-    line added in 210 would have said `not known` for a NaN, which hid just that: it says `not a number` now (`d3d_picture_watch.cpp`). If a log says so: find the read-back of the
-    light meter that was left out or read 0 (`no room for a copy of ...` came twice a second), and give the game its last good one.
+  - **White ground, black shades:** see the entry above. The first idea here, an exposure stuck at a value that is no number, was **wrong**: the owner's video shows the
+    picture go white and black and come back. (The log line says `not a number` for one now all the same, `d3d_picture_watch.cpp`.)
   - **Waiting shaders' memory, measured at last:** in the 193 crash 83 programs were read ahead at once and the use went from 4,634 to 4,880 MB: about 3 MB each, 285 waiting at the end.
     So the 96 MB of `d3d_ir_waiting.h` (4.4.0.211) hold some 32 of them, and the pile of that crash was several hundred MB. It closed 2 minutes in with `std::bad_alloc`, as issue 89.
   - One dispatch and three mesh draws are left out in **every** picture (`no pipeline`): on purpose, `RX_D3D12_LEAVE_OUT` in `xbox/app/modules.h`, a shader the console's driver stops in. What it

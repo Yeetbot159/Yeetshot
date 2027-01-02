@@ -30,6 +30,7 @@
 #include "../vk/vk_api.h"
 #include "d3d_drawn_back.h"
 #include "d3d_feed_copy.h"
+#include "d3d_light_whole.h"
 
 namespace d3d {
 
@@ -408,6 +409,12 @@ void clear_texture(const nvn_p_clear_tex& c);
 bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r);
 /// (replay_mu) The game cleared a whole depth target to this: what a missing one is read as (d3d_depth_far.h)
 void depth_cleared(float depth);
+/// (replay_mu; d3d_light_whole.h) The image t is there, as one the light may be multiplied by; none: another kind
+LightImage light_image(const nvn_tex* t);
+/// (replay_mu) A storage image was to be written and was not. The game's ambient occlusion, and none there from before: it reads as whole
+void light_unmade(const nvn_tex* t);
+/// (replay_mu) The game's clear of a colour target there is none of
+void light_cleared(const LightImage& i, const float rgba[4]);
 /// (replay_mu) Whether there was no room for a render target in the last pictures (d3d_depth_far.h refused_lately)
 bool targets_refused_lately();
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what

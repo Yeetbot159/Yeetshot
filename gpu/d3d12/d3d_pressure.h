@@ -102,12 +102,15 @@ inline uint64_t pressure_limit_mb(uint64_t limit_mb, int making) {
 /// How far what is made may go: textures and copies to pressure_limit_mb less the targets' part, a render target halfway into what the
 /// compiler is left as well. Some 160,000 targets were refused in three minutes of a Series S's log, at 4,925 MB of 5,024, while one
 /// pipeline after another was made: a black picture, with the game going on (https://github.com/yeetbot159/yeetshot/issues/41)
-/// A target of kSmallTarget bytes at most goes to the limit itself: 0.1 MB more or less is nothing to the compiler, and the picture
-/// was black without it (303,855 refused in one session, at 4,985 MB with 4,976 allowed)
-constexpr uint64_t kSmallTarget = 1 << 20;
+/// A target of kPictureTarget bytes at most goes kTargetsPastMb past the limit itself, a third of what it leaves to the console's own end.
+/// The picture is black, or its light wrong, without one of them, and they are few: the screen's own take 4.0 MB each at 1280x720, all
+/// together some 140. The memory stood at 5,005 to 5,051 MB for most of two players' sessions, with 4,976 or 5,024 allowed: 829,325 refused
+/// in one, the scene black for a second at a time as its draws had no target, and every shade black without the ambient occlusion's 0.3
+/// (https://github.com/yeetbot159/yeetshot/issues/83 and 90)
+constexpr uint64_t kPictureTarget = 8 << 20, kTargetsPastMb = 32;
 inline uint64_t pressure_room_mb(uint64_t limit_mb, int making, bool target, uint64_t bytes = ~0ull) {
     const uint64_t room = pressure_limit_mb(limit_mb, making);
-    if (target && bytes <= kSmallTarget) return limit_mb;
+    if (target && bytes <= kPictureTarget && limit_mb > 2 * kCompilerMb) return limit_mb + kTargetsPastMb;
     if (target) return room < limit_mb ? room + kCompilerMb / 2 : room;
     return room > 2 * kTargetsMb ? room - kTargetsMb : room;
 }
