@@ -1,5 +1,6 @@
-// (longshot) The mods' output effects on this back end (longshot/gfx's gfx.outputEffect: the CRT filter and Colour vision among
-// them), drawn over the finished picture at present: d3d_effects.cpp.
+// (longshot) The mods' effects on this back end: output effects (longshot/gfx's gfx.outputEffect: the CRT filter and Colour vision
+// among them), drawn over the finished picture at present, and screen effects (gfx.effect), drawn over the 3D scene before the gameplay
+// upscale or over the upscale's picture before the HUD: d3d_effects.cpp.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -27,6 +28,13 @@ struct EffectsPicture {
 /// (replay_mu) The output effects recorded on the open list over the picture, in their order, the last one's last pass into `to` (of
 /// w x h, `format`, in PRESENT before and after). false: none drawn, `to` left alone (the caller copies the picture itself)
 bool effects_draw(const EffectsPicture& p, ID3D12Resource* to, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMAT format);
+
+/// (replay_mu) beforeUpscale's screen effects, drawn into the gameplay upscale's input in through view: whichever upscaler reads it next
+/// finds them in it. Nothing with none on, and once over a picture, however often it is upscaled
+void effects_scene(const nvn_tex& in, const nvn_view* view);
+/// (replay_mu) The screen effects over the gameplay upscale's picture, out through view: afterUpscale's, then beforeHud's. Nothing with
+/// none on. kept: the game's pass may come again in a frame and leave the picture as it was (d3d_temporal.cpp's): they are on it already
+void effects_screen(const nvn_tex& out, const nvn_view* view, bool kept);
 
 /// (any thread) A mod's effects as they run, for its page in the Mods tab: how many it has, at most `cap` written
 int effects_of(const char* mod, LsEffectStatus* out, int cap);

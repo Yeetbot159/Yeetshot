@@ -252,6 +252,8 @@ def own_headers(spirv_headers):
     out += [os.path.join(VK, "shaders", f) for f in ("fixed_share_upscale_comp_spv.h", "sharpen_comp_spv.h")]   # (d3d_upscale.cpp's)
     out += [os.path.join(VK, "shaders", f) for f in ("dlss_prep_comp_spv.h", "dlss_out_comp_spv.h")]   # (d3d_temporal.cpp's)
     out += [os.path.join(VK, "shaders", f) for f in os.listdir(os.path.join(VK, "shaders")) if f.startswith("fsr3_")]   # (d3d_fsr3.cpp's)
+    out += [os.path.join(VK, f) for f in ("fx_list.h", "fx_depth.h", "fx_spirv.h", "mod_gfx.h", "world_depth.h")]   # (d3d_effects.cpp's)
+    out += [os.path.join(VK, "shaders", f) for f in ("fx_copy_frag_spv.h", "fx_load_comp_spv.h", "fx_store_comp_spv.h")]
     out += [os.path.join(GPU, "render", f) for f in ("rx_nvn.h", "nvn_api.h")]
     xefg = [d for d in [xefg_headers()] if d]
     return out + tree(DX_HEADERS, MESA_HEADERS, XESS_HEADERS, *xefg) + translator_headers(spirv_headers)

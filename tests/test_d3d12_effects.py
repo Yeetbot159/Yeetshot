@@ -1,4 +1,4 @@
-"""Direct3D 12: what the mods' output effects decide without the GPU (gpu/d3d12/d3d_effects_plan.h): an effect's stop for its GPU
+"""Direct3D 12: what the mods' output and screen effects decide without the GPU (gpu/d3d12/d3d_effects_plan.h): an effect's stop for its GPU
 time, its state as its mod is told it, the register each input of a pass is read from, the params the renderer writes, the most memory
 its images take (48 MB on a console, whose game and renderer share 5 GB), and the vertex stage each shader links with. Its rules are
 the Vulkan back end's, and the present asks for them (gpu/d3d12/d3d_present.cpp, d3d_api.cpp). No GPU, driver or game file:
@@ -21,6 +21,8 @@ MAIN = r'''
 #include <cassert>
 #include <cstdio>
 #include "gpu/d3d12/d3d_effects_plan.h"
+#include "gpu/vk/shaders/fx_load_comp_spv.h"
+#include "gpu/vk/shaders/fx_store_comp_spv.h"
 using namespace d3d::fx_plan;
 
 static GameOutStep step(uint32_t size, float v, uint32_t format) {
@@ -81,6 +83,23 @@ int main() {
     assert(state_of(false, false, false, true, 0, 2) == MKWVK_FX_WAITING && state_of(false, false, false, false, 99, 100) == MKWVK_FX_WAITING);
     assert(state_of(true, true, true, true, 99, 100) == MKWVK_FX_STOPPED && state_of(false, true, true, true, 99, 100) == MKWVK_FX_WAITING);
     assert(state_of(false, false, true, true, 99, 100) == MKWVK_FX_UNSUPPORTED);
+    // a screen effect: drawn before the upscale or after it, one pass over the picture; two images of its size on each side, however many
+    // effects there are
+    for (const int point : {MKWVK_FX_BEFORE_UPSCALE, MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD}) assert(!point_why(point, false));
+    assert(point_why(MKWVK_FX_AFTER_DRAW, false) && point_why(MKWVK_FX_OUTPUT, false) && point_why(MKWVK_FX_BEFORE_UPSCALE, true));
+    const GameOutStep one = screen_step();
+    assert(one.ninputs == 1 && source_of(one.inputs[0], 0) == -1 && !one.nfills && !images_bytes({one}, 1280, 720));
+    assert(screen_bytes(1280, 720) == 2 * 1280 * 720 * 4 && screen_bytes(2560, 1440) < images_most(true) && screen_bytes(3840, 2160) > images_most(true));
+
+    // the shaders of the picture before the upscale: each has one constant, off, and nothing else of it changes as it is turned on
+    for (const auto& [words, n] : {std::pair{FX_LOAD_COMP_SPV, std::size(FX_LOAD_COMP_SPV)}, std::pair{FX_STORE_COMP_SPV, std::size(FX_STORE_COMP_SPV)}}) {
+        const std::vector<uint32_t> on = constant_on(words, n);
+        size_t changed = 0;
+        assert(on.size() == n);
+        for (size_t k = 0; k < n; k++)
+            if (on[k] != words[k]) assert((words[k] & 0xFFFF) == 49 && (on[k] & 0xFFFF) == 48 && words[k] >> 16 == on[k] >> 16), changed++;
+        assert(changed == 1);
+    }
     // the inputs
     assert(register_of(1, 0) == 0 && register_of(0b1011, 1) == 1 && register_of(0b1011, 3) == 2 && register_of(0b1000, 3) == 0);
     assert(source_of({GAME_OUT_FROM_PREVIOUS, 0, 0, 0}, 0) == -1 && source_of({GAME_OUT_FROM_PREVIOUS, 0, 0, 0}, 3) == 2);
@@ -163,6 +182,22 @@ need(0 < made.find("if (!memory_there(pipeline_bytes(p.dxil.size()), 2000)) retu
 need(effects.count("CreateGraphicsPipelineState(&") == 1, "another pipeline is made, past the guard")
 made = block(effects, "bool translate(Fx& s, const uint32_t* words, size_t n, uint32_t declared, FxPass& p, std::string& why) {")
 need(0 < made.find("const MayRunOut ") < made.find("builtin_stage(") < made.find("catch (const std::bad_alloc&)"), "an effect is translated with no memory left")
+# the screen effects: after the Sharpness row on each way out of the gameplay upscale, and before frame generation takes the picture
+draw = block(read("gpu/d3d12/d3d_draw.cpp"), "bool upscale_stub(const State& s) {")
+ways = re.findall(r"sharpen_upscale\(out\.t, out_view\)[;,]\s*picture_watch_scene\(in\.t, out\.t\)[;,]\s*effects_screen\(out\.t, out_view, (true|false)\);", draw)
+need(ways == ["true", "false", "false"] and draw.count("sharpen_upscale(") == 3, "a way out of the gameplay upscale has no screen effects after the sharpening: %s" % ways)
+need(not re.search(r"framegen_scene\(out\.t\);(?=[^}]*effects_screen)", draw), "frame generation takes the picture before the screen effects are on it")
+screen = block(effects, "void effects_screen(const nvn_tex& out, const nvn_view* view, bool kept) {")
+need(screen.find("screen_on.load(") < screen.find("lock_guard"), "a frame with no screen effect takes the effects' lock")
+need("for (const int point : {MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD})" in screen, "beforeHud's effects do not come after afterUpscale's")
+# those before it: in the input of whichever upscaler runs, so before the first of them reads it, and never over themselves
+first = draw.find("if (gameplay) effects_scene(in.t, in_view);")
+need(0 < first < min(draw.find(x) for x in ("temporal_upscale(", "easu_upscale(", "stub_program(")), "an upscaler reads the scene before its effects are in it")
+scene = block(effects, "void effects_scene(const nvn_tex& in, const nvn_view* view) {")
+need(scene.find("scene_on.load(") < scene.find("lock_guard") < scene.find("s.scene_in->writes == s.scene_writes") < scene.find("screen(s, s.scene,"),
+     "the effects before the upscale are drawn over a picture that has them, or take the lock with none on")
+# (kept finite, as Vulkan's: what a mod's shader divides by 0 does not stay in the game's picture)
+need("FX_STORE_COMP_SPV" in block(effects, "const char* screen(Fx& s,"), "the picture goes back without the pass that keeps it finite")
 # a console's players have them off with one switch, as on Vulkan
 need('env_int("RX_VK_FX", 1) == 0' in read("gpu/d3d12/d3d_effects.cpp"), "RX_VK_FX=0 does not turn them off")
-print("PASS: the output effects on Direct3D 12 are judged, filled and kept small as the Vulkan back end's")
+print("PASS: the mods' effects on Direct3D 12 are judged, filled and kept small as the Vulkan back end's")
