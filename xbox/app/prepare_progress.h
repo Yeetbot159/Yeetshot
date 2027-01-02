@@ -92,11 +92,23 @@ inline bool pipelines_kept(const std::filesystem::path& cache) {
     const uint64_t store = std::filesystem::file_size(cache / "longshot_d3d12_pipelines.bin", ec);
     return !ec && store > 4096 && d3d::StoreTrial::says_on(said, size_t(trial.gcount()));
 }
+/// (the Recompile pipelines row) The pipelines on the disk are forgotten, and which of the lists' are made. Bytes given back. Kept: the store's trial,
+/// and what the app or the driver ended in (the journals)
+inline uint64_t forget_pipelines(const std::filesystem::path& cache) {
+    uint64_t gone = 0;
+    for (const char* name : {"longshot_d3d12_pipelines.bin", "longshot_d3d12_draws_made.bin"}) {
+        std::error_code ec;
+        const uint64_t size = std::filesystem::file_size(cache / name, ec);
+        if (!ec && std::filesystem::remove(cache / name, ec)) gone += size;
+    }
+    return gone;
+}
+
 /// What Play says the first time it is pressed with nothing precompiled: after each start of the app, a crash's too, on a console that
 /// cannot save pipelines (issue 43: a player forgot it, and an area was dark until its pipelines were made)
 constexpr char kPlayUnprepared[] =
-    "Precompile was not run since YeetShot opened, and your console has no pipelines saved. The picture can be dark or have parts missing until "
-    "they are made. Press Precompile first, or press Play again to play without it.";
+    "The pipelines were not made since YeetShot opened, and your console has none saved. The picture can be dark or have parts missing until "
+    "they are made. Press Warm up first, or press Play again to play without it.";
 
 /// What came of it, for the page. gb: free storage it stopped at, for no_room
 inline std::string prepare_said(const LongshotPrepareGot& g, bool no_room) {
@@ -107,15 +119,15 @@ inline std::string prepare_said(const LongshotPrepareGot& g, bool no_room) {
     if (no_room) return "Precompile stopped: the console's storage is nearly full. " + made + ", and they are kept.";
     switch (g.result) {
     case LONGSHOT_PREPARE_DONE:
-        if (g.pipelines_saved && g.memory_short) return "Precompile made what fits in memory at once: " + made + ". All of it is kept. For the rest, close YeetShot, open it and press Precompile again.";
+        if (g.pipelines_saved && g.memory_short) return "Precompile made what fits in memory at once: " + made + ". All of it is kept. For the rest, close YeetShot, open it and press Update again.";
         if (g.pipelines_saved) return "Precompile is done: " + made + ". All of it is kept, also when YeetShot closes. Press Play whenever you like.";
         return "Precompile is done: " + made + ". Press Play now, without closing YeetShot: the pipelines are kept only until it closes, the shaders for good.";
     case LONGSHOT_PREPARE_STOPPED:
-        return "Precompile stopped: " + made + (g.pipelines_saved ? ". They are kept: it goes on from there the next time." : ". The shaders are kept: it goes on from there the next time.");
+        return "Precompile stopped: " + made + (g.pipelines_saved ? ". They are kept: Update goes on from there." : ". The shaders are kept: Update goes on from there.");
     case LONGSHOT_PREPARE_NO_LIST:
         return "The game has no list of its shaders yet: press Build, which writes it.";
     case LONGSHOT_PREPARE_LOST:
-        return "The console's graphics driver gave up during Precompile. The shaders made so far are kept. YeetShot has to start again: then press Precompile once more, which goes without what stopped it.";
+        return "The console's graphics driver gave up during Precompile. The shaders made so far are kept. YeetShot has to start again: then press Update, which goes without what stopped it.";
     default:
         return "Precompile could not run: the renderer did not start, or the shaders could not be saved (is the console's storage full?). launcher.log says why.";
     }

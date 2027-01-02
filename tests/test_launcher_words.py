@@ -168,7 +168,7 @@ int main() {
             for (const unsigned char* c = (const unsigned char*)t; c && *c; ++c) CHECK(*c < 0xC6 || *c == 0xE2, "a letter that may not be in the font: %s", t);
         }
         // (a row it names has the row's own name in that language, in any case and form of it that begins the same)
-        for (const char* row : {"Update", "Precompile", "Recommended", "Optimise ROMFS"}) {
+        for (const char* row : {"Update", "Warm up", "Recommended", "Optimise ROMFS"}) {
             if (std::string_view(w.en).substr(0, std::strlen(row)) != row) continue;
             for (int l = 1; l < int(kLauncherLanguages.size()); ++l)
                 CHECK(!std::strncmp(w.in[l - 1], in_language(l, row).c_str(), in_language(l, row).size()), "the row %s has another name in language %d: %s", row, l, w.in[l - 1]);

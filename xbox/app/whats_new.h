@@ -17,7 +17,9 @@ inline const std::vector<Version>& whats_new() {
     static const std::vector<Version> all = {
         {"4.5.3", "January 2027", "Talking no longer closes the game, saves that would not open",
          {"The game should no longer close while you talk, above all to the princess in the castle. Press Update: the fix is in the game itself.",
-          "Play asks first when another version built your game: press Update, then Precompile. Such a game could close as your save loads.",
+          "Play asks first when another version built your game: press Update. Such a game could close as your save loads.",
+          "Build and Update make the shaders and pipelines too, so Precompile has no row of its own. Recompile pipelines is on the Advanced tab.",
+          "Warm up, under Play, is there only while your console has no pipelines saved. Some consoles cannot keep them.",
           "A step of the picture that was left out in five of every six pictures is drawn now, as on a PC.",
           "This tab is in the launcher's language too.",
           "Update on a nightly looks for the newest nightly. It always told of the newest stable version. A stable version still looks for the newest stable."}},

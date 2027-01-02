@@ -169,7 +169,7 @@ struct State {
     } crash;
     HANDLE builder = nullptr;   // (the build's process while it runs, and whether the player had it stopped)
     bool stopping = false;
-    lx::Twice stop_asked, room_asked, play_asked;
+    lx::Twice stop_asked, room_asked, play_asked, recompile_asked;
     lx::Game game = lx::Game::none;   // (the one in the chosen storage, and the version that built it: draw() looks)
     std::string built;
     lx::LauncherLog file;
@@ -866,7 +866,9 @@ struct Settings;
 std::string needs_restart(const fs::path* module, const Settings* settings);   // (Precompile's, below)
 void restart_for(const std::string& why, const char* then);
 
-void run_or_measure_build() {
+std::atomic<bool> g_game_built{false};   // (a build has just finished: what runs next makes its shaders and pipelines)
+// row: the one pressed, Build or Update
+void run_or_measure_build(const char* row) {
     lx::Mode mode;
     lx::Model model;
     uint64_t memory_limit;
@@ -882,7 +884,7 @@ void run_or_measure_build() {
         S.work = Work::build;
     }
     Working working;
-    if (const std::string why = needs_restart(nullptr, nullptr); !why.empty()) return restart_for(why, "Build");
+    if (const std::string why = needs_restart(nullptr, nullptr); !why.empty()) return restart_for(why, row);
     const lx::Profile& p = active_profile(mode, model, memory_limit);
 
     // Look for the packaged builder, then the optional copy on the ROMFS drive.
@@ -1113,6 +1115,7 @@ void run_or_measure_build() {
                 write_file(lx::built_with_path(base), S.version + "\n");
                 left = S.build.left_behind;
             }
+            g_game_built = !left;   // (what could not be stopped holds the memory they need)
             if (left)
                 S.note("The game is built. Restart the console before you play: a program of the build could not be stopped, and it holds memory "
                        "the game needs.");
@@ -1209,7 +1212,15 @@ void look_for_launcher() {
         S.note("Launcher " + newest.version + " is out: choose Update to see how to install it.");
 }
 
-// The Update row's A
+void prepare(bool pressed);
+// The Build row's A: the game, then its shaders and pipelines (Precompile)
+void build_game() {
+    g_game_built = false;
+    run_or_measure_build("Build");
+    if (g_game_built.exchange(false)) prepare(false);
+}
+
+// The Update row's A: a launcher that is out, or else the game where it is an older version's, and then what is missing of its shaders and pipelines
 void run_update() {
     {
         std::lock_guard lk(S.m);
@@ -1249,14 +1260,16 @@ void run_update() {
         return;
     case lx::UpdateStep::nothing:
         S.note("The game is up to date: " + version + " built it.");
-        return;
+        return prepare(false);
     case lx::UpdateStep::game: break;
     }
     S.note("Updating the game from " + (built.empty() ? std::string("an older version") : built) + " to " + version + ". " +
            (lx::compiled_files_kept(lx::work_folder(base))
                 ? "Only what changed is compiled; joining it into the game takes the most time. The game you have stays until the new one is done."
                 : "The files compiled before are gone from the work folder, so this takes as long as the first Build."));
-    run_or_measure_build();
+    g_game_built = false;
+    run_or_measure_build("Update");
+    if (g_game_built.exchange(false)) prepare(false);
 }
 
 // ---- the game: the module built on the drive, its main on a thread of its own ----
@@ -1620,7 +1633,7 @@ void stop_prepare() {
         again = S.stop_asked.press(GetTickCount64(), 8000);
         if (again) S.stopping = true, g_prepare_stop = true;
     }
-    S.note(again ? "Stopping Precompile: what is being made is finished first..." : "Press A on Precompile once more to stop it. What is made is kept.");
+    S.note(again ? "Stopping Precompile: what is being made is finished first..." : "Press A once more to stop Precompile. What is made is kept.");
 }
 
 // What play asked for on this console, as a file players attach to a comment (share_pipelines.h): written beside launcher.log at the app's
@@ -1649,9 +1662,9 @@ void share_pipelines(bool pressed) {
     }
 }
 
-// The Precompile row: the renderer makes the game's shaders and slowest pipelines with no game running (gpu/d3d12/d3d_prepare_api.cpp), in
-// this process, where Play then finds them
-void prepare() {
+// Precompile, which Build and Update end with: the renderer makes the game's shaders and slowest pipelines with no game running
+// (gpu/d3d12/d3d_prepare_api.cpp), in this process, where Play then finds them. pressed: by a row of its own (Warm up, Recompile pipelines)
+void prepare(bool pressed) {
     GamePlace at;
     if (!game_place(Work::prepare, at)) return;
     Working working;
@@ -1663,7 +1676,7 @@ void prepare() {
         renderer_row = S.renderer;
     }
     if (lx::modules::renderer_for_package(renderer_row, g_has_vulkan, g_has_d3d12) != lx::modules::Renderer::d3d12)
-        return S.note("Precompile is for the D3D12 renderer: choose it in the Renderer row.");
+        return pressed ? S.note("Precompile is for the D3D12 renderer: choose it in the Renderer row.") : S.log("Precompile: not for this renderer.");
     const fs::path game = lx::game_out(at.base), cache = lx::shader_cache_folder(local_folder);
     std::error_code ec;
     fs::path list = game / "longshot_shaders.bin";
@@ -1685,11 +1698,11 @@ void prepare() {
             }
             if (!go)
                 return S.note("Precompile may need " + mb(need) + " of the console's own storage, and " + mb(room.available) +
-                              " is free. Make room, or press it again to make as many shaders as fit.");
+                              " is free. Make room, or press Update again to make as many shaders as fit.");
         }
     }
     const Settings settings = renderer_settings(at);
-    if (const std::string why = needs_restart(&at.module, &settings); !why.empty()) return restart_for(why, "Precompile");
+    if (const std::string why = needs_restart(&at.module, &settings); !why.empty()) return restart_for(why, "Update");
     S.log("Precompile: " + narrow(list.wstring()) + " (" + file_facts(list) + "), " + free_space(local_folder) + " free in the app's own storage, " +
           std::to_string(console_memory() >> 20) + " MB in use.");
     S.note("Precompile starts. Keep YeetShot on the screen: the console pauses it when you leave the app.");
@@ -1735,6 +1748,24 @@ void prepare() {
           (got.pipelines_saved ? "kept on the disk, " : "held in memory, ") + std::to_string(got.memory_mb) + " MB in use" +
           (got.memory_short ? ": as many pipelines as fit beside the game; the others are made in play." : "."));
     S.note(lx::prepare_said(got, going.no_room));
+}
+
+// The Recompile pipelines row: the disk's pipelines are thrown away and made again. Kept: the shaders, what play asked for, and what the
+// driver stopped in
+void recompile_pipelines() {
+    {
+        std::lock_guard lk(S.m);
+        if (S.work != Work::none || g_playing) return;
+    }
+    if (!g_prepared_with.empty()) return restart_for("Precompile has the pipelines' file open", "Recompile pipelines");
+    bool go;
+    {
+        std::lock_guard lk(S.m);
+        go = S.recompile_asked.press(GetTickCount64(), 20000);
+    }
+    if (!go) return S.note("This throws the pipelines on the console away and makes them again, which can take hours. Press it again to do it.");
+    S.log("Recompile pipelines: " + std::to_string(lx::forget_pipelines(lx::shader_cache_folder(local_folder)) >> 20) + " MB of pipelines are thrown away.");
+    prepare(true);
 }
 
 void play() {
@@ -1874,12 +1905,15 @@ void play() {
 // ---- the window ----
 
 enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabNew, kTabs };
-enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
+enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPlay, kWarmUp, kPlayRows };   // (kWarmUp: only where g_warm_row, so the last)
 enum GfxRow { kRecommended, kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
-enum AdvRow { kWords, kSplitSparse, kReclaimZero, kOcclusionQueries, kGroundTiles, kSkipMovies, kVramLog, kLogStorage, kSharePipelines, kResetDefaults, kAdvRows };
+enum AdvRow { kWords, kSplitSparse, kReclaimZero, kOcclusionQueries, kGroundTiles, kSkipMovies, kVramLog, kLogStorage, kRecompile, kSharePipelines, kResetDefaults, kAdvRows };
+
+// Whether the Warm up row is there: a game for the D3D12 renderer, and no pipelines kept on the console, which some cannot (draw() looks)
+std::atomic<bool> g_warm_row{false};
 
 int tab_row_count(int tab) {
-    return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : tab == kTabAdvanced ? kAdvRows : int(lx::whats_new().size());
+    return tab == kTabPlay ? (g_warm_row ? kPlayRows : kWarmUp) : tab == kTabGraphics ? kGfxRows : tab == kTabAdvanced ? kAdvRows : int(lx::whats_new().size());
 }
 
 template <typename T>
@@ -2235,6 +2269,16 @@ private:
     }
 
     void activate() {
+        // (Precompile runs: a second A stops it on any row that starts it, and Play says what to do)
+        if ((tab_ == kTabPlay && (row_ == kBuild || row_ == kUpdate || row_ == kWarmUp || row_ == kPlay)) || (tab_ == kTabAdvanced && row_ == kRecompile)) {
+            bool preparing;
+            {
+                std::lock_guard lk(S.m);
+                preparing = S.work == Work::prepare;
+            }
+            if (preparing && tab_ == kTabPlay && row_ == kPlay) return S.note("The shaders and pipelines are still being made. To play now, press A twice on Update: what is made is kept.");
+            if (preparing) return stop_prepare();
+        }
         if (tab_ == kTabPlay) {
             if (row_ == kMode || row_ == kRenderer || row_ == kBuildStorage || row_ == kLanguage || row_ == kOverlay) change(1);
             if (row_ == kRomfs || row_ == kExefs) {
@@ -2256,22 +2300,15 @@ private:
                     building = S.work == Work::build;
                 }
                 if (building) stop_build();
-                else start_background(run_or_measure_build);
+                else start_background(build_game);
             }
             if (row_ == kUpdate) start_background(run_update);
-            if (row_ == kPrecompile) {
-                bool preparing;
-                {
-                    std::lock_guard lk(S.m);
-                    preparing = S.work == Work::prepare;
-                }
-                if (preparing) stop_prepare();
-                else start_background(prepare);
-            }
+            if (row_ == kWarmUp) start_background([] { prepare(true); });
             if (row_ == kPlay) start_background(play);
             return;
         }
         if (tab_ == kTabGraphics && row_ == kRecommended) return recommend();
+        if (tab_ == kTabAdvanced && row_ == kRecompile) return start_background(recompile_pipelines);
         if (tab_ == kTabAdvanced && row_ == kSharePipelines) return start_background([] { share_pipelines(true); });
         if (tab_ == kTabAdvanced && row_ == kResetDefaults) {
             reset_defaults();
@@ -2302,11 +2339,9 @@ private:
             else if (S.work == Work::build) update = "Wait for the build to finish";
             else if (no_storage && lx::update_step(S.version, S.newest, S.game) != lx::UpdateStep::install)
                 update = S.scanning ? "Scanning USB storage..." : "Select the ROMFS folder first";
-            std::string precompile = "Make shaders and pipelines before you play";
-            if (S.work == Work::prepare) precompile = S.stopping ? "Stopping..." : S.prepare.fraction < 0 ? "Starting..." : S.prepare.step == LONGSHOT_PREPARE_SHADERS ? "Making shaders..." : "Making pipelines...";
-            else if (S.renderer != lx::modules::Renderer::d3d12) precompile = "Needs the D3D12 renderer";
-            else if (S.game == lx::Game::none) precompile = "Build the game first";
-            return {
+            std::string precompile;
+            if (S.work == Work::prepare) update = precompile = S.stopping ? "Stopping..." : S.prepare.fraction < 0 ? "Starting..." : S.prepare.step == LONGSHOT_PREPARE_SHADERS ? "Making shaders..." : "Making pipelines...";
+            std::vector<RowItem> all = {
                 {"Console", console},
                 {"Mode", "<  " + mode + "  >"},
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
@@ -2318,9 +2353,11 @@ private:
                 {"Optimise ROMFS", S.work == Work::optimise ? "Optimising textures, UI & models..." : "5 mip drops, UI, 1-LOD models", false, false, false, true},
                 {"Build", S.stopping ? std::string("Stopping...") : S.work == Work::build ? "Building: " + (left.empty() ? std::string("starting...") : left) : "Compile on this console", false, false, false, true},
                 {"Update", update, false, false, false, true},
-                {"Precompile", precompile, false, false, false, true},
                 {"Play", g_playing && g_start_failed ? "Press the Menu button to restart" : g_playing ? "Game running" : S.work == Work::play ? "Loading the game..." : "Launch YeetShot", false, false, true, true},
+                {"Warm up", precompile.empty() ? "Make the pipelines, then press Play" : precompile, false, false, false, true},
             };
+            if (!g_warm_row) all.pop_back();
+            return all;
         }
         const auto& t = S.tuning;
         if (tab_ == kTabGraphics) {
@@ -2354,6 +2391,7 @@ private:
             {"Rumble", t.skip_movies ? "OFF" : "ON", true, !t.skip_movies},
             {"VRAM log", t.vram_log ? "ON" : "OFF", true, t.vram_log},
             {"Log storage", std::string("<  ") + (t.log_storage == "internal" ? "Internal" : "External (USB)") + "  >"},
+            {"Recompile pipelines", S.work == Work::prepare ? "Making pipelines..." : "Make them all again", false, false, false, true},
             {"Share pipelines", "Make the file to send", false, false, false, true},
             {"Reset defaults", "Restore <5 GB Series S profile", false, false, false, true},
         };
@@ -2411,16 +2449,15 @@ private:
             case kBuild:
                 return {"Build on console", "Compiles the game from the selected folders into Longshot\\game: 20 minutes to 2 hours the first time. Keep "
                                             "YeetShot on the screen: the console pauses the build when you leave the app, and may close it. While it builds, A twice stops it; what "
-                                            "is compiled is kept."};
+                                            "is compiled is kept. Then it makes the shaders and pipelines, which can take hours the first time; A twice stops that too."};
             case kUpdate:
                 return {"Update", "Looks for a newer launcher on GitHub and shows how to install it. When you have the newest, it updates the game: "
                                   "a finished game is built again from the files compiled before, only what changed is compiled. The game "
-                                  "you have stays until the new one is done."};
-            case kPrecompile:
-                return {"Precompile", "Makes the game's shaders and pipelines before you play, so that there are fewer stops and missing "
-                                      "things in the game. The first time can take hours and up to 4 GB of the console's storage. Press it again after you have played: "
-                                      "it learns from what you saw, and makes more. Press A twice to stop: what is made is kept, but if your console cannot save "
-                                      "pipelines, press Play right after. It says so at the end."};
+                                  "you have stays until the new one is done. Then it makes the shaders and pipelines that are missing. Press it after you have "
+                                  "played too: it learns from what you saw."};
+            case kWarmUp:
+                return {"Warm up the pipelines", "Your console has no pipelines saved. This makes them before you play, so that there are fewer stops and missing things in the "
+                                                 "game. If your console cannot save them, press Play right after, without closing YeetShot. A twice stops it."};
             case kPlay:
                 return {"Start the game", "Loads YeetShot's game module from Longshot\\game and launches with D3D12 <5 GB "
                                           "budgets plus your Graphics & Advanced tab settings."};
@@ -2508,6 +2545,9 @@ private:
                 return {"Log storage", "Where launcher.log, longshot_log.txt, build.log and crash reports are saved: "
                                        "External (USB) = Longshot\\ on the ROMFS drive, Internal = Longshot\\ in the "
                                        "app's local storage on the console's internal drive."};
+            case kRecompile:
+                return {"Recompile pipelines", "Throws away the pipelines kept on the console and makes them all again, which can take hours. For a picture that stays wrong after an "
+                                               "update. Update makes only what is missing. The shaders, your saves and your settings stay."};
             case kSharePipelines:
                 return {"Share pipelines", std::string("Writes the pipelines your game asked for on this console into Longshot\\") + lx::kShareFile +
                                                " on your drive. Attach that file to a comment at " + lx::kSharePage + ". The next nightly's Precompile then makes them "
@@ -2978,6 +3018,7 @@ private:
         const float footer_h = 52.0f * scale;
         const float footer_y = height_ - margin - footer_h;
         auto r = rows();
+        row_ = (std::min)(row_, (std::max)(int(r.size()) - 1, 0));   // (Warm up has gone)
         std::vector<std::string> notes;
         bool has_romfs = false, has_exefs = false, working = false;
         fs::path module_check, base_check;
@@ -3007,9 +3048,11 @@ private:
             const std::string built = base_check.empty() ? std::string() : lx::built_with(base_check);
             const lx::Game game = base_check.empty() ? lx::Game::none : lx::game_state(module_check, built, version);
             has_module_ = game != lx::Game::none;
+            const bool kept = lx::pipelines_kept(lx::shader_cache_folder(local_folder));
             {
                 std::lock_guard lk(S.m);
                 S.game = game, S.built = built;
+                g_warm_row = game != lx::Game::none && !kept && lx::modules::renderer_for_package(S.renderer, g_has_vulkan, g_has_d3d12) == lx::modules::Renderer::d3d12;
             }
             module_asked_ = module_check;
             module_asked_at_ = GetTickCount64();

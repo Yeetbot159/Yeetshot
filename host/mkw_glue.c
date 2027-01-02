@@ -196,7 +196,7 @@ DWORD WINAPI hos_out_of_memory_box(LPVOID closing) {
 #ifdef LONGSHOT_UWP
     snprintf(text, sizeof text,
              "The console has no memory left for YeetShot, so the game %s.\n\n"
-             "Precompile, in YeetShot's menu, makes the shaders before you play, when there is room for them. A lower output resolution on "
+             "Update, in YeetShot's menu, makes the shaders before you play, when there is room for them. A lower output resolution on "
              "its Graphics tab also uses less memory.", closing ? "has to close" : "may close");
 #elif defined(_WIN32)
     snprintf(text, sizeof text,

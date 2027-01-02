@@ -234,7 +234,7 @@ std::string old_module_note(const std::string& built, const std::string& version
 std::string play_old_module(const std::string& built, const std::string& version) {
     if (version.empty() || built == version) return {};
     return "Your game was built by " + (built.empty() ? std::string("an older version") : built) + ", and this is " + version +
-           ": press Update first, then Precompile. Without that it lacks the newest fixes and can close as your save loads or later. " +
+           ": press Update first. Without that it lacks the newest fixes and can close as your save loads or later. " +
            "Your saves stay as they are. Or press Play again to play without it.";
 }
 

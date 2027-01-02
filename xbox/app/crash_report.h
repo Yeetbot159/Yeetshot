@@ -86,7 +86,7 @@ inline CrashSaid what_crashed(const std::string& game_log, const std::string& la
     switch (said.why) {
     case Why::memory:
         said.what = "YeetShot ran out of memory.";
-        said.advice = "Choose Precompile before you play: shaders that are made already take no memory while the game loads. A lower output "
+        said.advice = "Press Update before you play: shaders that are made already take no memory while the game loads. A lower output "
                       "resolution on the Graphics tab helps too.";
         break;
     case Why::driver:

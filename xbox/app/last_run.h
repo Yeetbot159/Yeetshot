@@ -197,7 +197,7 @@ public:
         std::string text = build ? "The last build was cut short: " : prepare ? "The last Precompile was cut short: " : "The last Optimise ROMFS was cut short: ";
         text += state == "suspended" ? "the console closed YeetShot while you were out of it. " : "YeetShot was closed or stopped while it worked. ";
         text += build ? "What it compiled is kept: press Build, and it goes on from there."
-                : prepare ? "The shaders it made are kept: press Precompile, and it goes on from there."
+                : prepare ? "The shaders it made are kept: press Update, and it goes on from there."
                           : "Its copy is not whole: choose Optimise ROMFS again, which removes it first.";
         return text + " Keep YeetShot on the screen until it is done.";
     }

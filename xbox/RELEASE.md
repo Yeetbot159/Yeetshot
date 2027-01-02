@@ -8,7 +8,7 @@ send. Everything in [4.5.2](https://github.com/Yeetbot159/Yeetshot/releases/tag/
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
-Then press **Update** on the Play tab: **the fix for the conversations is in the game itself, and only Update (or Build) puts it there.** Coming from 4.5.1 or older, **run Precompile once more** after it.
+Then press **Update** on the Play tab: **the fix for the conversations is in the game itself, and only Update (or Build) puts it there.** It then makes the shaders and pipelines too: let it finish.
 
 ## Fixes
 - **The game should no longer close while you talk,** above all to the princess in the castle ([issue 90](https://github.com/Yeetbot159/Yeetshot/issues/90)). Optimise ROMFS had made the
@@ -20,8 +20,12 @@ Then press **Update** on the Play tab: **the fix for the conversations is in the
 - **28 more shared pipelines** from a Series S.
 
 ## The launcher
-- **Play asks first when another version built your game:** press Update, then Precompile. Such an old game in a new YeetShot could close as a save loaded, as if the save were broken
+- **Play asks first when another version built your game:** press Update. Such an old game in a new YeetShot could close as a save loaded, as if the save were broken
   ([issue 89](https://github.com/Yeetbot159/Yeetshot/issues/89)). Press Play twice to start it all the same.
+- **Build and Update now end with Precompile,** so that nobody plays without it, and its own row is gone. Press Update again after you have played: it learns from what you saw. A twice stops it, and
+  what is made is kept.
+- **Recompile pipelines** (Advanced tab) throws the saved pipelines away and makes them again, for a picture that stays wrong after an update.
+- **Warm up** is there, under Play, only while your console has no pipelines saved. Some consoles cannot keep them: press it before Play there.
 - **What's new is in the launcher's language too.**
 - **Update on a nightly now looks for the newest nightly,** and its code to scan downloads that one. It always told of the newest stable version. A stable version looks for the newest stable, as before.
   To change from one to the other, install that one's `Longshot.msix` over yours.

@@ -411,7 +411,7 @@ static void test_last_work() {
     CHECK(crashed.find("build was cut short: YeetShot was closed or stopped") != std::string::npos, "one that ended on the screen");
     CHECK(copy.find("Optimise ROMFS was cut short") != std::string::npos && copy.find("not whole") != std::string::npos, "the optimiser's copy");
     const std::string shaders = cut(What::prepare, true, false);
-    CHECK(shaders.find("Precompile was cut short: the console closed") != std::string::npos && shaders.find("press Precompile") != std::string::npos, "Precompile's shaders");
+    CHECK(shaders.find("Precompile was cut short: the console closed") != std::string::npos && shaders.find("press Update") != std::string::npos, "Precompile's shaders");
     CHECK(lx::LastWork(file).before().empty(), "said once, and nothing when nothing ran");
     std::ofstream(file) << "running\n";
     CHECK(lx::LastWork(file).before().empty(), "a file that is not whole says nothing");
@@ -949,7 +949,7 @@ int main() {
         g.pipelines_saved = 1, g.pipelines_kept = 7;
         CHECK(lx::prepare_said(g, false).find("12 shaders and 7 pipelines were there from before. All of it is kept, also when YeetShot closes") != std::string::npos, "pipelines on the disk");
         g.memory_short = 1;
-        CHECK(lx::prepare_said(g, false).find("press Precompile again") != std::string::npos, "the rest of them");
+        CHECK(lx::prepare_said(g, false).find("press Update again") != std::string::npos, "the rest of them");
         g.memory_short = g.pipelines_saved = g.pipelines_kept = 0, g.result = LONGSHOT_PREPARE_STOPPED;
         CHECK(lx::prepare_said(g, true).find("storage is nearly full") != std::string::npos && lx::prepare_said(g, false).find("goes on from there") != std::string::npos,
               "stopped for the room, or by the player");
@@ -967,6 +967,12 @@ int main() {
         CHECK(lx::pipelines_kept(cache), "the console keeps them: Play starts at once");
         store(16);
         CHECK(!lx::pipelines_kept(cache), "a store with nothing in it");
+        CHECK(!lx::forget_pipelines(cache / "none"), "nothing to forget");
+        store(5000);
+        std::ofstream(cache / "longshot_d3d12_draws_made.bin", std::ios::binary) << "12345";
+        std::ofstream(cache / "longshot_d3d12_draws.bin", std::ios::binary) << "what play asked for";
+        CHECK(lx::forget_pipelines(cache) == 5005 && !lx::pipelines_kept(cache) && !fs::exists(cache / "longshot_d3d12_draws_made.bin"), "Recompile pipelines begins with none");
+        CHECK(fs::exists(cache / "longshot_d3d12_draws.bin") && fs::exists(trial_at), "and keeps what play asked for, and what the console can");
         store(100000);
         trial.lost();
         CHECK(lx::pipelines_kept(cache), "on still after one loss");

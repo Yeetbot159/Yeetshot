@@ -310,6 +310,23 @@ void pipestore_add(const PipeKey& key, ID3D12PipelineState* pso, bool draw, bool
 
 namespace {
 
+/// Which of its pipelines this driver says it can keep (D3D12_FEATURE_SHADER_CACHE), told once: whether a pipeline library, or the runtime's own
+/// cache, is worth a trial where a blob loses the device
+void cache_support_told() {
+    static bool told = false;
+    if (std::exchange(told, true) || !dev.dev) return;
+    D3D12_FEATURE_DATA_SHADER_CACHE c{};
+    const HRESULT hr = dev.dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_CACHE, &c, sizeof c);
+    if (FAILED(hr)) return logf("d3d12: the pipeline store: the driver does not say what it keeps: %#lx", (unsigned long)hr);
+    const auto has = [&](D3D12_SHADER_CACHE_SUPPORT_FLAGS f) { return c.SupportFlags & f ? "yes" : "no"; };
+    logf("d3d12: the pipeline store: the driver says: a pipeline's blob %s, a library of them %s, the runtime's own cache in memory %s and on the disk %s (%#x)",
+         has(D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO), has(D3D12_SHADER_CACHE_SUPPORT_LIBRARY), has(D3D12_SHADER_CACHE_SUPPORT_AUTOMATIC_INPROC_CACHE),
+         has(D3D12_SHADER_CACHE_SUPPORT_AUTOMATIC_DISK_CACHE), (unsigned)c.SupportFlags);
+}
+
+/// What a trial was at, for the log when the device goes in it
+const char* tried_at = "";
+
 enum class Tried { kWell, kNotMade, kRefused };
 /// d made, its blob taken, and made again from that: the times add up in made and loaded. kNotMade: the driver wants no such pipeline at all
 template <class Desc>
@@ -326,7 +343,10 @@ Tried trial_one(const Desc& d, int64_t* made, int64_t* loaded, size_t* bytes) {
     Ref<ID3DBlob> blob;
     {
         Ref<ID3D12PipelineState> pso;
+        tried_at = "a pipeline was made";
         if (!create(d, pso, made)) return Tried::kNotMade;
+        if (!device_there()) return Tried::kRefused;
+        tried_at = "its blob was asked for";
         if (FAILED(pso->GetCachedBlob(blob.put())) || !blob || !blob->GetBufferSize() || !device_there()) return Tried::kRefused;
     }
     const uint8_t* const at = (const uint8_t*)blob->GetBufferPointer();
@@ -334,6 +354,7 @@ Tried trial_one(const Desc& d, int64_t* made, int64_t* loaded, size_t* bytes) {
     Desc c = d;
     c.CachedPSO = {kept.data(), kept.size()};
     Ref<ID3D12PipelineState> pso;
+    tried_at = "one was made from its blob";
     if (!create(c, pso, loaded)) return Tried::kRefused;
     *bytes += kept.size();
     return device_there() ? Tried::kWell : Tried::kRefused;
@@ -359,8 +380,13 @@ void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const
         n += came == Tried::kWell;
         if (!(ok = came != Tried::kRefused && device_there())) break;
     }
+    if (ok) tried_at = "all were made, kept and loaded";
     for (int i = 0; i < 20 && ok; i++) Sleep(100), ok = device_there();   // (the console's driver said so right after)
-    if (!device_there()) return pipestore_lost();
+    if (!device_there()) {
+        logf("d3d12: the pipeline store: the device was lost in its trial (%#lx) as %s, after %zu of %zu", (unsigned long)dev.dev->GetDeviceRemovedReason(),
+             tried_at, n, some.size());
+        return pipestore_lost();
+    }
     used = false;
     std::lock_guard<std::mutex> lk(store_mu);
     file_tried = false;   // (asked again with what the trial said)
@@ -378,6 +404,7 @@ void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const
 }  // namespace
 
 bool pipestore_trial(const std::vector<D3D12_COMPUTE_PIPELINE_STATE_DESC>& compute, const std::vector<D3D12_GRAPHICS_PIPELINE_STATE_DESC>& draws) {
+    cache_support_told();
     if (store_mode() != 2 || debug_level() > 0) return device_there();
     trial_kind(trial, store_used, "compute", compute);
     if (!device_there()) return false;
