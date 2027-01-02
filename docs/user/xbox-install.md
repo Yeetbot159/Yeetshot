@@ -32,7 +32,8 @@ the top of a drive. `exefs` must hold the file `main`.
 
 ## 4. Update
 
-The app looks for a newer launcher on GitHub when it starts, and when you press A on **Update** (Play tab).
+The app looks for a newer launcher on GitHub when it starts, and when you press A on **Update** (Play tab). A stable version looks for the
+newest stable, and a nightly for the newest nightly. To change from one to the other, install that one's `Longshot.msix` over yours.
 
 1. When one is out, **Update** shows a code to scan with a phone and the steps: download `Longshot.msix` on a phone or PC, then add it
    in the console's Device Portal. The app cannot install it by itself. Do not uninstall the old one first: that deletes its settings,

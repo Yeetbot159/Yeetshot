@@ -9,8 +9,7 @@ allocates smaller NVN pools at source instead of only having a renderer-side
 view of a larger pool.
 
 Verified with full RBake and the Hyrule Field gate (HOS_MEMORY_MB=8704,
-Direct3D 12): TextureHeap 2400 -> 112 MB, DynamicTextureAllocatorMem 305 ->
-112, AdditionalTexHeapForDevelop 50 -> 16, ModelResourceMgrGpuHeap 16 -> 12,
+Direct3D 12): TextureHeap 2400 -> 112 MB, AdditionalTexHeapForDevelop 50 -> 16, ModelResourceMgrGpuHeap 16 -> 12,
 Actor 407 -> 300, ActorInstanceHeap 325 -> 220, Graphics 841 -> 680,
 GameTerrain 297 -> 144, Physics 110 -> 80, PhiveBackEnd 73 -> 36,
 Sound 200 -> 192 and Program 137 -> 124.  This is the lowest configuration
@@ -33,9 +32,10 @@ import sys
 TARGETS = {
     # heap name: size in MB (the BYML stores it in KB)
     "TextureHeap": 112,
-    # 112 MB is the gate-verified floor with ModelResource 12 and Actor 300/220;
-    # 96 MB stalled the Hyrule Field gate.  The Items/System tabs open at 112.
-    "DynamicTextureAllocatorMem": 112,
+    # DynamicTextureAllocatorMem is left at its 305 MB: at 112 a conversation with
+    # a camera of its own filled it and closed the game (issue 90); 128 closed the
+    # items menu.  It is address space: what is not used takes no memory.  A copy
+    # made before gets it back as the game reads it (host/heapdef.h).
     "AdditionalTexHeapForDevelop": 16,
     # 8 MB fails the gate (the model heap runs out); 9 MB stalls; 10/11 MB pass
     # but use more memory at the Market; 12 MB is the best gate-verified value.

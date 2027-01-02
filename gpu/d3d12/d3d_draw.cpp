@@ -27,6 +27,7 @@
 
 #include "d3d_dxil_features.h"
 #include "d3d_draw.h"
+#include "d3d_bare_draw.h"
 #include "d3d_clear_rect.h"
 #include "d3d_drawlist.h"
 #include "d3d_recorder.h"
@@ -4406,6 +4407,17 @@ bool draw_targets(const Attachment color[8], const Attachment& depth, DrawTarget
     return g.width && g.height;
 }
 
+// doc: docs/d3d12.md#820-a-draw-with-no-target
+/// (after draw_targets found none) Whether the game bound none: a fragment shader that only writes storage, run over the viewport's area
+bool bare_targets(const State& s, DrawTargets* g) {
+    static const bool on = env_int("RX_D3D12_BARE_DRAWS", 1) != 0;
+    if (!on || !s.no_targets) return false;
+    bare_area(s.viewport[0], &g->width, &g->height);
+    static int logged;
+    if (logged++ < 4) logf("d3d12: a draw with no target, for what its shader stores: run over %ux%u (RX_D3D12_BARE_DRAWS)", g->width, g->height);
+    return true;
+}
+
 /// (before a draw's tables are taken, as draw_depth) Its colour targets, the level each slot draws into and the slots it writes
 /// (blend: its pipeline's), for texture_srv (draw_colour): a target it samples at a level it draws into is not sampled in
 /// RENDER_TARGET
@@ -5430,7 +5442,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
     DrawTargets tg;
-    if (!draw_targets(color, depth, &tg)) return left(st_other, "no target");
+    if (!draw_targets(color, depth, &tg) && !bare_targets(s, &tg)) return left(st_other, "no target");
     // (the scene's camera and depth for XeSS, FSR and the mods' world layer, d3d_temporal.cpp: the vertex stage's uniform buffer 0, NVN's binding 0)
     if ((temporal_on || world_on.load(std::memory_order_relaxed)) && tg.nrt && tg.ct[0] && tg.ds)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
@@ -8805,7 +8817,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     if (indirect && !m.indirect) return left(st_other, "an indirect mesh draw with no arguments");
     if (!setup()) return left(st_other, "the draws' setup failed");
     DrawTargets tg;
-    if (!draw_targets(color, depth, &tg)) return left(st_other, "no target");
+    if (!draw_targets(color, depth, &tg) && !bare_targets(s, &tg)) return left(st_other, "no target");
     if ((temporal_on || world_on.load(std::memory_order_relaxed)) && tg.nrt && tg.ct[0] && tg.ds)   // (as draw_one's)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     const Program* p = program_for(s, false, tg.types);

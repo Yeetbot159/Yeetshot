@@ -1168,9 +1168,14 @@ std::string ask_github() {
     } asked;
     try {
         winrt::Windows::Web::Http::HttpClient http;
+        std::string version;
+        {
+            std::lock_guard lk(S.m);
+            version = S.version;
+        }
         // (GitHub refuses a request that names no program)
         http.DefaultRequestHeaders().TryAppendWithoutValidation(L"User-Agent", L"YeetShot");
-        const auto get = http.GetAsync(winrt::Windows::Foundation::Uri(widen(lx::kNewestRelease)));
+        const auto get = http.GetAsync(winrt::Windows::Foundation::Uri(widen(lx::newest_url(version))));
         if (get.wait_for(std::chrono::seconds(20)) == winrt::Windows::Foundation::AsyncStatus::Started) {
             get.Cancel();
             return "no answer in 20 seconds";
@@ -1179,7 +1184,7 @@ std::string ask_github() {
         if (!answer.IsSuccessStatusCode()) return "it answered " + std::to_string(int(answer.StatusCode()));
         const lx::Release newest = lx::newest_release(narrow(std::wstring(answer.Content().ReadAsStringAsync().get())));
         if (newest.version.empty()) return "its newest release is not an Xbox one";
-        S.log("Update: the newest launcher on GitHub is " + newest.version + (newest.ready ? "." : ", its package not there yet."));
+        S.log(std::string("Update: the newest ") + (lx::is_nightly(version) ? "nightly" : "stable") + " launcher on GitHub is " + newest.version + (newest.ready ? "." : ", its package not there yet."));
         std::lock_guard lk(S.m);
         S.newest = newest, S.asked = true;
         return {};
@@ -1738,14 +1743,24 @@ void play() {
     if (!game_place(Work::play, at)) return;
     Working working;
     if (!module_there(at)) return;
-    if (g_prepared_with.empty() && !lx::pipelines_kept(lx::shader_cache_folder(local_folder))) {
+    // (one question at most: a game of another version's goes first, as Update comes before Precompile)
+    std::string version;
+    {
+        std::lock_guard lk(S.m);
+        version = S.version;
+    }
+    std::string ask = lx::play_old_module(lx::built_with(at.base), version);
+    if (ask.empty() && g_prepared_with.empty() && !lx::pipelines_kept(lx::shader_cache_folder(local_folder))) {
+        std::lock_guard lk(S.m);
+        if (lx::modules::renderer_for_package(S.renderer, g_has_vulkan, g_has_d3d12) == lx::modules::Renderer::d3d12) ask = lx::kPlayUnprepared;
+    }
+    if (!ask.empty()) {
         bool go;
         {
             std::lock_guard lk(S.m);
-            go = lx::modules::renderer_for_package(S.renderer, g_has_vulkan, g_has_d3d12) != lx::modules::Renderer::d3d12 ||
-                 S.play_asked.press(GetTickCount64(), 60000);
+            go = S.play_asked.press(GetTickCount64(), 60000);
         }
-        if (!go) return S.note(lx::kPlayUnprepared);
+        if (!go) return S.note(ask);
     }
     const auto& [romfs_folder, drive, base, module, model, memory_limit, expected_memory_limit] = at;
     keep_saves(drive);
@@ -2327,7 +2342,7 @@ private:
         }
         if (tab_ == kTabNew) {
             std::vector<RowItem> all;
-            for (const lx::Version& v : lx::whats_new()) all.push_back({v.number, v.headline});
+            for (const lx::Version& v : lx::whats_new()) all.push_back({v.number, lx::news_in_language(g_words, v.headline)});
             return all;
         }
         return {
@@ -2390,7 +2405,7 @@ private:
             case kOptimise:
                 return {"Optimise ROMFS", "Runs the console optimiser: 5 texture mip drops, single-mip UI downscale, "
                                           "1-LOD BFRES model reduction, and HeapDef trim (Actor 300 MB, "
-                                          "ActorInstanceHeap 220 MB, DynamicTextureAllocatorMem 112 MB). RBake lightmaps "
+                                          "ActorInstanceHeap 220 MB). RBake lightmaps "
                                           "stay full size because the current game stops loading saves when they are "
                                           "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
@@ -2465,7 +2480,7 @@ private:
             }
         } else if (tab_ == kTabNew) {
             const auto& all = lx::whats_new();
-            if (row >= 0 && row < int(all.size())) return {std::string(all[row].number) + "  -  " + all[row].date, lx::brought_text(all[row])};
+            if (row >= 0 && row < int(all.size())) return {std::string(all[row].number) + "  -  " + lx::news_in_language(g_words, all[row].date), lx::brought_text(all[row], g_words)};
         } else {
             switch (row) {
             case kWords:
@@ -2828,12 +2843,14 @@ private:
         ctx_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), white.put());
         ctx_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), black.put());
         // (whole pixels, and the four empty squares around it a camera needs)
-        const float square = (std::max)(2.0f, std::floor(12 * ui_)), side = square * (lx::kQrSize + 8);
+        const bool nightly = lx::is_nightly(version_);
+        const int squares = lx::qr_size(nightly);
+        const float square = (std::max)(2.0f, std::floor(492 * ui_ / float(squares + 8))), side = square * float(squares + 8);
         const float qx = std::floor(x + w - pad - side), qy = std::floor(y + 76 * ui_);
         ctx_->FillRectangle(D2D1_RECT_F{qx, qy, qx + side, qy + side}, white.get());
-        for (int j = 0; j < lx::kQrSize; ++j)
-            for (int i = 0; i < lx::kQrSize; ++i)
-                if (lx::qr_dark(i, j)) {
+        for (int j = 0; j < squares; ++j)
+            for (int i = 0; i < squares; ++i)
+                if (lx::qr_dark(nightly, i, j)) {
                     const float px = qx + square * (i + 4), py = qy + square * (j + 4);
                     ctx_->FillRectangle(D2D1_RECT_F{px, py, px + square, py + square}, black.get());
                 }

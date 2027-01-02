@@ -568,6 +568,7 @@ struct State {
     bool restart = false;
     uint32_t restart_index = 0;
     bool depth_clamp = false, raster_discard = false;
+    bool no_targets = false;    // (NOP_SET_RT bound none: d3d_bare_draw.h)
     uint8_t cs_push[0x400]{};   // compute push constants (PushComputeConstants): c0 from 0x10
     uint32_t cs_push_n = 0;
     uint32_t grid[3]{};         // the dispatch being made (compute programs read it from c0)
