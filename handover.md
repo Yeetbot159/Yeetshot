@@ -89,6 +89,9 @@ from the game.
   - The row is in `game/mods/gameplay/mod.toml`, so it shows only after **Update**; all else comes with the package.
   - Tested: the picture on the software device (colours, effects, another shape, both ways it ends) and the rules and the sound's clock in plain C++. `test_recorder.cpp` makes a real video with Windows' encoders on GitHub's
     machine (`xbox/app/test/run.ps1`); Wine has no H.264 encoder, so here only its failures run.
+  - **That test found a fault at once** (nightly 227 stopped at it, no package came out): the file's clock began as the encoder was asked for, and a reader takes the first picture as 0, so the sound came
+    later by the encoder's start, 0.35 s there. It begins with the file's first picture now. The rest of the video was right: 120 pictures in 4 s, colours, size, loudness.
+- **`#93`** (a draft, "do not merge as-is"): its core was read and answered on GitHub. Wanted as small ones of their own: the memory in the crash line, and the pipeline waits by program without a lock for each draw left out.
   - **Not known until a console tries it:** whether its encoder takes the format, whether Media Foundation may write to the drive (if not, it goes to the app's own storage, and the log says so), and the memory the encoder takes.
 - **All open pull requests of `brushesm` reviewed, at the owner's word.** Merged: `#92`, `#86`, `#85`, `#88`, `#87`, `#84`, `#75`. Their conflicts are solved as in the author's own branch of all of them, without `#73` and `#80`.
   - Checked on the merged code: the renderer builds and starts (HDR10, world layer, screen effects and actor motion looked at in the picture, software device), the WARP test, 105 tests of the renderer and the app, the launcher's. The shader

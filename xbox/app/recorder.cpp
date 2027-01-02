@@ -295,7 +295,7 @@ public:
     }
 
     /// false: no file could be begun
-    bool begin(int64_t from) {
+    bool begin() {
         for (const fs::path& folder : {R.with.folder, R.with.instead}) {
             if (folder.empty()) continue;
             std::error_code ec;
@@ -313,7 +313,7 @@ public:
                     const std::string why = v->open(path, hardware, fragments);
                     if (why.empty()) {
                         log("begun: " + narrow(path.wstring()) + ", with " + v->encoder() + (fragments ? "" : ", readable only once it is finished"));
-                        video_ = std::move(v), by_hardware_ = hardware, from_ = from, parts_++;
+                        video_ = std::move(v), by_hardware_ = hardware, from_ = -1, parts_++;
                         clock_ = SoundClock{};
                         return true;
                     }
@@ -329,7 +329,11 @@ public:
     /// false: the recording is over, it cannot go on
     bool take(const Item& item) {
         last_ = std::max(last_, item.at);
-        if (item.picture && item.at - from_ >= kPartLength && (end_file(), !begin(item.at))) return false;
+        if (item.picture && from_ >= 0 && item.at - from_ >= kPartLength && (end_file(), !begin())) return false;
+        // (the file begins with its first picture: what reads it takes that one's time as 0, and the sound would come late by as long as
+        // the encoder took to open. The sound handed over before it is left out)
+        if (from_ < 0 && !item.picture) return true;
+        if (from_ < 0) from_ = item.at;
         if (item.picture && item.at - looked_ >= 5 * kSecond) {
             looked_ = item.at;
             if (space_left(video_->path().parent_path()) < kSpaceLeft) return log("less than 300 MB are free: it ends here"), false;
@@ -341,7 +345,7 @@ public:
         end_file();
         if (!by_hardware_ || !hardware_) return false;
         hardware_ = false;
-        return begin(item.at);
+        return begin();
     }
     void end() {
         end_file();
@@ -393,7 +397,7 @@ bool record(uint64_t number) {
     const Mf* const mf = media_foundation();
     if (!mf) return false;
     Session s(*mf);
-    if (!s.begin(0)) return false;
+    if (!s.begin()) return false;
     {
         std::lock_guard lk(R.m);
         if (R.wanted && R.session == number) R.state = kOn;
