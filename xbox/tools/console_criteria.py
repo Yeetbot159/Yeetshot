@@ -14,9 +14,10 @@ Usage:
 Baselines B6, B7, B8 and C0 are measured and compared when a baseline JSON is given.
 --save-baseline merges the measured values into the JSON (or creates it).
 For criterion 9, the tool finds longshot_frames.csv or RX_VK_FRAME_LOG in the log folder
-automatically. --frame-times overrides that file. The max frame time is not written in
-launcher.log or longshot_log.txt. --json prints one compact JSON report with criterion
-statuses, measurements, peaks and failure reasons.
+automatically. It uses the first file with frame-time values. --frame-times overrides
+that search. The max frame time is not written in launcher.log or longshot_log.txt.
+--json prints one compact JSON report with criterion statuses, measurements, peaks and
+failure reasons.
 
 Exit code: 0 when no criterion fails (and, with --strict, none has NO DATA);
 1 when a criterion fails (or --strict and NO DATA); 2 when a file cannot be read.
@@ -1208,76 +1209,58 @@ def build_json_report(d, measured, results, peaks):
     }
 
 
+FRAME_TIME_FILES = ("longshot_frames.csv", "RX_VK_FRAME_LOG")
+FRAME_TIME_COLUMNS = ("frametime_ms", "frame_time_ms", "frame_ms", "ms")
+
+
 def find_frame_times(folders):
+    """Frame-time files to try, in folder order, then longshot_frames.csv before RX_VK_FRAME_LOG."""
+    found = []
     for folder in folders:
-        for name in ("longshot_frames.csv", "RX_VK_FRAME_LOG"):
+        for name in FRAME_TIME_FILES:
             path = folder / name
-            if path.is_file():
-                return path
-    return None
+            if path.is_file() and path not in found:
+                found.append(path)
+    return found
 
 
-def load_frame_times(path):
-    if path is None:
-        return None, None
-    try:
-        values = read_frame_times(path)
-    except OSError as e:
-        return None, "could not read %s: %s" % (path, e)
-    if not values:
-        return None, "no frame-time values found in %s" % path
-    return values, None
+def load_frame_times(paths):
+    """The first file with frame-time values: (path, values, error)."""
+    error = None
+    for path in paths:
+        try:
+            values = read_frame_times(path)
+        except OSError as e:
+            error = "could not read %s: %s" % (path, e)
+            continue
+        if values:
+            return path, values, None
+        error = "no frame-time values found in %s" % path
+    return None, None, error
 
 
 def read_frame_times(path):
-    lines = []
-    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-        for line in f:
-            if not line.strip() or line.lstrip().startswith("#"):
+    """The millisecond column of a frame-time CSV (longshot_frames.csv or RX_VK_FRAME_LOG)."""
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        rows = csv.reader(line for line in f if line.strip() and not line.lstrip().startswith("#"))
+        try:
+            header = [c.strip().lower() for c in next(rows)]
+        except StopIteration:
+            return []
+        idx = next((header.index(key) for key in FRAME_TIME_COLUMNS if key in header), None)
+        if idx is None:
+            return []
+        values = []
+        for row in rows:
+            if idx >= len(row):
                 continue
-            lines.append(line)
-    rows = list(csv.reader(lines))
-    if not rows:
-        return []
-    header = [c.strip().lower() for c in rows[0]]
-    idx = None
-    start = 0
-    for key in ("frametime_ms", "frame_time_ms", "frame_ms", "ms"):
-        if key in header:
-            idx = header.index(key)
-            start = 1
-            break
-    if idx is None:
-        # (no header: frame,time_s,frametime_ms or frame,ms; use the frame time column)
-        try:
-            first = [float(c) for c in rows[0] if c.strip()]
-            numeric_header = True
-        except ValueError:
-            numeric_header = False
-        if numeric_header:
-            idx = 2 if len(first) >= 3 else 1
-            start = 0
-        else:
-            # (unknown header names: find a column whose values are numeric, preferring named frame time)
-            for j, h in enumerate(header):
-                if "ms" in h or "time" in h:
-                    idx = j
-                    start = 1
-                    break
-            if idx is None:
-                idx = len(header) - 1
-                start = 1
-    values = []
-    for row in rows[start:]:
-        if idx >= len(row):
-            continue
-        try:
-            v = float(row[idx])
-        except ValueError:
-            continue
-        if math.isfinite(v):
-            values.append(v)
-    return values
+            try:
+                v = float(row[idx])
+            except ValueError:
+                continue
+            if math.isfinite(v):
+                values.append(v)
+        return values
 
 
 def top_pipeline_waits(d):
@@ -1433,12 +1416,21 @@ def main(argv=None):
             print("error: cannot read baseline %s: %s" % (args.baseline, e), file=sys.stderr)
             return 2
 
-    frame_times_path = args.frame_times
-    if frame_times_path is None:
-        log_dirs = [p.parent for p, given in (
-            (log_path, args.log is not None), (launcher_path, args.launcher is not None)) if given]
-        frame_times_path = find_frame_times(log_dirs or [folder])
-    frame_values, frame_error = load_frame_times(frame_times_path)
+    frame_dirs = []
+    for path in (log_path, launcher_path):
+        if path.parent not in frame_dirs:
+            frame_dirs.append(path.parent)
+    if args.frame_times is not None:
+        if not args.frame_times.is_file():
+            print("error: frame-time file not found: %s" % args.frame_times, file=sys.stderr)
+            return 2
+        frame_candidates = [args.frame_times]
+    else:
+        frame_candidates = find_frame_times(frame_dirs)
+    frame_times_path, frame_values, frame_error = load_frame_times(frame_candidates)
+    if args.frame_times is not None and frame_error:
+        print("error: %s" % frame_error, file=sys.stderr)
+        return 2
 
     launcher_entries = parse_entries(launcher_path, True)
     log_entries = parse_entries(log_path, False)

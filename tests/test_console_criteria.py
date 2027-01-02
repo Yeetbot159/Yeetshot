@@ -286,6 +286,42 @@ with tempfile.TemporaryDirectory() as tmp:
     check(statuses(r.stdout).get(9) == "FAIL", "automatic RX_VK_FRAME_LOG should fail criterion 9", r.stdout)
     check("RX_VK_FRAME_LOG" in r.stdout, "automatic RX_VK_FRAME_LOG was not read", r.stdout)
 
+    # 3c) An unusable longshot_frames.csv does not hide a usable RX_VK_FRAME_LOG.
+    fallback_dir = tmp / "auto_fallback"
+    write_case(fallback_dir, *make_log(lazy=True, copied_mb=120.0))
+    (fallback_dir / "longshot_frames.csv").write_text(
+        "frame,time_s,other\n0,0.0,16.0\n1,1.0,60.0\n", encoding="utf-8")
+    (fallback_dir / "RX_VK_FRAME_LOG").write_text(
+        "frame,time_s,frametime_ms\n0,0.0,16.0\n1,0.016,16.5\n", encoding="utf-8")
+    r = run([fallback_dir, "--baseline", baseline])
+    check(r.returncode == 0, "automatic fallback to RX_VK_FRAME_LOG should exit 0", r.stdout + r.stderr)
+    check(statuses(r.stdout).get(9) == "PASS", "automatic fallback should pass criterion 9", r.stdout)
+    check("RX_VK_FRAME_LOG" in r.stdout and "frames=2, max=16.5 ms" in r.stdout,
+          "automatic fallback did not read RX_VK_FRAME_LOG", r.stdout)
+
+    # 3d) The automatic search also checks the default log folder when only --launcher is overridden.
+    split_logs = tmp / "split_logs"
+    write_case(split_logs, *make_log(lazy=True, copied_mb=120.0))
+    (split_logs / "longshot_frames.csv").write_text("frame,ms\n0,16.0\n1,16.5\n", encoding="utf-8")
+    other_launcher = tmp / "other_launcher"
+    other_launcher.mkdir()
+    (other_launcher / "launcher.log").write_text((split_logs / "launcher.log").read_text(encoding="utf-8"),
+                                                   encoding="utf-8")
+    r = run([split_logs, "--launcher", other_launcher / "launcher.log", "--baseline", baseline])
+    check(r.returncode == 0, "--launcher with CSV in log folder should exit 0", r.stdout + r.stderr)
+    check(statuses(r.stdout).get(9) == "PASS", "--launcher should still search the log folder", r.stdout)
+    check("frames=2, max=16.5 ms" in r.stdout, "CSV in the log folder was not read", r.stdout)
+
+    # 3e) An explicit missing or invalid frame-time file is an error, not NO DATA.
+    r = run([lazy_dir, "--baseline", baseline, "--frame-times", tmp / "missing_frames.csv"])
+    check(r.returncode == 2, "missing --frame-times should exit 2", r.stdout + r.stderr)
+    check("frame-time file not found" in r.stderr, "missing --frame-times error missing", r.stderr)
+    bad_header = tmp / "bad_header.csv"
+    bad_header.write_text("frame,time_s,other\n0,0.0,16.0\n1,1.0,60.0\n", encoding="utf-8")
+    r = run([lazy_dir, "--baseline", baseline, "--frame-times", bad_header])
+    check(r.returncode == 2, "invalid --frame-times header should exit 2", r.stdout + r.stderr)
+    check("no frame-time values found" in r.stderr, "invalid --frame-times error missing", r.stderr)
+
     # 4) A Series X run checks in-place pools and B7 baseline comparison.
     x_dir = tmp / "seriesx"
     lx, gx = make_log(lazy=False, series="Series X", copied_mb=120.0, in_parts=0)
