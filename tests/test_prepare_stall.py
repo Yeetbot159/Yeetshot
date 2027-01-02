@@ -266,12 +266,19 @@ int main(int argc, char** argv) {
     if (c == "ends-between-reads") {
         // (a compile at work past the ordinary limit ends between the watchdog's reads: not a stop. 7 s in, then 3 s quiet, under
         // the 4 s limit)
+        // (four threads at work: the watchdog's busy is half a CPU in its window, and one thread alone fell below that when
+        // the checks run 24 at once on a loaded PC, two on a 10-core CI runner beside 9 other checks, which stopped the
+        // compile at 4 s)
         std::atomic<bool> done{false};
-        std::thread burn([&] { volatile uint64_t x = 0; while (!done.load(std::memory_order_relaxed)) x = x + 1; });
+        auto spin = [&] { volatile uint64_t x = 0; while (!done.load(std::memory_order_relaxed)) x = x + 1; };
+        std::thread burn(spin), burn2(spin), burn3(spin), burn4(spin);
         prepare_moved(0, 5, 100);
         Sleep(10000);
         done = true;
         burn.join();
+        burn2.join();
+        burn3.join();
+        burn4.join();
         return 0;
     }
     if (c == "busy-compile" || c == "busy-compile-intel") {
