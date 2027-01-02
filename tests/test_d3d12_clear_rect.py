@@ -55,7 +55,7 @@ struct nvn_p_clear_color { int32_t index, mask; float rgba[4]; };
 struct nvn_p_clear_ds { float depth; int32_t depth_mask, stencil, stencil_mask; };
 struct Target { struct { uint32_t width = 64, height = 32; } d; uint32_t phys_w = 0, phys_h = 0; float scale_x = 1, scale_y = 1; bool depth = false, stencil = true, e5 = false; };
 struct Attachment { Target* t = nullptr; uint32_t level = 0; int view = 0; };
-struct Queue { bool render_enabled = true; Attachment color[8], depth; struct { int32_t scissor[4]{}; } s; };
+struct Queue { bool render_enabled = true; Attachment color[8], depth; int unmade[8]{}; struct { int32_t scissor[4]{}; } s; };
 std::string did;
 D3D12_RECT rect;
 struct ID3D12GraphicsCommandList {
@@ -69,6 +69,7 @@ void target_level_state(Target*, uint32_t, uint32_t, int) { did += " state"; }
 void target_rendered(Target*) { did += " written"; }
 void compute_depth_clear(Target*, uint32_t, float) { did += " copy cleared"; }
 void compute_depth_written(Target*) { did += " copy old"; }
+void light_cleared(int i, const float c[4]) { did += " none there " + std::to_string(i) + (c[0] == 1 ? " ones" : ""); }
 void depth_cleared(float) { did += " depth known"; }
 bool clear_color_masked(const Attachment&, int mask, const float*, const D3D12_RECT& r) { return did += " mask " + std::to_string(mask), rect = r, true; }
 @CUT@
@@ -128,6 +129,12 @@ int main(int argc, char**) {
     did.clear(), q.s.scissor[2] = 0, clear_color(q, {2, 8, {}});
     NEED(did == " mask 8" && is(rect, 0, 0, 64, 32));
     did.clear(), clear_color(q, {2, 0, {}});
+    NEED(did.empty());
+    // a target there was no room for: its clear of all channels is kept (d3d_light_whole.h)
+    q.unmade[3] = 7;
+    did.clear(), clear_color(q, {3, 15, {1, 1, 1, 1}});
+    NEED(did == " none there 7 ones");
+    did.clear(), clear_color(q, {3, 7, {1, 1, 1, 1}});
     NEED(did.empty());
     q.render_enabled = false, color(0, 0, 0, 0);
     NEED(did.empty());

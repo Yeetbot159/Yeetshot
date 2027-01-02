@@ -43,6 +43,8 @@
 #include "d3d_dxil_hash.h"
 #include "d3d_pointer_table.h"
 #include "d3d_retry.h"
+#include "d3d_file_id.h"   // stamp:
+#include "d3d_ir_waiting.h"   // stamp:
 
 #include "spirv_to_dxil.h"   // (third_party/mesa-spirv-to-dxil: the DLL's interface)
 #include "d3d_stall.h"
@@ -521,6 +523,18 @@ struct Translation {
     Pools pools;
     Shader::IR::Program program;
 };
+/// What a waiting translation's IR takes (nullptr: nothing)
+uint64_t ir_bytes(const std::unique_ptr<Translation>& t) {   // stamp:
+    return !t ? 0 : t->pools.insts.Bytes() + t->pools.blocks.Bytes() + t->pools.flow_blocks.Bytes();   // stamp:
+}   // stamp:
+
+/// The back half of p's translation, whose IR takes `bytes`, queued for a worker, or made here at once when those waiting hold too much
+/// (d3d_ir_waiting.h). Not Precompile's, which queues few, nor where there is no limit
+JobRef queue_back(Program& p, uint64_t bytes, std::function<void()> make) {   // stamp:
+    if (memory_limit_mb() && !p.prepared && ir_waiting.full(bytes, memory_level())) return job_here(std::move(make));   // stamp:
+    ir_waiting.add(bytes);   // stamp:
+    return job_push([bytes, make = std::move(make)] { ir_waiting.begun(bytes), make(); });   // stamp:
+}   // stamp:
 
 /// A part of a translation timed into its kind of work (work_report's line), however it ends
 struct WorkTimer {
@@ -743,7 +757,7 @@ struct Mesa {
     spirv_to_dxil_free_fn release = nullptr;
     std::string where;
     uint64_t version = 0;   // (spirv_to_dxil_get_version's, when it has one)
-    uint64_t file = 0;      // (the DLL's size and time written: translator_stamp holds them)
+    uint64_t file = 0;      // (the DLL's bytes, file_bytes_id: translator_stamp holds it)
 };
 
 std::wstring own_folder() {
@@ -788,8 +802,9 @@ const Mesa& mesa() {
             WIN32_FILE_ATTRIBUTE_DATA fa{};
             if (const DWORD n = GetModuleFileNameW(h, loaded, (DWORD)(sizeof loaded / sizeof *loaded));
                 n && n < (DWORD)(sizeof loaded / sizeof *loaded) && GetFileAttributesExW(loaded, GetFileExInfoStandard, &fa))
-                r.file = ((uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow) * 1099511628211ull ^
-                         ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime);
+                // (by its bytes: an update of the app writes the same DLL anew, and by its time every shader was made again)
+                if (r.file = file_bytes_id(_wfopen(loaded, L"rb")); !r.file)   // stamp: r.file = ((uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow) * 1099511628211ull ^
+                    r.file = (uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow;   // stamp: ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime);
             logf("d3d12: shaders: Mesa's spirv_to_dxil from %s%s", r.where.c_str(),
                  version ? (" (version " + std::to_string(r.version) + ")").c_str() : "");
             break;
@@ -2012,7 +2027,9 @@ void translate_into(Program& p, const State& s, const Code* vsc, const Code* fsc
     }
     back->front_ns = work_clock() - t0;
     Program* pp = &p;   // (it stays where it is: programs keeps it for the run)
-    p.making = job_push([pp, back] {
+    uint64_t held = 0;   // stamp:
+    for (const Back::One& o : back->stages) held += ir_bytes(o.t) + ir_bytes(o.s);   // stamp:
+    p.making = queue_back(p, held, [pp, back] {   // stamp: p.making = job_push([pp, back] {
         const Waiting why("the translation of program", pp->key);
         translate_back(*pp, *back);
     });
@@ -2344,7 +2361,9 @@ void translate_mesh_into(Program& p, const State& s, const Code* task, const Cod
     }
     back->front_ns = work_clock() - t0;
     Program* pp = &p;   // (it stays where it is: programs keeps it for the run)
-    p.making = job_push([pp, back] {
+    uint64_t held = 0;   // stamp:
+    for (const auto* t : {&back->task, &back->mesh, &back->fs, &back->task_s, &back->mesh_s, &back->fs_s}) held += ir_bytes(*t);   // stamp:
+    p.making = queue_back(p, held, [pp, back] {   // stamp: p.making = job_push([pp, back] {
         const Waiting why("the translation of mesh program", pp->key);
         translate_mesh_back(*pp, *back);
     });
@@ -2664,7 +2683,7 @@ void memo_counts(int64_t out[4]) {
 bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]) {
     const int bones = inputs & 3;
     const bool snorm = (inputs & kPrepareSnorm) != 0;
-    if ((bones >= 1 && !(reads >> 6 & 1)) || (bones >= 2 && !(reads >> 7 & 1)) || (snorm && (reads & 6u) != 6u)) return false;
+    if ((bones >= 1 && !(reads >> 6 & 1)) || (bones >= 2 && !(reads >> 7 & 1)) || (snorm && !(reads & 6u))) return false;   // stamp:     if ((bones >= 1 && !(reads >> 6 & 1)) || (bones >= 2 && !(reads >> 7 & 1)) || (snorm && (reads & 6u) != 6u)) return false;
     for (int i = 0; i < 16; i++) vattr[i] = 0;
     nvn_va_st a{};
     static_assert(sizeof a == sizeof vattr[0], "a vertex attribute's word");
@@ -2681,7 +2700,7 @@ bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]) {
     return true;
 }
 
-Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out) {
+Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out, const std::unordered_set<uint64_t>* only) {   // stamp: Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out) {
     // (each stage by its NVN stage, its code area as far as its control section says: what read_code reads of a draw's)
     const PrepareStage* by[8]{};
     uint32_t ends[8]{};
@@ -2732,6 +2751,7 @@ Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::
                          : mesh  ? mesh_key(by[6] ? &head[6] : nullptr, head[7], fs_head, nullptr, float_outputs)
                                  : graphics_key(head[0], fs_head, vattr, float_outputs);
     if (key_out) *key_out = key;
+    if (only && !only->count(key)) return Prepared::kNoVariant;   // stamp:
     {
         std::lock_guard<std::mutex> lk(shader_mu);
         if (programs.count(key)) return Prepared::kKept;   // (this run's draws translated it, or read it in)
@@ -2771,6 +2791,17 @@ Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::
     return Prepared::kQueued;
 }
 
+uint32_t stage_reads(const PrepareStage& s) {   // stamp:
+    Code c;   // stamp:
+    if (s.code_bytes < sizeof c.sph) return 0;   // stamp:
+    std::memcpy(c.sph, s.code, sizeof c.sph);   // stamp:
+    uint32_t reads = 0;   // stamp:
+    for (size_t g = 0; g < 16; g++) {   // stamp:
+        const auto used = header_of(c).vtg.InputGeneric(g);   // stamp:
+        if (used[0] || used[1] || used[2] || used[3]) reads |= 1u << g;   // stamp:
+    }   // stamp:
+    return reads;   // stamp:
+}   // stamp:
 bool stage_head(const PrepareStage& s, StageHead* out) {   // stamp:
     uint32_t end = 0, len = 0;   // stamp:
     uint16_t st = 0;   // stamp:
@@ -2801,6 +2832,12 @@ void program_wait(const Program& p) {
     job_wait(p.making);
     work_add(kWorkWaitProgram, work_clock() - t0);
 }
+
+bool program_has_code(const State& s, uint64_t key) {   // stamp:
+    std::lock_guard<std::mutex> lk(shader_mu);   // stamp:
+    const std::vector<Code>& of = codes_of(s);   // stamp:
+    return std::any_of(of.begin(), of.end(), [key](const Code& c) { return c.key == key; });   // stamp:
+}   // stamp:
 
 void program_released(const nvn_prog* p) {
     if (!p) return;

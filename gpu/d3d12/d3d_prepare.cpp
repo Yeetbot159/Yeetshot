@@ -9,9 +9,8 @@
 // Each program is translated for the state a draw has when nothing is bound (d3d_shader.cpp prepare_program): float vertex
 // inputs and colour outputs, each texture as its stage reads it; a draw takes that variant while its textures answer the same
 // (still_valid), else translates its own. The game's skinned models read their bone indices as unsigned integers from vertex
-// attributes 6 and 7, so a vertex program that reads those is also made that way (as the Vulkan back end's seed_program); and
-// most of its models store attributes 1 and 2 as packed signed normalized 10:10:10:2, so one that reads both is also made with
-// them so, and that with its bone variants (prepare_variants). A
+// attributes 6 and 7, and most of its models store attributes 1 and 2 as packed signed normalized 10:10:10:2: which of those a
+// program is made with goes by what it reads, and by the draws known of it (d3d_prepare_variants.h). A
 // compute stage's c0 is laid out from its own control section, its buffer tables holding buffers' addresses as in play. A
 // mesh program is keyed as a draw of it with float colour outputs (no per-primitive map: the game's list has none), its two
 // halves let go once both are made. Left to play: a program whose translation asks whether any other constant-buffer word
@@ -27,9 +26,11 @@
 #include <deque>
 #include <memory>
 #include <thread>
+#include <unordered_set>
 
 #include "d3d_cachefile.h"
 #include "d3d_internal.h"
+#include "d3d_prepare_variants.h"
 #include "d3d_shader.h"
 #include "d3d_ui.h"   // (menu_prepare_progress: the note over the game)
 #include "../vk/vk_paths.h"
@@ -73,6 +74,7 @@ namespace {
 /// The back halves in flight at the most: each holds a program's translation until its worker has made it (memory, not time:
 /// the workers take them as they come)
 constexpr size_t kFlight = 16;
+static_assert(kVariantSnorm == kPrepareSnorm);
 
 struct Counts {
     size_t looked = 0;            // programs of the list looked at
@@ -81,23 +83,15 @@ struct Counts {
     size_t failed = 0, asks = 0, mesh = 0, odd = 0, bones = 0, snorm = 0;   // (mesh: mesh programs translated, of queued)
 };
 
-/// The variants of one program asked of prepare_program, `one(inputs)` each, in order: the plain one, then its bone ones (1, 2)
-/// while the one before was translated here (none past one that reads nothing more, one left to play, or one kept, whose bone
-/// variants are likewise); then the same from its SNORM one (kPrepareSnorm), unless the plain one is neither translated nor
-/// kept (left to play, or not one: so would they be). Kept, the SNORM ones are still looked up: a cache prepared before them
-/// has none. kNoCache ends it. What the plain one did, or kNoCache
+/// The variants of one program asked of prepare_program, `one(inputs, always)` each, by what its vertex stage reads
+/// (d3d_prepare_variants.h). None after a first one left to play, or not one: so would they be. kNoCache ends it. What the first one
+/// did, or kNoCache
 template <class F>
-Prepared prepare_variants(F one) {
-    Prepared first = Prepared::kQueued;
-    for (const int snorm : {0, kPrepareSnorm}) {
-        for (int bones = 0; bones < 3; bones++) {
-            const Prepared r = one(snorm | bones);
-            if (!snorm && !bones) first = r;
-            if (r == Prepared::kNoCache) return r;
-            if (r != Prepared::kQueued) break;
-        }
-        if (first != Prepared::kQueued && first != Prepared::kKept) break;
-    }
+Prepared prepare_variants(uint32_t reads, F one) {
+    const PrepareVariants v = prepare_variants_of(reads);
+    const Prepared first = one(v.of[0].inputs, true);
+    for (size_t i = 1; i < v.n && (first == Prepared::kQueued || first == Prepared::kKept); i++)
+        if (one(v.of[i].inputs, v.of[i].always) == Prepared::kNoCache) return Prepared::kNoCache;
     return first;
 }
 
@@ -142,8 +136,9 @@ std::vector<Item> in_order(const SeedList& list, PrepareJournal* journal, size_t
 }
 
 /// Every program of the list at path translated into the program cache unless it is kept. follow: told how far it is, and asked whether
-/// to stop; null: the game runs, and its corner says it. made: the compute and mesh programs' keys, for the pipelines
-PrepareEnd prepare_shaders(const std::string& path, PrepareFollow* follow, std::vector<PreparedProgram>* made) {
+/// to stop; null: the game runs, and its corner says it. made: the compute and mesh programs' keys, for the pipelines. wanted: the
+/// programs of the draws known, which are made whatever their vertex formats
+PrepareEnd prepare_shaders(const std::string& path, PrepareFollow* follow, std::vector<PreparedProgram>* made, const std::unordered_set<uint64_t>& wanted) {
     const auto t0 = Clock::now();
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) {
@@ -220,11 +215,15 @@ PrepareEnd prepare_shaders(const std::string& path, PrepareFollow* follow, std::
             continue;
         }
         uint64_t key = 0;
-        const auto one = [&](int inputs) {
+        uint32_t reads = 0;
+        for (size_t k = 0; k < prog.size(); k++)
+            if (list.stages[prog[k]].stage == 0) reads = stage_reads(stages[k]);
+        const auto one = [&](int inputs, bool always) {
+            if (!always && wanted.empty()) return Prepared::kNoVariant;
             std::unique_ptr<Program> p;
             uint64_t at = 0;
             journal.begin(item.name);
-            const Prepared r = prepare_program(stages, prog.size(), inputs, &p, &at);
+            const Prepared r = prepare_program(stages, prog.size(), inputs, &p, &at, always ? nullptr : &wanted);
             if (!inputs) key = at;
             switch (r) {
             case Prepared::kQueued:
@@ -242,7 +241,7 @@ PrepareEnd prepare_shaders(const std::string& path, PrepareFollow* follow, std::
                 journal.done(item.name);
             return r;
         };
-        const Prepared first = prepare_variants(one);
+        const Prepared first = prepare_variants(reads, one);
         if (first == Prepared::kNoCache) {
             no_cache = true;
             break;
@@ -280,7 +279,7 @@ PrepareEnd prepare_shaders(const std::string& path, PrepareFollow* follow, std::
 void run() {
     thread_named(L"prepare");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    (void)prepare_shaders(mkwvk::game_folder_path() + "longshot_shaders.bin", nullptr, nullptr);
+    (void)prepare_shaders(mkwvk::game_folder_path() + "longshot_shaders.bin", nullptr, nullptr, draws_wanted());
 }
 
 // ---- the pipelines (docs/d3d12.md section 3.9) ----
@@ -469,8 +468,9 @@ namespace {
 /// What a whole preparation found, for the next one of the same list and translator: the list is hundreds of MB to read through again,
 /// at every start, only to find each program kept
 struct Whole {
-    uint64_t magic = 0x314C4C4157445333ull, stamp = 0, size = 0, time = 0;   // (what it is good for)
+    uint64_t magic = 0x324C4C4157445333ull, stamp = 0, size = 0, time = 0;   // (what it is good for)
     uint64_t n = 0, kept = 0;                                                  // (the programs that follow; the variants in the cache)
+    uint64_t lacking = 0;   // (after those: the programs of the draws known that it could not make)
     bool same(const Whole& o) const { return magic == o.magic && stamp == o.stamp && size == o.size && time == o.time; }
 };
 std::string whole_path() { return cache_file("longshot_d3d12_prepared.bin"); }
@@ -481,30 +481,43 @@ Whole whole_of(const std::string& list) {
     w.stamp = translator_stamp();
     return w;
 }
-bool whole_read(const Whole& want, std::vector<PreparedProgram>& out, size_t* kept) {
+/// Those of wanted the cache has not
+std::vector<uint64_t> lacking_of(const std::unordered_set<uint64_t>& wanted) {
+    std::vector<uint64_t> out;
+    for (const uint64_t k : wanted)
+        if (progcache_has(k) <= 0) out.push_back(k);
+    return out;
+}
+/// wanted: a program of theirs that is not kept, and that the last preparation did not know of, has the list read again
+bool whole_read(const Whole& want, const std::unordered_set<uint64_t>& wanted, std::vector<PreparedProgram>& out, size_t* kept) {
     FILE* f = fopen(whole_path().c_str(), "rb");
     if (!f) return false;
     Whole w;
-    bool ok = fread(&w, sizeof w, 1, f) == 1 && w.same(want) && want.stamp && want.size && w.n <= (1u << 20);
+    bool ok = fread(&w, sizeof w, 1, f) == 1 && w.same(want) && want.stamp && want.size && w.n <= (1u << 20) && w.lacking <= (1u << 20);
     for (uint64_t i = 0; ok && i < w.n; i++) {
         uint64_t r[3];
         ok = fread(r, sizeof r, 1, f) == 1 && progcache_has(r[0]) > 0;   // (the cache may have been started again)
         if (ok) out.push_back({r[0], r[1], r[2] != 0});
     }
+    std::vector<uint64_t> had(ok ? (size_t)w.lacking : 0);
+    ok = ok && fread(had.data(), 8, had.size(), f) == had.size();
     fclose(f);
+    const std::unordered_set<uint64_t> known(had.begin(), had.end());
+    for (const uint64_t k : ok ? lacking_of(wanted) : std::vector<uint64_t>()) ok = ok && known.count(k);
     if (!ok) out.clear();
     *kept = ok ? (size_t)w.kept : 0;
     return ok;
 }
-void whole_write(Whole w, const std::vector<PreparedProgram>& all) {
+void whole_write(Whole w, const std::vector<PreparedProgram>& all, const std::vector<uint64_t>& lacking) {
     FILE* f = fopen(whole_path().c_str(), "wb");
     if (!f) return;
-    w.n = all.size();
+    w.n = all.size(), w.lacking = lacking.size();
     bool ok = fwrite(&w, sizeof w, 1, f) == 1;
     for (const PreparedProgram& p : all) {
         const uint64_t r[3] = {p.key, p.code, p.compute};
         ok = ok && fwrite(r, sizeof r, 1, f) == 1;
     }
+    ok = ok && fwrite(lacking.data(), 8, lacking.size(), f) == lacking.size();
     if (fclose(f) || !ok) remove(whole_path().c_str());
 }
 
@@ -512,13 +525,18 @@ void whole_write(Whole w, const std::vector<PreparedProgram>& all) {
 
 PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made) {
     Whole w = whole_of(path);
-    if (whole_read(w, made, &follow.kept)) {
+    const std::unordered_set<uint64_t> wanted = draws_wanted();
+    if (whole_read(w, wanted, made, &follow.kept)) {
         logf("d3d12: the preparation: every shader of %s is kept from before", path.c_str());
         return PrepareEnd::kDone;
     }
-    const PrepareEnd end = prepare_shaders(path, &follow, &made);
+    const PrepareEnd end = prepare_shaders(path, &follow, &made, wanted);
     w.kept = follow.made + follow.kept;
-    if (end == PrepareEnd::kDone) whole_write(w, made);
+    if (end != PrepareEnd::kDone) return end;
+    const std::vector<uint64_t> lacking = lacking_of(wanted);
+    if (!wanted.empty())
+        logf("d3d12: the preparation: %zu of the %zu programs of the draws noted and shared have no shaders yet: play makes them", lacking.size(), wanted.size());
+    whole_write(w, made, lacking);
     return end;
 }
 

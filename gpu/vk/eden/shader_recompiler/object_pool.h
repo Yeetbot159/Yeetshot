@@ -23,6 +23,13 @@ public:
         return std::construct_at(Memory(), std::forward<Args>(args)...);
     }
 
+    /// What its chunks take, used or not   // stamp:
+    [[nodiscard]] size_t Bytes() const {   // stamp:
+        size_t n{};   // stamp:
+        for (const Chunk& chunk : chunks) n += chunk.num_objects * sizeof(Storage);   // stamp:
+        return n;   // stamp:
+    }   // stamp:
+
     void ReleaseContents() {
         if (chunks.empty()) {
             return;

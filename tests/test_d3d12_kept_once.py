@@ -72,7 +72,7 @@ struct ID3DBlob : Counted { size_t GetBufferSize() { return 4; } const void* Get
 struct ID3D12PipelineState : Counted { HRESULT GetCachedBlob(ID3DBlob** b) { static ID3DBlob one; one.AddRef(); *b = &one; return S_OK; } };
 struct ID3D12RootSignature {};
 struct Cached { const void* at = nullptr; size_t n = 0; };
-struct D3D12_COMPUTE_PIPELINE_STATE_DESC { ID3D12RootSignature* pRootSignature; Cached CachedPSO; };
+struct D3D12_COMPUTE_PIPELINE_STATE_DESC { ID3D12RootSignature* pRootSignature; Cached CachedPSO; struct { size_t BytecodeLength = 0; } CS{}; };
 struct D3D12_GRAPHICS_PIPELINE_STATE_DESC { ID3D12RootSignature* pRootSignature; Cached CachedPSO; };
 
 std::atomic<int> compiles{0}, loads{0}, slow_ms{0};

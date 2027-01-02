@@ -8,6 +8,10 @@
 </h4>
 
 <p align="center">
+  <a href="https://ko-fi.com/yeetbot159"><img src="https://storage.ko-fi.com/cdn/brandasset/v2/support_me_on_kofi_blue.png" alt="Support me on Ko-fi" height="44"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/Yeetbot159/Yeetshot/releases"><b>Releases</b></a> |
   <a href="#where-it-stands">Where it stands</a> |
   <a href="#install-on-an-xbox">Install on an Xbox</a> |
@@ -30,7 +34,7 @@ one**. Never commit, upload or share anything made from your game: builds, `romf
 
 > [!IMPORTANT]
 > **This is a test build, not a finished port.** Players have explored Kokiri Forest, been inside the
-> Great Deku Tree and reached Hyrule Field on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
+> Great Deku Tree, reached Hyrule Field and met Zelda at Hyrule Castle on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
 
 **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 [docs.yeetshot.com](https://docs.yeetshot.com).** The downloads are this repository's
@@ -70,6 +74,7 @@ and no console report has come back yet.
 | Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one run lasted 112 minutes without a crash, mostly at about 37 pictures a second, and at 10 to 18 once the memory was nearly full. **Full memory is the main problem now**: textures stay away, the game gets slow, and it can close ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [44](https://github.com/Yeetbot159/Yeetshot/issues/44), [45](https://github.com/Yeetbot159/Yeetshot/issues/45)) |
 | Great Deku Tree | **Works, roughly.** Players have been inside on both consoles, and on a Series S one finished it. It can be very dark until its textures arrive, and on a Series X a later build crashed while loading it ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [42](https://github.com/Yeetbot159/Yeetshot/issues/42), [43](https://github.com/Yeetbot159/Yeetshot/issues/43)) |
 | Hyrule Field | **Reached, and very slow.** Series S reports give 5 to 12 frames a second there, and one run closed with the memory full after 78 minutes ([48](https://github.com/Yeetbot159/Yeetshot/issues/48), [59](https://github.com/Yeetbot159/Yeetshot/issues/59)). Changes for both are in 4.3.0 and the nightlies after it, not confirmed on a console |
+| Hyrule Castle | **Reached, and it can close.** On a Series X a player met Zelda there, 103 minutes into a run, and the game closed during the talk with the memory full ([90](https://github.com/Yeetbot159/Yeetshot/issues/90)). A Series S report has it closing while the castle loads ([89](https://github.com/Yeetbot159/Yeetshot/issues/89)) |
 | Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Both times it ended seconds after the same large shader was due to be ready. That is a suspicion, not proof ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
 | The whole game, start to finish | Nobody has reported it |
 
@@ -220,11 +225,16 @@ The defaults are chosen for 5 GB. Change one thing at a time. **Y** puts them al
 
 | Row | Default | What it does |
 |---|---|---|
+| **Launcher language** | As the console | The language of the launcher itself: English, German, Spanish, French, Italian, Polish or Brazilian Portuguese. The log files and most messages of a build stay English, so that a report can be read |
 | **Split sparse** | On | Takes memory only for the parts of the game's large pools that are used |
 | **Zero reclaim** | On | Gives empty memory back when an area loads |
 | **Rumble** | On | The controller's vibration. Off saves a little memory and CPU time |
 | **VRAM log** | Off | Writes what the graphics memory is used for into the log |
 | **Reset defaults** | | Puts the Graphics and Advanced tabs back. Your folders and Mode stay |
+
+### What's new tab
+
+What each version brought and fixed, the newest first. It needs no network.
 
 ### The two modes
 
@@ -467,6 +477,11 @@ exists thanks to the work of many people:
 - **nyannoying**: the Direct3D 12 back end, first written in Longshot's
   [#2040](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/2040) (`feat/d3d12-renderer`); this fork
   ported it onto `main` and onto the console.
+- **[brushesm](https://github.com/brushesm)**: some 25 pull requests for the console's Direct3D 12 renderer and its checks: occlusion
+  culling, the game's indirect draws, clears and copies as the game asks for them, ground tiles kept in the game's memory, texture
+  packs, the mods' output effects, the trigger motors' rumble, sharper textures with the upscalers, and the checks on GitHub.
+- **[disgustingusting-web](https://github.com/disgustingusting-web/BloodShot)** (BloodShot, a fork of YeetShot): tests and logs from a
+  Series S, and the release workflows' guard for forks.
 - **Mesa**: **Dozen** (Vulkan on Direct3D 12), which a Vulkan console package carries, and
   **`spirv_to_dxil`**, the SPIR-V to DXIL compiler the Direct3D 12 back end loads at run time (MIT; its DLL and interface
   headers in [`third_party/mesa-spirv-to-dxil`](third_party/mesa-spirv-to-dxil)).

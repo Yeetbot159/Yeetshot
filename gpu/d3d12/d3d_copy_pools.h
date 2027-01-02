@@ -246,24 +246,84 @@ public:
         return true;
     }
 
-    /// Guest memory one pass over the CPU's writes was told has memory behind it: held_at walks all that is alike from a page on
-    /// (Windows, page by page), and asked for every written run it was most of what a pass took. Only what is held is kept, and
-    /// until the game frees some (again): a page it frees meanwhile is committed again by the read, as one freed just after the
-    /// question is
-    struct Pass {
-        const uint8_t *from = nullptr, *to = nullptr;
-        /// A pass begins; freed: a count that goes on before each time the game frees memory. Nothing freed since the last one: its
-        /// answer still holds, for kKept passes at most (one asked for between the count and the freeing is wrong until then). Each
-        /// pass asked anew, at every submit: 4 % of the replay thread's time on a Series S
-        static constexpr int kKept = 32;
-        void begin(uint64_t freed) {
-            if (freed == freed_ && ++passes_ < kKept) return;
-            from = to = nullptr, freed_ = freed, passes_ = 0;
+    struct Pass;
+    /// What the game freed last (any thread, before each time it frees), for the passes to forget
+    struct Freed {
+        static constexpr uint64_t kLast = 64;
+        void add(const uint8_t* lo, const uint8_t* hi) {
+            std::lock_guard lk(mu);
+            const uint64_t n = count.load(std::memory_order_relaxed);
+            last[n % kLast] = {lo, hi};
+            count.store(n + 1, std::memory_order_release);
         }
 
     private:
-        uint64_t freed_ = ~0ull;
-        int passes_ = 0;
+        friend struct Pass;
+        std::mutex mu;
+        std::atomic<uint64_t> count{0};
+        std::array<std::pair<const uint8_t*, const uint8_t*>, kLast> last{};
+    };
+
+    /// Guest memory one pass over the CPU's writes was told has memory behind it: held_at walks all that is alike from a page on
+    /// (Windows, page by page), and asked for every written run it was most of what a pass took. Only what is held is kept, and
+    /// until the game frees it (again): a page it frees meanwhile is committed again by the read, as one freed just after the
+    /// question is
+    struct Pass {
+        /// A pass begins: of what the ones before were told, what the game freed since is forgotten (all of it, when that was more
+        /// than Freed keeps), and each answer after kKept passes (one asked for between Freed::add and the freeing is wrong until
+        /// then). Each pass asked anew, at every submit: 4 % of the replay thread's time on a Series S. One answer kept, and
+        /// forgotten with whatever the game freed: still asked 1.2 times a submit on a Series X, over half of what a pass took
+        static constexpr int kKept = 32;
+        static constexpr size_t kRanges = 16;
+        void begin(Freed& freed) {
+            for (Range& r : ranges)
+                if (r.from && ++r.passes >= kKept) r = {};
+            if (freed.count.load(std::memory_order_acquire) == seen) return;
+            std::lock_guard lk(freed.mu);
+            const uint64_t n = freed.count.load(std::memory_order_relaxed);
+            if (n - seen > Freed::kLast) ranges.fill({});
+            else
+                for (; seen < n; seen++) forget(freed.last[seen % Freed::kLast].first, freed.last[seen % Freed::kLast].second);
+            seen = n;
+        }
+
+    private:
+        friend class CopyPools;
+        struct Range {
+            const uint8_t *from = nullptr, *to = nullptr;
+            int passes = 0;
+        };
+        /// The end of the known range p is in; null: none
+        const uint8_t* known(const uint8_t* p) const {
+            for (const Range& r : ranges)
+                if (p >= r.from && p < r.to) return r.to;
+            return nullptr;
+        }
+        /// (in a free place, else the oldest's)
+        void keep(const Range& k) {
+            if (k.from >= k.to) return;
+            Range* at = &ranges[0];
+            for (Range& r : ranges) {
+                if (!r.from) {
+                    at = &r;
+                    break;
+                }
+                if (r.passes > at->passes) at = &r;
+            }
+            *at = k;
+        }
+        void forget(const uint8_t* lo, const uint8_t* hi) {
+            for (Range& r : ranges) {
+                if (!r.from || hi <= r.from || lo >= r.to) continue;
+                const Range was = r;
+                r = {};
+                // (the two sides of it; the second may take another's place, which only costs a question)
+                if (was.from < lo) keep({was.from, lo, was.passes});
+                if (hi < was.to) keep({hi, was.to, was.passes});
+            }
+        }
+        std::array<Range, kRanges> ranges{};
+        uint64_t seen = 0;
     };
 
     /// The CPU wrote pages of [lo, hi)
@@ -478,9 +538,10 @@ private:
     uint64_t alike(const uint8_t* p, uint64_t n, bool* held, Pass* pass = nullptr) const {
         *held = true;
         if (!held_at) return n;
-        if (pass && p >= pass->from && p < pass->to) return std::min(n, (uint64_t)(pass->to - p));
+        if (pass)
+            if (const uint8_t* const to = pass->known(p)) return std::min(n, (uint64_t)(to - p));
         const uint64_t all = std::max(kPage, held_at(p, n, held) & ~(kPage - 1));
-        if (pass && *held) pass->from = p, pass->to = p + all;
+        if (pass && *held) pass->keep({p, p + all});
         return std::min(n, all);
     }
     /// What the GPU wrote into an older copy, into guest memory and the copy in its place

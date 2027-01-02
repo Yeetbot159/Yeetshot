@@ -75,9 +75,13 @@ int main() {
     room_refused = false;
     CHECK(room(4890, 4, false) && !room(4894, 4, false));
     // (the rest stays the compiler's)
-    CHECK(!room(4973, 4, true) && given > 0 && room_refused);
+    CHECK(!room(4961, 16, true) && given > 0 && room_refused);
+    // (but for one of the picture's size: 4.0 MB at 5,022 and 5,039 MB in another log, with the console's own end at 5,120)
+    room_refused = false;
+    CHECK(room(5022, 4, true) && room(5039, 4, true) && !room_refused && !room(5053, 4, true) && room_refused);
     room_refused = false, making = 0;
-    CHECK(room(5019, 4, true) && !room(5022, 4, true) && room_refused);
+    CHECK(room(5007, 16, true) && !room(5009, 16, true) && room_refused);
+    CHECK(room(5051, 4, true) && !room(5053, 4, true));
     CHECK(room(4988, 4, false) && !room(4989, 4, false));
     limit_now = 0;
     CHECK(room(9000, 400, true) && room(9000, 400, false));
@@ -112,7 +116,7 @@ CPP = CPP.replace("MEMORY_ROOM", block(texture, "bool memory_room(uint64_t bytes
     "bool target)", "bool target = false)", 1))
 # (tex_make's start and its refusal, in a function that has nothing else of it)
 make = block(texture, "Tex* tex_make(")
-start, refusal = make[:make.index("    x->d = t->d")], block(make, 'if (takes != ~0ull && !memory_room(takes, "a sampled texture")) {')
+start, refusal = make[:make.index("    x->d = t->d")], block(make, 'if (takes != ~0ull && !memory_room(takes, "a sampled texture") && !stand_in(x, rd, takes, whole, (uint32_t)bw, (uint32_t)bh)) {')
 CPP = CPP.replace("TEXTURE", '''
 struct nvn_tex { uint64_t gpu; struct { uint64_t size; } L; };
 struct SampleFormat {};
@@ -122,7 +126,7 @@ static int sizes_asked = 0;
 static int64_t tex_ns = 1;
 static bool tex_room(uint64_t) { return sizes_asked++, fits_now; }
 ''' + start.replace("work_clock()", "tex_ns").replace("bool whole = false", "bool = false").replace("SampleFormat& f,", "SampleFormat&,") + '''    const uint64_t takes = 4096;
-    ''' + refusal.replace("work_clock()", "tex_ns").replace('memory_room(takes, "a sampled texture")', "tex_room(takes)") + '''
+    ''' + refusal.replace("work_clock()", "tex_ns").replace('memory_room(takes, "a sampled texture") && !stand_in(x, rd, takes, whole, (uint32_t)bw, (uint32_t)bh)', "tex_room(takes)") + '''
     x->made = 1;
     return x;
 }

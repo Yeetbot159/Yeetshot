@@ -30,6 +30,7 @@
 #include "../vk/vk_api.h"
 #include "d3d_drawn_back.h"
 #include "d3d_feed_copy.h"
+#include "d3d_light_whole.h"
 
 namespace d3d {
 
@@ -408,6 +409,12 @@ void clear_texture(const nvn_p_clear_tex& c);
 bool clear_color_masked(const Attachment& a, int mask, const float rgba[4], const D3D12_RECT& r);
 /// (replay_mu) The game cleared a whole depth target to this: what a missing one is read as (d3d_depth_far.h)
 void depth_cleared(float depth);
+/// (replay_mu; d3d_light_whole.h) The image t is there, as one the light may be multiplied by; none: another kind
+LightImage light_image(const nvn_tex* t);
+/// (replay_mu) A storage image was to be written and was not. The game's ambient occlusion, and none there from before: it reads as whole
+void light_unmade(const nvn_tex* t);
+/// (replay_mu) The game's clear of a colour target there is none of
+void light_cleared(const LightImage& i, const float rgba[4]);
 /// (replay_mu) Whether there was no room for a render target in the last pictures (d3d_depth_far.h refused_lately)
 bool targets_refused_lately();
 /// The view of a render target for an NVN view of it: another format of its family (an sRGB view of a UNORM target encodes what
@@ -504,6 +511,7 @@ std::string textures_line();   // (replay_mu) the sampled textures held, their V
 /// (replay_mu) the render targets held and their VRAM: those not used lately, those an address's newer target took over from, the
 /// dead ones let go, and the sizes that hold the most
 std::string targets_line();
+std::string targets_new_line();   // (replay_mu) those made new since the start, and the shapes made most
 uint64_t draw_vram_census();
 uint64_t targets_vram_census();
 uint64_t pool_eager_commit_bytes();
@@ -645,6 +653,8 @@ int memory_level();
 /// (d3d_texture.cpp; replay_mu) Before something that large is made: whether it stays within RX_D3D12_HARD_LIMIT_MB, what the
 /// renderer only keeps in case let go first; counted as made when it does. what: for the log. Always, with no limit set
 bool memory_room(uint64_t bytes, const char* what, bool target = false);
+bool stand_in_room(uint64_t bytes);
+bool texture_fits(uint64_t bytes);
 /// (d3d_fog.cpp) The fog the game's settings ask for, at each present
 void fog_present();
 /// (d3d_draw.cpp) guest memory's page table: its entries (null: there is none); a raw view of `bytes` of buf from `offset`, at a
@@ -725,6 +735,10 @@ uint32_t vmap_generation();   // changes with every mapping of a virtual pool's 
 // ---- d3d_picture_watch.cpp: is the picture white, black or no number, and where on its way? ----
 /// (replay_mu, once the game's upscale is drawn) The scene it took and what came of it, in a frame to look at
 void picture_watch_scene(const nvn_tex& scene, const nvn_tex& upscaled);
+bool picture_watch_looks();                      // (replay_mu) whether this frame is looked at
+void picture_watch_exposure(float exposure);     // what the game's last pass brightens it by
+/// (replay_mu) Whether a pool's parts stayed apart for want of room in the last seconds while a shader reads on past one (pool_widen)
+bool pools_read_short();
 /// (replay_mu, a present, the lists open) What is shown: src's w x h texels at x, y
 void picture_watch_shown(Target* src, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 /// (replay_mu, a present, its lists sent: the GPU is past them at `value`) The looks that are done, told where something is wrong
@@ -882,6 +896,8 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC
 bool warm_take(const PipeKey& key, ID3D12RootSignature* root, Ref<ID3D12PipelineState>& out);
 /// (any thread) Memory is short: those the game has not asked for go, the slow ones only when told to
 void warm_drop(bool slow_too);
+/// (any thread) Some of those too large to be made again near the limit, which the others leave (pressure_large_go)
+void warm_drop_large();
 /// (any thread) A render target has no room: the quick ones go, or once they are gone eight of the slow ones. false: there are none
 bool warm_give();
 /// (a worker) d's pipeline took ns to make: what makes it kept for the next run when that was long
@@ -899,6 +915,7 @@ using JobRef = std::shared_ptr<Job>;
 /// Queued, oldest first, but the pipelines nothing waits for by what the picture misses most (job_asked); urgent: ahead of the others (a dispatch's pipeline). Run at once with no workers. program: whose pipeline
 /// it makes, for jobs_tick. small: a pipeline of kSmallPipe bytes at most, made beside the large ones near the memory's limit. bytes: its DXIL's (0: not known)
 JobRef job_push(std::function<void()> run, bool urgent = false, uint64_t program = 0, bool small = false, size_t bytes = 0);
+JobRef job_here(std::function<void()> run);   // run now, on this thread, and done
 /// (d3d_stall.cpp, once a second) A worker whose job does not end (RX_D3D12_STUCK_S seconds; 0: never) is replaced by another
 void jobs_tick();
 /// The idle lane: run on a worker when no job is queued, two at a time at most, at the lowest priority; nothing waits for it.

@@ -40,7 +40,7 @@ order(block(texture, "bool texture_srv(const nvn_tex* t, const nvn_view* v, D3D1
       "texture_srv", "newest->writes != newest->blocks_taken && !blocks_take(newest, t, tf, sampled[key])", "const bool copied_since",
       'refused("render targets of another shape or format there"')
 order(block(texture, "Tex* blocks_take(Target* y, const nvn_tex* t, const SampleFormat& f, std::unique_ptr<Tex>& slot) {"), "blocks_take",
-      "x->zeros && !tex_whole(x)", "tex_refresh(x)", "D3D12_RESOURCE_STATE_COPY_SOURCE", "D3D12_RESOURCE_STATE_COPY_DEST", "copy_blocks(",
+      "(x->zeros || x->skip) && !tex_whole(x)", "tex_refresh(x)", "D3D12_RESOURCE_STATE_COPY_SOURCE", "D3D12_RESOURCE_STATE_COPY_DEST", "copy_blocks(",
       "x->gpu_wrote = ++use_count", "x->upload_gen = x->checked_gen = memory_generation()", "y->blocks_taken = y->writes")
 order(replay, "NOP_SET_RT", "case NOP_SET_RT:", "attachment_for(s->color[i]", "case NOP_CLEAR_COLOR:")
 order(texture, "targets_pressure", "const bool unfin_stale =", "x->writes == x->blocks_taken", "idle.push_back(x.get())")

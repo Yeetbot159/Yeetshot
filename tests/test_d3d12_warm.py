@@ -8,6 +8,8 @@ gpu/d3d12/d3d_warm.h, run here with threads:
 - only what took one second to a minute and a half is worth it;
 - when memory is short, those the game has not asked for go, but for the slow ones, and it makes them itself then;
 - at the limit itself the slow ones go too (issue 38: the console's driver gave up in an allocation at 5,067 of 5,120 MB).
+- those too large to be made again there stay, all but at the console's own end (issues 83 and 90: 8,281 and 9,739 let go, some 14 KB each, and
+  1,700 waited for the 80 to 200 MB one takes to make: 13 million draws left out);
 - near the memory limit the game's own are not held up behind the one being made (d3d_jobs.cpp as it is, with its workers).
 And where it is used: the console alone has it on, a shader kept is good for one driver and one translator, only the game's root
 signature counts, and a lost device clears the list. No GPU, driver or game file:
@@ -54,6 +56,8 @@ texture = (D3D / "d3d_texture.cpp").read_text(encoding="utf-8")
 watch = block(texture, "int hard_limit_level(uint64_t* out_priv_mb = nullptr)")
 need("warm_drop(false);" in watch, "none are let go when memory is short")
 room = block(texture, "bool memory_room(uint64_t bytes, const char* what, bool target)")
+need("pressure_large_go(mb, hard_limit_mb())) warm_drop_large();" in watch, "the large ones never go, or go too early")
+need(len(re.findall(r"warm\.end\(key, [^;]*warm_slow\(ns\), warm_large\(", store)) == 3, "a large one is not told apart")
 need(re.search(r"target && i < 2 && !memory\.fits\(bytes, limit\) && warm_give\(\)", room), "a render target is refused while pipelines nothing draws with stay")
 need(">= 3 || jobs_starved()) warm_drop(true);" in watch, "the slow ones are kept at the limit itself, or while a large one that is drawn with waits")
 modules = (ROOT / "xbox" / "app" / "modules.h").read_text(encoding="utf-8")
@@ -61,6 +65,7 @@ need('{"RX_D3D12_WARM_COMPUTE", "1"}' in modules, "the console does not make the
 
 TEST = r'''
 #include "d3d_warm.h"
+#include "d3d_pressure.h"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -123,6 +128,20 @@ int main() {
         NEED(t.drop(let_go, true) == 1 && gone[1] == &things[2] && !t.drop(let_go, true) && !t.take(2, none));
         NEED(t.take(1, none) == &things[1]);
     }
+    {   // (1 is large and quick, 2 large and slow, 3 small, 4 large and the game has it, 5 large and refused)
+        Table t;
+        for (int k = 1; k <= 5; k++) NEED(t.begin_new(k, &lane));
+        t.end(1, &things[1], false, true), t.end(2, &things[2], true, true), t.end(3, &things[3], false, false), t.end(4, &things[4], false, true);
+        t.end(5, nullptr, false, true);
+        NEED(t.take(4, none) == &things[4]);
+        std::vector<const int*> gone;
+        const auto let_go = [&](const int* p) { gone.push_back(p); };
+        NEED(t.drop(let_go, true) == 1 && gone[0] == &things[3] && t.drop(let_go, true) == 0);
+        NEED(t.drop_large(let_go, 1) == 1 && t.drop_large(let_go, 8) == 1 && t.drop_large(let_go, 8) == 0 && gone.size() == 3);
+        NEED(!t.take(1, none) && !t.take(2, none) && t.take(4, none) == &things[4]);
+        NEED(!warm_large(32 * 1024) && warm_large(33 * 1024));
+    }
+    NEED(!pressure_large_go(5023, 5024) && !pressure_large_go(5056, 5024) && pressure_large_go(5080, 5024) && !pressure_large_go(9000, 0));
     for (int round = 0; round < 300; round++) {   // (taken or let go, never both: what the game holds is not freed)
         Table t;
         for (int k = 0; k < 24; k++) t.begin_new(k, &lane), t.end(k, &things[k], false);

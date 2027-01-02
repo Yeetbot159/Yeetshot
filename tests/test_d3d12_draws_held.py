@@ -8,6 +8,7 @@ with a stand-in for the driver, and d3d_warm.h, d3d_drawstates.h, d3d_drawshare.
 - those other players shared are made after play's own, on both, each once, with the shaders of its variant where they are there; for as long
   as the guesses may take;
 - it stops when what is held takes the memory the game needs, or when it is short, and the workers are the game's again afterwards;
+- one the driver takes long over, and the memory it has meanwhile, stops none of the others (d3d_prepare_room.h);
 - a depth bias keeps its sign, 0 and whole numbers up to 32, moves by 1/32 of itself at most, and with no bits stays as it is; two draws
   whose bias differs by less ask for one pipeline.
 No GPU, driver or game file:
@@ -65,6 +66,7 @@ TEST = r'''
 #include "d3d_drawstates.h"
 #include "d3d_prepare.h"
 #include "d3d_prepare_journal.h"
+#include "d3d_prepare_room.h"
 #include "d3d_warm.h"
 #define NEED(x) do { if (!(x)) { printf("FAIL: line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
@@ -112,7 +114,8 @@ std::string said, folder;
 void logf(const char* f, ...) { char b[1024]; va_list v; va_start(v, f), vsnprintf(b, sizeof b, f, v), va_end(v); said += b, said += "\n"; }
 bool device_there() { return there; }
 void* thread_handle() { return nullptr; }
-int64_t work_clock() { return 0; }
+int64_t took_ns = 0;   // (between two looks at the clock)
+int64_t work_clock() { static int64_t at = 0; return at += took_ns; }
 void warm_add(const PipeKey&, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, int64_t) {}
 bool pipestore_on() { return store_on; }
 bool pipestore_draws() { return store_on; }
@@ -149,11 +152,27 @@ uint64_t process_memory_mb() { return mb; }
 uint64_t memory_recount_mb() { return mb; }
 int memory_level() { return level; }
 void job_workers_set(int n) { workers = n ? n : 3, workers_most = std::max(workers_most, workers); }
-struct Job {};
+// (slow: the programs the driver takes long over, slow_takes waits each, with slow_mb in use until it ends; the others are made at once)
+struct Job { bool slow = false; int left = 0; };
 using JobRef = std::shared_ptr<Job>;
-JobRef job_push(std::function<void()> f, bool, uint64_t) { f(); return std::make_shared<Job>(); }
-bool job_done(const JobRef&) { return true; }
-bool job_wait_for(const JobRef&, int) { return true; }
+std::unordered_set<uint64_t> slow;
+std::vector<JobRef> in_driver;
+int slow_takes = 0, waits = 0, beside = 0, most_beside = 0;   // (beside: made while a slow one was not done)
+uint64_t slow_mb = 0;
+JobRef job_push(std::function<void()> f, bool, uint64_t program) {
+    f();
+    auto j = std::make_shared<Job>();
+    if (slow.count(program)) j->slow = true, j->left = slow_takes, mb += slow_mb, in_driver.push_back(j);
+    else if (!in_driver.empty()) beside++;
+    most_beside = std::max(most_beside, (int)in_driver.size());
+    return j;
+}
+bool job_done(const JobRef& j) { return !j->left; }
+bool job_wait_for(const JobRef&, int) {
+    waits++;
+    std::erase_if(in_driver, [](const JobRef& j) { return !--j->left && (mb -= slow_mb, true); });
+    return true;
+}
 std::vector<DrawState> shared;
 std::vector<DrawState> shared_read() { return shared; }
 @SHARED@
@@ -236,6 +255,40 @@ int main(int, char** argv) {
     warm.~WarmTable(), new (&warm) WarmTable<PipeKey, KeyHash, ID3D12PipelineState*>;
     driver_made = 0, mb_each = 0, level = 1, g.memory_short = false;
     NEED(prepare_draws("", g) == PrepareEnd::kDone && g.memory_short && !driver_made);
+
+    // ten the driver takes long over, each with more memory than the draws may hold while it does: the others are made meanwhile. Each of them
+    // stopped all the rest until it was made, 2,103 of a Series S's 2,718 s
+    const auto slow_run = [&] {
+        warm.~WarmTable(), new (&warm) WarmTable<PipeKey, KeyHash, ID3D12PipelineState*>;
+        mb = 300, mb_each = 0, level = 0, driver_made = waits = beside = most_beside = 0, slow_mb = 300, slow_takes = 20;
+        for (uint64_t i = 5; i <= 95; i += 10) slow.insert(i);
+        g = PrepareFollow{}, g.at = f.at;
+        const PrepareEnd end = prepare_draws("", g);
+        slow.clear();
+        NEED(end == PrepareEnd::kDone && in_driver.empty() && workers == 3);
+    };
+    slow_run();
+    // (one that took long is named with its size; the others say nothing)
+    NEED(said.find("to make ahead") == std::string::npos);
+    took_ns = 21'000'000'000, slow_run(), took_ns = 0;
+    NEED(said.find("pipeline (a draw's) took 63 s to make ahead") != std::string::npos);
+    slow_run();
+    NEED(driver_made == 101 && !g.memory_short && mb == 300);
+    if (waits > 40 || beside < 80) printf("waited %d times, %d made beside a slow one\n", waits, beside);
+    NEED(waits <= 40 && beside >= 80 && most_beside <= 12);
+    warm.~WarmTable(), new (&warm) WarmTable<PipeKey, KeyHash, ID3D12PipelineState*>;
+    {   // (the rule alone: 250 MB from 500)
+        PrepareRoom room(500, 250);
+        NEED(!room.over(750) && room.over(751) && room.goes_on());
+        int n = 0;
+        while (room.goes_on() && n < 100000) room.began(), n++;
+        NEED(n == 2667);                             // (250 MB of kPipeHeldKb each)
+        room.counted(510); NEED(room.goes_on());     // (all of them took 10)
+        for (int i = 0; i < 2500; i++) room.began();
+        room.counted(1400); NEED(room.goes_on());    // (a count with a slow one's memory in it says nothing of the others)
+        for (int i = 0; i < 100; i++) room.began();
+        NEED(!room.goes_on());
+    }
 
     // refused: the game makes it itself (and is told so by the driver)
     level = 0, driver_refuses = 1, g = PrepareFollow{}, g.at = f.at;

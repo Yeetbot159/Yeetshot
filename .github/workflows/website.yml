@@ -21,7 +21,7 @@ permissions: {}
 
 jobs:
   tell:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.repository == 'Yeetbot159/Yeetshot' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')   # (a fork has no key for the site)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

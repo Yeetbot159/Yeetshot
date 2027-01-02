@@ -7,7 +7,8 @@ bridge and given a made-up game's frames; every buffer it presents is read back 
 Built with Visual Studio's cl as the launcher is (its own C runtime inside, which is what decides whether a setting reaches the
 modules), or with --mingw. --settings: only whether a setting and the controller reach them, which needs no
 renderer. --wine <command>: run by it, with a swapchain of the test's own (Wine has
-none for composition); d3d12.dll and d3d12core.dll (vkd3d-proton) are then taken from --d3d12 <folder>.
+none for composition); d3d12.dll and d3d12core.dll (vkd3d-proton) are then taken from --d3d12 <folder>. On Mesa's software GPU set
+LP_PERF=no_rast_linear in that command: its quicker rasterizer loses the alpha of a clear of some channels.
 """
 import argparse
 import os
