@@ -9,12 +9,14 @@ Usage:
   python -I xbox/tools/console_criteria.py <folder with the logs>
   python -I xbox/tools/console_criteria.py --baseline baseline.json
   python -I xbox/tools/console_criteria.py --save-baseline baseline.json
-  python -I xbox/tools/console_criteria.py --frame-times longshot_frames.csv
+  python -I xbox/tools/console_criteria.py --json [folder with the logs]
 
 Baselines B6, B7, B8 and C0 are measured and compared when a baseline JSON is given.
 --save-baseline merges the measured values into the JSON (or creates it).
---frame-times reads the frame-time column of longshot_frames.csv or RX_VK_FRAME_LOG
-for criterion 9; the max frame time is not written in launcher.log or longshot_log.txt.
+For criterion 9, the tool finds longshot_frames.csv or RX_VK_FRAME_LOG in the log folder
+automatically. --frame-times overrides that file. The max frame time is not written in
+launcher.log or longshot_log.txt. --json prints one compact JSON report with criterion
+statuses, measurements, peaks and failure reasons.
 
 Exit code: 0 when no criterion fails (and, with --strict, none has NO DATA);
 1 when a criterion fails (or --strict and NO DATA); 2 when a file cannot be read.
@@ -71,6 +73,9 @@ SUMMARY_RE = re.compile(
     r"^d3d12: copied pools(?: \(final\))?: (?P<pools>\d+) pools, (?P<copied>[\d.]+) MB copied, "
     r"(?:peak (?P<peak>[\d.]+) MB copied, )?(?P<zero>[\d.]+) MB zero blocks skipped, "
     r"(?P<parts>\d+) in parts, (?P<notyet>[\d.]+) MB not yet copied$"
+)
+COPIED_POOL_RE = re.compile(
+    r"^d3d12: copied pool (0x[0-9a-fA-F]+) \(([\d.]+) MB\): (?P<reason>.+)$"
 )
 REPLAY_RE = re.compile(
     r"^d3d12: the replay's last ([\d.]+) s: ([\d.]+) ms in (\d+) runs \(longest ([\d.]+) ms\)(.*)$"
@@ -234,6 +239,7 @@ def parse_logs(launcher_entries, log_entries):
         "split_pools": [],
         "zero_spans": [],
         "summaries": [],
+        "copied_pool_lines": [],
         "replays": [],
         "wait_lines": [],
         "orphan_waits": [],
@@ -315,6 +321,18 @@ def parse_logs(launcher_entries, log_entries):
                 "range": m.group(1),
                 "zero_mb": float(m.group(2)),
                 "total_mb": float(m.group(3)),
+                "line": line,
+            })
+            continue
+        m = COPIED_POOL_RE.match(t)
+        if m:
+            reason = m.group("reason").strip()
+            lazy = reason.startswith("lazy reason ")
+            d["copied_pool_lines"].append({
+                "addr": m.group(1),
+                "size_mb": float(m.group(2)),
+                "lazy": lazy,
+                "reason": reason.removeprefix("lazy reason "),
                 "line": line,
             })
             continue
@@ -601,7 +619,7 @@ def save_baseline(path, measured, console):
         f.write("\n")
 
 
-def prepare_results(d, baseline, frame_times_path):
+def prepare_results(d, baseline, frame_times_path, frame_values, frame_error):
     results = []
 
     def add(num, title, status, detail):
@@ -656,10 +674,16 @@ def prepare_results(d, baseline, frame_times_path):
 
     # ---- 2. zero-block skipping and summary --------------------------------
     split149 = [p for p in d["split_pools"] if p["size_mb"] == 149]
+    final_summaries = [s for s in d["summaries"] if s.get("final")]
     if not d["summaries"]:
         status = "FAIL" if (d["replays"] or d["pool_copied"] or d["pool_lazy"]) else "NO DATA"
         add(2, "Zero-block skipping and copied-pools summary", status,
-            ["no `d3d12: copied pools:` summary line found (expected every 600 presents or at exit)"])
+            ["no `d3d12: copied pools:` summary line found (expected every 600 presents and a final summary at exit)"])
+    elif not final_summaries:
+        add(2, "Zero-block skipping and copied-pools summary", "FAIL", [
+            "no `d3d12: copied pools (final):` summary line at exit",
+            "periodic copied-pools summary line(s) found: %d" % len(d["summaries"]),
+        ])
     elif not split149:
         if d["split_pools"]:
             add(2, "Zero-block skipping and copied-pools summary", "FAIL",
@@ -674,22 +698,35 @@ def prepare_results(d, baseline, frame_times_path):
         zero_ok = p149["zero_skipped"] is not None and p149["zero_skipped"] >= 68.4 - 1e-6
         need_span = any(p["size_mb"] >= 32 for p in d["pool_copied"])
         span_ok = bool(d["zero_spans"]) or not need_span
-        s = d["summaries"][-1]
+        s = final_summaries[-1]
+        peak = s.get("peak_copied_mb")
+        peak_ok = peak is not None
         detail = [
             "149 MB pool: runs=%d (want 33), zeros skipped=%s MB (want >= 68.4), opened=%d MB, holes=%d MB"
             % (p149["runs"],
                "%.1f" % p149["zero_skipped"] if p149["zero_skipped"] is not None else "absent",
                p149["opened_mb"], p149["holes_mb"]),
-            "summary: %d pools, %.1f MB copied, peak %s MB copied, %.1f MB zero blocks skipped, %d in parts, %.1f MB not yet copied"
+            "final summary: %d pools, %.1f MB copied, peak %s MB copied, %.1f MB zero blocks skipped, %d in parts, %.1f MB not yet copied"
             % (s["pools"], s["copied_mb"],
-               "%.1f" % s["peak_copied_mb"] if s.get("peak_copied_mb") is not None else "absent",
+               "%.1f" % peak if peak is not None else "absent",
                s["zero_skipped_mb"], s["in_parts"], s["not_yet_mb"]),
             "zeros-span line: %s" % ("present" if d["zero_spans"] else ("absent" if need_span else "not needed")),
         ]
+        if not peak_ok:
+            detail.append("final copied-pools summary has no peak copied MB")
         if need_span and not d["zero_spans"]:
             detail.append("whole copy >= 32 MB needs `the game's memory ... hold nothing but zeros` line")
+        pool_lines = d["copied_pool_lines"]
+        lazy_count = sum(1 for p in pool_lines if p["lazy"])
+        detail.append("copied pool lines: %d (lazy=%d, not lazy=%d)"
+                      % (len(pool_lines), lazy_count, len(pool_lines) - lazy_count))
+        for p in pool_lines[:8]:
+            reason = ("lazy reason " + p["reason"]) if p["lazy"] else p["reason"]
+            detail.append("copied pool %s (%.1f MB): %s" % (p["addr"], p["size_mb"], reason))
+        if len(pool_lines) > 8:
+            detail.append("... %d more copied pool line(s)" % (len(pool_lines) - 8))
         add(2, "Zero-block skipping and copied-pools summary",
-            "PASS" if (runs_ok and zero_ok and span_ok) else "FAIL", detail)
+            "PASS" if (runs_ok and zero_ok and span_ok and peak_ok) else "FAIL", detail)
 
     # ---- 3. crash memory snapshots -----------------------------------------
     launcher_crashes = d["launcher_crashes"]
@@ -1029,17 +1066,7 @@ def prepare_results(d, baseline, frame_times_path):
     # ---- 9. frame time ------------------------------------------------------
     slow_ge50 = [s for s in d["slow_frames"] if s["ms"] >= 50.0]
     fps_vals = [s["fps"] for s in d["host_status"] if s.get("fps")]
-    max_frame = None
-    csv_error = None
-    if frame_times_path is not None:
-        try:
-            values = read_frame_times(frame_times_path)
-            if values:
-                max_frame = max(values)
-            else:
-                csv_error = "no frame-time values found in %s" % frame_times_path
-        except OSError as e:
-            csv_error = "could not read %s: %s" % (frame_times_path, e)
+    max_frame = max(frame_values) if frame_values else None
     detail = []
     if fps_vals:
         detail.append("status FPS samples=%d, min=%.1f, mean=%.1f, last=%.1f"
@@ -1053,12 +1080,12 @@ def prepare_results(d, baseline, frame_times_path):
         detail.append("slow-frame lines (`prof: a slow frame`): 0")
     if max_frame is not None:
         detail.append("frame-time CSV: %s, frames=%d, max=%.1f ms (limit 50)"
-                      % (frame_times_path, len(values), max_frame))
-    elif csv_error:
-        detail.append(csv_error)
+                      % (frame_times_path, len(frame_values), max_frame))
+    elif frame_error:
+        detail.append(frame_error)
     else:
-        detail.append("max frame time is not in launcher.log or longshot_log.txt; pass --frame-times "
-                      "<longshot_frames.csv or RX_VK_FRAME_LOG> to check the 50 ms limit")
+        detail.append("no longshot_frames.csv or RX_VK_FRAME_LOG found in the log folder; pass --frame-times "
+                      "<path> to check the 50 ms limit")
     if slow_ge50:
         detail.append("slow-frame line(s) >= 50 ms: " + ", ".join(
             "%.1f ms (line %d)" % (s["ms"], s["line"]) for s in slow_ge50[:5]))
@@ -1102,6 +1129,104 @@ def prepare_results(d, baseline, frame_times_path):
             "PASS" if max_copied <= 250.0 + 1e-9 else "FAIL", detail)
 
     return results
+
+
+def measure_peaks(d, frame_values):
+    peaks = {
+        "memory_mb": peak_memory_mb(d),
+        "pressure_level": max((p["level"] for p in d["pressure"]), default=None),
+        "storage_snapshot_ms": None,
+        "pools_opened_in_place_ms": None,
+        "startup_hitch_ms": None,
+        "pipeline_wait_ms": None,
+        "pipeline_oldest_wait_ms": None,
+        "copied_pools_mb": None,
+        "copied_pools_peak_mb": None,
+        "slow_frame_ms": max((s["ms"] for s in d["slow_frames"]), default=None),
+        "frame_time_ms": None,
+        "dropped_draws_total": None,
+        "dropped_draws_per_window": None,
+    }
+    if d["replays"]:
+        peaks["storage_snapshot_ms"] = max(field_ms(w, "storage snapshots") for w in d["replays"])
+        peaks["pools_opened_in_place_ms"] = max(field_ms(w, "pools opened in place") for w in d["replays"])
+        peaks["startup_hitch_ms"] = max(
+            field_ms(w, "storage snapshots") + field_ms(w, "pools opened in place")
+            for w in d["replays"]
+        )
+        peaks["pipeline_wait_ms"] = max(field_ms(w, "waits for pipelines") for w in d["replays"])
+        peaks["dropped_draws_total"] = sum(w["dropped"] for w in d["replays"])
+        peaks["dropped_draws_per_window"] = max(w["dropped"] for w in d["replays"])
+    oldest = [w["oldest_ms"] for w in d["wait_lines"] if w.get("oldest_ms") is not None]
+    if oldest:
+        peaks["pipeline_oldest_wait_ms"] = max(oldest)
+    if d["summaries"]:
+        peaks["copied_pools_mb"] = max(s["copied_mb"] for s in d["summaries"])
+        finals = [s for s in d["summaries"] if s.get("final") and s.get("peak_copied_mb") is not None]
+        copied_peaks = [s["peak_copied_mb"] for s in d["summaries"] if s.get("peak_copied_mb") is not None]
+        if finals:
+            peaks["copied_pools_peak_mb"] = finals[-1]["peak_copied_mb"]
+        elif copied_peaks:
+            peaks["copied_pools_peak_mb"] = max(copied_peaks)
+    if frame_values:
+        peaks["frame_time_ms"] = max(frame_values)
+    return peaks
+
+
+def status_counts(results):
+    counts = {status: 0 for status in ("PASS", "FAIL", "NO DATA", "N/A")}
+    for r in results:
+        counts[r["status"]] += 1
+    return counts
+
+
+def build_json_report(d, measured, results, peaks):
+    counts = status_counts(results)
+    return {
+        "version": 1,
+        "console": d["console"] or "unknown",
+        "summary": {
+            "pass": counts["PASS"],
+            "fail": counts["FAIL"],
+            "no_data": counts["NO DATA"],
+            "na": counts["N/A"],
+        },
+        "criteria": [
+            {"num": r["num"], "status": r["status"], "title": r["title"]}
+            for r in results
+        ],
+        "measurements": measured,
+        "peaks": peaks,
+        "copied_pool_lines": [
+            {"addr": p["addr"], "size_mb": p["size_mb"], "lazy": p["lazy"], "reason": p["reason"]}
+            for p in d["copied_pool_lines"]
+        ],
+        "failures": [
+            {"criterion": r["num"], "title": r["title"], "reasons": list(r["detail"])}
+            for r in results if r["status"] == "FAIL"
+        ],
+    }
+
+
+def find_frame_times(folders):
+    for folder in folders:
+        for name in ("longshot_frames.csv", "RX_VK_FRAME_LOG"):
+            path = folder / name
+            if path.is_file():
+                return path
+    return None
+
+
+def load_frame_times(path):
+    if path is None:
+        return None, None
+    try:
+        values = read_frame_times(path)
+    except OSError as e:
+        return None, "could not read %s: %s" % (path, e)
+    if not values:
+        return None, "no frame-time values found in %s" % path
+    return values, None
 
 
 def read_frame_times(path):
@@ -1258,12 +1383,9 @@ def print_report(d, measured, baseline, results, top_n):
         for line in r["detail"]:
             print("    " + line)
     print()
-    counts = {}
-    for r in results:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    counts = status_counts(results)
     print("Summary: %d PASS, %d FAIL, %d NO DATA, %d N/A"
-          % (counts.get("PASS", 0), counts.get("FAIL", 0),
-             counts.get("NO DATA", 0), counts.get("N/A", 0)))
+          % (counts["PASS"], counts["FAIL"], counts["NO DATA"], counts["N/A"]))
 
 
 def main(argv=None):
@@ -1277,11 +1399,14 @@ def main(argv=None):
     ap.add_argument("--save-baseline", type=Path,
                     help="merge current B6/B7/B8/C0 values into this JSON (creates it if absent)")
     ap.add_argument("--frame-times", type=Path,
-                    help="frame-time CSV (longshot_frames.csv or RX_VK_FRAME_LOG) for the 50 ms check")
+                    help="frame-time CSV for the 50 ms check (default: longshot_frames.csv or "
+                         "RX_VK_FRAME_LOG in the log folder)")
     ap.add_argument("--top-waits", type=int, default=5,
                     help="number of pipeline wait programs to show (default 5; 0 shows all)")
     ap.add_argument("--strict", action="store_true",
                     help="exit 1 also when a criterion has NO DATA")
+    ap.add_argument("--json", action="store_true",
+                    help="print one compact JSON report instead of the text report")
     args = ap.parse_args(argv)
 
     folder = Path(args.logs_dir)
@@ -1308,11 +1433,18 @@ def main(argv=None):
             print("error: cannot read baseline %s: %s" % (args.baseline, e), file=sys.stderr)
             return 2
 
+    frame_times_path = args.frame_times
+    if frame_times_path is None:
+        log_dirs = [p.parent for p, given in (
+            (log_path, args.log is not None), (launcher_path, args.launcher is not None)) if given]
+        frame_times_path = find_frame_times(log_dirs or [folder])
+    frame_values, frame_error = load_frame_times(frame_times_path)
+
     launcher_entries = parse_entries(launcher_path, True)
     log_entries = parse_entries(log_path, False)
     d = parse_logs(launcher_entries, log_entries)
     measured = measure(d)
-    results = prepare_results(d, baseline, args.frame_times)
+    results = prepare_results(d, baseline, frame_times_path, frame_values, frame_error)
 
     if args.save_baseline is not None:
         try:
@@ -1321,9 +1453,13 @@ def main(argv=None):
             print("error: cannot write baseline %s: %s" % (args.save_baseline, e), file=sys.stderr)
             return 2
 
-    print_report(d, measured, baseline, results, args.top_waits)
-    if args.save_baseline is not None:
-        print("Saved baseline values to %s" % args.save_baseline)
+    if args.json:
+        peaks = measure_peaks(d, frame_values)
+        print(json.dumps(build_json_report(d, measured, results, peaks), separators=(",", ":")))
+    else:
+        print_report(d, measured, baseline, results, args.top_waits)
+        if args.save_baseline is not None:
+            print("Saved baseline values to %s" % args.save_baseline)
 
     failed = any(r["status"] == "FAIL" for r in results)
     nodata = any(r["status"] == "NO DATA" for r in results)

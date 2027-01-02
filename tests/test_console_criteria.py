@@ -107,9 +107,11 @@ def make_log(*, lazy=True, series="Series S", storage_ms=2.0, inplace_ms=3.0,
         "of it hold nothing but zeros",
         "[hos vk] d3d12: copied pools: 4 pools, %.1f MB copied, peak %.1f MB copied, 68.4 MB zero blocks skipped, "
         "%d in parts, 30.0 MB not yet copied" % (copied_mb, copied_mb, in_parts),
-        "[hos vk] d3d12: copied pool 0x1068740000 (149.0 MB): lazy reason memory level 1",
         "[hos vk] d3d12: copied pools (final): 4 pools, %.1f MB copied, peak %.1f MB copied, 68.4 MB zero blocks skipped, "
         "%d in parts, 30.0 MB not yet copied" % (copied_mb, copied_mb, in_parts),
+        "[hos vk] d3d12: copied pool 0x1068740000 (149.0 MB): lazy reason memory level 1",
+        "[hos vk] d3d12: copied pool 0x1068800000 (8.0 MB): not lazy, whole copy",
+        "[hos vk] d3d12: copied pool 0x1068900000 (20.0 MB): lazy reason no room for a whole copy",
     ]
     # Pressure lines (limit 5024 -> 4624 / 4874 / 5024).
     uses = {1: 4624, 2: 4874, 3: 5024}
@@ -217,6 +219,45 @@ with tempfile.TemporaryDirectory() as tmp:
           "pipeline wait reason/oldest age missing", r.stdout)
     check("baseline B8: L0=0" in r.stdout and "baseline C0: 300.0 MB" in r.stdout, "baseline values missing", r.stdout)
     check("making=2 waiting=5" in r.stdout, "crash line making/waiting counts missing", r.stdout)
+    check("final summary: 4 pools, 120.0 MB copied, peak 120.0 MB copied" in r.stdout,
+          "final copied-pools summary or peak missing", r.stdout)
+    check("copied pool lines: 3 (lazy=2, not lazy=1)" in r.stdout,
+          "copied pool line count mismatch", r.stdout)
+    check("copied pool 0x1068740000 (149.0 MB): lazy reason memory level 1" in r.stdout,
+          "lazy copied pool reason/size missing", r.stdout)
+    check("copied pool 0x1068800000 (8.0 MB): not lazy, whole copy" in r.stdout,
+          "not-lazy copied pool size/reason missing", r.stdout)
+
+    # 2a) Criterion 2 fails without the final copied-pools summary at exit.
+    no_final_dir = tmp / "no_final"
+    lnf, gnf = make_log(lazy=True, copied_mb=120.0)
+    gnf = "\n".join(line for line in gnf.splitlines() if "(final)" not in line) + "\n"
+    write_case(no_final_dir, lnf, gnf)
+    r = run([no_final_dir, "--baseline", baseline, "--frame-times", frames])
+    check(r.returncode == 1, "missing final summary should exit 1", r.stdout + r.stderr)
+    st = statuses(r.stdout)
+    check(st.get(2) == "FAIL", "criterion 2 should FAIL without final summary", r.stdout)
+    check("no `d3d12: copied pools (final):` summary line at exit" in r.stdout,
+          "missing final summary reason not shown", r.stdout)
+
+    # 2b) The final summary's peak copied MB is used for the peak, not an earlier summary's.
+    peak_dir = tmp / "final_peak"
+    lp, gp = make_log(lazy=True, copied_mb=120.0)
+    gp = gp.replace(
+        "d3d12: copied pools (final): 4 pools, 120.0 MB copied, peak 120.0 MB copied",
+        "d3d12: copied pools (final): 4 pools, 120.0 MB copied, peak 123.5 MB copied",
+    )
+    write_case(peak_dir, lp, gp)
+    r = run([peak_dir, "--baseline", baseline, "--frame-times", frames, "--json"])
+    check(r.returncode == 0, "final peak JSON run should exit 0", r.stdout + r.stderr)
+    report = json.loads(r.stdout)
+    check(report["peaks"]["copied_pools_peak_mb"] == 123.5,
+          "final summary peak copied MB not parsed", r.stdout)
+    check(report["copied_pool_lines"] == [
+        {"addr": "0x1068740000", "size_mb": 149.0, "lazy": True, "reason": "memory level 1"},
+        {"addr": "0x1068800000", "size_mb": 8.0, "lazy": False, "reason": "not lazy, whole copy"},
+        {"addr": "0x1068900000", "size_mb": 20.0, "lazy": True, "reason": "no room for a whole copy"},
+    ], "copied pool lines not parsed with size and lazy reason", r.stdout)
 
     # 3) Without the frame CSV, criterion 9 has NO DATA; --strict fails on it.
     r = run([lazy_dir, "--baseline", baseline])
@@ -224,6 +265,26 @@ with tempfile.TemporaryDirectory() as tmp:
     check(statuses(r.stdout).get(9) == "NO DATA", "criterion 9 should be NO DATA without frame CSV", r.stdout)
     r = run([lazy_dir, "--baseline", baseline, "--strict"])
     check(r.returncode == 1, "--strict should exit 1 on NO DATA", r.stdout + r.stderr)
+
+    # 3a) longshot_frames.csv in the log folder is found automatically.
+    auto_csv_dir = tmp / "auto_csv"
+    write_case(auto_csv_dir, *make_log(lazy=True, copied_mb=120.0))
+    (auto_csv_dir / "longshot_frames.csv").write_text(
+        "frame,ms\n0,16.0\n1,16.5\n", encoding="utf-8")
+    r = run([auto_csv_dir, "--baseline", baseline])
+    check(r.returncode == 0, "auto longshot_frames.csv run should exit 0", r.stdout + r.stderr)
+    check(statuses(r.stdout).get(9) == "PASS", "automatic longshot_frames.csv should pass criterion 9", r.stdout)
+    check("frames=2, max=16.5 ms" in r.stdout, "automatic longshot_frames.csv was not read", r.stdout)
+
+    # 3b) RX_VK_FRAME_LOG in the log folder is found automatically when no longshot_frames.csv is present.
+    auto_env_dir = tmp / "auto_env"
+    write_case(auto_env_dir, *make_log(lazy=True, copied_mb=120.0))
+    (auto_env_dir / "RX_VK_FRAME_LOG").write_text(
+        "frame,time_s,frametime_ms\n0,0.0,16.0\n1,0.016,60.0\n", encoding="utf-8")
+    r = run([auto_env_dir, "--baseline", baseline])
+    check(r.returncode == 1, "automatic RX_VK_FRAME_LOG with 60 ms frame should exit 1", r.stdout + r.stderr)
+    check(statuses(r.stdout).get(9) == "FAIL", "automatic RX_VK_FRAME_LOG should fail criterion 9", r.stdout)
+    check("RX_VK_FRAME_LOG" in r.stdout, "automatic RX_VK_FRAME_LOG was not read", r.stdout)
 
     # 4) A Series X run checks in-place pools and B7 baseline comparison.
     x_dir = tmp / "seriesx"
@@ -260,6 +321,45 @@ with tempfile.TemporaryDirectory() as tmp:
     st = statuses(r.stdout)
     for n in (1, 2, 3, 4, 6, 8, 9, 10):
         check(st.get(n) == "FAIL", "criterion %d should FAIL, got %s" % (n, st.get(n)), r.stdout)
+
+    # 5a) Compact JSON report has criteria statuses, measurements, peaks and failure reasons.
+    r = run([bad_dir, "--baseline", baseline, "--frame-times", bad_frames, "--json"])
+    check(r.returncode == 1, "bad JSON run should exit 1", r.stdout + r.stderr)
+    check(r.stdout.count("\n") == 1 and r.stdout.endswith("\n"), "JSON report should be one compact line", r.stdout)
+    report = json.loads(r.stdout)
+    check(report["version"] == 1 and report["console"] == "Series S", "JSON header mismatch", r.stdout)
+    status_by_num = {c["num"]: c["status"] for c in report["criteria"]}
+    check(status_by_num.get(9) == "FAIL" and status_by_num.get(7) == "N/A",
+          "JSON criteria statuses mismatch", r.stdout)
+    check(report["summary"] == {"pass": 1, "fail": 8, "no_data": 0, "na": 1},
+          "JSON summary mismatch", r.stdout)
+    check(report["measurements"].get("B6", {}).get("pipelines") == 100,
+          "JSON measurements missing B6", r.stdout)
+    peaks = report["peaks"]
+    check(peaks["memory_mb"] == 5024 and peaks["copied_pools_mb"] == 300.0,
+          "JSON peak memory or copied pools mismatch", r.stdout)
+    check(peaks["copied_pools_peak_mb"] == 300.0 and peaks["frame_time_ms"] == 60.0,
+          "JSON copied peak or frame time mismatch", r.stdout)
+    check(peaks["storage_snapshot_ms"] == 9.0 and peaks["pools_opened_in_place_ms"] == 7.0,
+          "JSON startup peaks mismatch", r.stdout)
+    check(peaks["startup_hitch_ms"] == 16.0 and peaks["pipeline_wait_ms"] == 25.0,
+          "JSON hitch or pipeline wait peak mismatch", r.stdout)
+    check(peaks["pipeline_oldest_wait_ms"] == 120.0 and peaks["slow_frame_ms"] == 51.0,
+          "JSON oldest wait or slow frame peak mismatch", r.stdout)
+    failed_nums = {f["criterion"] for f in report["failures"]}
+    check(failed_nums == {1, 2, 3, 4, 6, 8, 9, 10}, "JSON failure criteria mismatch", r.stdout)
+    c9_fail = [f for f in report["failures"] if f["criterion"] == 9][0]
+    check(any("max=60.0 ms" in x and "limit 50" in x for x in c9_fail["reasons"]),
+          "JSON criterion 9 failure reason missing", r.stdout)
+    check(all(f["reasons"] for f in report["failures"]), "JSON failure has no reasons", r.stdout)
+
+    r = run([lazy_dir, "--baseline", baseline, "--json"])
+    check(r.returncode == 0, "lazy JSON run should exit 0", r.stdout + r.stderr)
+    report = json.loads(r.stdout)
+    check(report["failures"] == [], "passing JSON report should have no failures", r.stdout)
+    check({c["num"]: c["status"] for c in report["criteria"]}.get(9) == "NO DATA",
+          "JSON criterion 9 should be NO DATA without frame CSV", r.stdout)
+    check(report["peaks"]["frame_time_ms"] is None, "JSON frame peak should be null without CSV", r.stdout)
 
     # 6) Missing baseline keeps relative criteria as NO DATA, not a false PASS.
     r = run([lazy_dir, "--frame-times", frames])

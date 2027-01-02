@@ -30,6 +30,73 @@ def block(text, marker):
     return text[start:end]
 
 
+LOCK_FREE_FORBIDDEN = (
+    "std::mutex", "std::lock_guard", "std::unique_lock", "std::shared_lock", "std::recursive_mutex",
+    "std::condition_variable", "EnterCriticalSection", "AcquireSRWLock", "WaitOnAddress",
+    "new ", "malloc(", "calloc(", "realloc(", "free(", "std::string", "std::vector", "winrt::",
+    "hos_log(", "logf(", "printf(", "snprintf(", "fopen(",
+)
+
+
+def assert_lock_free(name, text):
+    for gone in LOCK_FREE_FORBIDDEN:
+        assert gone not in text, "%s must stay lock-free: found %r" % (name, gone)
+
+
+def assert_relaxed_loads(text, names):
+    for name in names:
+        assert "%s.load(std::memory_order_relaxed)" % name in text, name
+
+
+def assert_relaxed_stores(text, names):
+    for name in names:
+        assert re.search(r"%s\.store\([^;]*std::memory_order_relaxed" % name, text, re.S), name
+
+
+def crash_snapshot_contract(launcher, veh):
+    # (both crash paths read only atomic snapshots, with no locks, allocation or logging)
+    uwp_header = (ROOT / "host/uwp/uwp_platform.h").read_text(encoding="utf-8")
+    assert "uint64_t used_mb, limit_mb, own_mb;" in uwp_header
+    assert "int32_t level, making, waiting;" in uwp_header
+    assert "void (*memory_snapshot)(LongshotUwpMemorySnapshot *out);" in uwp_header
+    assert "const lx::CrashMemorySnapshot snap = lx::platform_crash_memory();" in veh
+    assert "snap.making, snap.waiting" in veh
+    assert "using RendererMemorySnapshot = void (*)(uint64_t*, uint64_t*, int32_t*, int32_t*, int32_t*);" in launcher
+    assert "std::atomic<RendererMemorySnapshot> g_renderer_snapshot{nullptr};" in launcher
+    refresh = block(launcher, "void refresh_crash_memory(")
+    assert "g_renderer_snapshot.load(std::memory_order_relaxed)" in refresh
+    assert "snapshot(nullptr, &limit, &level, &making, &waiting)" in refresh
+    assert "lx::platform_crash_memory_update(used_mb, limit, own_mb, level, making, waiting)" in refresh
+    watch = block(launcher, "void watch_code(")
+    assert 'proc_address(r, "longshot_d3d12_memory_snapshot")' in watch
+    assert "g_renderer_snapshot.store(snap, std::memory_order_relaxed)" in watch
+
+    platform = (ROOT / "xbox/app/platform.cpp").read_text(encoding="utf-8")
+    assert "std::atomic<uint64_t> g_crash_used_mb{0}, g_crash_limit_mb{0}, g_crash_own_mb{0};" in platform
+    assert "std::atomic<int32_t> g_crash_level{0}, g_crash_making{0}, g_crash_waiting{0};" in platform
+    platform_snap = block(platform, "void crash_memory_snapshot(")
+    assert_lock_free("crash_memory_snapshot", platform_snap)
+    assert_relaxed_loads(platform_snap, ("g_crash_used_mb", "g_crash_limit_mb", "g_crash_own_mb",
+                                         "g_crash_level", "g_crash_making", "g_crash_waiting"))
+    platform_update = block(platform, "void platform_crash_memory_update(")
+    assert_lock_free("platform_crash_memory_update", platform_update)
+    assert_relaxed_stores(platform_update, ("g_crash_used_mb", "g_crash_limit_mb", "g_crash_own_mb",
+                                            "g_crash_level", "g_crash_making", "g_crash_waiting"))
+    assert "g_table.memory_snapshot = crash_memory_snapshot;" in platform
+    platform_get = block(platform, "CrashMemorySnapshot platform_crash_memory()")
+    assert_lock_free("platform_crash_memory", platform_get)
+    assert "crash_memory_snapshot(&out);" in platform_get and "return out;" in platform_get
+
+    texture = (ROOT / "gpu/d3d12/d3d_texture.cpp").read_text(encoding="utf-8")
+    assert "std::atomic<uint64_t> crash_used_mb{0}, crash_limit_mb{0};" in texture
+    assert "std::atomic<int32_t> crash_level{0}, crash_making{0}, crash_waiting{0};" in texture
+    names = ("crash_used_mb", "crash_limit_mb", "crash_level", "crash_making", "crash_waiting")
+    renderer_snap = block(texture, "void longshot_d3d12_memory_snapshot(")
+    assert_lock_free("longshot_d3d12_memory_snapshot", renderer_snap)
+    assert_relaxed_loads(renderer_snap, names)
+    assert_relaxed_stores(block(texture, "int hard_limit_level("), names)
+
+
 def source_contract():
     # (the launcher's crash line in its fixed buffer: the longest module name and every numeric field at its largest value)
     launcher = (ROOT / "xbox/app/launcher.cpp").read_text(encoding="utf-8")
@@ -64,6 +131,12 @@ def source_contract():
                  'CRASH: guest backtrace: lr %#llx',
                  'CRASH: [x%d+%#05x] %016llx %016llx %016llx %016llx'):
         assert line in report, line
+    host_line = ('CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx mem %llu/%llu MB level %d, '
+                 '%d making, %d waiting')
+    assert host_line in report, "host crash line must include memory level and making/waiting fields"
+    assert 'LongshotUwpMemorySnapshot snap = {0, 0, 0, 0, 0, 0};' in report
+    assert 'if (have_snap) hos_uwp->memory_snapshot(&snap);' in report
+    assert '(int)snap.making, (int)snap.waiting' in report, "host crash line must pass making/waiting counts"
     fatal = block(threads, "void hos_fatal(")
     assert fatal.index("hos_crash_record_fatal(") < fatal.index("vsnprintf(")
     assert "hos_log_flush();" in report and "log_flush();" in fatal
@@ -73,6 +146,8 @@ def source_contract():
     for gone in ("hos_log(", "printf(", "malloc(", "fopen(", "open(", "process_vm_readv"):
         assert gone not in writer, gone
     assert "process_vm_readv" not in record, "the game reads no memory of its own with it: the seccomp filter refuses it"
+    crash_snapshot_contract(launcher, veh)
+
     renderer = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     replay = block(renderer, "[[noreturn]] void replay_fatal(const char* why) {")   # (the definition, not its declaration)
     assert replay.index('logf("vk: FATAL:') < replay.index("std::_Exit(3)")
