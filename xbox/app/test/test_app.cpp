@@ -84,10 +84,10 @@ static std::string profile_env(const lx::Profile& p, const std::string& name) {
     return {};
 }
 
-// The text of a version 4, level L, mask 7 QR code without errors, read as a phone does: the squares in their zigzag, unmasked
-static std::string read_qr() {
-    constexpr int n = lx::kQrSize;
-    auto fixed = [](int x, int y) {   // (the three corners with the format beside them, the timing lines, the alignment square)
+// The text of a version 4 or 5, level L, mask 7 QR code without errors, read as a phone does: the squares in their zigzag, unmasked
+static std::string read_qr(bool nightly) {
+    const int n = lx::qr_size(nightly);
+    auto fixed = [n](int x, int y) {   // (the three corners with the format beside them, the timing lines, the alignment square)
         return (x < 9 && y < 9) || (x >= n - 8 && y < 9) || (x < 9 && y >= n - 8) || x == 6 || y == 6 ||
                (x >= n - 9 && x <= n - 5 && y >= n - 9 && y <= n - 5);
     };
@@ -98,7 +98,7 @@ static std::string read_qr() {
         for (int i = 0; i < n; ++i)
             for (int x : {right, right - 1}) {
                 const int y = up ? n - 1 - i : i;
-                if (!fixed(x, y)) bits.push_back(int(lx::qr_dark(x, y)) ^ int(((x + y) % 2 + x * y % 3) % 2 == 0));
+                if (!fixed(x, y)) bits.push_back(int(lx::qr_dark(nightly, x, y)) ^ int(((x + y) % 2 + x * y % 3) % 2 == 0));
             }
     }
     auto take = [&, at = size_t(0)](int count) mutable {
@@ -174,7 +174,7 @@ static void test_app_type() {
 
 // The Update row: GitHub's answer, a module that is whole, and what A does
 static void test_update() {
-    CHECK(read_qr() == lx::kDownload, "the QR code on the page is the newest package's link");
+    CHECK(read_qr(false) == lx::kDownload && read_qr(true) == lx::kNightlyDownload, "the QR codes on the page are the newest packages' links");
     CHECK(lx::newer("v4.0.46.0", "v4.0.45.0") && lx::newer("v4.0.100.0", "v4.0.99.0") && lx::newer("xbox-v4.1", "v4.0.99.9"),
           "a later version is newer, by its numbers and not its letters");
     CHECK(!lx::newer("v4.0.45.0", "v4.0.45.0") && !lx::newer("xbox-v4.0.45", "v4.0.45.0") && !lx::newer("v4.0.44.0", "v4.0.45.0"),
@@ -197,6 +197,21 @@ static void test_update() {
     CHECK(lx::newest_release(R"({"tag_name":"pc-v9.0.0"})").version.empty() && lx::newest_release("").version.empty() &&
               lx::newest_release(R"({"message":"API rate limit exceeded"})").version.empty(),
           "another kind of release, no answer and a refusal are no version");
+
+    // a nightly is told of the newest nightly, and a stable of the newest stable
+    CHECK(lx::is_nightly("v4.5.1.220") && !lx::is_nightly("v4.5.2.0") && !lx::is_nightly("v4.5.2") && !lx::is_nightly(""), "a nightly by its fourth number");
+    CHECK(lx::newest_url("v4.5.1.220") == std::string(lx::kNewestNightly) && lx::newest_url("v4.5.2.0") == std::string(lx::kNewestRelease) &&
+              lx::newest_url("") == std::string(lx::kNewestRelease), "each asks about its own");
+    const std::string nightly = R"j({"tag_name":"xbox-nightly","name":"Nightly, a test build (v4.5.2.221)","assets":[{"name":"Longshot.msix",
+      "browser_download_url":"https://github.com/Yeetbot159/Yeetshot/releases/download/xbox-nightly/Longshot.msix"}],"body":"(v9.9.9.9)"})j";
+    const lx::Release night = lx::newest_release(nightly);
+    CHECK(night.version == "v4.5.2.221" && night.ready, "the nightly's version is its title's, as its tag names none");
+    CHECK(lx::update_step("v4.5.1.220", night, lx::Game::current) == lx::UpdateStep::install &&
+              lx::update_step("v4.5.2.221", night, lx::Game::current) == lx::UpdateStep::nothing, "an older nightly is told of it, and itself is not");
+    CHECK(lx::newest_release(R"j({"tag_name":"xbox-nightly","name":"Nightly"})j").version.empty() &&
+              lx::newest_release(R"j({"tag_name":"xbox-nightly","name":") (v"})j").version.empty() &&
+              !lx::newest_release(R"j({"tag_name":"xbox-nightly","name":"Nightly (v4.5.2.221)","assets":[]})j").ready,
+          "a title with no version, and a nightly whose package is being changed");
 
     const fs::path dir = fs::temp_directory_path() / "longshot-update", module = dir / "longshot_game.dll";
     fs::remove_all(dir);
@@ -1389,6 +1404,13 @@ int main() {
         CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("v4.0.39.0") != std::string::npos &&
                   lx::old_module_note("", "v4.0.43.0").find("choose Update") != std::string::npos,
               "an older version's module is, with what to press");
+        // (issue 89: a game built by 4.3.0 in an app of 4.4.0 closed each time the save was loaded, which the player took for a broken save)
+        const std::string ask = lx::play_old_module("v4.3.0.180", "v4.5.3.0");
+        CHECK(ask.find("v4.3.0.180") != std::string::npos && ask.find("press Update") != std::string::npos && ask.find("press Play again") != std::string::npos &&
+                  ask.find("saves") != std::string::npos,
+              "Play asks once before it starts a game another version built, and says what to press");
+        CHECK(!lx::play_old_module("", "v4.5.3.0").empty(), "one of an app before 4.0.43 too");
+        CHECK(lx::play_old_module("v4.5.3.0", "v4.5.3.0").empty() && lx::play_old_module("v4.3.0.180", "").empty(), "this version's own game starts at once");
     }
     CHECK(lx::shader_cache_folder(drive) == drive / "cache" && lx::shader_cache_folder("S:/state").string().find("WindowsApps") == std::string::npos,
           "the shader cache is in the app's own folder");

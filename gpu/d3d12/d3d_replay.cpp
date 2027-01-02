@@ -12,6 +12,7 @@
 //    render conditions are read and written in stream order, as the Vulkan back end does (the game gates clears with them).
 #include "d3d_draw.h"
 #include "d3d_occlusion.h"
+#include "d3d_bare_draw.h"
 #include "d3d_clear_rect.h"
 #include "d3d_stall.h"
 #include "d3d_ir_waiting.h"
@@ -678,6 +679,7 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
                                                      : Attachment{},
                 q.unmade[i] = i < s->n && s->color[i] && !q.color[i].t ? light_image(s->color[i]) : LightImage{};
             q.depth = s->depth ? target_view(target_for(s->depth), s->has_dview ? &s->dview : nullptr) : Attachment{};
+            q.s.no_targets = binds_no_target(*s);
             if (draw_log_on()) {
                 std::string line = "d3d12: targets:";
                 char b[160];

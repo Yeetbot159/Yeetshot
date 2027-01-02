@@ -55,7 +55,7 @@ with the controller (D-pad, A):
 | Launcher language (Advanced tab) | The launcher's own language (`launcher_language=` in `launcher.ini`); **As the console** follows the console's. Its words are in `xbox/app/launcher_words_table.h`; what has no line there is shown in English |
 | What's new (a tab) | What each version brought: `xbox/app/whats_new.h`, a line for each release beside `xbox/RELEASE.md` |
 | Share pipelines (Advanced tab) | Writes the pipelines your game asked for into `Longshot\pipelines_to_share.txt`, to attach to a comment of [issue 60](https://github.com/Yeetbot159/Yeetshot/issues/60): the next nightly's Precompile makes them for everybody |
-| Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS. Pressed before Precompile, on a console that keeps no pipelines, it asks once whether to go on without it |
+| Play | Loads `longshot_game.dll` from the chosen Build storage and starts the game with the selected ROMFS. Pressed before Precompile, on a console that keeps no pipelines, it asks once whether to go on without it; so it does when another version of the app built the game |
 
 The bar at the bottom of the screen shows how far the long waits are: the optimiser's steps, with the files or GB done, the
 build's files, and after Play the time until the game's first picture.

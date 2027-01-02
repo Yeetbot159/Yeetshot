@@ -56,6 +56,7 @@
 #define ZSTD_STATIC_LINKING_ONLY
 #include "zstd.h"
 #include "zstd_errors.h"
+#include "heapdef.h"   /* (YeetShot) the heap sizes an optimised ROMFS cut too far */
 
 #define ZS_STREAMS 64   /* stream objects decoding on the host at once (the game has a few decode threads) */
 #define ZS_DICTS 64     /* libzstd DDicts kept for the game's */
@@ -421,6 +422,10 @@ int hos_zstd_frames(Ctx *c) {
     const int away = (room >= ZSTD_BLOCKSIZE_MAX || n >= ZSTD_BLOCKSIZE_MAX) && hos_vcore_away();
     const size_t r = d ? ZSTD_decompress_usingDDict(z, GP(dst), room, GP(src), n, d->dd)
                        : ZSTD_decompress_usingDict(z, GP(dst), room, GP(src), n, NULL, 0);
+    if (!ZSTD_isError(r)) {
+        const uint32_t had = hos_heapdef_restore((uint8_t *)GP(dst), r);
+        if (had) hos_log("zstd: the heap sizes: " HOS_HEAPDEF_POOL " had %u MB, has its %u again", had >> 10, HOS_HEAPDEF_KB >> 10);
+    }
     HOS_WRITTEN(GP(dst), room);   /* (the whole room: libzstd may keep literals in its far end while it decodes) */
     if (away) hos_vcore_back();
     zs_lock();
