@@ -24,7 +24,7 @@ from the game.
 | White ground, black shades and flashes, things and textures missing with the memory full (issues 83 and 90) | Three causes fixed in 4.5.0 (log, 2 January); not seen on a console | The testers run Precompile and play. Lines: `is held without its`, `too large to be made again now are kept`, `large pipelines wait for memory`, `is not there: it reads as all of the light`, `no room for a render target` |
 | Recording gameplay in the game (the owner, 2 January) | The launcher asks the console whether an app may encode video (log, 2 January) | The line `recording:` of a `launcher.log` of 4.5.2 or its nightlies |
 | Issue 90: closes while talking in the castle (Series X) | The game's code reads off a null pointer (211); an `abort()` in 210. Cause not known | A crash report of 4.5.0 |
-| Precompile takes longer with each shared list (the owner, 2 January) | Three quarters of the draws' step was waiting behind single slow pipelines; fixed in 4.5.1 (log), not measured on a console | The seconds in `pipelines of draws made for the game to take in` of a nightly's log beside the same player's before. The slow ones by name: `pipeline (a draw's) took` |
+| Precompile takes longer with each shared list (the owner, 2 January) | Three quarters of the draws' step was waiting behind single slow pipelines; fixed in 4.5.1 (log), not measured on a console. After it: the shaders' step makes only the variants the game draws with, about a quarter fewer by estimate (newest log entry) | The seconds in `pipelines of draws made for the game to take in` of a nightly's log beside the same player's before. The slow ones by name: `pipeline (a draw's) took` |
 | Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `the 3D scene was black for ... ms` (new, `FlashWatch`) names what was left out before and in a flash; `no room for a render target` should be rare |
 | Issue 89: closes near Hyrule Castle after an update (Series S) | Each update dropped the shader cache, and waiting shaders held memory without limit; both changed, newest log entry. Not seen on a console | The player presses Update, then Precompile. The log lines `MB in use of` (now with the waiting shaders' MB) and `the program cache:` |
 | White haze, everything overexposed (the owner's photo, Kokiri Forest) | A cause fixed: the fog's light probes read 0 outside their pool's part; newest log entry | The owner says whether it is gone; the log line `a shader reads on from` |
@@ -81,6 +81,14 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Precompile made the wrong variants: 1,353 of the 12,623 draws players noted were skipped, and most of a skinned model's work was for nothing.** A program's key holds its draw's vertex formats, which the shader list does not say, so
+    Precompile guesses them. It tried attributes 1 and 2 packed only where a stage reads **both**: 71 programs read one, and 7 of those alone are 1,173 draws (models with bones, no attribute 2). And it made four to six variants of each model with
+    bones, of which play takes one. Now the variants go by what the stage reads (`gpu/d3d12/d3d_prepare_variants.h`): **12,185 of 12,255** noted draws are of programs always made, the other 70 of ones made because they were noted or
+    shared (`draws_wanted`). **Estimated** from the share of skinned models in the noted draws: some 49,000 translations where there were 69,445, so a first Precompile's 38 to 41 minutes for the shaders get about a quarter shorter. Not measured on a console.
+  - **How it was found:** `graphics_key` only multiplies by odd numbers and mixes in the formats, so a noted draw's key can be undone into the sum of its two shaders, which the Vulkan lists name. `tests/test_d3d12_variants.py` does that with the
+    committed lists and fails when they hold draws Precompile would not make: run it after taking in new ones. The earlier guess here, pairs the shader list has not, was wrong.
+  - `longshot_d3d12_prepared.bin` has a new layout: the next Precompile reads the whole list once more (30 to 50 s, all else kept), and does so again whenever a noted or shared program is missing that it did not know of.
+  - **Next log:** `programs of the draws noted and shared have no shaders yet` (should be near 150, mesh ones and integer targets), and `whose shaders are not made yet` of the draws' step (was 861 to 1,289). The shader stamp is unchanged.
 - **Recording the game from inside the game** (the owner asked whether it is possible): **not known**. Neither Microsoft's pages nor anyone's project says whether an app on an Xbox may use a video
     encoder; the system's recorder for apps (`AppRecordingManager`) is documented for desktops, and its GDK sister for development kits only. So the launcher asks the console, once for each version, and each start's `launcher.log` has the line
     `recording: H.264 encoders ...; the system's own recorder: ...` (`recording_probe.h`). With an encoder there: take the finished picture before Present on the GPU (NV12, 1280x720, 30 a second), the sound from the mixer, write through Media
@@ -136,8 +144,7 @@ from the game.
   waited (`large pipelines wait for memory`), often with `0 shaders and pipelines being made`. 13.0 million draws were left out with `its pipeline is being made`. Letting 7,830 go gave back
   107 MB, 14 KB each. Now those of more than 32 KB stay (`warm_large`, `d3d_warm.h`); 256 at a time go only 48 MB past the limit (`pressure_large_go`). Test: `test_d3d12_warm.py`.
   **Not run on a console.** In the next log: `too large to be made again now are kept` says how many, and far fewer should wait. What was never precompiled still waits.
-  - **Open:** 1,289 of the 8,800 listed draws are skipped by Precompile (`whose shaders are not made yet`): programs the game pairs in play, which the list of the game's shaders has not as
-    a pair. Their stages' keys would have to be noted and shared beside the state.
+  - ~~Open: 1,289 of the 8,800 listed draws are skipped~~: the variants, see the newest entry.
   - **Open:** 840,901 draws had `no target`: see the next entry, whose fix is for them.
 - **Over-bright ground, black shades and black flashes near the memory limit** (issues 83 and 90; the owner's video and photo). Cause, from both logs: the screen's own images
   found no room. The game's ambient occlusion (R8, 640x360 and 320x180) was `not bound: no render target of it`, which reads 0, no ambient light at all: black shades, and the

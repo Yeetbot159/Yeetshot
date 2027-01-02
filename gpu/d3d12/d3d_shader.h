@@ -9,6 +9,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <unordered_set>   // stamp:
 #include <vector>
 
 // (Eden's headers before windows.h, whose macros name some of its identifiers)
@@ -195,7 +196,7 @@ uint64_t drawn_key(const StageHead& vs, const StageHead* fs, const uint32_t vatt
 enum class Prepared {
     kQueued,      // translated: its back half on a worker (*out), kept in the program cache once whole
     kKept,        // the cache has its key, or this run's draws have it
-    kNoVariant,   // the variant asked for reads nothing the plain one does not (no attribute 6, or 7, read; not both 1 and 2
+    kNoVariant,   // the variant asked for reads nothing the plain one does not (no attribute 6, or 7, read; neither 1 nor 2
                   // for kPrepareSnorm; a compute or mesh program)
     kFailed,      // a stage does not parse, or its front end fails with nothing bound: left to play
     kAsksState,   // it asks whether a constant-buffer word holds a storage buffer's address, which only a draw's state answers
@@ -214,8 +215,11 @@ bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]);
 /// (prepare_attributes); each texture as its stage reads it, which still_valid
 /// checks at play; for a compute stage, c0's uniform and storage buffer tables as its control section lays them out, which
 /// hold buffers' addresses in play; a mesh program with no per-primitive map, as the game's list has them. kQueued: *out's
-/// back half is on a worker, kept in the cache once whole; let it go once program_made says so. *key: its key, when it has one
-Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key = nullptr);
+/// back half is on a worker, kept in the cache once whole; let it go once program_made says so. *key: its key, when it has one.
+/// only: kNoVariant for a key that is not among them
+Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key = nullptr, const std::unordered_set<uint64_t>* only = nullptr);   // stamp: Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key = nullptr);
+/// The generic vertex attributes a vertex stage reads, as its header says: a bit each
+uint32_t stage_reads(const PrepareStage& s);   // stamp:
 
 template <class D>
 uint32_t handle_of(const State& s, const Stage& st, const D& d, uint32_t k) {

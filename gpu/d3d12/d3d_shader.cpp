@@ -2676,7 +2676,7 @@ void memo_counts(int64_t out[4]) {
 bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]) {
     const int bones = inputs & 3;
     const bool snorm = (inputs & kPrepareSnorm) != 0;
-    if ((bones >= 1 && !(reads >> 6 & 1)) || (bones >= 2 && !(reads >> 7 & 1)) || (snorm && (reads & 6u) != 6u)) return false;
+    if ((bones >= 1 && !(reads >> 6 & 1)) || (bones >= 2 && !(reads >> 7 & 1)) || (snorm && !(reads & 6u))) return false;   // stamp:     if ((bones >= 1 && !(reads >> 6 & 1)) || (bones >= 2 && !(reads >> 7 & 1)) || (snorm && (reads & 6u) != 6u)) return false;
     for (int i = 0; i < 16; i++) vattr[i] = 0;
     nvn_va_st a{};
     static_assert(sizeof a == sizeof vattr[0], "a vertex attribute's word");
@@ -2693,7 +2693,7 @@ bool prepare_attributes(int inputs, uint32_t reads, uint32_t vattr[16]) {
     return true;
 }
 
-Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out) {
+Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out, const std::unordered_set<uint64_t>* only) {   // stamp: Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::unique_ptr<Program>* out, uint64_t* key_out) {
     // (each stage by its NVN stage, its code area as far as its control section says: what read_code reads of a draw's)
     const PrepareStage* by[8]{};
     uint32_t ends[8]{};
@@ -2744,6 +2744,7 @@ Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::
                          : mesh  ? mesh_key(by[6] ? &head[6] : nullptr, head[7], fs_head, nullptr, float_outputs)
                                  : graphics_key(head[0], fs_head, vattr, float_outputs);
     if (key_out) *key_out = key;
+    if (only && !only->count(key)) return Prepared::kNoVariant;   // stamp:
     {
         std::lock_guard<std::mutex> lk(shader_mu);
         if (programs.count(key)) return Prepared::kKept;   // (this run's draws translated it, or read it in)
@@ -2783,6 +2784,17 @@ Prepared prepare_program(const PrepareStage* stages, size_t n, int inputs, std::
     return Prepared::kQueued;
 }
 
+uint32_t stage_reads(const PrepareStage& s) {   // stamp:
+    Code c;   // stamp:
+    if (s.code_bytes < sizeof c.sph) return 0;   // stamp:
+    std::memcpy(c.sph, s.code, sizeof c.sph);   // stamp:
+    uint32_t reads = 0;   // stamp:
+    for (size_t g = 0; g < 16; g++) {   // stamp:
+        const auto used = header_of(c).vtg.InputGeneric(g);   // stamp:
+        if (used[0] || used[1] || used[2] || used[3]) reads |= 1u << g;   // stamp:
+    }   // stamp:
+    return reads;   // stamp:
+}   // stamp:
 bool stage_head(const PrepareStage& s, StageHead* out) {   // stamp:
     uint32_t end = 0, len = 0;   // stamp:
     uint16_t st = 0;   // stamp:

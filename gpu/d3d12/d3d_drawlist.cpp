@@ -335,6 +335,17 @@ void draw_note(uint64_t program, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
     if (notes_open || notes_read(false)) notes.add(s);
 }
 
+std::unordered_set<uint64_t> draws_wanted() {
+    std::unordered_set<uint64_t> out;
+    if (!draws_minutes()) return out;
+    for (const DrawState& s : shared_read()) out.insert(s.program);
+    std::lock_guard<std::mutex> g(notes_mu);
+    if (notes_read(true))
+        for (const DrawState& s : notes.states()) out.insert(s.program);
+    (void)notes_read(false);   // (their states are not kept: 14 MB)
+    return out;
+}
+
 PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     using Clock = std::chrono::steady_clock;
     const auto seconds_since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };

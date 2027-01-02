@@ -15,7 +15,8 @@ inline const std::vector<Version>& whats_new() {
     static const std::vector<Version> all = {
         {"4.5.2", "January 2027", "The launcher in your language, and this tab",
          {"The launcher speaks German, Spanish, French, Italian, Polish and Brazilian Portuguese: Advanced tab, Launcher language. At first it follows the console.",
-          "This tab: what each version brought."}},
+          "This tab: what each version brought.",
+          "Precompile makes the shaders of about one in ten shared pipelines that it used to skip, and no longer those the game never uses. Run it once more."}},
         {"4.5.1", "2 January 2027", "The build's last step, and a quicker Precompile",
          {"The linker, the last long step of Build and Update, should no longer stand still for good. If it does, the next one starts by itself after about two minutes.",
           "A file the linker could not open no longer makes YeetShot compile all 623 files again.",
