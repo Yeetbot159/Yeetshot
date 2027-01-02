@@ -2204,7 +2204,7 @@ int main(int argc, char** argv) {
             Commands c;
             nvn_p_set_rt rt{};
             rt.n = 1, rt.color[0] = &t;
-            c.add(NOP_SET_RT, rt);
+            c.add(NOP_SET_RT, rt), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 0, 0});   // (all of it: a clear keeps to the scissor)
             c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {r_ / 255.0f, g_ / 255.0f, b_ / 255.0f, 1.0f}});
             c.end();
             const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
