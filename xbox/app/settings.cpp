@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include "launcher_words.h"
+
 #include <cstdlib>
 #include <sstream>
 
@@ -113,6 +115,10 @@ AppSettings parse_settings(const std::string& ini) {
             for (const Language& l : game_languages())
                 if (line.substr(14) == l.code) s.game_language = l.code;
         }
+        else if (line.rfind("launcher_language=", 0) == 0) {
+            for (const LauncherLanguage& l : kLauncherLanguages)
+                if (line.substr(18) == l.code) s.launcher_language = l.code;
+        }
         else if (line.rfind("overlay=", 0) == 0) {
             const std::string v = line.substr(8);
             if (v == "off" || v == "fps" || v == "full") s.overlay = v;
@@ -171,6 +177,7 @@ std::string format_settings(const AppSettings& s) {
     if (s.occlusion_queries != d.occlusion_queries) out += std::string("occlusion_queries=") + (s.occlusion_queries ? "1\n" : "0\n");
     if (s.vram_log != d.vram_log) out += std::string("vram_log=") + (s.vram_log ? "1\n" : "0\n");
     if (!s.game_language.empty()) out += "game_language=" + s.game_language + "\n";
+    if (!s.launcher_language.empty()) out += "launcher_language=" + s.launcher_language + "\n";
     if (!s.overlay.empty()) out += "overlay=" + s.overlay + "\n";
     if (!s.upscaler.empty()) out += "upscaler=" + s.upscaler + "\n";
     if (!s.frame_generation.empty()) out += "frame_generation=" + s.frame_generation + "\n";

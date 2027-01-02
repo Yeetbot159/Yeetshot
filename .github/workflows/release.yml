@@ -26,6 +26,7 @@ concurrency:
 jobs:
   # (the night's: only when there is something the last nightly has not, and no release of this version yet)
   look:
+    if: github.repository == 'Yeetbot159/Yeetshot'   # (a fork has no signing key: its nights would only fail. After BloodShot)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -69,7 +70,7 @@ jobs:
 
   # (a release made on the web page is public before its files are: it says so meanwhile (issue 20). The last step puts the notes there)
   waiting:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.repository == 'Yeetbot159/Yeetshot' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true

@@ -1282,6 +1282,7 @@ int main() {
         custom.vram_log = true;
         custom.build_storage = "internal";
         custom.log_storage = "internal";
+        custom.launcher_language = "pl";
         const lx::AppSettings parsed = lx::parse_settings(lx::format_settings(custom));
         CHECK(parsed.output_res == "1536x864" && parsed.shadow_res == 512 && parsed.rt_pool_mb == 768 &&
                   parsed.vram_budget_mb == 512 &&
@@ -1289,7 +1290,7 @@ int main() {
                   parsed.max_vol_depth == 64 && parsed.hard_limit_mb == 4800 && parsed.skip_title && parsed.skip_movies &&
                   !parsed.reclaim_zero && !parsed.split_sparse && parsed.occlusion_queries && parsed.ground_tiles && parsed.vram_log &&
                   parsed.build_storage == "internal" &&
-                  parsed.log_storage == "internal",
+                  parsed.log_storage == "internal" && parsed.launcher_language == "pl",
               "launcher.ini round-trips all Graphics and Advanced tuning settings");
         lx::AppSettings reset = parsed;
         lx::reset_tuning_defaults(reset);
@@ -1299,7 +1300,7 @@ int main() {
                   reset.max_vol_dim == 128 && reset.max_vol_depth == 0 && reset.reclaim_zero &&
                   reset.split_sparse && !reset.occlusion_queries && !reset.ground_tiles && !reset.skip_movies && !reset.vram_log &&
                   reset.build_storage == "internal" &&
-                  reset.log_storage == "internal",
+                  reset.log_storage == "internal" && reset.launcher_language == "pl",
               "reset_tuning_defaults restores the verified <5 GB Series S profile without losing mode/renderer");
         CHECK(lx::log_folder("E:/", "Q:/LocalState", "external") == fs::path("E:/") / "Longshot" &&
                   lx::log_folder("E:/", "Q:/LocalState", "internal") == fs::path("Q:/LocalState") / "Longshot" &&

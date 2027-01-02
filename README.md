@@ -225,11 +225,16 @@ The defaults are chosen for 5 GB. Change one thing at a time. **Y** puts them al
 
 | Row | Default | What it does |
 |---|---|---|
+| **Launcher language** | As the console | The language of the launcher itself: English, German, Spanish, French, Italian, Polish or Brazilian Portuguese. The log files and most messages of a build stay English, so that a report can be read |
 | **Split sparse** | On | Takes memory only for the parts of the game's large pools that are used |
 | **Zero reclaim** | On | Gives empty memory back when an area loads |
 | **Rumble** | On | The controller's vibration. Off saves a little memory and CPU time |
 | **VRAM log** | Off | Writes what the graphics memory is used for into the log |
 | **Reset defaults** | | Puts the Graphics and Advanced tabs back. Your folders and Mode stay |
+
+### What's new tab
+
+What each version brought and fixed, the newest first. It needs no network.
 
 ### The two modes
 
@@ -472,6 +477,11 @@ exists thanks to the work of many people:
 - **nyannoying**: the Direct3D 12 back end, first written in Longshot's
   [#2040](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/2040) (`feat/d3d12-renderer`); this fork
   ported it onto `main` and onto the console.
+- **[brushesm](https://github.com/brushesm)**: some 25 pull requests for the console's Direct3D 12 renderer and its checks: occlusion
+  culling, the game's indirect draws, clears and copies as the game asks for them, ground tiles kept in the game's memory, texture
+  packs, the mods' output effects, the trigger motors' rumble, sharper textures with the upscalers, and the checks on GitHub.
+- **[disgustingusting-web](https://github.com/disgustingusting-web/BloodShot)** (BloodShot, a fork of YeetShot): tests and logs from a
+  Series S, and the release workflows' guard for forks.
 - **Mesa**: **Dozen** (Vulkan on Direct3D 12), which a Vulkan console package carries, and
   **`spirv_to_dxil`**, the SPIR-V to DXIL compiler the Direct3D 12 back end loads at run time (MIT; its DLL and interface
   headers in [`third_party/mesa-spirv-to-dxil`](third_party/mesa-spirv-to-dxil)).

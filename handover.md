@@ -80,6 +80,14 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **The launcher in the player's language, and a What's new tab** (the owner). Advanced tab, **Launcher language**: as the console, or one of 7 (`launcher_language=`). The words are in
+    `xbox/app/launcher_words_table.h` and are looked up **as they are drawn** (`tr()` in `launcher.cpp`, `launcher_words.h`), so the code keeps its English and a text with no line stays English: on
+    purpose the log files, and most messages of a build and Precompile. A `%` in a line is what the code puts in. No Chinese, Japanese or Korean: nobody knows which fonts an Xbox app can read. What's new is
+    `xbox/app/whats_new.h`, **one entry for each release**, in English. `tests/test_launcher_words.py` fails when a row or guide text changes without its translations, and when `xbox/RELEASE.md`'s version has no entry.
+    The translations were made by an AI and read by no native speaker. `launcher.cpp` compiles against real C++/WinRT headers; **the page was never seen**, only its text widths measured.
+- **BloodShot looked through** (the owner: take what is useful, and credit it): `disgustingusting-web/BloodShot`, branch `bloodshot`, 42 commits after `a6879ed3`. Taken: the release workflows do nothing in a
+    fork, and `js-yaml` 4.3.3 for the website. Not taken: `blood/`, the launcher's portable parts again in the language Blood (it runs beside the C++ and only compares; it has not run on a console); `pressure-threshold-fix`
+    (textures thrown out from 600 MB before the limit, not 400: nobody measured it, and a Series S is there most of the time, so it costs frames); a README row about 4.0.45. It and `brushesm` are in the README's credits.
 - **The linker that stands still, and the one that leaves out a library** (the owner: "check if the linker is ok fully", "try to make it not stand"). Every link in the players' logs read. It was
     not OK. (1) One Series X stood still seven times in a row with 4.4.0.197 and three times with 211: works for up to a minute, then no processor time, **with one thread too**, then the same
     link is done in 15 s. With one thread it had 20 minutes before it was stopped; the player closed the app after three to six, so no log says how far it had come. lld writes its output through a mapping
