@@ -76,6 +76,7 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Nightly 4.4.0.211** (`5db84728`, run `53220830601`) is out with 4 assets (`Longshot.msix` 253,643,119 bytes): the two changes for issue 89 below. Issue 89 was told.
 - **Issue 89** (`disgustingusting-web` for another player, Series S, app 4.4.0.209 with the game still built by 4.3.0.180): "can't open my save after updating". The save loads; the game
   plays about 2 minutes and closes near Hyrule Castle with the memory full (3,674 to 5,117 MB in 18 s, GPU flat at some 910 MB, 251 to 323 shaders waiting, `std::bad_alloc` in a translation).
   - **Cause of the shaders being made again, fixed:** the program cache's stamp held the **write time** of `spirv_to_dxil.dll`, and the log says `the program cache: made again, 0 programs kept`
