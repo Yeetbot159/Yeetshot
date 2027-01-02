@@ -860,6 +860,7 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 | `scripts/memtour.py` | Memory tour |
 | `scripts/flash.py framelog\|probe` | Find a flash in a frame log; name the pass from a texel probe |
 | `scripts/perf.py report\|threads\|renderer\|stacks\|chain\|cpu\|ab` | Read profiles, samples, recordings and A/B traces ([profiling](reference/profiling.md#tools)) |
+| `xbox/tools/console_criteria.py [folder] [--baseline F] [--json]` | Check the ten Xbox console criteria in `launcher.log` and `longshot_log.txt` ([console criteria](reference/console-criteria.md)) |
 | `scripts/collect_bench.py [--cc clang] [--reps N]` | The write marks' walk (`collect_in`, `host/rx_backend.c`) timed game-free, as the word walk and as the vector walk (`HOS_COLLECT_VECTOR`), on mark arrays shaped like the game's: an indication only, warm caches on one thread |
 | `scripts/pipeline_tour.py` | The pipeline tour and the play profile's merge, its parts in `scripts/tours/` ([pipeline states](reference/pipeline-states.md)) |
 | `cargo run -q --locked -p gen-shaders -- [all\|fsr3\|host\|builtin\|mods] [--check] [--pinned]` (`mise run shaders`) | Compile Longshot's own shaders (the renderer's SPIR-V headers, the built-in mods' effects into `gen/shaders`; nothing compiled is checked in; dev.py's builder runs it itself), or check that they compile; what is compiled is `gpu/vk/shaders/recipes.toml` |

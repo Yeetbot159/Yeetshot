@@ -24,6 +24,7 @@ How each part is implemented.
 | [Ray tracing](reference/ray-tracing.md) | the scene as acceleration structures, ambient occlusion and sun shadows, global illumination, reflections, and their switches |
 | [Switches](reference/switches.md) | how the game reads switches, the options file, and the switches developers use |
 | [Profiling](reference/profiling.md) | the profiling mode, frame trace, Tracy's zones, draw and performance statistics, the readers |
+| [Console criteria](reference/console-criteria.md) | checking the ten Xbox Direct3D 12 memory and crash criteria in the console logs: the tool, baselines and JSON report |
 | [Control bridge](reference/control-bridge.md) | driving a running game from tools and tests: the protocol, `Longshot.exe mod`'s commands and `longshot_ctl.py` |
 | [Pipeline state lists](reference/pipeline-states.md) | the shipped pipeline lists and the pipeline tour |
 | [Releases](reference/releases.md) | versions, channels, the release workflow, making a release, signing, `tools.lock` |
