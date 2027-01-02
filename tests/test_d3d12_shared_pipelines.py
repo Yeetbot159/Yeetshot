@@ -11,11 +11,14 @@ No GPU, network or game file:
 
 python -I -B tests/test_d3d12_shared_pipelines.py [--cxx g++]
 """
+import contextlib
+import io
 import argparse
 import importlib.util
 import json
 from pathlib import Path
 import random
+import re
 import struct
 import subprocess
 import tempfile
@@ -193,6 +196,14 @@ with tempfile.TemporaryDirectory() as d:
     all_of = tool.merged(kept)
     need(len(all_of) == 1000 and set(all_of) == set(states[:1000]) and set(all_of[:300]) == set(states[600:900]), "what both players sent does not come first")
     need(tool.read(tool.write(all_of))[0] == all_of, "the merged list does not read")
+    # (two players sent 13,000 and more: at 8,000 a player and 12,000 in the package, what came last was dropped and nothing said so)
+    takes = int(re.search(r"kMost = (\d+);", (ROOT / "gpu/d3d12/d3d_drawstates.h").read_text(encoding="utf-8"))[1])
+    many = [(i + 1, *states[0][1:]) for i in range(takes + 100)]
+    need(tool.source_add(d / "many", "ann", many[:13000]) == 13000 and len(tool.merged(d / "many")) == 13000, "a player's pipelines are dropped")
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        tool.source_add(d / "many", "ann", many)
+    need(len(tool.merged(d / "many")) == takes and "100 left out" in said.getvalue(), "more than the renderer reads is packed, or nothing is said of the rest")
 
 build = (ROOT / "xbox/app/build.ps1").read_text(encoding="utf-8")
 flow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")

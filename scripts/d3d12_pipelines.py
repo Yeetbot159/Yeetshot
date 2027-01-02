@@ -35,7 +35,7 @@ SOURCES = ROOT / "assets" / "pipeline_states" / "d3d12"
 REPO, ISSUE = "Yeetbot159/Yeetshot", 60
 ISSUES = (ISSUE, 83)   # (and the reports players put their file in instead)
 SEEN, HIDDEN, ELEMENTS = 98, 20, 97   # (words of a table's row: d3d_drawshare.h)
-EACH_MOST, MOST, PART = 8000, 12000, 2048   # (a player's, the package's, one part's pipelines)
+EACH_MOST, MOST, PART = 16384, 16384, 2048   # (a player's, the package's: what the renderer reads, DrawStates::kMost; one part's)
 TEXT_MOST = 2 << 20
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 
@@ -216,7 +216,10 @@ def source_add(folder, name, states):
         raise SystemExit(f"{name!r} is no name for a list")
     at = folder / f"{name}.txt"
     had = source_read(at) if at.exists() else []
-    all_of = list(dict.fromkeys(had + states))[:EACH_MOST]
+    met = list(dict.fromkeys(had + states))
+    all_of = met[:EACH_MOST]
+    if len(met) > EACH_MOST:
+        print(f"{name}: {len(met) - EACH_MOST} left out, more than {EACH_MOST} are not kept")
     if len(all_of) > len(had):
         folder.mkdir(parents=True, exist_ok=True)
         at.write_text(write(all_of), encoding="ascii", newline="\n")

@@ -75,6 +75,11 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Three shared pipeline lists** from the owner, those attached to issue 60 by `cainhofilho2018-blip` (1,803, in 210 already), `disgustingusting-web` (5,604, Series S) and
+  `aaronm702563-ctrl` (1,190, Series X, 4.4.0.211): kept in `assets/pipeline_states/d3d12` under their names. With them a player's limit of 8,000 and the package's of 12,000 would have
+  dropped pipelines without a word: both are 16,384 now, what the renderer reads (`DrawStates::kMost`), and `add`/`gather` say what is left out. Precompile still holds 250 MB of them at
+  most on a console that keeps none on its disk.
+- **New lead:** `aaronm702563-ctrl` (Series X, 4.4.0.211) got into Hyrule Castle and the game crashed in the middle of the talk with Zelda (issue 60, 08:52 UTC). No log yet; asked for it.
 - **Issue 61 is closed** by its reporter (`aaronm702563-ctrl`, 01:53 UTC): a mistake of their own, nothing to do; they did not say what. Out of the Open table. Issue 42 is the same
   console, so its silent close may have had the same cause: not known.
 - **Nightly 4.4.0.211** (`5db84728`, run `53220830601`) is out with 4 assets (`Longshot.msix` 253,643,119 bytes): the two changes for issue 89 below. Issue 89 was told.
