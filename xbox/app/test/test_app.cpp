@@ -938,6 +938,8 @@ int main() {
         CHECK(o.fraction == 0 && o.words(t + 500000) == "Step 2 of 3: pipelines  |  0.0%  |  0 of 300  |  8 min so far  |  working out the time left", "the second step has a bar of its own");
         o.at({LONGSHOT_PREPARE_PIPELINES, 300, 300, 9000000, 9000000}, t + 560000);
         CHECK(o.fraction == 1 && o.left().empty(), "whole when it is done");
+        o.at({LONGSHOT_PREPARE_UNSEEN, 30, 300, 100, 1000}, t);
+        CHECK(o.words(t).find("What you have met is made, now the rest  |  10.0%  |  30 of 300") == 0, "a fourth part, which a player need not wait for");
         lx::PrepareProgress none;
         none.at({LONGSHOT_PREPARE_PIPELINES, 0, 0, 0, 0}, t);
         CHECK(none.fraction == 0 && none.left() == "working out the time left", "a step with nothing to do");

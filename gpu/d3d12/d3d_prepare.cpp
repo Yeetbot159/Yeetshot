@@ -31,6 +31,7 @@
 #include "d3d_cachefile.h"
 #include "d3d_internal.h"
 #include "d3d_prepare_variants.h"
+#include "d3d_seen_programs.h"
 #include "d3d_shader.h"
 #include "d3d_ui.h"   // (menu_prepare_progress: the note over the game)
 #include "../vk/vk_paths.h"
@@ -326,11 +327,11 @@ bool store_tried(const std::vector<PreparedProgram>& programs) {
 
 }  // namespace
 
-PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow) {
+PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow, std::vector<PreparedProgram>* unseen) {
     const auto t0 = Clock::now();
-    const size_t slow = pipelines_slow();
+    const size_t slow = unseen ? pipelines_slow() : 0;   // (the second call: they are made)
     if (!warm_on()) return logf("d3d12: the preparation: no pipelines are made ahead (RX_D3D12_WARM_COMPUTE is off)"), PrepareEnd::kDone;
-    if (!store_tried(programs)) return PrepareEnd::kLost;
+    if (unseen && !store_tried(programs)) return PrepareEnd::kLost;
     const bool saved = follow.saved = pipestore_on();
     // (what earlier runs waited for, then the known slowest, then every other compute program: a dispatch waits for its pipeline, a
     // draw is left out meanwhile. The other mesh programs, thousands and most of them quick, come last and only where the disk keeps
@@ -340,7 +341,11 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     journal.open(cache_file("longshot_d3d12_prepare_pipes.bin"), translator_stamp());
     size_t skipped = 0;
     std::vector<const PreparedProgram*> order, again;
+    SeenPrograms seen;
+    seen.open(cache_file(kSeenFile), false);
+    const bool split = !saved && unseen && seen.enough();
     const auto put = [&](const PreparedProgram& p) {
+        if (split && p.compute && !seen.has(p.key)) return unseen->push_back(p);
         const int ends = journal.ends(p.key);
         if (ends >= PrepareJournal::kSkip) return void(skipped++);
         (ends ? again : order).push_back(&p);
@@ -361,7 +366,8 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
              again.size(), skipped);
     const size_t others = order.size() - compute;
     order.insert(order.end(), again.begin(), again.end());
-    PrepareStep step{1, 0, (uint32_t)(slow + order.size()), 0, 0};
+    if (split) logf("d3d12: the preparation: %zu compute programs were met in play: the %zu others are made last, after the draws'", seen.size(), unseen->size());
+    PrepareStep step{unseen ? 1 : 3, 0, (uint32_t)(slow + order.size()), 0, 0};
     // (the slow ones' share of the work: their time is not their size's. A pipeline of the rest takes a tenth of a second)
     constexpr uint64_t kSlowWork = 400'000;
     const auto work = [&](size_t i) { return i < slow + known ? kSlowWork : order[i - slow]->code; };
@@ -371,7 +377,8 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
          "programs' are made %s; %llu MB in use",
          slow, known, compute - known, others, saved ? "and kept on the disk" : "for the game to take",
          (unsigned long long)process_memory_mb());
-    const uint64_t from_mb = process_memory_mb();
+    if (!follow.from_mb) follow.from_mb = process_memory_mb();
+    const uint64_t from_mb = follow.from_mb;
     struct Counted {   // (the workers': one left behind counts later than this function lives)
         std::atomic<uint32_t> made{0}, kept{0}, refused{0};
         std::atomic<bool> lost{false};
@@ -455,7 +462,7 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
     else
         for (const InFlight& f : flight) journal.done(f.key);   // (stopped by the player: the app does not end in them)
     if (follow.workers > 0) job_workers_set(0);
-    follow.pipelines = n->made, follow.pipelines_kept = n->kept;
+    follow.pipelines += n->made, follow.pipelines_kept += n->kept;
     logf("d3d12: the preparation: %u pipelines made %s in %.0f s%s, %u kept from before (%u refused by the driver, %zu not made in %.0f s); "
          "%llu MB in use",
          n->made.load(), saved ? "and kept on the disk" : "for the game to take", seconds_since(t0), stopped ? ", stopped" : "", n->kept.load(), n->refused.load(), late, kPipeMostS,

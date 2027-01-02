@@ -53,7 +53,7 @@ need("return trial.on() && trial_draws.on();" in block(store, "bool pipestore_dr
 need("pipestore_remakes()) remake_later(" in draw, "a draw's pipeline is held twice on the console")
 lost = block(store, "void pipestore_lost()")
 need("draws ? trial_draws : trial" in lost, "a device lost with draws' pipelines puts the compute ones off")
-pipes = block(source("d3d_prepare.cpp"), "PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow)")
+pipes = block(source("d3d_prepare.cpp"), "PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow, std::vector<PreparedProgram>* unseen)")
 need(pipes.index("store_tried(programs)") < pipes.index("pipestore_on()") < pipes.index("pipeline_ahead("), "pipelines are made before the trial")
 need(pipes.index("store_tried(programs)") < pipes.index("journal.open(") and pipes.index("journal.begin(key)") < pipes.index("pipeline_ahead(") and "i >= alone) settle(0)" in pipes,
      "a pipeline the app ends in ends every Precompile")

@@ -28,10 +28,12 @@
 #include "d3d_dxil_features.h"
 #include "d3d_draw.h"
 #include "d3d_bare_draw.h"
+#include "d3d_cachefile.h"
 #include "d3d_clear_rect.h"
 #include "d3d_drawlist.h"
 #include "d3d_recorder.h"
 #include "d3d_pipeline.h"
+#include "d3d_seen_programs.h"
 #include "d3d_settings.h"
 #include "d3d_framegen.h"
 #include "d3d_target_habit.h"
@@ -3955,8 +3957,20 @@ JobRef pipeline_ahead(std::shared_ptr<const Program> p, const Stage& st, const s
 
 namespace {
 
+/// (replay_mu) One program more that play dispatches, for the next Precompile where the disk keeps no pipelines
+void dispatch_seen(uint64_t key) {
+    static uint64_t last = 0;
+    static SeenPrograms seen;
+    static const bool on = env_on("RX_D3D12_WARM_COMPUTE") && (seen.open(cache_file(kSeenFile), true), true);
+    if (!on || key == std::exchange(last, key)) return;
+    seen.saw(key);
+}
+
 /// A dispatch's: ahead of the jobs queued (a dispatch is a pass over the scene, the Vulkan back end's first lane)
-Pipe* compute_pipeline(const Program& p, bool* fresh) { return stage_pipeline(p.stages[0], p.key, true, fresh); }
+Pipe* compute_pipeline(const Program& p, bool* fresh) {
+    dispatch_seen(p.key);
+    return stage_pipeline(p.stages[0], p.key, true, fresh);
+}
 
 bool pipe_made(const Pipe& pe) { return job_done(pe.job); }
 

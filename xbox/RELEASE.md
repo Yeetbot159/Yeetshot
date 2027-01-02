@@ -25,7 +25,8 @@ Then press **Update** on the Play tab: **the fix for the conversations is in the
 - **Build and Update now end with Precompile,** so that nobody plays without it, and its own row is gone. Press Update again after you have played: it learns from what you saw. A twice stops it, and
   what is made is kept.
 - **Recompile pipelines** (Advanced tab) throws the saved pipelines away and makes them again, for a picture that stays wrong after an update.
-- **Warm up** is there, under Play, only while your console has no pipelines saved. Some consoles cannot keep them: press it before Play there.
+- **Warm up** is there, under Play, only while your console has no pipelines saved. Some consoles cannot keep them: press it before Play there. It makes what you have
+  met in play first and the rest last, and the page says when only the rest is missing: then A twice, and Play.
 - **What's new is in the launcher's language too.**
 - **Update on a nightly now looks for the newest nightly,** and its code to scan downloads that one. It always told of the newest stable version. A stable version looks for the newest stable, as before.
   To change from one to the other, install that one's `Longshot.msix` over yours.

@@ -47,8 +47,11 @@ struct PrepareProgress {
     /// "Step 1 of 3: shaders  |  31.2%  |  12108 of 38809  |  12 min so far  |  about 25 min left"; empty before it starts
     std::string words(uint64_t now) const {
         if (fraction < 0) return {};
-        char s[96];
-        std::snprintf(s, sizeof s, "Step %d of 3: %s  |  %.1f%%  |  %u of %u", step + 1,
+        char s[128];
+        if (step == LONGSHOT_PREPARE_UNSEEN)
+            std::snprintf(s, sizeof s, "What you have met is made, now the rest  |  %.1f%%  |  %u of %u", std::floor(fraction * 1000) / 10, done_, total_);
+        else
+            std::snprintf(s, sizeof s, "Step %d of 3: %s  |  %.1f%%  |  %u of %u", step + 1,
                       step == LONGSHOT_PREPARE_SHADERS ? "shaders" : step == LONGSHOT_PREPARE_PIPELINES ? "pipelines" : "pipelines of draws",
                       std::floor(fraction * 1000) / 10, done_, total_);
         std::string out = s;
@@ -123,7 +126,7 @@ inline std::string prepare_said(const LongshotPrepareGot& g, bool no_room) {
         if (g.pipelines_saved) return "Precompile is done: " + made + ". All of it is kept, also when YeetShot closes. Press Play whenever you like.";
         return "Precompile is done: " + made + ". Press Play now, without closing YeetShot: the pipelines are kept only until it closes, the shaders for good.";
     case LONGSHOT_PREPARE_STOPPED:
-        return "Precompile stopped: " + made + (g.pipelines_saved ? ". They are kept: Update goes on from there." : ". The shaders are kept: Update goes on from there.");
+        return "Precompile stopped: " + made + (g.pipelines_saved ? ". They are kept: Update goes on from there." : ". Press Play now to use them: the pipelines are kept only until YeetShot closes. The shaders are kept for good: Update goes on from there.");
     case LONGSHOT_PREPARE_NO_LIST:
         return "The game has no list of its shaders yet: press Build, which writes it.";
     case LONGSHOT_PREPARE_LOST:

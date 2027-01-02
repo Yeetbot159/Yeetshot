@@ -32,7 +32,7 @@ struct SeedList {
 bool seed_list_read(FILE* f, SeedList* out);
 
 /// How far a preparation asked for by the launcher is (d3d_prepare_api.cpp, docs/d3d12.md section 3.9): its step (0 the shaders, 1 the
-/// pipelines, 2 the draws' ones), what is done of it, and the same by the size of its code
+/// pipelines, 2 the draws' ones, 3 the pipelines of programs never met), what is done of it, and the same by the size of its code
 struct PrepareStep {
     int step = 0;
     uint32_t done = 0, total = 0;
@@ -45,6 +45,7 @@ struct PrepareFollow {
     size_t pipelines = 0, pipelines_kept = 0;     // (made now, on the disk from before)
     int workers = 0;                              // (the threads for pipelines that are not the driver's slowest; 0: as many as in the game)
     bool saved = false;                           // (the pipelines stay on the disk: d3d_pipestore.cpp)
+    uint64_t from_mb = 0;                         // (in use before the first pipeline: what both calls count from)
     bool memory_short = false;                    // (more pipelines would have taken the game's memory)
 };
 enum class PrepareEnd { kDone, kStopped, kNoList, kNoCache, kLost };
@@ -57,7 +58,9 @@ struct PreparedProgram {
 /// Then their pipelines made, the slowest first, and kept on the disk where the driver takes that; else as many as fit held for the game
 /// that starts in this process
 PrepareEnd prepare_list(const std::string& path, PrepareFollow& follow, std::vector<PreparedProgram>& made);
-PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow);
+/// unseen: where the pipelines are held in memory and play has noted enough of what it dispatches (d3d_seen_programs.h), the programs never
+/// met, which are not made yet. They are made by a second call, with null, after the draws' ones
+PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, PrepareFollow& follow, std::vector<PreparedProgram>* unseen);
 /// (d3d_drawlist.cpp) After those, the draws' pipelines play asked for, held for the game as the others where the disk keeps none; where
 /// it does, those that the players' lists beside the shader list name as well
 PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow);

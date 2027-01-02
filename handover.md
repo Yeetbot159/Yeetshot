@@ -83,6 +83,10 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Where a console keeps no pipelines, Precompile makes what its player has met first** (after the next entry's finding). In one long run 1,634 pipelines made ahead were never asked for. Play notes each compute
+  program it dispatches (`d3d_seen_programs.h`, `longshot_d3d12_dispatched.bin`); with 100 or more noted, the pipelines' step makes those, then come the draws', then the unmet ones as a fourth
+  step (`LONGSHOT_PREPARE_UNSEEN`) within the same 500 MB. So the bar says `What you have met is made, now the rest`. `tests/test_d3d12_seen_programs.py`, `docs/d3d12.md` 3.9. The renderer builds and starts here; the gain is
+  **not measured**: a console's log says `compute programs were met in play`, and the seconds of each step. The first run after this has no notes yet, so it is as before.
 - **Precompile is part of Build and Update** (the owner's words: "add precompiling to update always ... add it to build too", delete its row, "recompile pipelines" to Advanced, "a warm up pipelines
   cache button if needed"). `xbox/app/launcher.cpp`: `build_game()` and `run_update()` end with `prepare(false)` once the build ended well (`g_game_built`); Update on a game that is up to date
   makes only what is missing, so pressing it after play takes in what was noted. `kWarmUp` (last row of Play) shows only while `pipelines_kept()` says no and the renderer is D3D12 (looked

@@ -14,7 +14,7 @@ enum { LONGSHOT_PREPARE_VERSION = 2 };
 /* The three steps: every shader of the game's list translated and kept on the disk; then the driver's pipelines made from those the
    game waits longest for: every one, kept on the disk, where the driver takes that; else as many as fit, held until the process ends; then, where the disk keeps them, those of the game's draws, as play and the players'
    lists name them */
-enum { LONGSHOT_PREPARE_SHADERS = 0, LONGSHOT_PREPARE_PIPELINES = 1, LONGSHOT_PREPARE_DRAWS = 2 };
+enum { LONGSHOT_PREPARE_SHADERS = 0, LONGSHOT_PREPARE_PIPELINES = 1, LONGSHOT_PREPARE_DRAWS = 2, LONGSHOT_PREPARE_UNSEEN = 3 };
 
 typedef struct LongshotPrepareAt {
     int step;
