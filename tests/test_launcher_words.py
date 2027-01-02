@@ -62,7 +62,7 @@ def main():
 
     source = []
     for f in sorted(APP.glob("*.*")):
-        if f.suffix in (".h", ".cpp") and f.name not in ("launcher_words_table.h", "whats_new.h"):
+        if f.suffix in (".h", ".cpp") and f.name not in ("launcher_words_table.h", "whats_new.h", "whats_new_words.h"):
             source += joined(f.read_text(encoding="utf-8"))
     everything = "\0".join(source)
     table = (APP / "launcher_words_table.h").read_text(encoding="utf-8")
@@ -135,12 +135,47 @@ int main() {
     is(language("en", {"de-DE"}), "en");
     is(language("xx", {"it-IT"}), "it");
     CHECK(whats_new().size() >= 7 && whats_new().size() <= 12, "the tab's rows: %zu", whats_new().size());
+    size_t texts = 0;
     for (const Version& v : whats_new()) {
-        size_t lines = 0;
-        for (const char* b : v.brought) lines += 1 + letters(b) / 66 + 1;
-        CHECK(!v.brought.empty() && lines <= 28, "%s does not fit the page: %zu lines", v.number, lines);
-        CHECK(letters(v.headline) <= 62, "%s: a headline too long for its row", v.number);
+        std::vector<const char*> parts = v.brought;
+        parts.push_back(v.headline), parts.push_back(v.date);
+        for (const char* p : parts) {
+            const Words* has = nullptr;
+            for (const Words& w : whats_new_words())
+                if (!std::strcmp(w.en, p)) has = &w;
+            CHECK(has, "What's new %s: no translations (whats_new_words.h) of: %s", v.number, p);
+        }
+        for (int l = 0; l < int(kLauncherLanguages.size()); ++l) {
+            size_t lines = 0;
+            for (const char* b : v.brought) lines += 1 + letters(news_in_language(l, b).c_str()) / 66 + 1;
+            CHECK(!v.brought.empty() && lines <= 28, "%s does not fit the page in language %d: %zu lines", v.number, l, lines);
+            const std::string head = news_in_language(l, v.headline);
+            CHECK(letters(head.c_str()) <= 62, "%s: a headline too long for its row in language %d: %s", v.number, l, head.c_str());
+            // (the page passes all it draws through the launcher's own table: it must leave these alone)
+            for (const std::string& t : {head, brought_text(v, l)}) CHECK(in_language(l, t) == t, "%s, language %d: changed by the launcher's table", v.number, l);
+            CHECK(!l || brought_text(v, l) != brought_text(v), "%s: English in language %d", v.number, l);
+        }
     }
+    for (const Words& w : whats_new_words()) {
+        bool used = false;
+        for (const Version& v : whats_new()) {
+            used |= !std::strcmp(w.en, v.headline) || !std::strcmp(w.en, v.date);
+            for (const char* b : v.brought) used |= !std::strcmp(w.en, b);
+        }
+        CHECK(used, "whats_new_words.h has what What's new does not say: %s", w.en);
+        for (const char* t : w.in) {
+            CHECK(t && *t, "no words: %s", w.en);
+            for (const unsigned char* c = (const unsigned char*)t; c && *c; ++c) CHECK(*c < 0xC6 || *c == 0xE2, "a letter that may not be in the font: %s", t);
+        }
+        // (a row it names has the row's own name in that language, in any case and form of it that begins the same)
+        for (const char* row : {"Update", "Precompile", "Recommended", "Optimise ROMFS"}) {
+            if (std::string_view(w.en).substr(0, std::strlen(row)) != row) continue;
+            for (int l = 1; l < int(kLauncherLanguages.size()); ++l)
+                CHECK(!std::strncmp(w.in[l - 1], in_language(l, row).c_str(), in_language(l, row).size()), "the row %s has another name in language %d: %s", row, l, w.in[l - 1]);
+        }
+        ++texts;
+    }
+    CHECK(texts > 50, "%zu texts", texts);
     std::puts(bad ? "failed" : "ok");
     return bad != 0;
 }

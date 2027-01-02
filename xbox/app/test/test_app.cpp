@@ -1404,6 +1404,13 @@ int main() {
         CHECK(lx::old_module_note("v4.0.39.0", "v4.0.43.0").find("v4.0.39.0") != std::string::npos &&
                   lx::old_module_note("", "v4.0.43.0").find("choose Update") != std::string::npos,
               "an older version's module is, with what to press");
+        // (issue 89: a game built by 4.3.0 in an app of 4.4.0 closed each time the save was loaded, which the player took for a broken save)
+        const std::string ask = lx::play_old_module("v4.3.0.180", "v4.5.3.0");
+        CHECK(ask.find("v4.3.0.180") != std::string::npos && ask.find("press Update") != std::string::npos && ask.find("press Play again") != std::string::npos &&
+                  ask.find("saves") != std::string::npos,
+              "Play asks once before it starts a game another version built, and says what to press");
+        CHECK(!lx::play_old_module("", "v4.5.3.0").empty(), "one of an app before 4.0.43 too");
+        CHECK(lx::play_old_module("v4.5.3.0", "v4.5.3.0").empty() && lx::play_old_module("v4.3.0.180", "").empty(), "this version's own game starts at once");
     }
     CHECK(lx::shader_cache_folder(drive) == drive / "cache" && lx::shader_cache_folder("S:/state").string().find("WindowsApps") == std::string::npos,
           "the shader cache is in the app's own folder");

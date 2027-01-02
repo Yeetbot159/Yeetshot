@@ -1743,14 +1743,24 @@ void play() {
     if (!game_place(Work::play, at)) return;
     Working working;
     if (!module_there(at)) return;
-    if (g_prepared_with.empty() && !lx::pipelines_kept(lx::shader_cache_folder(local_folder))) {
+    // (one question at most: a game of another version's goes first, as Update comes before Precompile)
+    std::string version;
+    {
+        std::lock_guard lk(S.m);
+        version = S.version;
+    }
+    std::string ask = lx::play_old_module(lx::built_with(at.base), version);
+    if (ask.empty() && g_prepared_with.empty() && !lx::pipelines_kept(lx::shader_cache_folder(local_folder))) {
+        std::lock_guard lk(S.m);
+        if (lx::modules::renderer_for_package(S.renderer, g_has_vulkan, g_has_d3d12) == lx::modules::Renderer::d3d12) ask = lx::kPlayUnprepared;
+    }
+    if (!ask.empty()) {
         bool go;
         {
             std::lock_guard lk(S.m);
-            go = lx::modules::renderer_for_package(S.renderer, g_has_vulkan, g_has_d3d12) != lx::modules::Renderer::d3d12 ||
-                 S.play_asked.press(GetTickCount64(), 60000);
+            go = S.play_asked.press(GetTickCount64(), 60000);
         }
-        if (!go) return S.note(lx::kPlayUnprepared);
+        if (!go) return S.note(ask);
     }
     const auto& [romfs_folder, drive, base, module, model, memory_limit, expected_memory_limit] = at;
     keep_saves(drive);
@@ -2332,7 +2342,7 @@ private:
         }
         if (tab_ == kTabNew) {
             std::vector<RowItem> all;
-            for (const lx::Version& v : lx::whats_new()) all.push_back({v.number, v.headline});
+            for (const lx::Version& v : lx::whats_new()) all.push_back({v.number, lx::news_in_language(g_words, v.headline)});
             return all;
         }
         return {
@@ -2395,7 +2405,7 @@ private:
             case kOptimise:
                 return {"Optimise ROMFS", "Runs the console optimiser: 5 texture mip drops, single-mip UI downscale, "
                                           "1-LOD BFRES model reduction, and HeapDef trim (Actor 300 MB, "
-                                          "ActorInstanceHeap 220 MB, DynamicTextureAllocatorMem 112 MB). RBake lightmaps "
+                                          "ActorInstanceHeap 220 MB). RBake lightmaps "
                                           "stay full size because the current game stops loading saves when they are "
                                           "downscaled. Saved to Longshot\\game\\romfs-optimised."};
             case kBuild:
@@ -2470,7 +2480,7 @@ private:
             }
         } else if (tab_ == kTabNew) {
             const auto& all = lx::whats_new();
-            if (row >= 0 && row < int(all.size())) return {std::string(all[row].number) + "  -  " + all[row].date, lx::brought_text(all[row])};
+            if (row >= 0 && row < int(all.size())) return {std::string(all[row].number) + "  -  " + lx::news_in_language(g_words, all[row].date), lx::brought_text(all[row], g_words)};
         } else {
             switch (row) {
             case kWords:

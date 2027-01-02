@@ -1,4 +1,4 @@
-# YeetShot Xbox Series S and X D3D12 (v4.5.3.0) - Nightlies update to nightlies
+# YeetShot Xbox Series S and X D3D12 (v4.5.3.0) - Talking no longer closes the game
 
 > **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 > [docs.yeetshot.com](https://docs.yeetshot.com).** YeetShot's downloads are the releases of this GitHub repository. No other site is ours.
@@ -8,9 +8,21 @@ send. Everything in [4.5.2](https://github.com/Yeetbot159/Yeetshot/releases/tag/
 
 On an Xbox in Dev Mode `Longshot.msix` is all you need: players installed it without the certificate. `LongshotXbox.cer` is for a Windows PC.
 Install it over the version you have. Do not uninstall YeetShot first: that deletes its settings, your saves, and your game if the Build storage is Internal.
-Then press **Update** on the Play tab. Coming from 4.5.1 or older, **run Precompile once more** after it.
+Then press **Update** on the Play tab: **the fix for the conversations is in the game itself, and only Update (or Build) puts it there.** Coming from 4.5.1 or older, **run Precompile once more** after it.
+
+## Fixes
+- **The game should no longer close while you talk,** above all to the princess in the castle ([issue 90](https://github.com/Yeetbot159/Yeetshot/issues/90)). Optimise ROMFS had made the
+  memory for the textures the game makes while it runs too small (112 MB in place of 305). In the crash reports it is full to the last byte when such a scene asks for one more texture. The game gives it its
+  whole size again, also with a ROMFS you optimised before: you need not make the copy again.
+
+- **A step of the picture that YeetShot left out on the Xbox is drawn now.** In five of every six pictures the game draws something that only writes into memory, and not to the screen. The PC version
+  does it, this one dropped it. What you will see of it is not known yet: before and after pictures of the same place help.
+- **28 more shared pipelines** from a Series S.
 
 ## The launcher
+- **Play asks first when another version built your game:** press Update, then Precompile. Such an old game in a new YeetShot could close as a save loaded, as if the save were broken
+  ([issue 89](https://github.com/Yeetbot159/Yeetshot/issues/89)). Press Play twice to start it all the same.
+- **What's new is in the launcher's language too.**
 - **Update on a nightly now looks for the newest nightly,** and its code to scan downloads that one. It always told of the newest stable version. A stable version looks for the newest stable, as before.
   To change from one to the other, install that one's `Longshot.msix` over yours.
 

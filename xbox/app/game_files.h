@@ -62,6 +62,8 @@ std::string built_with(const std::filesystem::path& drive);                   //
 std::string built_with_text(const std::filesystem::path& drive);              // the same for the log, said in words then
 // What to tell the player before the module starts: "" when this version built it
 std::string old_module_note(const std::string& built, const std::string& version);
+// What Play says the first time it is pressed with such a game, in place of starting it: "" when this version built it
+std::string play_old_module(const std::string& built, const std::string& version);
 // The folder of the renderer's shader cache. Not the package's own, which most consoles keep read-only
 std::filesystem::path shader_cache_folder(const std::filesystem::path& local_state);   // <LocalState>\cache
 

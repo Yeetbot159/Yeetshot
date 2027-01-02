@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "whats_new_words.h"
+
 namespace longshot_xbox {
 
 struct Version {
@@ -13,8 +15,12 @@ struct Version {
 
 inline const std::vector<Version>& whats_new() {
     static const std::vector<Version> all = {
-        {"4.5.3", "January 2027", "Nightlies update to nightlies",
-         {"Update on a nightly looks for the newest nightly. It always told of the newest stable version. A stable version still looks for the newest stable."}},
+        {"4.5.3", "January 2027", "Talking no longer closes the game, saves that would not open",
+         {"The game should no longer close while you talk, above all to the princess in the castle. Press Update: the fix is in the game itself.",
+          "Play asks first when another version built your game: press Update, then Precompile. Such a game could close as your save loads.",
+          "A step of the picture that was left out in five of every six pictures is drawn now, as on a PC.",
+          "This tab is in the launcher's language too.",
+          "Update on a nightly looks for the newest nightly. It always told of the newest stable version. A stable version still looks for the newest stable."}},
         {"4.5.2", "2 January 2027", "The launcher in your language, and this tab",
          {"The launcher speaks German, Spanish, French, Italian, Polish and Brazilian Portuguese: Advanced tab, Launcher language. At first it follows the console.",
           "This tab: what each version brought.",
@@ -64,10 +70,10 @@ inline const std::vector<Version>& whats_new() {
     return all;
 }
 
-/// A version's lines as one text.
-inline std::string brought_text(const Version& v) {
+/// A version's lines as one text, in the language.
+inline std::string brought_text(const Version& v, int language = 0) {
     std::string s;
-    for (const char* line : v.brought) s += (s.empty() ? std::string() : std::string("\n\n")) + "\xE2\x80\xA2  " + line;
+    for (const char* line : v.brought) s += (s.empty() ? std::string() : std::string("\n\n")) + "\xE2\x80\xA2  " + news_in_language(language, line);
     return s;
 }
 
