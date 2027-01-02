@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -59,6 +59,7 @@ static void hos_log(const char *fmt, ...) {
 void hos_pad_speaker_shutdown(void) { assert(order == 1); speaker_closed++; }   /* (before the last log lines) */
 void hos_sdl_vibration_shutdown(void) { assert(order == 1 && speaker_closed == vibration_closed + 1); vibration_closed++; }
 static void hos_log_flush(void) { assert(order == 2); order = 3; }
+static void hos_vi_present_trace_end(void) { assert(order == 3); }
 void hos_crash_clean_end(void) { assert(order == 3); order = 4; clean_ends++; }
 static int writes_waited, saves_held;
 void hos_fs_wait_writes(void) { assert(order == 1); writes_waited++; }

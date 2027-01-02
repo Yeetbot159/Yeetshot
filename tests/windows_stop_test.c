@@ -102,7 +102,7 @@ void hos_vi_present_trace_end(void) {
 }
 /* ExitProcess kills the watchdog BEFORE entering a potentially stuck DLL detach. The old fixture just
    longjmp'ed from the close wrapper, which could not distinguish this lifetime from a safe termination. */
-void ExitProcess(UINT code) {
+static void ExitProcess(UINT code) {
     assert(code == 0);
     exit_process_calls++;
     watchdog_alive = 0;

@@ -43,6 +43,8 @@ void hos_close_finish(void) {
             (double)(hos_now_ns() - t0) / 1e6);
     hos_ab_end();   /* (longshot) HOS_AB: the sides' sums in the log (host/hos_ab.c) */
     hos_log_flush();
+    void hos_vi_present_trace_end(void);
+    hos_vi_present_trace_end();
     void hos_crash_clean_end(void);
     hos_crash_clean_end();
 }

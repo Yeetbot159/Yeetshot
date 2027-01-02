@@ -191,6 +191,7 @@ void hos_ab_end(void) {}
 void game_close_log(void) {}
 void game_shutdown(void) {}
 void hos_net_finish(void) {}
+void hos_vi_present_trace_end(void) {}
 void hos_crash_clean_end(void) {}
 /* HOS_CLOSE_FINISH */
 '''
@@ -1208,11 +1209,17 @@ def main():
         (tmp / "close.c").write_text(CLOSE.replace("/* HOS_CLOSE_FINISH */", finish))
         if sys.platform == "win32":
             libpath = tmp / "fs.dll"
+            target = subprocess.run([args.cc, "-dumpmachine"], capture_output=True, text=True).stdout.lower()
+            if "msvc" in target:   # (lld-link has no --export-all-symbols: name the symbols ctypes asks for)
+                exports = ["hos_user_dir", "test_guest", "test_logs"] + ["imp__ZN2nn2fs" + sym for sym in SYMS.values()]
+                link = ["-Wl,/EXPORT:" + s for s in exports]
+            else:
+                link = ["-Wl,--export-all-symbols"]
             subprocess.run([args.cc, "-std=gnu11", "-shared", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
                             "-I", str(tmp), "-I", str(ROOT / "host"),
                             "-include", str(ROOT / "gpu/vk/compat/longshot_env.h"),
                             str(args.source.resolve()), str(tmp / "stubs.c"), *ROMFS,
-                            "-Wl,--export-all-symbols", "-o", str(libpath)], check=True)
+                            *link, "-o", str(libpath)], check=True)
             # The owner handle is held to process exit, as in the game.
             subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
                             "--windows-worker", str(libpath), str(tmp / "portable")], check=True)
