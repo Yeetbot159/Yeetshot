@@ -8,6 +8,10 @@
 </h4>
 
 <p align="center">
+  <a href="https://ko-fi.com/yeetbot159"><img src="https://storage.ko-fi.com/cdn/brandasset/v2/support_me_on_kofi_blue.png" alt="Support me on Ko-fi" height="44"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/Yeetbot159/Yeetshot/releases"><b>Releases</b></a> |
   <a href="#where-it-stands">Where it stands</a> |
   <a href="#install-on-an-xbox">Install on an Xbox</a> |
@@ -30,7 +34,7 @@ one**. Never commit, upload or share anything made from your game: builds, `romf
 
 > [!IMPORTANT]
 > **This is a test build, not a finished port.** Players have explored Kokiri Forest, been inside the
-> Great Deku Tree and reached Hyrule Field on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
+> Great Deku Tree, reached Hyrule Field and met Zelda at Hyrule Castle on real consoles, and the game can still slow down, stand still or stop there. Read [Where it stands](#where-it-stands) before you spend an evening on it.
 
 **The only official website is [yeetshot.com](https://yeetshot.com), and the only official documentation is
 [docs.yeetshot.com](https://docs.yeetshot.com).** The downloads are this repository's
@@ -70,6 +74,7 @@ and no console report has come back yet.
 | Kokiri Forest | **Works, roughly.** Players walk around in it on both consoles. On a Series S one run lasted 112 minutes without a crash, mostly at about 37 pictures a second, and at 10 to 18 once the memory was nearly full. **Full memory is the main problem now**: textures stay away, the game gets slow, and it can close ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [44](https://github.com/Yeetbot159/Yeetshot/issues/44), [45](https://github.com/Yeetbot159/Yeetshot/issues/45)) |
 | Great Deku Tree | **Works, roughly.** Players have been inside on both consoles, and on a Series S one finished it. It can be very dark until its textures arrive, and on a Series X a later build crashed while loading it ([41](https://github.com/Yeetbot159/Yeetshot/issues/41), [42](https://github.com/Yeetbot159/Yeetshot/issues/42), [43](https://github.com/Yeetbot159/Yeetshot/issues/43)) |
 | Hyrule Field | **Reached, and very slow.** Series S reports give 5 to 12 frames a second there, and one run closed with the memory full after 78 minutes ([48](https://github.com/Yeetbot159/Yeetshot/issues/48), [59](https://github.com/Yeetbot159/Yeetshot/issues/59)). Changes for both are in 4.3.0 and the nightlies after it, not confirmed on a console |
+| Hyrule Castle | **Reached, and it can close.** On a Series X a player met Zelda there, 103 minutes into a run, and the game closed during the talk with the memory full ([90](https://github.com/Yeetbot159/Yeetshot/issues/90)). A Series S report has it closing while the castle loads ([89](https://github.com/Yeetbot159/Yeetshot/issues/89)) |
 | Lost Woods | **Open.** The game crashes when you go in, on a Series X and on a Series S. Both times it ended seconds after the same large shader was due to be ready. That is a suspicion, not proof ([37](https://github.com/Yeetbot159/Yeetshot/issues/37), [40](https://github.com/Yeetbot159/Yeetshot/issues/40)) |
 | The whole game, start to finish | Nobody has reported it |
 
