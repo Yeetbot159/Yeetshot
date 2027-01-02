@@ -454,7 +454,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("progress:" not in r.stdout, "only the app asks for those lines")
 
 app = (ROOT / "xbox/app/launcher.cpp").read_text(encoding="utf-8")
-app = app[app.index("void run_romfs_optimise() {"):app.index("void run_or_measure_build() {")]
+app = app[app.index("void run_romfs_optimise() {"):app.index("void run_or_measure_build(")]
 steps = [app.find("run_python_tool(py_exe, %s" % s) for s in ("downscale_script", "script", "heap_script", "model_script")]
 ends = [app.find(s, steps[-1]) for s in ("lower_sizes(romfs_folder, out);", "whole();")]
 check(-1 not in ends and ends == sorted(ends), "the app lowers the size table after the last step that makes files smaller")
