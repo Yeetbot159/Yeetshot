@@ -5,6 +5,7 @@
 // the sun lit white (https://github.com/yeetbot159/yeetshot/issues/83). One that is not there reads as ones: as if its pass found nothing in
 // the light's way. No Direct3D here: tests/test_d3d12_light_whole.py runs it. Replay_mu's.
 #pragma once
+#include <compare>
 #include <cstdint>
 #include <unordered_map>
 
@@ -25,8 +26,7 @@ inline bool light_factor(const LightImage& i) {
 }
 
 /// A view's channels (D3D12_SHADER_RESOURCE_VIEW_DESC's Shader4ComponentMapping) over what stands in for such an image: each that the image
-/// holds is 1 by the view itself. The texture of ones is one texel: a fetch of any other, which is how a pass over the screen reads its
-/// images, is past its edge and was 0, no light as before, while the log said all of it
+/// holds is 1 by the view itself, where the texture of ones has but a red one
 inline uint32_t light_map(bool one_channel, uint32_t map) {
     constexpr uint32_t kForceOne = 5;
     for (uint32_t shift = 0; shift < 12; shift += 3) {
@@ -34,6 +34,20 @@ inline uint32_t light_map(bool one_channel, uint32_t map) {
         if (from < 4 && !(one_channel && (from == 1 || from == 2))) map = (map & ~(7u << shift)) | kForceOne << shift;
     }
     return map;
+}
+
+/// The texture of ones that stands in for an image of w x h read as a plain 2D one: as large as it. A pass over the screen fetches its images'
+/// texels by number, and one past the edge reads 0 with Direct3D's own runtime, though the view says 1 (vkd3d-proton goes by the view): with one
+/// texel it was no light as before, while the log said all of it. 2 MB at most; 0 x 0: one texel does, for what is larger (a shadow map, which
+/// is sampled by its edges' fractions). compared: a depth, which a shader may compare as it samples it
+struct OnesSize {
+    uint32_t w = 0, h = 0;
+    bool compared = false;
+    auto operator<=>(const OnesSize&) const = default;
+};
+inline OnesSize ones_size(uint32_t w, uint32_t h, bool compared) {
+    const uint64_t bytes = (uint64_t)w * h * (compared ? 2 : 1);
+    return !w || !h || bytes > 2u << 20 ? OnesSize{} : OnesSize{w, h, compared};
 }
 
 class LightWhole {

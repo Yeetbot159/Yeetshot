@@ -234,7 +234,7 @@ int main(int c, char** v) {
     D3D12_CPU_DESCRIPTOR_HANDLE rtv;
     rtvs->GetCPUDescriptorHandleForHeapStart(&rtv);
     ID3D12Resource* far_one = nullptr;
-    OK(far_texture(d, rtv, &far_one));
+    OK(ones_texture(d, rtv, DXGI_FORMAT_R32_FLOAT, 1, 1, 6, &far_one));
     for (const D3D12_SRV_DIMENSION dim : {D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2DARRAY, D3D12_SRV_DIMENSION_TEXTURECUBE,
                                           D3D12_SRV_DIMENSION_TEXTURECUBEARRAY}) {
         D3D12_SHADER_RESOURCE_VIEW_DESC s{};
@@ -367,7 +367,7 @@ constants += [line(draw, s) for s in ("constexpr uint32_t kRuntimeWords", "const
 cut = [block(draw, "ID3D12RootSignature* make_root(bool compute) {"), block(draw, "D3D12_HEAP_PROPERTIES shared_heap() {"),
        block(memory, "HRESULT copy_buffer(uint64_t n, ID3D12Resource** buf, uint8_t** cpu) {"),
        block(present, "UINT swap_flags(bool proxy) {"),
-       block(read("d3d_texture.cpp"), "HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource** out) {"),
+       block(read("d3d_texture.cpp"), "HRESULT ones_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMAT format, UINT w, UINT h, UINT16 layers, ID3D12Resource** out) {"),
        block(read("d3d_texture.cpp"), "void copy_blocks(ID3D12GraphicsCommandList* c, ID3D12Resource* from, uint32_t from_levels, ID3D12Resource* to, uint32_t to_levels, uint32_t drawn,")]
 share = read("d3d_share_trial.cpp")
 cut.append(share[share.index("namespace d3d {") + len("namespace d3d {"):share.rindex("}  // namespace d3d")])

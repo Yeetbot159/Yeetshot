@@ -2446,14 +2446,14 @@ bool flat_srv(ID3D12Resource* res, Target* rt, Tex* x, uint64_t writes, std::vec
     return make_srv(f->res.get(), format, map, &one, dim, at, &f->srvs);
 }
 
-/// The farthest depth as a texture: one texel in each of six layers, which every shape a depth map is sampled in fits; its RTV at `view`
-HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource** out) {
+/// A texture to clear to ones, one level, its RTV at `view`
+HRESULT ones_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMAT format, UINT w, UINT h, UINT16 layers, ID3D12Resource** out) {
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    rd.Width = 1, rd.Height = 1, rd.DepthOrArraySize = 6, rd.MipLevels = 1;
-    rd.Format = DXGI_FORMAT_R32_FLOAT;
+    rd.Width = w, rd.Height = h, rd.DepthOrArraySize = layers, rd.MipLevels = 1;
+    rd.Format = format;
     rd.SampleDesc.Count = 1;
     rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_CLEAR_VALUE cv{};
@@ -2464,30 +2464,44 @@ HRESULT far_texture(ID3D12Device* d, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Res
     D3D12_RENDER_TARGET_VIEW_DESC v{};
     v.Format = rd.Format;
     v.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
-    v.Texture2DArray.ArraySize = 6;
+    v.Texture2DArray.ArraySize = layers;
     d->CreateRenderTargetView(*out, &v, view);
     return S_OK;
 }
 
-/// A view of a texture of ones (far_texture), its channels by `map`. false: there is none
-bool ones_srv(UINT map, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
-    static Ref<ID3D12Resource> res;
-    static D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    static SrvCache srvs;
-    static bool tried = false;
-    if (!tried) {
-        ID3D12GraphicsCommandList* c = cmd();
-        if (!c) return false;
-        tried = true;
-        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
-        if (rtv_heap.alloc(&rtv) && device_ok(far_texture(dev.dev.get(), rtv, res.put()), "CreateCommittedResource (the farthest depth)")) {
-            const float ones[4] = {1, 1, 1, 1};
-            c->ClearRenderTargetView(rtv, ones, 0, nullptr);
+/// A view of a texture of ones for t, its channels by `map`. One as large as t where a plain 2D texture is read (d3d_light_whole.h
+/// ones_size): a texel past its edge reads 0, whatever the view says. Else, and with no memory for it, one texel in each of six layers,
+/// which every shape a depth map is sampled in fits. false: there is none
+bool ones_srv(const nvn_tex* t, bool compared, UINT map, D3D12_SRV_DIMENSION dim, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    struct Ones {
+        Ref<ID3D12Resource> res;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        SrvCache srvs;
+    };
+    static std::map<OnesSize, Ones> all;   // (the smallest key is the six layers'; one there was no room for is not tried again)
+    const auto view = [&](const OnesSize& k) {
+        // (a comparison sampler takes no R8)
+        const DXGI_FORMAT format = !k.w ? DXGI_FORMAT_R32_FLOAT : k.compared ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
+        auto it = all.find(k);
+        if (it == all.end()) {
+            ID3D12GraphicsCommandList* c = cmd();
+            if (!c) return false;
+            it = all.try_emplace(k).first;
+            D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+            if (rtv_heap.alloc(&rtv) && SUCCEEDED(ones_texture(dev.dev.get(), rtv, format, std::max(1u, k.w), std::max(1u, k.h), k.w ? 1 : 6, it->second.res.put()))) {
+                const float ones[4] = {1, 1, 1, 1};
+                c->ClearRenderTargetView(rtv, ones, 0, nullptr);
+            } else {
+                logf("d3d12: no texture of ones of %ux%u: what reads one by its texels reads 0", k.w, k.h);
+            }
         }
-    }
-    if (!res) return false;
-    transition(res.get(), state, kSampled);
-    return make_srv(res.get(), DXGI_FORMAT_R32_FLOAT, map, nullptr, dim, at, &srvs);
+        Ones& o = it->second;
+        if (!o.res) return false;
+        transition(o.res.get(), o.state, kSampled);
+        return make_srv(o.res.get(), format, map, nullptr, dim, at, &o.srvs);
+    };
+    const OnesSize own = dim == D3D12_SRV_DIMENSION_TEXTURE2D ? ones_size(t->d.width, t->d.height, compared) : OnesSize{};
+    return (own.w && (all.size() < 12 || all.count(own)) && view(own)) || view(OnesSize{});
 }
 
 /// (texture_srv) The view of an image the light is multiplied by that is not there: ones (d3d_light_whole.h). false: not such a one, or
@@ -2496,7 +2510,7 @@ bool light_whole_srv(const nvn_tex* t, const SampleFormat& f, UINT map, D3D12_SR
     static const bool on = env_int("RX_D3D12_LIGHT_WHOLE", 1) != 0;
     uint32_t since = 0;
     if (!on || is_integer(f.view) || !light_whole.holds(light_image(t), &since) || storage_written_since(t->gpu, t->L.size, since)) return false;
-    if (!ones_srv(light_map(t->d.format == NVN_FORMAT_R8, map), dim, at)) return false;
+    if (!ones_srv(t, false, light_map(t->d.format == NVN_FORMAT_R8, map), dim, at)) return false;
     static uint64_t n = 0;
     if (++n <= 8 || n % 20000 == 0)
         logf("d3d12: an image the light is multiplied by (NVN format %#x, %ux%u at %#llx) is not there: it reads as all of the light, not "
@@ -2515,7 +2529,7 @@ bool depth_far_srv(const nvn_tex* t, DXGI_FORMAT view, UINT map, D3D12_SRV_DIMEN
     if (!depth || !(view == DXGI_FORMAT_R32_FLOAT || view == DXGI_FORMAT_R16_UNORM || view == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
                     view == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS))
         return false;
-    if (!ones_srv(map, dim, at)) return false;
+    if (!ones_srv(t, true, map, dim, at)) return false;
     static uint64_t n = 0;
     if (++n <= 8 || n % 20000 == 0)
         logf("d3d12: a depth texture (NVN format %#x, %ux%u at %#llx) has no picture: it reads as the farthest depth, not the nearest "
