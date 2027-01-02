@@ -60,6 +60,7 @@ PrepareEnd prepare_pipelines(const std::vector<PreparedProgram>& programs, Prepa
 /// (d3d_drawlist.cpp) After those, the draws' pipelines play asked for, held for the game as the others where the disk keeps none; where
 /// it does, those that the players' lists beside the shader list name as well
 PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow);
+constexpr size_t kDrawsFlight = 12;          // (the draws' step: some 40 take the driver one to four minutes each, several of them at once)
 constexpr size_t kPipesFlight = 6;           // (more than the workers: one the driver sticks in does not hold the rest)
 // (one not made by then is waited for no more. The largest take a Series S 107 to 163 s: at 120 the three or four of them still being
 // made held hundreds of MB, which counted as the pipelines', and it stopped after 237 of 4,063)

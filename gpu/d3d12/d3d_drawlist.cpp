@@ -25,6 +25,7 @@
 #include "d3d_pipeline.h"
 #include "d3d_prepare.h"
 #include "d3d_prepare_journal.h"
+#include "d3d_prepare_room.h"
 
 namespace d3d {
 namespace {
@@ -402,17 +403,21 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
     };
     const auto t0 = Clock::now();
     auto guessing = t0;
-    const uint64_t from_mb = process_memory_mb();
-    const auto over = [&](uint64_t mb) { return memory_level() > 0 || mb > from_mb + (held ? kDrawsHeldMb : kPipesMostMb); };
+    PrepareRoom room(process_memory_mb(), held ? kDrawsHeldMb : kPipesMostMb);
+    const auto over = [&] { return memory_level() > 0 || room.over(process_memory_mb()); };
     size_t without = 0;
     for (size_t i = 0; i < order.size() && !stopped && !w->lost; i++) {
-        if (over(process_memory_mb()) || i >= alone) settle(0);
-        if (stopped || w->lost) break;
-        if (over(process_memory_mb()) && over(memory_recount_mb())) {
-            follow.memory_short = true;
-            logf("d3d12: the preparation: the other %zu draws' pipelines are made in play: %llu MB in use", order.size() - i, (unsigned long long)process_memory_mb());
-            break;
+        // (what is in use past the line while the made ones fit under it is the driver's, for those it is at: the others go on beside them)
+        if (i >= alone || (over() && (memory_level() > 0 || flight.empty() || !room.goes_on()))) {
+            settle(0);
+            if (stopped || w->lost) break;
+            if (over() && (memory_recount_mb(), over())) {
+                follow.memory_short = true;
+                logf("d3d12: the preparation: the other %zu draws' pipelines are made in play: %llu MB in use", order.size() - i, (unsigned long long)process_memory_mb());
+                break;
+            }
         }
+        if (!over()) room.counted(process_memory_mb());
         const Item& item = order[i];
         if (i == played) guessing = Clock::now();
         // (what play did not ask for here is not worth the room of what it will)
@@ -430,7 +435,8 @@ PrepareEnd prepare_draws(const std::string& list, PrepareFollow& follow) {
         journal.begin(item.name);
         const uint64_t program = item.program;
         flight.push_back({job_push([w, item, programs = std::move(programs)] { item_make(w, item, programs); }, false, program), Clock::now(), item.name});
-        settle(kPipesFlight);
+        room.began();
+        settle(kDrawsFlight);
     }
     settle(0);
     if (w->lost) pipestore_lost();

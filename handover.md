@@ -22,7 +22,7 @@ from the game.
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
 | White ground, black shades and flashes, things and textures missing with the memory full (issues 83 and 90) | Three causes fixed in 4.5.0 (log, 2 January); not seen on a console | The testers run Precompile and play. Lines: `is held without its`, `too large to be made again now are kept`, `large pipelines wait for memory`, `is not there: it reads as all of the light`, `no room for a render target` |
 | Issue 90: closes while talking in the castle (Series X) | The game's code reads off a null pointer (211); an `abort()` in 210. Cause not known | A crash report of 4.5.0 |
-| Precompile takes longer with each shared list (the owner, 2 January) | To be looked at after 4.5.0 | Order, what is made, what can be skipped |
+| Precompile takes longer with each shared list (the owner, 2 January) | Three quarters of the draws' step was waiting behind single slow pipelines; fixed after 4.5.0 (log), not measured on a console | The seconds in `pipelines of draws made for the game to take in` of a nightly's log beside the same player's before. Then: the slow ones last |
 | Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `the 3D scene was black for ... ms` (new, `FlashWatch`) names what was left out before and in a flash; `no room for a render target` should be rare |
 | Issue 89: closes near Hyrule Castle after an update (Series S) | Each update dropped the shader cache, and waiting shaders held memory without limit; both changed, newest log entry. Not seen on a console | The player presses Update, then Precompile. The log lines `MB in use of` (now with the waiting shaders' MB) and `the program cache:` |
 | White haze, everything overexposed (the owner's photo, Kokiri Forest) | A cause fixed: the fog's light probes read 0 outside their pool's part; newest log entry | The owner says whether it is gone; the log line `a shader reads on from` |
@@ -79,6 +79,14 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Why Precompile takes 30 to 50 minutes, and the fix** (the owner: "the more we hav pipelines the longer it will be"). Measured in six runs of two players' logs (Series S): the
+    draws' step made 2 pipelines a second with six workers, though one takes about 0.2 to 1 s. Some 40 programs take the driver one to four minutes each, at every start, with hundreds of MB
+    in use meanwhile; that is past the 250 MB the made ones may hold, and the step then waited for **everything** under way before the next (`settle(0)`): 1,332 to 2,314 s of
+    1,745 to 3,085 s in which nothing of any size began, each stretch behind a minute-long one. Now the made ones are counted for themselves, 96 KB each since the last count under the line
+    (4,699 took under 250 MB), and the step goes on beside a slow one (`d3d_prepare_room.h`); 12 under way instead of 6. My guess from those numbers, **not measured on a console**: some 15 to
+    20 minutes instead of 45. Checked and not worth doing: pipelines that differ only in near depth biases share one already (10,406 in four players' lists are 8,299; no bias in the
+    pipeline at all would take 530 more); leaving the 40 slow ones out (most do end, and something is drawn with them). Left: the slow ones could go last, so that Stop or Play loses only them;
+    their times are not kept between builds. The line to compare: `pipelines of draws made for the game to take in ... s`. In the nightly after 4.5.0, not in 4.5.0.
 - **4.5.0's first release run stopped at the renderer's test, rightly** (`53281058724` of `8ad476fd`, job `renderer`): "past the limit: a light mask there was no room for shows
     00000000". On Direct3D's own runtime (WARP, and so most likely the console) a texel past a texture's edge reads 0 even where the view says 1; vkd3d-proton, which I test on here, goes by the
     view and had passed. The stand-in is now as large as the image it stands for (`ones_size`, `ones_srv`; R8 for the light, R16 for a depth, 2 MB at most), for the farthest depth
