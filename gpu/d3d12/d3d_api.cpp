@@ -9,6 +9,7 @@
 // the ones the host checks for null (host/rx_backend.c). Intel XeSS's (d3d_temporal.cpp) answers the host's camera jitter, and
 // with its Native AA the 3D's scale.
 #include "d3d_draw.h"
+#include "d3d_drs.h"
 #include "d3d_effects.h"
 #include "d3d_ends.h"
 #include "d3d_options.h"
@@ -145,6 +146,7 @@ void api_finish() {
 void api_present(const nvn_tex* t, const int crop[4]) {
     mkwvk::fps_presented();   // (the FPS counter: the game's frame ends here, on its presenting thread)
     stats_present();          // (and its numbers, for what is asked)
+    drs_present();            // (and the 3D's size for the next ones)
     mkwvk::FpsRender fr;
     fog_present();
     present(t, crop);

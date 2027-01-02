@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "d3d_drs.h"
 #include "d3d_internal.h"
 #include "d3d_options.h"
 #include "d3d_settings.h"
@@ -31,7 +32,7 @@ int settings_taken(const LsSettings* now) {
         logf("d3d12: settings: the 3D at %d.%02d %% of the output (Render resolution %d, Upscaler %d)%s; the game's own "
              "anti-aliasing %s",
              share / 100, share % 100, (int)now->resolution, (int)now->dlss,
-             ur::percent(now->resolution) ? "" : ", Auto: no dynamic resolution here", now->game_aa ? "off" : "on");
+             ur::percent(now->resolution) ? "" : drs_allowed() ? ", Auto: lower while the GPU is too slow" : ", Auto: dynamic resolution is off", now->game_aa ? "off" : "on");
     }
     return 1;
 }
@@ -63,16 +64,19 @@ bool options_xess_native() {
     return xess_env() >= 0 ? xess_env() > 1 : s && s->dlss == ur::XESS_AA;
 }
 
+/// Where dynamic resolution stands for the upscaler the rows ask for (d3d_drs.h): Auto's share
+static int automatic_now(const LsSettings& s) { return drs_resolution(upscaler_here(s.dlss, temporal_xess_runs())); }
+
 float upscale_lod_bias(int drawing) {
     static const bool off = getenv("RX_VK_UPSCALE_LOD_BIAS") && atoi(getenv("RX_VK_UPSCALE_LOD_BIAS")) == 0;
     const LsSettings* s = settings_now();
     if (off || !s || drawing == ur::GAME) return 0.0f;
-    struct Asked { int drawing, dlss, resolution, offset; };
-    static Asked last{-1, 0, 0, 0};   // (asked for every stage of every draw)
+    struct Asked { int drawing, dlss, resolution, offset, automatic; };
+    static Asked last{-1, 0, 0, 0, 0};   // (asked for every stage of every draw)
     static float bias = 0.0f;
-    const Asked now{drawing, s->dlss, s->resolution, s->dlss_lod_offset_centi};
+    const Asked now{drawing, s->dlss, s->resolution, s->dlss_lod_offset_centi, automatic_now(*s)};
     if (std::memcmp(&now, &last, sizeof now)) {
-        last = now, bias = settings_lod_bias(*s, drawing);
+        last = now, bias = settings_lod_bias(*s, drawing, now.automatic);
         logf("d3d12: textures: the upscaler adds %.2f to the mip bias of the game's world materials", (double)bias);
     }
     return bias;
@@ -119,7 +123,7 @@ void settings_status(LsRendererStatus* out) {
         return;
     }
     out->dynres = 0;
-    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s, temporal_xess_runs());
+    out->dynres_scale = temporal_full_scale() ? 10000 : settings_scale(*s, temporal_xess_runs(), automatic_now(*s));
     static_assert(LS_RES_VALUES == ur::kValues, "LsRendererStatus.render_size: one per Render resolution value");
     uint32_t ow = 0, oh = 0;
     if (mkwvk::host && mkwvk::host->output_picture) mkwvk::host->output_picture(&ow, &oh);

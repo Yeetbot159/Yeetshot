@@ -19,6 +19,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 
 PROGRAM = r'''
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -31,6 +32,9 @@ static bool full = false, xess = false;
 static int retries = 0;
 namespace d3d {
 bool temporal_full_scale() { return full; }
+static int stands_for = -1, stands_at = 0;
+bool drs_allowed() { return true; }
+int drs_resolution(int upscaler) { return upscaler == stands_for ? stands_at : 0; }
 bool temporal_xess_runs() { return xess; }
 void temporal_retry() { retries++; }
 void logf(const char*, ...) {}
@@ -64,7 +68,17 @@ int main() {
     NEED(scale(3, 6) == 3333 && options_fsr3() && scale(3, 3) == 6667);   // (AMD FSR 3.1's own steps, which it draws here)
     NEED(scale(2, 4) == 5000);    // (a saved DLAA, which is not here: the game's own draws, at the row's share)
     NEED(scale(0, 0) == 10000 && scale(0, 99) == 10000);   // (Auto: whole, as it was)
+    stands_for = 0, stands_at = 4;   // (dynamic resolution: where it stands for this upscaler, and no say over a fixed share)
+    NEED(scale(0, 0) == 5000 && scale(1, 0) == 5000 && scale(3, 0) == 10000 && scale(0, 2) == 7500);
+    stands_for = 3, stands_at = 7;
+    const auto bias_is = [](float b) { return std::fabs(upscale_lod_bias(3) - b) < 0.001f; };
+    NEED(scale(3, 0) == 4167 && bias_is(std::log2(4167 / 7500.0f) - 1));   // (the textures' detail goes with the step, as on Vulkan)
+    stands_at = 0;
+    NEED(scale(3, 0) == 10000 && bias_is(std::log2(10000 / 7500.0f) - 1));
+    stands_at = 7;
+    NEED(scale(3, 0) == 4167 && scale(0, 0) == 10000);   // (42 %, which is no step of the row's own: 5 twelfths)
     full = true;
+    NEED(scale(3, 0) == 10000);
     NEED(scale(0, 4) == 10000);   // (XeSS's Native AA)
     full = false;
     NEED(scale(6, 4) == 5000 && options_upscaler_off());
