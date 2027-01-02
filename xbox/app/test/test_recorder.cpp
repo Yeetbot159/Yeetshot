@@ -88,7 +88,8 @@ static void play(double seconds, double tone_from) {
             const Picture one{sizeof(Picture), kBytes, p.data(), ticks()};
             rec::ask(kPicture, &one);
         }
-        if (t >= tone_from && (t - tone_from) * 100 >= buffers - 3) {
+        // (as many as are due: a Sleep(1) may take 15 ms, longer than one buffer plays)
+        while (t >= tone_from && (t - tone_from) * 100 >= buffers - 3) {
             for (int i = 0; i < 480; i++) {
                 for (int c = 0; c < 6; c++) tone[size_t(i) * 6 + c] = 0;
                 tone[size_t(i) * 6 + 2] = int16_t(12000 * std::sin((buffers * 480 + i) * 2 * 3.14159265 * 440 / 48000));
@@ -221,6 +222,8 @@ int main(int argc, char** argv) {
         CHECK(first >= 17 && first <= 25, "the sound begins a second in, as it was played");
         bool whole = r.loud.size() > 70;
         for (size_t i = first + 1; whole && i + 6 < r.loud.size(); i++) whole = r.loud[i] > 6000 && r.loud[i] < 11000;
+        if (!whole)
+            for (size_t i = 0; i < r.loud.size(); i++) std::printf("%.0f%s", r.loud[i], i % 20 == 19 || i + 1 == r.loud.size() ? "\n" : " ");
         CHECK(whole, "and goes on without a hole, as loud as the game's centre on two speakers");
     }
 
