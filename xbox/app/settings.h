@@ -22,6 +22,7 @@ struct AppSettings {
     // The game's own settings the launcher offers too; empty: as set in the game, and nothing is written for them (profiles.h
     // game_settings). Reset defaults leaves them.
     std::string game_language;   // (a code of game_languages(): "fr", "pt-BR")
+    std::string launcher_language;   // (this launcher's own, not the game's: a code of kLauncherLanguages; empty: the console's. launcher_words.h)
     std::string overlay;         // ("off", "fps" the FPS counter, "full" with the CPU, GPU, RAM and VRAM lines)
     std::string upscaler;        // ("fsr1" the game's own row, which AMD FSR 1 draws on D3D12, "fsr31" AMD FSR 3.1)
     std::string frame_generation;   // ("off", "on": AMD FSR 3.1's, a made frame between each two of the game's, on D3D12)

@@ -12,6 +12,9 @@ use build_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// The record's format.
@@ -35,10 +38,11 @@ pub const INPUT_LEFT_OUT: &str = "the linker left out a file it was given: the o
 const CONSOLE_LINK_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// How long one that works may run there.
 const CONSOLE_LINK_MOST: Duration = Duration::from_secs(2 * 60 * 60);
-/// How long the first linker of a build may do nothing there before the next is started with one thread ([`Limits`]). On a Series X it
-/// worked for a minute, the time a whole link takes on a Series S, and then stood still for good, on its own drive as well (issue 43).
-/// What it waits for is not known; its threads for each other is the likely thing, and with one there is nobody to wait for.
-const CONSOLE_LINK_STUCK: Duration = Duration::from_secs(3 * 60);
+/// How long a linker may do nothing there, and give none of the game, before the next is started ([`Limits`]). On a Series X it worked for
+/// a minute, the time a whole link takes on a Series S, and then stood still for good, on its own drive as well (issue 43). One thread
+/// was no cure: it stood still seven times in a row with one, and the eighth linked in 15 s. As one with one thread had 20 minutes, the
+/// player closed the app each time, after three to six. So the next writes the game another way as well ([`pour`]).
+const CONSOLE_LINK_STUCK: Duration = Duration::from_secs(2 * 60);
 /// The same once it has begun to write the game: it uses no processor time while the drive takes 800 MB from it, and that may be
 /// all it waits for. At 2 MB a second that is 7 minutes.
 const CONSOLE_LINK_WRITES: Duration = Duration::from_secs(9 * 60);
@@ -55,7 +59,9 @@ const BESIDE_MB: u64 = 2048;
 #[derive(Clone, Copy)]
 struct Limits {
     console: bool,
-    /// Doing nothing, the first one: the next then has one thread. `None`: there is no next.
+    /// The linker is run itself, not by the compiler: its objects can go to it as one file ([`bundled`]).
+    direct: bool,
+    /// Doing nothing, all but the last one: the next then works another way. `None`: there is no next.
     stuck: Option<Duration>,
     /// The same for one that has begun to write its output.
     writes: Duration,
@@ -64,7 +70,7 @@ struct Limits {
     /// The same when the next may run beside it.
     beside: Duration,
     stop: fn(&mut Child),
-    /// Doing nothing, one with one thread, or the only one.
+    /// Doing nothing, the last one, or the only one.
     idle: Duration,
     /// In all.
     most: Duration,
@@ -75,11 +81,23 @@ impl Limits {
         if crate::pace::Pace::from_env().console() {
             let (idle, most) = (CONSOLE_LINK_LIMIT, CONSOLE_LINK_MOST);
             let (writes, gone, beside) = (CONSOLE_LINK_WRITES, CONSOLE_LINK_GONE, CONSOLE_LINK_BESIDE);
-            return Limits { console: true, stuck: Some(CONSOLE_LINK_STUCK), writes, gone, beside, stop, idle, most };
+            let (direct, stuck) = (cfg!(windows), Some(CONSOLE_LINK_STUCK));
+            return Limits { console: true, direct, stuck, writes, gone, beside, stop, idle, most };
         }
         let limit = crate::compile::UNIT_LIMIT;
         let gone = Duration::from_secs(20);
-        Limits { console: false, stuck: None, writes: limit, gone, beside: gone, stop, idle: limit, most: limit }
+        let direct = cfg!(windows);
+        Limits {
+            console: false,
+            direct,
+            stuck: None,
+            writes: limit,
+            gone,
+            beside: gone,
+            stop,
+            idle: limit,
+            most: limit,
+        }
     }
 }
 
@@ -107,6 +125,108 @@ fn came(output: &Path, began: std::time::SystemTime) -> Came {
     }
 }
 
+/// What a linker gives on its standard output (`-o -`), written to a file by a thread of the builder's.
+///
+/// lld writes its output through a mapping of the whole file, and at the end unmaps 800 MB and flushes them, in the system itself: a
+/// linker that waits there uses no processor time and can't be stopped (issue 47), which is how those that stood still looked. To
+/// its standard output it writes what it holds in memory instead. It then never waits for the drive, only for this pipe, which a
+/// stopped one lets go of; and what has come is a sign of life.
+struct Poured {
+    got: Arc<AtomicU64>,
+    over: Receiver<std::io::Result<()>>,
+}
+
+/// How much goes to the drive before it is asked to have it: what it lacks is memory the console is short of.
+const POUR_SYNC: u64 = 64 << 20;
+
+fn pour(mut from: impl std::io::Read + Send + 'static, mut to: std::fs::File) -> Poured {
+    use std::io::Write;
+    let got = Arc::new(AtomicU64::new(0));
+    let (say, over) = channel();
+    let (count, failed) = (got.clone(), say.clone());
+    let run = move || {
+        let mut buf = vec![0; 1 << 20];
+        let mut late = 0;
+        let mut copy = || -> std::io::Result<()> {
+            loop {
+                let n = match from.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                to.write_all(&buf[..n])?;
+                count.fetch_add(n as u64, Ordering::Relaxed);
+                late += n as u64;
+                if late >= POUR_SYNC {
+                    (late, _) = (0, to.sync_data());
+                }
+            }
+            let _ = to.sync_data();
+            Ok(())
+        };
+        let end = copy();
+        drop(to); // (it gets its name next)
+        let _ = say.send(end);
+    };
+    if let Err(e) = std::thread::Builder::new().name("link output".into()).spawn(run) {
+        let _ = failed.send(Err(e));
+    }
+    Poured { got, over }
+}
+
+impl Poured {
+    fn so_far(&self) -> u64 {
+        self.got.load(Ordering::Relaxed)
+    }
+
+    /// Waits for all of it to be in the file, for as long as more comes within `idle`.
+    fn finish(&self, idle: Duration) -> std::io::Result<()> {
+        loop {
+            let before = self.so_far();
+            match self.over.recv_timeout(idle) {
+                Ok(end) => return end,
+                Err(_) if self.so_far() > before => {}
+                Err(_) => return Err(std::io::Error::other("the drive did not take it")),
+            }
+        }
+    }
+}
+
+/// Whether `path` is a PE image with all its sections in the file.
+fn whole_image(path: &Path) -> bool {
+    use std::io::Read;
+    let read = || -> Option<bool> {
+        let mut head = Vec::new();
+        let f = std::fs::File::open(path).ok()?;
+        let len = f.metadata().ok()?.len();
+        f.take(64 << 10).read_to_end(&mut head).ok()?;
+        let u16le = |i: usize| head.get(i..i + 2).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])));
+        let u32le = |i: usize| head.get(i..i + 4).and_then(|b| Some(u32::from_le_bytes(b.try_into().ok()?)));
+        let pe = u32le(0x3C)? as usize;
+        if !head.starts_with(b"MZ") || head.get(pe..pe + 4)? != b"PE\0\0" {
+            return Some(false);
+        }
+        let (sections, table) = (u16le(pe + 6)?, pe + 24 + u16le(pe + 20)?);
+        let mut end = 0;
+        for at in (0..sections).map(|i| table + i * 40) {
+            end = end.max(u64::from(u32le(at + 16)?) + u64::from(u32le(at + 20)?));
+        }
+        Some(sections > 0 && end <= len)
+    };
+    read().unwrap_or(false)
+}
+
+/// Takes away what linkers that were stopped left of `output` beside it (800 MB each).
+fn clear_parts(output: &Path) {
+    let begun = output.file_name().map(|n| format!("{}.tmp", n.to_string_lossy()));
+    let beside = output.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
+    for e in beside.filter(|e| begun.as_ref().is_some_and(|b| e.file_name().to_string_lossy().starts_with(b.as_str())))
+    {
+        let _ = std::fs::remove_file(e.path());
+    }
+}
+
 /// The file that is there while a console's linker runs. Still there at the next build: the app was closed, or the console restarted,
 /// before that linker ended, as a player did with each of three that stood still. The next has one thread from the start.
 fn began_path(output: &Path) -> PathBuf {
@@ -129,8 +249,8 @@ struct Watch<'a> {
     writes: Duration,
     most: Duration,
     gone: Duration,
-    /// Whether it has begun to write its output.
-    writing: &'a dyn Fn() -> bool,
+    /// Whether it has begun to write its output, and how much is there: more is a sign of life.
+    writing: &'a dyn Fn() -> Option<u64>,
     /// Told the process that is about to be stopped.
     stopping: &'a dyn Fn(u32),
     stop: fn(&mut Child),
@@ -142,7 +262,7 @@ fn ended(child: &mut Child, w: &Watch, said: &mut dyn FnMut(Duration, Option<Dur
     let mut ran = crate::compile::Ran::new(Instant::now());
     let (mut used, mut worked_at, mut looked_at) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let mut told = 0;
-    let mut writes = false;
+    let mut writes = None;
     let mut stopped_at: Option<Duration> = None;
     loop {
         if let Some(s) = child.try_wait()? {
@@ -155,13 +275,19 @@ fn ended(child: &mut Child, w: &Watch, said: &mut dyn FnMut(Duration, Option<Dur
             if let Some(t) = build_core::processor_time(child.id()).filter(|t| *t >= used + Duration::from_millis(30)) {
                 (used, worked_at) = (t, now);
             }
-            writes = now - worked_at > w.idle / 2 && (w.writing)();
+            if now - worked_at > w.idle / 2 {
+                let there = (w.writing)();
+                if there > writes {
+                    worked_at = now;
+                }
+                writes = there;
+            }
         }
         if now.as_secs() / 60 > told {
             told = now.as_secs() / 60;
             said(now, (!used.is_zero()).then(|| now - worked_at));
         }
-        let idle = if writes { w.idle.max(w.writes) } else { w.idle };
+        let idle = if writes.is_some() { w.idle.max(w.writes) } else { w.idle };
         match stopped_at {
             Some(at) if now - at > w.gone => return Ok(End::Stays),
             Some(_) => {}
@@ -202,6 +328,8 @@ pub struct Linked {
     pub skipped: bool,
     /// Its output, both streams, without the linker's list of what it read.
     pub said: String,
+    /// The library it passed over, though what it then lacked is in there ([`library_left_out`]).
+    library: Option<PathBuf>,
 }
 
 impl Linked {
@@ -214,6 +342,7 @@ impl Linked {
         let all = |has: &str| !undefined.is_empty() && undefined.iter().all(|l| l.contains(has));
         !undefined.is_empty() && (self.said.contains("dllcrt2.o:(") || self.said.contains("dllcrt2.o):("))
             || self.objects_left_out()
+            || self.library.is_some()
             || all("undefined symbol: __declspec(dllimport)")
             || all("undefined symbol: __imp_")
     }
@@ -232,6 +361,55 @@ impl Linked {
         v.dedup();
         v
     }
+}
+
+/// The names in an archive's symbol table (GNU's, or its 64-bit form), its first member.
+fn archive_names(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = [0; 68];
+    f.read_exact(&mut head).ok()?;
+    let name = std::str::from_utf8(&head[8..24]).ok()?.trim_end();
+    let wide = match name {
+        "/" => 4,
+        "/SYM64/" => 8,
+        _ => return None,
+    };
+    let size: u64 = std::str::from_utf8(&head[56..66]).ok()?.trim().parse().ok()?;
+    let mut table = Vec::new();
+    (head.starts_with(b"!<arch>\n") && size < 256 << 20).then(|| f.take(size).read_to_end(&mut table))?.ok()?;
+    let count = table.get(..wide)?.iter().fold(0usize, |n, &b| n << 8 | usize::from(b));
+    table.get(wide.checked_add(count.checked_mul(wide)?)?..).map(<[u8]>::to_vec)
+}
+
+/// The library of the linker command `args` that has a symbol the linker called undefined: it left that file out, as it does with one it
+/// could not open ([`bundled`]). A Series X's update ended so: the names were all in the game's Rust, the builder took the objects for the
+/// fault, and compiled all 623 again for over an hour.
+fn library_left_out(linked: &Linked, args: &[String]) -> Option<PathBuf> {
+    let undefined = linked.undefined();
+    let missing: std::collections::HashSet<&[u8]> = undefined
+        .iter()
+        .filter_map(|l| l.split("undefined symbol: ").nth(1))
+        .map(|n| {
+            n.trim_start_matches("__declspec(dllimport) ").split_whitespace().next().unwrap_or_default().as_bytes()
+        })
+        .filter(|n| !n.is_empty())
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let folders: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-L")).filter(|d| !d.is_empty()).collect();
+    let file = |a: &String| match a.strip_prefix("-l") {
+        Some(n) => folders
+            .iter()
+            .flat_map(|d| [format!("lib{n}.dll.a"), format!("lib{n}.a")].map(|f| Path::new(d).join(f)))
+            .find(|p| p.is_file()),
+        None => (!a.starts_with('-') && (a.ends_with(".a") || a.ends_with(".lib"))).then(|| PathBuf::from(a)),
+    };
+    args.iter()
+        .skip(1)
+        .filter_map(file)
+        .find(|p| archive_names(p).is_some_and(|names| names.split(|&b| b == 0).any(|n| missing.contains(n))))
 }
 
 fn stats(paths: &[PathBuf]) -> Option<Vec<(PathBuf, Stat)>> {
@@ -721,7 +899,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
                 "  ({}: what it reads and writes is as the last link left it, not linked again)",
                 output.file_name().unwrap_or_default().to_string_lossy()
             ));
-            return Ok(Linked { ok: true, skipped: true, said: String::new() });
+            return Ok(Linked { ok: true, skipped: true, said: String::new(), library: None });
         }
     }
     build_core::fsx::remove_file(&record_path)?;
@@ -729,7 +907,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
     let mut full = cmd.to_vec();
     full.extend(trace.iter().flatten().cloned());
     // (on Windows the linker is run itself, so its objects can go to it as one file: `bundled`)
-    let direct = if cfg!(windows) { direct_link_command(cmd) } else { None };
+    let direct = if limits.direct { direct_link_command(cmd) } else { None };
     let mut held: Option<PathBuf> = None; // (the last try's archive: there while the next is made, so theirs differ)
     let mut kept: Option<(PathBuf, Vec<String>)> = None; // (the last try's archive with its symbols, for the next to use)
     let mut tries = 0;
@@ -737,6 +915,13 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
     let console = limits.console;
     let began = began_path(output);
     let mut alone = console && began.is_file();
+    let room = || build_core::memory::free_mb().is_none_or(|mb| mb >= BESIDE_MB);
+    // (what it gives on its standard output it holds in memory first)
+    let mut pours = console && direct.as_ref().is_some_and(|a| is_ld_lld(&a[0])) && room();
+    let mut stood = 0; // (linkers that stood still)
+    if console {
+        clear_parts(output);
+    }
     if alone {
         log("  (the last linker did not end: this one works with one thread, which takes longer)");
     }
@@ -752,6 +937,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         }
     };
     let mut left = false; // (a stopped linker is still there)
+    let mut left_out = None;
     let out = loop {
         tries += 1;
         // (each try's own: one that was stopped and stays holds its)
@@ -761,6 +947,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         let last = kept.take();
         let archive =
             last.as_ref().map_or_else(|| PathBuf::from(format!("{}.link{tries}.a", output.display())), |k| k.0.clone());
+        let part = PathBuf::from(format!("{}.tmp-link{tries}", output.display()));
         let mut one_file = false;
         let list = tries <= list_tries(console);
         let mut symbols = Vec::new();
@@ -791,6 +978,11 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
                     };
                     args = bundled(&args, &objects, &archive, &own);
                     args.extend(alone.then(|| "--threads=1".to_string()));
+                    if pours && let Some(at) = args.iter().position(|a| a == "-o").filter(|at| at + 1 < args.len()) {
+                        args[at + 1] = "-".into();
+                    } else {
+                        pours = false;
+                    }
                     (one_file, symbols) = (true, own);
                     // (lld would not say that it can't)
                     let _ = build_core::fsx::patient(|| std::fs::File::open(&archive));
@@ -813,11 +1005,19 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         if console && one_file {
             log("  (the linker runs)");
         }
+        let pouring = pours && one_file;
         let file = std::fs::File::create(&link_log).map_err(|e| Error::tool(&cmd[0], e.to_string()))?;
         command
             .stdin(Stdio::null())
             .stdout(file.try_clone().map_err(|e| Error::tool(&cmd[0], e.to_string()))?)
             .stderr(file);
+        if pouring {
+            command.stdout(Stdio::piped());
+        }
+        // (the last way there is: it gets all the time a link may take)
+        let final_one = limits.stuck.is_none() || alone && !pouring && (stood > 0 || !one_file);
+        let poured = std::cell::OnceCell::<Poured>::new();
+        let given = || poured.get().map_or(0, Poured::so_far);
         let mut last = String::new();
         let mut minute = |all: Duration, nothing: Option<Duration>| {
             last = format!("{} min", all.as_secs() / 60);
@@ -826,6 +1026,12 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
                 Some(0 | 1) => last += ", it works",
                 Some(n) => last += &format!(", it did nothing for {n} min"),
             }
+            if given() > 0 {
+                last += &format!(", {} MB of the game written", given() >> 20);
+            }
+            if !final_one && nothing.is_some_and(|t| t.as_secs() >= 60) {
+                last += ", if it stays so the next one starts by itself";
+            }
             if console {
                 log(&format!("  (the linker runs: {last})"));
             }
@@ -833,33 +1039,59 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         if console {
             let _ = std::fs::write(&began, "");
         }
-        let idle = limits.stuck.filter(|_| !alone).unwrap_or(limits.idle);
+        let idle = limits.stuck.filter(|_| !final_one).unwrap_or(limits.idle);
         // (a drive's clock is coarser than the system's: 2 s on a FAT one)
         let at = std::time::SystemTime::now() - Duration::from_secs(2);
-        let first = limits.stuck.is_some() && !alone;
-        let room = || build_core::memory::free_mb().is_none_or(|mb| mb >= BESIDE_MB);
         let held_mb = std::cell::Cell::new(None);
         let watch = Watch {
             idle,
-            writes: if alone { idle } else { limits.writes },
+            writes: if final_one || pouring { idle } else { limits.writes },
             most: limits.most,
-            gone: if first && room() { limits.beside } else { limits.gone },
-            writing: &|| matches!(came(output, at), Came::Writing(_)),
+            gone: if !final_one && room() { limits.beside } else { limits.gone },
+            writing: &|| match came(output, at) {
+                _ if pouring => Some(given()).filter(|n| *n > 0),
+                Came::Writing(mb) => Some(mb),
+                _ => None,
+            },
             stopping: &|pid| held_mb.set(build_core::memory::tree_mb(pid)),
             stop: limits.stop,
         };
-        let end = build_core::child::spawn(&mut command).and_then(|mut child| ended(&mut child, &watch, &mut minute));
+        let end = build_core::child::spawn(&mut command).and_then(|mut child| {
+            if pouring && let Some(out) = child.stdout.take() {
+                let _ = poured.set(pour(out, std::fs::File::create(&part)?));
+            }
+            ended(&mut child, &watch, &mut minute)
+        });
         let stays = matches!(end, Ok(End::Stays));
         let mut status = end.map(|e| if let End::Itself(s) = e { Some(s) } else { None });
         left |= stays;
         if !left {
             let _ = std::fs::remove_file(&began); // (else the next build has one thread)
         }
-        let said = std::fs::read_to_string(&link_log).unwrap_or_default();
+        let mut said = std::fs::read_to_string(&link_log).unwrap_or_default();
         let _ = std::fs::remove_file(&link_log);
         let _ = std::fs::remove_file(&direct_rsp);
+        let mut other_way = false; // (this one could not give the game on its standard output)
+        if let Some(p) = poured.get() {
+            // (one that was stopped may have given all of it, and only not ended)
+            let all = p.finish(if matches!(status, Ok(None)) { Duration::from_secs(5) } else { limits.writes });
+            let linked = !matches!(&status, Ok(Some(s)) if !s.success()) && status.is_ok();
+            let put = match all {
+                Ok(()) if linked && whole_image(&part) => build_core::fsx::patient(|| std::fs::rename(&part, output)),
+                Ok(()) => Err(std::io::Error::other("not all of it came")),
+                Err(e) => Err(e),
+            };
+            let _ = std::fs::remove_file(&part);
+            if let (Ok(Some(_)), true, Err(e)) = (&status, linked, &put) {
+                said = format!("{said}\nthe linker's output could not be written: {e}").trim_start().to_string();
+            }
+            other_way = put.is_err() && matches!(status, Ok(Some(_)));
+        }
         if let (Ok(None), true) = (&status, console) {
-            let far = came(output, at);
+            let far = match (came(output, at), given()) {
+                (Came::Nothing, mb) if mb > 0 => Came::Writing(mb >> 20),
+                (far, _) => far,
+            };
             log(&format!(
                 "  (the linker stood still and was stopped{}: {}{}{})",
                 if stays { ", and is not gone yet" } else { "" },
@@ -876,12 +1108,12 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             }
             if far == Came::Written {
                 status = Ok(Some(ExitStatus::default()));
-            } else if first && (!stays || room()) {
-                alone = true;
-                log(&format!(
-                    "  (the next one has one thread, which takes longer: linking again in 0 s, try {})",
-                    tries + 1
-                ));
+            } else if !final_one && (!stays || room()) {
+                stood += 1;
+                let how = if alone { "writes the game another way" } else { "has one thread, which takes longer" };
+                // (first its threads, then its output)
+                (alone, pours) = (true, pours && !alone);
+                log(&format!("  (the next one {how}: linking again in 0 s, try {})", tries + 1));
                 if one_file && !list {
                     kept = Some((archive, symbols));
                 } else {
@@ -898,15 +1130,22 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
         if let Ok(None) = status {
             let _ = std::fs::remove_file(&archive);
             let said = format!("{said}\n{HUNG} (after {last})");
-            return Ok(Linked { ok: false, skipped: false, said: said.trim_start().to_string() });
+            return Ok(Linked { ok: false, skipped: false, said: said.trim_start().to_string(), library: None });
         }
         let status = status.map(|s| s.expect("not stopped"));
         let failed = !status.as_ref().is_ok_and(|s| s.success());
-        let this = Linked { ok: !failed, skipped: false, said: said.clone() };
+        let failed = failed || other_way;
+        let mut this = Linked { ok: !failed, skipped: false, said: said.clone(), library: None };
+        if one_file && failed {
+            this.library = direct.as_ref().and_then(|args| library_left_out(&this, args));
+        }
+        left_out.clone_from(&this.library);
+        // (the archive was read, or not looked at: the next takes it as it is, minutes to a USB drive)
+        let ready = this.objects_left_out() || this.library.is_some();
         if one_file
             && failed
             && (this.input_left_out() || list && object_refused(&this.said))
-            && let Some(wait) = left_out_wait(waited, !list && this.objects_left_out(), console)
+            && let Some(wait) = left_out_wait(waited, !list && ready, console)
         {
             log(&format!(
                 "  (the linker could not open a file, the system is short of memory or resources{}: linking again in {} s, try {})",
@@ -916,6 +1155,9 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             ));
             // (which file, and what the system said of it: none of the players' logs had it)
             if this.said != told {
+                if let Some(l) = &this.library {
+                    log(&format!("    (what it lacks is in {}: it left that file out)", l.display()));
+                }
                 for line in first_lines(&this.said) {
                     log(&format!("    {line}"));
                 }
@@ -923,14 +1165,22 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             }
             std::thread::sleep(wait);
             waited += wait;
-            // (all the objects left out: this archive was not read, and is as good as another, minutes to a USB drive)
             if list {
                 let _ = std::fs::remove_file(&archive);
-            } else if this.objects_left_out() {
+            } else if ready {
                 kept = Some((archive, symbols));
             } else {
                 held = Some(archive);
             }
+            continue;
+        }
+        if other_way && !this.said.contains("undefined symbol") && !this.said.contains("duplicate symbol") {
+            log(&format!("  (the linker ended without the game: linking again in 0 s, try {})", tries + 1));
+            for line in first_lines(&this.said) {
+                log(&format!("    {line}"));
+            }
+            pours = false;
+            kept = Some((archive, symbols));
             continue;
         }
         let _ = std::fs::remove_file(&archive);
@@ -968,7 +1218,7 @@ fn run_within(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&st
             build_core::fsx::write_atomic(&record_path, &bytes)?;
         }
     }
-    Ok(Linked { ok: out.status.success(), skipped: false, said })
+    Ok(Linked { ok: out.status.success(), skipped: false, said, library: left_out })
 }
 
 /// The objects, a quoted line each, in a response file (the command line would be too long on Windows).
@@ -1223,6 +1473,7 @@ mod tests {
             ok: false,
             skipped: false,
             said: "ld.lld: error: undefined symbol: f\n  x undefined symbol: g\n".into(),
+            library: None,
         };
         assert_eq!(l.undefined().len(), 2);
         assert!(!l.input_left_out());
@@ -1234,7 +1485,7 @@ mod tests {
     /// read, what the object lacks is named too, and then the objects may be at fault.
     #[test]
     fn a_link_without_its_objects_is_not_the_objects_fault() {
-        let linked = |said: &str| Linked { ok: false, skipped: false, said: said.into() };
+        let linked = |said: &str| Linked { ok: false, skipped: false, said: said.into(), library: None };
         assert_eq!(first_lines("\n  a\nb\nc\n").collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(first_lines(&"é".repeat(900)).next().map(|l| l.chars().count()), Some(300));
         let exports = "ld.lld: error: <root>: undefined symbol: longshot_uwp_set_platform\r\n\
@@ -1564,7 +1815,7 @@ mod tests {
         let mut hangs = start("exec sleep 60");
         let (short, long) = (Duration::from_millis(300), Duration::from_secs(60));
         let watch =
-            |idle, most| Watch { idle, writes: idle, most, gone: long, writing: &|| false, stopping: &|_| {}, stop };
+            |idle, most| Watch { idle, writes: idle, most, gone: long, writing: &|| None, stopping: &|_| {}, stop };
         let ended = |child: &mut Child, idle, most| match ended(child, &watch(idle, most), &mut |_, _| {})? {
             End::Itself(s) => Ok(Some(s)),
             End::Stopped => std::io::Result::Ok(None),
@@ -1598,7 +1849,7 @@ mod tests {
             writes: ms(100),
             most: ms(60_000),
             gone: ms(20_000),
-            writing: &|| false,
+            writing: &|| None,
             stopping: &|_| {},
             stop: stays,
         };
@@ -1608,7 +1859,7 @@ mod tests {
         stop(&mut still);
         let _ = still.wait();
         // (one that writes its output may do nothing for longer, though not for ever)
-        let writes = Watch { writes: ms(5_000), writing: &|| true, stop, ..watch };
+        let writes = Watch { writes: ms(5_000), writing: &|| Some(1), stop, ..watch };
         let itself = ended(&mut start("sleep 1; exit 5"), &writes, &mut |_, _| {}).unwrap();
         assert!(matches!(itself, End::Itself(s) if s.code() == Some(5)), "{itself:?}");
         let writes = Watch { writes: ms(400), ..writes };
@@ -1646,6 +1897,7 @@ mod tests {
         let ms = Duration::from_millis;
         let console = Limits {
             console: true,
+            direct: false,
             stuck: Some(ms(150)),
             writes: ms(150),
             gone: ms(20_000),
@@ -1696,6 +1948,174 @@ mod tests {
         compiler("exec sleep 60");
         let (l, said) = link(Limits { console: false, stuck: None, idle: ms(150), ..console });
         assert!(!l.ok && ran() == 1 && said.is_empty(), "{said}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A PE image of one section, `body` its contents
+    fn image(body: &[u8]) -> Vec<u8> {
+        let mut b = vec![0; 0x200];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C] = 0x40;
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b[0x46] = 1; // (sections; no optional header)
+        b[0x58 + 16..0x58 + 20].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        b[0x58 + 20..0x58 + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        b.extend(body);
+        b
+    }
+
+    /// (a Series X's linker stood still seven times in a row, with one thread too, and the player closed the app each time)
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_console_s_linker_gives_the_game_to_the_builder() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("build-compile-pours-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let at = |n: &str| d.join(n);
+        let script = |n: &str, text: String| {
+            std::fs::write(at(n), format!("#!/bin/sh\ncd {}\n{text}\n", d.display())).unwrap();
+            std::fs::set_permissions(at(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let dll = at("game.dll");
+        let whole = image(&[b'x'; 5000]);
+        std::fs::write(at("whole"), &whole).unwrap();
+        for o in ["a.o", "b.o"] {
+            std::fs::write(at(o), o).unwrap();
+        }
+        let p = d.display();
+        script(
+            "clang",
+            format!(
+                "case \"$*\" in\n*-dumpmachine*) echo x86_64-w64-windows-gnu;;\n\
+                 *-###*) echo ' \"{p}/ld.lld\" \"-o\" \"{p}/game.dll\" \"{p}/a.o\" \"{p}/b.o\"' >&2;;\nesac"
+            ),
+        );
+        // (each try's line: one thread or more, and where its output goes; `mapped`, `first`, ...: what the script does then)
+        let linker = |how: &str| {
+            let _ = std::fs::remove_file(at("ran"));
+            let _ = std::fs::remove_file(&dll);
+            script(
+                "ld.lld",
+                format!(
+                    "a=$(cat ${{1#@}}); t=many; o=mapped\ncase \"$a\" in *--threads=1*) t=one;; esac\n\
+                     [ \"$(echo \"$a\" | grep -A1 '^-o$' | tail -1)\" = - ] && o=given\n\
+                     echo $t $o >> ran\nn=$(grep -c . ran)\n{how}"
+                ),
+            );
+        };
+        let ran = || std::fs::read_to_string(at("ran")).unwrap_or_default().replace('\n', ";");
+        let cmd = [at("clang"), "-shared".into(), "-o".into(), dll.clone(), at("a.o"), at("b.o")]
+            .map(|a: PathBuf| a.display().to_string());
+        let ms = Duration::from_millis;
+        let console = Limits {
+            console: true,
+            direct: true,
+            stuck: Some(ms(300)),
+            writes: ms(2_000),
+            gone: ms(20_000),
+            beside: ms(20_000),
+            stop,
+            idle: ms(30_000),
+            most: ms(60_000),
+        };
+        let link = || {
+            let lines = std::cell::RefCell::new(Vec::new());
+            let l = run_within(&cmd, &dll, "id", &|t| lines.borrow_mut().push(t.to_string()), console).unwrap();
+            (l, lines.into_inner().join("\n"))
+        };
+        let clean = || {
+            !std::fs::read_dir(&d).unwrap().flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.contains(".tmp") || n.ends_with(".a") || n.ends_with(".linking")
+            })
+        };
+        let is_whole = || std::fs::read(&dll).is_ok_and(|b| b == whole);
+
+        // (nothing wrong: the builder writes what it gives, and what an earlier one left is gone)
+        linker("cat whole");
+        std::fs::write(at("game.dll.tmp1a2b3c4"), "800 MB").unwrap();
+        let (l, said) = link();
+        assert!(l.ok && is_whole() && ran() == "many given;" && clean(), "{said} {}", ran());
+
+        // (it stands still whatever its threads: the third writes the file itself, and nobody had to close the app)
+        linker("[ $o = given ] && exec sleep 60; cat whole > game.dll");
+        let t = Instant::now();
+        let (l, said) = link();
+        assert!(l.ok && is_whole() && ran() == "many given;one given;one mapped;" && clean(), "{said} {}", ran());
+        assert!(said.contains("writes the game another way: linking again in 0 s, try 3"), "{said}");
+        assert!(t.elapsed() < ms(20_000), "{:?}", t.elapsed());
+
+        // (the app was closed in the last one: one thread from the start, and still not its last chance)
+        linker("[ $n = 1 ] && exec sleep 60; cat whole > game.dll");
+        std::fs::write(began_path(&dll), "").unwrap();
+        let (l, said) = link();
+        assert!(l.ok && is_whole() && ran() == "one given;one mapped;" && clean(), "{said} {}", ran());
+
+        // (slow, and no processor time to speak of, but more of it comes: not one that stands still)
+        linker("for i in 0 1 2 3 4 5 6 7; do dd if=whole bs=700 skip=$i count=1 2>/dev/null; sleep 0.13; done");
+        let (l, said) = link();
+        assert!(l.ok && is_whole() && ran() == "many given;", "{said} {}", ran());
+
+        // (it gave all of it and only did not end)
+        linker("cat whole; exec sleep 60");
+        let (l, said) = link();
+        assert!(l.ok && is_whole() && ran() == "many given;" && said.contains("only did not end"), "{said}");
+
+        // (a part is not the game, though the linker says it went well; nor is a memory it did not get the end of the build)
+        for how in ["head -c 3000 whole", "echo 'ld.lld: error: failed to open -: not enough memory' >&2; exit 1"] {
+            linker(&format!("[ $o = given ] && {{ {how}; exit; }}; cat whole > game.dll"));
+            let (l, said) = link();
+            assert!(l.ok && is_whole() && ran() == "many given;many mapped;" && clean(), "{said} {}", ran());
+        }
+
+        // (a fault of the objects' is one, at once)
+        linker("echo 'ld.lld: error: undefined symbol: gone' >&2; exit 1");
+        let (l, said) = link();
+        assert!(!l.ok && !l.input_left_out() && ran() == "many given;" && clean(), "{said} {}", ran());
+        assert!(!dll.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// (a Series X's update compiled the whole game again for over an hour: the linker had left out the game's Rust)
+    #[test]
+    fn a_library_left_out_is_not_the_objects_fault() {
+        let d = std::env::temp_dir().join(format!("build-compile-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let library = |name: &str, wide: bool, names: &[&str]| {
+            let n = names.len() as u64;
+            let mut table = if wide { n.to_be_bytes().to_vec() } else { (n as u32).to_be_bytes().to_vec() };
+            table.resize(table.len() * (1 + names.len()), 0);
+            names.iter().for_each(|s| table.extend(s.bytes().chain([0])));
+            let kind = if wide { "/SYM64/" } else { "/" };
+            let mut b =
+                format!("!<arch>\n{kind:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 0, table.len()).into_bytes();
+            b.extend(table);
+            std::fs::write(d.join(name), b).unwrap();
+            d.join(name)
+        };
+        let rust = library("game_rust.a", false, &["hos_site_on_wide_bubble", "hos_anim_advance"]);
+        let wide = library("libwide.a", true, &["wide_one"]);
+        std::fs::write(d.join("not.a"), "no archive").unwrap();
+        let args = ["ld.lld", "-o", "game.dll", "game.link1.a", "not.a", &rust.display().to_string()]
+            .map(String::from)
+            .into_iter()
+            .chain([format!("-L{}", d.display()), "-lwide".into(), "-lnone".into()])
+            .collect::<Vec<_>>();
+        let find = |said: &str| {
+            let mut l = Linked { ok: false, skipped: false, said: said.into(), library: None };
+            l.library = library_left_out(&l, &args);
+            (l.input_left_out(), l.library)
+        };
+        let player = "ld.lld: error: undefined symbol: hos_site_fn_gone\n>>> referenced by game.link1.a(lifted_80228f10.o)\n\
+                      ld.lld: error: undefined symbol: hos_anim_advance\n>>> referenced by game.link1.a(lifted_80289590.o)";
+        assert_eq!(find(player), (true, Some(rust)));
+        assert_eq!(find("ld.lld: error: undefined symbol: wide_one"), (true, Some(wide)));
+        // (in no library, or only a part of a name that is)
+        for said in ["ld.lld: error: undefined symbol: hos_anim", "ld.lld: error: duplicate symbol: wide_one", ""] {
+            assert_eq!(find(said), (false, None), "{said}");
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

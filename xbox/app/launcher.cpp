@@ -25,6 +25,7 @@
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.System.Display.h>
 #include <winrt/Windows.System.Profile.h>
+#include <winrt/Windows.System.UserProfile.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.Web.Http.Headers.h>
@@ -60,10 +61,13 @@
 #include "memory_limit.h"
 #include "page_marks.h"
 #include "modules.h"
+#include "launcher_words.h"
 #include "notes_layout.h"
+#include "whats_new.h"
 #include "platform.h"
 #include "present.h"
 #include "profiles.h"
+#include "recording_probe.h"
 #include "save_backup.h"
 #include "settings.h"
 #include "share_pipelines.h"
@@ -113,11 +117,8 @@ std::string narrow(const std::wstring& w) {
     return s;
 }
 
-std::string upper(std::string s) {
-    for (char& c : s)
-        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
-    return s;
-}
+std::atomic<int> g_words{0};   // (the launcher's language, its place in kLauncherLanguages: choose_words)
+std::string tr(const std::string& s) { return lx::in_language(g_words, s); }
 
 std::string read_file(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -214,6 +215,16 @@ private:
 };
 
 State S;
+
+// (the Launcher language row's, or the console's own)
+void choose_words() {
+    std::vector<std::string> console;
+    try {
+        for (const auto& l : winrt::Windows::System::UserProfile::GlobalizationPreferences::Languages()) console.push_back(narrow(std::wstring(l)));
+    } catch (...) {}
+    std::lock_guard lk(S.m);
+    g_words = lx::launcher_language(S.tuning.launcher_language, console);
+}
 lx::LastRun g_last_run;   // (its file: Run)
 lx::LastWork g_last_work;
 lx::LastMinute g_last_minute;
@@ -350,6 +361,23 @@ const lx::Profile& active_profile(lx::Mode mode, lx::Model model, uint64_t memor
 
 // (settings/ in LocalState: the game's own settings.toml, and beside it the launcher.ini its start reads, host/options_path.c)
 fs::path game_settings_folder() { return local_folder / "settings"; }
+
+// (recording_probe.h. The file is there before it is asked: an answer that closes the app is not asked for again)
+void ask_about_recording() {
+    std::string version;
+    {
+        std::lock_guard lk(S.m);
+        version = S.version;
+    }
+    const fs::path kept = local_folder / "recording_probe.txt";
+    std::string said = read_file(kept);
+    if (said.rfind(version + "\n", 0) != 0) {
+        std::ofstream(kept, std::ios::binary) << version << "\nrecording: asked, and the app closed before the answer";
+        said = version + "\n" + lx::recording_probe();
+        std::ofstream(kept, std::ios::binary) << said;
+    }
+    S.log(said.substr(version.size() + 1));
+}
 
 void load_settings(std::string& romfs, std::string& exefs) {
     const lx::AppSettings settings = lx::parse_settings(read_file(local_folder / "launcher.ini"));
@@ -1830,13 +1858,13 @@ void play() {
 
 // ---- the window ----
 
-enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabs };
+enum Tab { kTabPlay, kTabGraphics, kTabAdvanced, kTabNew, kTabs };
 enum PlayRow { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuildStorage, kLanguage, kOverlay, kOptimise, kBuild, kUpdate, kPrecompile, kPlay, kPlayRows };
 enum GfxRow { kRecommended, kOutRes, kUpscaler, kFrameGen, kShadowRes, kRtPool, kMaxRtDim, kMaxVolDim, kMaxVolDepth, kVramBudget, kTexBudget, kHardLimit, kSkipTitle, kGfxRows };
-enum AdvRow { kSplitSparse, kReclaimZero, kOcclusionQueries, kGroundTiles, kSkipMovies, kVramLog, kLogStorage, kSharePipelines, kResetDefaults, kAdvRows };
+enum AdvRow { kWords, kSplitSparse, kReclaimZero, kOcclusionQueries, kGroundTiles, kSkipMovies, kVramLog, kLogStorage, kSharePipelines, kResetDefaults, kAdvRows };
 
 int tab_row_count(int tab) {
-    return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : kAdvRows;
+    return tab == kTabPlay ? kPlayRows : tab == kTabGraphics ? kGfxRows : tab == kTabAdvanced ? kAdvRows : int(lx::whats_new().size());
 }
 
 template <typename T>
@@ -1980,6 +2008,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         g_last_minute.place(local_folder / "last_minute.txt");
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
+        choose_words();
         // (the renderer's default is the package's: a release built for the Direct3D 12 back end alone must not start on
         // Vulkan + Dozen, whose DLLs it does not carry)
         detect_package_renderers();
@@ -2001,6 +2030,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         save_settings();
         start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
         start_background(look_for_launcher);
+        start_background(ask_about_recording);
         init_graphics();
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -2105,6 +2135,7 @@ private:
     }
 
     void change(int dir) {
+        if (tab_ == kTabNew) return;
         if (tab_ == kTabPlay) {
             if (row_ == kMode) {
                 {
@@ -2172,6 +2203,7 @@ private:
                 }
             } else if (tab_ == kTabAdvanced) {
                 switch (row_) {
+                case kWords: cycle_choice<std::string>(S.tuning.launcher_language, {"", "en", "de", "es", "fr", "it", "pl", "pt"}, dir); break;
                 case kSplitSparse: S.tuning.split_sparse = !S.tuning.split_sparse; break;
                 case kReclaimZero: S.tuning.reclaim_zero = !S.tuning.reclaim_zero; break;
                 case kOcclusionQueries: S.tuning.occlusion_queries = !S.tuning.occlusion_queries; break;
@@ -2183,6 +2215,7 @@ private:
                 }
             }
         }
+        if (tab_ == kTabAdvanced && row_ == kWords) choose_words();
         save_settings();
     }
 
@@ -2292,7 +2325,13 @@ private:
                 {"Skip title", t.skip_title ? "ON" : "OFF", true, t.skip_title},
             };
         }
+        if (tab_ == kTabNew) {
+            std::vector<RowItem> all;
+            for (const lx::Version& v : lx::whats_new()) all.push_back({v.number, v.headline});
+            return all;
+        }
         return {
+            {"Launcher language", std::string("<  ") + lx::launcher_language_name(t.launcher_language) + "  >"},
             {"Split sparse", t.split_sparse ? "ON" : "OFF", true, t.split_sparse},
             {"Zero reclaim", t.reclaim_zero ? "ON" : "OFF", true, t.reclaim_zero},
             {"Occlusion culling", t.occlusion_queries ? "ON" : "OFF", true, t.occlusion_queries},
@@ -2424,13 +2463,19 @@ private:
                 return {"Skip title screen", "When ON, passes HOS_START_SLOT=0 to boot directly into your first save slot "
                                              "past the title screen."};
             }
+        } else if (tab_ == kTabNew) {
+            const auto& all = lx::whats_new();
+            if (row >= 0 && row < int(all.size())) return {std::string(all[row].number) + "  -  " + all[row].date, lx::brought_text(all[row])};
         } else {
             switch (row) {
+            case kWords:
+                return {"Launcher language", "The language of this launcher. \"As the console\" follows the console's own. Messages a report needs and the log "
+                                             "files stay English. The game's texts have their own row, Game language, on the Play tab."};
             case kSplitSparse:
                 return {"Split sparse NVN pools", "When ON (RX_D3D12_SPLIT_SPARSE_POOLS=1), opens only committed 64 KB runs "
                                                   "of sparse pools so untouched holes stay uncommitted (~186 MB saved)."};
             case kReclaimZero:
-                return {"Zero-pool reclamation", "When ON (RX_D3D12_RECLAIM_ZERO=1), decommits 100%-zero large non-opened "
+                return {"Zero-pool reclamation", "When ON (RX_D3D12_RECLAIM_ZERO=1), decommits all-zero large non-opened "
                                                  "GPU-only pools on scene loads (~320 MB saved per load)."};
             case kOcclusionQueries:
                 return {"Occlusion culling (test)", "OFF unless you turn it ON (RX_D3D12_OCC_QUERIES=1): the game then leaves out what the GPU "
@@ -2463,7 +2508,7 @@ private:
     std::string console_badge() {
         std::lock_guard lk(S.m);
         std::string name = lx::model_name(S.model);
-        return name == "unknown console" ? std::string("XBOX") : upper(name);
+        return name == "unknown console" ? std::string("XBOX") : lx::upper_words(name);
     }
 
     void init_graphics() {
@@ -2682,7 +2727,7 @@ private:
     // (a section's heading: a small accent bar, then its words in caps and letterspaced)
     void section_label(const std::string& s, float x, float y, float w) {
         ctx_->FillRectangle(D2D1_RECT_F{x, y + 9 * ui_, x + 14 * ui_, y + 11 * ui_}, accent_.get());
-        text(upper(s), section_.get(), accent_.get(), x + 22 * ui_, y, w - 22 * ui_, 22 * ui_);
+        text(lx::upper_words(s), section_.get(), accent_.get(), x + 22 * ui_, y, w - 22 * ui_, 22 * ui_);
     }
 
     // (a status line: the track, filled as far as the build is (fraction, 0 to 1); under 0 it is not known, and the accent's
@@ -2744,7 +2789,8 @@ private:
         panel(x, y, w, h, 12 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
         const float center_y = y + h / 2;
         float cursor = x + 18 * ui_;
-        auto hint = [&](const std::string& key, const std::string& action) {
+        auto hint = [&](const std::string& key, const std::string& english) {
+            const std::string action = tr(english);
             const float key_w = measure(key, hint_.get()) + 20 * ui_;
             panel(cursor, center_y - 12 * ui_, key_w, 24 * ui_, 6 * ui_, tile_.get(), edge_.get(), 1.0f * ui_);
             text(key, hint_.get(), accent_.get(), cursor, center_y - 12 * ui_, key_w, 24 * ui_);
@@ -2758,8 +2804,7 @@ private:
         } else {
             hint("LB / RB", "Tabs");
             hint("D-PAD", "Navigate");
-            hint("L / R", "Change");
-            hint("A", "Select / toggle");
+            if (tab_ != kTabNew) hint("L / R", "Change"), hint("A", "Select / toggle");
             if (tab_ == kTabGraphics || tab_ == kTabAdvanced) hint("Y", "Reset defaults");
         }
         if (!version_.empty()) {
@@ -2778,7 +2823,7 @@ private:
         }
         const float pad = 40 * ui_;
         panel(x, y, w, h, 12 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
-        section_label("Launcher " + newest + " is out", x + pad, y + 30 * ui_, w - 2 * pad);
+        section_label(tr("Launcher " + newest + " is out"), x + pad, y + 30 * ui_, w - 2 * pad);
         com_ptr<ID2D1SolidColorBrush> white, black;
         ctx_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), white.put());
         ctx_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), black.put());
@@ -2792,7 +2837,7 @@ private:
                     const float px = qx + square * (i + 4), py = qy + square * (j + 4);
                     ctx_->FillRectangle(D2D1_RECT_F{px, py, px + square, py + square}, black.get());
                 }
-        text("Scan to download Longshot.msix", small_.get(), dim_.get(), qx, qy + side + 14 * ui_, side, 26 * ui_);
+        text(tr("Scan to download Longshot.msix"), small_.get(), dim_.get(), qx, qy + side + 14 * ui_, side, 26 * ui_);
         const std::string steps[] = {
             "1.  On a phone or PC in the same network as the console, scan the code to download Longshot.msix. It is also at " +
                 std::string(lx::kReleasePage) + ".",
@@ -2804,19 +2849,20 @@ private:
         };
         const float sw = qx - x - 2 * pad;
         float sy = y + 76 * ui_;
-        for (const std::string& step : steps) {
+        for (const std::string& english : steps) {
+            const std::string step = tr(english);
             const float sh = wrapped_height(step, text_.get(), sw);
             text(step, text_.get(), fg_.get(), x + pad, sy, sw, sh);
             sy += sh + 20 * ui_;
         }
-        const std::string warning = "Do not uninstall YeetShot first: that deletes its settings and your game if the Build storage is Internal.";
+        const std::string warning = tr("Do not uninstall YeetShot first: that deletes its settings and your game if the Build storage is Internal.");
         text(warning, text_.get(), accent_.get(), x + pad, sy + 6 * ui_, sw, wrapped_height(warning, text_.get(), sw));
-        text("The app cannot install it by itself: on an Xbox in Dev Mode that can leave an app that no longer opens.", small_.get(), dim_.get(),
+        text(tr("The app cannot install it by itself: on an Xbox in Dev Mode that can leave an app that no longer opens."), small_.get(), dim_.get(),
              x + pad, y + h - 48 * ui_, sw, 26 * ui_);
     }
 
     void draw_tabs(float x, float y, float w) {
-        static const char* const kNames[kTabs] = {"PLAY", "GRAPHICS", "ADVANCED"};
+        static const char* const kNames[kTabs] = {"PLAY", "GRAPHICS", "ADVANCED", "WHAT'S NEW"};
         const float h = 36 * ui_;
         float cx = x;
         auto shoulder = [&](const char* lbl) {
@@ -2828,10 +2874,11 @@ private:
         shoulder("LB");
         for (int i = 0; i < kTabs; ++i) {
             const bool active = i == tab_;
-            const float tw = measure(kNames[i], section_.get()) + 40 * ui_;
+            const std::string name = tr(kNames[i]);
+            const float tw = measure(name, section_.get()) + 40 * ui_;
             panel(cx, y, tw, h, 8 * ui_, active ? selected_.get() : panel_.get(),
                   active ? edge_focused_.get() : edge_.get(), (active ? 1.5f : 1.0f) * ui_);
-            text(kNames[i], section_.get(), active ? accent_.get() : dim_.get(), cx + 20 * ui_, y + 7 * ui_, tw - 40 * ui_, 22 * ui_);
+            text(name, section_.get(), active ? accent_.get() : dim_.get(), cx + 20 * ui_, y + 7 * ui_, tw - 40 * ui_, 22 * ui_);
             if (active)
                 ctx_->FillRectangle(D2D1_RECT_F{cx + 12 * ui_, y + h - 3 * ui_, cx + tw - 12 * ui_, y + h}, accent_.get());
             cx += tw + 10 * ui_;
@@ -2867,7 +2914,8 @@ private:
             float h;
         };
         std::vector<Part> parts;
-        const auto part = [&](const std::string& words, IDWriteTextFormat* format, ID2D1Brush* brush) {
+        const auto part = [&](const std::string& english, IDWriteTextFormat* format, ID2D1Brush* brush) {
+            const std::string words = tr(english);
             if (!words.empty()) parts.push_back({words, format, brush, wrapped_height(words, format, iw)});
         };
         part(crash.said.what, text_.get(), fg_.get());
@@ -2883,7 +2931,7 @@ private:
         ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{x + pad + 22 * ui_, y + pad + 26 * ui_}, 22 * ui_, 22 * ui_}, red.get());
         ctx_->FillRectangle(D2D1_RECT_F{x + pad + 19 * ui_, y + pad + 12 * ui_, x + pad + 25 * ui_, y + pad + 30 * ui_}, fg_.get());
         ctx_->FillRectangle(D2D1_RECT_F{x + pad + 19 * ui_, y + pad + 34 * ui_, x + pad + 25 * ui_, y + pad + 40 * ui_}, fg_.get());
-        text("The game crashed", title_.get(), fg_.get(), x + pad + 64 * ui_, y + pad - 4 * ui_, iw - 64 * ui_, 60 * ui_);
+        text(tr("The game crashed"), title_.get(), fg_.get(), x + pad + 64 * ui_, y + pad - 4 * ui_, iw - 64 * ui_, 60 * ui_);
         const float button_y = y + h - pad - 44 * ui_;
         float py = y + pad + 74 * ui_;
         for (const Part& p : parts) {
@@ -2891,7 +2939,7 @@ private:
             text(p.words, p.format, p.brush, x + pad, py, iw, (std::min)(p.h, button_y - gap - py));
             py += p.h + gap;
         }
-        const std::string button = crash.now ? "Menu button    Restart YeetShot" : "A    OK";
+        const std::string button = tr(crash.now ? "Menu button    Restart YeetShot" : "A    OK");
         const float bw = measure(button, hint_.get()) + 56 * ui_;
         panel(x + w - pad - bw, button_y, bw, 44 * ui_, 10 * ui_, play_focused_.get(), edge_focused_.get(), 1.6f * ui_);
         text(button, hint_.get(), fg_.get(), x + w - pad - bw, button_y, bw, 44 * ui_);
@@ -2921,7 +2969,7 @@ private:
         State::Crash crash;
         {
             std::lock_guard lk(S.m);
-            notes = S.notes;
+            for (const std::string& note : S.notes) notes.push_back(tr(note));
             has_romfs = S.romfs >= 0 && S.romfs < int(S.romfs_folders.size());
             has_exefs = S.exefs >= 0 && S.exefs < int(S.exefs_folders.size());
             if (has_romfs) {
@@ -2965,14 +3013,14 @@ private:
             return;
         }
         draw_tabs(margin, 128.0f * scale, width_ - 2 * margin);
-        const char* left_heading = tab_ == kTabPlay ? "GAME SETUP" : tab_ == kTabGraphics ? "GRAPHICS & BUDGETS" : "MEMORY & ADVANCED";
-        section_label(left_heading, left_x, 174.0f * scale, left_w);
+        const char* left_heading = tab_ == kTabPlay ? "GAME SETUP" : tab_ == kTabGraphics ? "GRAPHICS & BUDGETS" : tab_ == kTabAdvanced ? "MEMORY & ADVANCED" : "EVERY VERSION";
+        section_label(tr(left_heading), left_x, 174.0f * scale, left_w);
         const float label_w = 210.0f * scale;
         float y = content_y;
         for (int i = 0; i < int(r.size()); ++i, y += row_h + row_gap) {
             if (tab_ == kTabPlay && i == kOptimise) {
                 y += 8.0f * scale;
-                section_label("ACTIONS", left_x, y, left_w);
+                section_label(tr("ACTIONS"), left_x, y, left_w);
                 y += 26.0f * scale;
             }
             const bool focused = i == row_;
@@ -2982,7 +3030,7 @@ private:
             ID2D1Brush* border = (focused || primary) ? edge_focused_.get() : edge_.get();
             panel(left_x, y, left_w, row_h, radius, fill, border, (focused ? 1.8f : 1.0f) * scale);
             if (focused) panel(left_x, y + 11 * scale, 4 * scale, row_h - 22 * scale, 2 * scale, accent_.get(), nullptr, 0);
-            text(upper(r[i].label), label_.get(), (focused || primary) ? accent_.get() : dim_.get(),
+            text(lx::upper_words(tr(r[i].label)), label_.get(), (focused || primary) ? accent_.get() : dim_.get(),
                  left_x + 24 * scale, y, label_w, row_h);
             if (r[i].is_toggle) {
                 const float pill_w = 88 * scale, pill_h = 30 * scale;
@@ -2994,10 +3042,10 @@ private:
                 const float dot_x = r[i].toggle_on ? (px + pill_w - 15 * scale) : (px + 15 * scale);
                 ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{dot_x, py + pill_h * 0.5f}, 6.5f * scale, 6.5f * scale},
                                   r[i].toggle_on ? accent_.get() : quiet_.get());
-                text(r[i].toggle_on ? "ON" : "OFF", hint_.get(), r[i].toggle_on ? fg_.get() : quiet_.get(),
+                text(tr(r[i].toggle_on ? "ON" : "OFF"), hint_.get(), r[i].toggle_on ? fg_.get() : quiet_.get(),
                      r[i].toggle_on ? px + 8 * scale : px + 24 * scale, py, pill_w - 32 * scale, pill_h);
             } else {
-                text(r[i].value, value_.get(), focused ? fg_.get() : value_brush_.get(),
+                text(tr(r[i].value), value_.get(), focused ? fg_.get() : value_brush_.get(),
                      left_x + 24 * scale + label_w, y, left_w - label_w - 48 * scale, row_h);
             }
         }
@@ -3007,7 +3055,7 @@ private:
         const float status_h = footer_y - 14 * scale - status_y;
         if (status_h >= 70 * scale) {
             panel(left_x, status_y, left_w, status_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
-            section_label("STATUS", left_x + 22 * scale, status_y + 12 * scale, left_w - 44 * scale);
+            section_label(tr("STATUS"), left_x + 22 * scale, status_y + 12 * scale, left_w - 44 * scale);
             // (the game's start too, until its first picture: minutes with only sound, the first time)
             const bool starting = g_playing && !g_start_failed;
             bool moving = starting;
@@ -3024,26 +3072,39 @@ private:
                     if (S.prepare.step != bar_step_) bar_.at(-1, now), bar_step_ = S.prepare.step;   // (a bar for each step)
                 }
             }
+            words = tr(words);
             if (!words.empty()) {
                 const float words_w = measure(words, section_.get()) + 8 * scale;
                 text(words, section_.get(), fg_.get(), left_x + left_w - 24 * scale - words_w, status_y + 12 * scale, words_w, 22 * scale);
             }
-            text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 38 * scale,
+            text(notes.empty() ? tr("Ready.") : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 38 * scale,
                  left_w - 48 * scale, status_h - 60 * scale);
             progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 8 * scale, moving,
                      bar_.at(moving ? fraction : -1, now));
         }
         // (the guide on the right: what the focused row is, and the figures its row has no room for)
-        const float guide_h = 286 * scale;
+        // (as high as its words need, which are longer in some languages; What's new has the whole side for them)
+        const bool whole_side = tab_ == kTabNew;
+        auto guide = detail(row_);
+        guide = {tr(guide.first), tr(guide.second)};
+        IDWriteTextFormat* const guide_format = small_.get();
+        const float side_h = footer_y - 14 * scale - content_y;
+        const float guide_h = whole_side ? side_h
+                                         : (std::min)((std::max)(286 * scale, wrapped_height(guide.second, guide_format, right_w - 48 * scale) + 142 * scale), side_h - 160 * scale);
         panel(right_x, content_y, right_w, guide_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
-        const auto guide = detail(row_);
         ctx_->FillRectangle(
             D2D1_RECT_F{right_x + 24 * scale, content_y + 22 * scale, right_x + 52 * scale, content_y + 25 * scale},
             accent_.get());
         text(guide.first, text_.get(), fg_.get(), right_x + 24 * scale, content_y + 34 * scale, right_w - 48 * scale,
              32 * scale);
         text(guide.second, small_.get(), dim_.get(), right_x + 24 * scale, content_y + 78 * scale, right_w - 48 * scale,
-             guide_h - 138 * scale);
+             guide_h - (whole_side ? 94 : 138) * scale);
+        if (whole_side) {
+            footer(margin, footer_y, width_ - 2 * margin, footer_h);
+            if (crash.shown) draw_crash(crash);
+            show_page();
+            return;
+        }
         // (compact readiness strip inside the GUIDE panel: ROMFS, ExeFS, Module)
         {
             const float chip_y = content_y + guide_h - 46 * scale;
@@ -3062,12 +3123,12 @@ private:
         }
         // (below it, the activity: the last messages, the newest brightest)
         const float activity_label_y = content_y + guide_h + 18 * scale;
-        section_label("ACTIVITY", right_x, activity_label_y, right_w);
+        section_label(tr("ACTIVITY"), right_x, activity_label_y, right_w);
         const float activity_y = activity_label_y + 26 * scale;
         const float activity_h = footer_y - 14 * scale - activity_y;
         panel(right_x, activity_y, right_w, activity_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
         if (notes.empty()) {
-            text("The optimiser's, the build's and the game's messages are listed here.", small_.get(), quiet_.get(),
+            text(tr("The optimiser's, the build's and the game's messages are listed here."), small_.get(), quiet_.get(),
                  right_x + 24 * scale, activity_y + 16 * scale, right_w - 48 * scale, 46 * scale);
         } else {
             std::vector<float> heights;
@@ -3102,7 +3163,7 @@ private:
     float width_ = 1920, height_ = 1080;
     float ui_ = 1.0f;   // (draw's scale: every size below is the 1080p figure times it)
     int tab_ = kTabPlay;
-    int tab_rows_[kTabs] = {kRomfs, kOutRes, 0};
+    int tab_rows_[kTabs] = {kRomfs, kOutRes, 0, 0};
     int row_ = kRomfs;
     winrt::Windows::System::Display::DisplayRequest display_{nullptr};   // (keep_awake)
     bool awake_ = false, display_held_ = false;

@@ -734,6 +734,7 @@ void present(const nvn_tex* t, const int crop[4]) {
                      (long long)number, (unsigned long long)(local.CurrentUsage >> 20), (unsigned long long)(local.Budget >> 20),
                      (unsigned long long)(system.CurrentUsage >> 20), (unsigned long long)(system.Budget >> 20),
                      textures_line().c_str(), targets_line().c_str());
+            logf("d3d12: render targets made new: %s", targets_new_line().c_str());   // (its own line: the host cuts one at 1 KB)
             // (the same in the Vulkan back end's words, which the Test Farm's VRAM probe reads: gpu/vk/vk_texture.cpp)
             if (local.Budget)
                 logf("vk: VRAM: %llu MB used of %llu MB allowed (Direct3D 12: the process's, as DXGI says)",

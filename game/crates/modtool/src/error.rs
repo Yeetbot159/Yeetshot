@@ -50,7 +50,6 @@ impl Error {
     }
 
     /// The exit status.
-    #[must_use]
     pub fn exit_code(&self) -> ExitCode {
         if let Self::Exit(code) = self {
             return *code;

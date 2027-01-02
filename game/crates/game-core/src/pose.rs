@@ -202,17 +202,17 @@ impl Local {
         let mut flags = self.flags;
         if rotation {
             flags &= !layout::FLAGS_IDENTITY;
-            for k in 0..9 {
-                put_f32(b, layout::LOCAL_ROWS + 16 * (k / 3) + 4 * (k % 3), self.rows[k]);
+            for (k, &v) in self.rows.iter().enumerate() {
+                put_f32(b, layout::LOCAL_ROWS + 16 * (k / 3) + 4 * (k % 3), v);
             }
-            for i in 0..3 {
-                put_f32(b, layout::LOCAL_ROWS + 48 + 4 * i, self.translation[i]);
+            for (i, &v) in self.translation.iter().enumerate() {
+                put_f32(b, layout::LOCAL_ROWS + 48 + 4 * i, v);
             }
         }
         if scale {
             flags &= !layout::FLAGS_SCALE_ONE;
-            for i in 0..3 {
-                put_f32(b, layout::LOCAL_SCALE + 4 * i, self.scale[i]);
+            for (i, &v) in self.scale.iter().enumerate() {
+                put_f32(b, layout::LOCAL_SCALE + 4 * i, v);
             }
         }
         b[..4].copy_from_slice(&flags.to_le_bytes());

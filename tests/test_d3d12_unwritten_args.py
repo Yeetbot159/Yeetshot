@@ -70,6 +70,7 @@ struct State {};
 struct Program { int n; };
 int said;
 void args_unwritten(const State&, const Program& p) { said += p.n; }
+void light_left_out(const State&, const Program&) {}   // (test_d3d12_light_whole.py)
 @GUARD@
 bool one(const Program* p, int how) {
     State s;

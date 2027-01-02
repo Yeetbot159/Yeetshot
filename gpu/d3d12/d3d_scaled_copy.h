@@ -35,6 +35,15 @@ inline uint32_t held_most(uint32_t most, uint32_t maps, uint64_t w, uint64_t h) 
     return most && w == h && w >= 4096 ? std::max(most, maps) : most;
 }
 
+/// The side a square depth target below `most` is held at: the next multiple of 128, for that shadow map that changes its size. At 957,
+/// then 956, each was a new resource that none let go before fitted, and near the memory limit some found no room. One of a multiple
+/// of 64 is the game's own fixed size, and keeps it
+inline uint64_t held_shared(uint32_t most, uint64_t w, uint64_t h, bool depth) {
+    if (!depth || w != h || w <= 128 || w >= most || w % 64 == 0) return w;
+    const uint64_t up = (w + 127) / 128 * 128;
+    return up <= most ? up : w;
+}
+
 /// The size a sampled 2D texture whose storage is all zero is held at while it is: every texel of it reads the same, and the game's
 /// 12288 x 12288 shadow map, sampled before anything drew it, took 288 MB of the console's memory for zeros. Halved, its shape
 /// kept, down to 64 texels, whole blocks (bw x bh) and room for its `levels`
