@@ -367,6 +367,10 @@ void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const
         std::lock_guard<std::mutex> lk(store_mu);
         trials_read();
         if (some.empty() || of.state() != StoreTrial::kUntried) return;
+        if (!store_tries(dev.name)) {
+            of.set(StoreTrial::kOff);
+            return logf("d3d12: the pipeline store is not tried: an Xbox's driver loses the device with it, so the pipelines are held in memory");
+        }
         if (!of.set(StoreTrial::kTrying)) return logf("d3d12: the pipeline store is not tried: nothing can be written");
     }
     logf("d3d12: the pipeline store: %zu %s pipelines are made, kept and loaded, to see whether this driver takes it", some.size(), kind);

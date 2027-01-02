@@ -59,6 +59,11 @@ private:
     State now = kUntried;
 };
 
+/// Whether the store is worth a trial with the adapter of this name. An Xbox Series' driver (SraKmd_arden, SraKmd_lockhart) lost the device at each:
+/// three of three in players' logs, and two other projects' consoles at GetCachedBlob and at an empty ID3D12PipelineLibrary alike. A trial
+/// there costs each player a restart. One that a console once passed still counts (StoreTrial::open)
+inline bool store_tries(const std::string& adapter) { return adapter.rfind("SraKmd", 0) != 0; }
+
 /// Whether pipelines from the driver's blobs are worth it, by what the same ones took to make and to load (ns): a third at most. What was
 /// made in no time (a quarter of a second for them all) says nothing against it
 inline bool store_worth(int64_t made, int64_t loaded) { return made < 250'000'000 || loaded <= made / 3; }

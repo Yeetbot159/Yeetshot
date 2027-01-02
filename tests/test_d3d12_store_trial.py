@@ -40,6 +40,7 @@ def source(name):
 
 store, draw = source("d3d_pipestore.cpp"), source("d3d_draw.cpp")
 trial = block(store, "void trial_kind(StoreTrial& of, std::atomic<bool>& used, const char* kind, const std::vector<Desc>& some)")
+need(trial.index("!store_tries(dev.name)") < trial.index("StoreTrial::kTrying"), "each new Xbox loses its device once to learn what is known")
 need(trial.index("StoreTrial::kTrying") < trial.index("trial_one("), "an end in the trial leaves no word, and each start tries again")
 need("(trials_read(), !trial.on())" in block(store, "void file_open()"), "the store is on where its trial did not end well")
 need("if (lock != 1) lock = cache_lock(path);" in block(store, "void file_open()"), "file_open locks the store twice after a second trial pass")
@@ -74,6 +75,7 @@ using namespace d3d;
 #define NEED(x) do { if (!(x)) { printf("FAIL: line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 int main(int, char** argv) {
     const std::string at = argv[1];
+    NEED(!store_tries("SraKmd_arden") && !store_tries("SraKmd_lockhart") && store_tries("Intel(R) Arc(TM) B580 Graphics") && store_tries(""));
     { StoreTrial t; NEED(t.open(at, 1) == StoreTrial::kUntried && t.set(StoreTrial::kTrying)); }
     { StoreTrial t; NEED(t.open(at, 1) == StoreTrial::kOff); }   // (the app ended in it)
     { StoreTrial t; NEED(t.open(at, 2) == StoreTrial::kUntried && t.set(StoreTrial::kTrying) && t.set(StoreTrial::kWorks)); }
