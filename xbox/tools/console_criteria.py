@@ -13,8 +13,9 @@ Usage:
 
 Baselines B6, B7, B8 and C0 are measured and compared when a baseline JSON is given.
 --save-baseline merges the measured values into the JSON (or creates it).
-For criterion 9, the tool finds longshot_frames.csv or RX_VK_FRAME_LOG in the log folder
-automatically. It uses the first file with frame-time values. --frame-times overrides
+For criterion 9, the tool searches the folders of the log files for longshot_frames.csv, then
+RX_VK_FRAME_LOG, and uses the first file with usable frame-time values. It reads only known
+millisecond columns: frametime_ms, frame_time_ms, frame_ms and ms. --frame-times overrides
 that search. The max frame time is not written in launcher.log or longshot_log.txt.
 --json prints one compact JSON report with criterion statuses, measurements, peaks and
 failure reasons.
@@ -1085,7 +1086,7 @@ def prepare_results(d, baseline, frame_times_path, frame_values, frame_error):
     elif frame_error:
         detail.append(frame_error)
     else:
-        detail.append("no longshot_frames.csv or RX_VK_FRAME_LOG found in the log folder; pass --frame-times "
+        detail.append("no longshot_frames.csv or RX_VK_FRAME_LOG found in the log folders; pass --frame-times "
                       "<path> to check the 50 ms limit")
     if slow_ge50:
         detail.append("slow-frame line(s) >= 50 ms: " + ", ".join(
@@ -1214,10 +1215,10 @@ FRAME_TIME_COLUMNS = ("frametime_ms", "frame_time_ms", "frame_ms", "ms")
 
 
 def find_frame_times(folders):
-    """Frame-time files to try, in folder order, then longshot_frames.csv before RX_VK_FRAME_LOG."""
+    """Frame-time files to try: longshot_frames.csv before RX_VK_FRAME_LOG, in folder order."""
     found = []
-    for folder in folders:
-        for name in FRAME_TIME_FILES:
+    for name in FRAME_TIME_FILES:
+        for folder in folders:
             path = folder / name
             if path.is_file() and path not in found:
                 found.append(path)
@@ -1258,7 +1259,7 @@ def read_frame_times(path):
                 v = float(row[idx])
             except ValueError:
                 continue
-            if math.isfinite(v):
+            if math.isfinite(v) and v >= 0.0:
                 values.append(v)
         return values
 
@@ -1383,7 +1384,7 @@ def main(argv=None):
                     help="merge current B6/B7/B8/C0 values into this JSON (creates it if absent)")
     ap.add_argument("--frame-times", type=Path,
                     help="frame-time CSV for the 50 ms check (default: longshot_frames.csv or "
-                         "RX_VK_FRAME_LOG in the log folder)")
+                         "RX_VK_FRAME_LOG in the log folders)")
     ap.add_argument("--top-waits", type=int, default=5,
                     help="number of pipeline wait programs to show (default 5; 0 shows all)")
     ap.add_argument("--strict", action="store_true",

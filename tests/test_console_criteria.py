@@ -321,6 +321,40 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run([lazy_dir, "--baseline", baseline, "--frame-times", bad_header])
     check(r.returncode == 2, "invalid --frame-times header should exit 2", r.stdout + r.stderr)
     check("no frame-time values found" in r.stderr, "invalid --frame-times error missing", r.stderr)
+    no_values = tmp / "no_values.csv"
+    no_values.write_text("frame,ms\n0,NaN\n1,-5.0\n", encoding="utf-8")
+    r = run([lazy_dir, "--baseline", baseline, "--frame-times", no_values])
+    check(r.returncode == 2, "negative or non-finite --frame-times should exit 2", r.stdout + r.stderr)
+    check("no frame-time values found" in r.stderr, "negative or non-finite frame-time error missing", r.stderr)
+
+    # 3f) longshot_frames.csv wins over RX_VK_FRAME_LOG in another log folder.
+    priority_log_dir = tmp / "priority_log"
+    write_case(priority_log_dir, *make_log(lazy=True, copied_mb=120.0))
+    (priority_log_dir / "RX_VK_FRAME_LOG").write_text(
+        "frame,time_s,frametime_ms\n0,0.0,60.0\n", encoding="utf-8")
+    priority_launcher_dir = tmp / "priority_launcher"
+    priority_launcher_dir.mkdir()
+    (priority_launcher_dir / "launcher.log").write_text(
+        (priority_log_dir / "launcher.log").read_text(encoding="utf-8"), encoding="utf-8")
+    (priority_launcher_dir / "longshot_frames.csv").write_text(
+        "frame,ms\n0,16.0\n1,16.5\n", encoding="utf-8")
+    r = run([priority_log_dir, "--launcher", priority_launcher_dir / "launcher.log",
+             "--baseline", baseline])
+    check(r.returncode == 0, "longshot_frames.csv in launcher folder should win", r.stdout + r.stderr)
+    check(statuses(r.stdout).get(9) == "PASS", "longshot_frames.csv should win over RX_VK_FRAME_LOG",
+          r.stdout)
+    check("frames=2, max=16.5 ms" in r.stdout and "longshot_frames.csv" in r.stdout,
+          "cross-folder longshot_frames.csv was not preferred", r.stdout)
+
+    # 3g) Other known millisecond columns are accepted.
+    for col in ("frame_time_ms", "frame_ms"):
+        col_dir = tmp / ("auto_" + col)
+        write_case(col_dir, *make_log(lazy=True, copied_mb=120.0))
+        (col_dir / "longshot_frames.csv").write_text(
+            "frame,%s\n0,16.0\n1,16.5\n" % col, encoding="utf-8")
+        r = run([col_dir, "--baseline", baseline])
+        check(r.returncode == 0, "%s column should exit 0" % col, r.stdout + r.stderr)
+        check(statuses(r.stdout).get(9) == "PASS", "%s column should pass criterion 9" % col, r.stdout)
 
     # 4) A Series X run checks in-place pools and B7 baseline comparison.
     x_dir = tmp / "seriesx"
@@ -382,6 +416,18 @@ with tempfile.TemporaryDirectory() as tmp:
           "JSON hitch or pipeline wait peak mismatch", r.stdout)
     check(peaks["pipeline_oldest_wait_ms"] == 120.0 and peaks["slow_frame_ms"] == 51.0,
           "JSON oldest wait or slow frame peak mismatch", r.stdout)
+    check(peaks["pressure_level"] == 3 and peaks["dropped_draws_total"] == 1
+          and peaks["dropped_draws_per_window"] == 1,
+          "JSON pressure or dropped-draw peaks mismatch", r.stdout)
+    check(set(report) == {"version", "console", "summary", "criteria", "measurements", "peaks",
+                          "copied_pool_lines", "failures"}, "JSON top-level keys mismatch", r.stdout)
+    check(set(peaks) == {"memory_mb", "pressure_level", "storage_snapshot_ms",
+                         "pools_opened_in_place_ms", "startup_hitch_ms", "pipeline_wait_ms",
+                         "pipeline_oldest_wait_ms", "copied_pools_mb", "copied_pools_peak_mb",
+                         "slow_frame_ms", "frame_time_ms", "dropped_draws_total",
+                         "dropped_draws_per_window"}, "JSON peaks fields mismatch", r.stdout)
+    check([c["num"] for c in report["criteria"]] == list(range(1, 11)),
+          "JSON criteria order mismatch", r.stdout)
     failed_nums = {f["criterion"] for f in report["failures"]}
     check(failed_nums == {1, 2, 3, 4, 6, 8, 9, 10}, "JSON failure criteria mismatch", r.stdout)
     c9_fail = [f for f in report["failures"] if f["criterion"] == 9][0]
