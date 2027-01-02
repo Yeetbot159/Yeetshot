@@ -1,15 +1,17 @@
 // (longshot) The Direct3D 12 back end's window: a flip-model swapchain, the presented texture copied into it, and the control
 // bridge's frame counts and shots (host/control.c). M1 (docs/d3d12.md, section 10): the swapchain's buffers take the presented
-// picture's size and format and DXGI stretches them to the window; the scaling pass (black bars, the aspect ratio, HDR) comes
+// picture's size and format and DXGI stretches them to the window; the scaling pass (black bars, the aspect ratio) comes
 // with the first shaders (M2).
 #include "d3d_draw.h"
 #include "d3d_effects.h"
 #include "d3d_framegen.h"
+#include "d3d_hdr.h"
 #include "d3d_options.h"
 #include "d3d_recorder.h"
 #include "d3d_retry.h"
 #include "d3d_shot.h"
 #include "d3d_ui.h"
+#include "d3d_world.h"
 #include "d3d_xefg.h"
 #include "d3d_stall.h"
 #include "d3d_xell.h"
@@ -58,6 +60,7 @@ Ref<IDXGISwapChain3>& swap = *new Ref<IDXGISwapChain3>;
 HANDLE waitable;
 UINT sw_w, sw_h;
 DXGI_FORMAT sw_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+bool sw_hdr;   // (its colours are HDR10's: d3d_hdr.cpp)
 Ref<ID3D12Resource> buffers[kMaxBuffers];
 D3D12_CPU_DESCRIPTOR_HANDLE buffer_views[kMaxBuffers];
 UINT latency_set;   // (the frame latency the swapchain was given)
@@ -278,9 +281,10 @@ bool swap_make(UINT w, UINT h) {
     return buffers_get();
 }
 
-// (replay_mu) the buffers in another size or format: with the GPU done with them
-bool swap_resize(UINT w, UINT h, DXGI_FORMAT f) {
+// (replay_mu) the buffers in another size, format or colours: with the GPU done with them
+bool swap_resize(UINT w, UINT h, DXGI_FORMAT f, bool hdr) {
     gpu_wait(cmd_flush());
+    rec::settle();   // (the recorder holds a buffer until it made its view: a second resize in one present failed on it)
     for (auto& b : buffers) b.reset();
     if (!device_ok(swap->ResizeBuffers(swap_buffers(), w, h, f, swap_flags(xefg_proxy())), "IDXGISwapChain::ResizeBuffers")) {
         buffers_get();   // (as they were: the overlays, and the next picture's try, have buffers)
@@ -288,6 +292,7 @@ bool swap_resize(UINT w, UINT h, DXGI_FORMAT f) {
     }
     sw_w = w, sw_h = h, sw_format = f;
     logf("d3d12: the swapchain's buffers are %ux%u now (DXGI format %d)", w, h, (int)f);
+    sw_hdr = hdr_colours(swap.get(), hdr) && hdr;   // (after each ResizeBuffers)
     menu_swapchain_made();
     return buffers_get();
 }
@@ -325,14 +330,15 @@ bool shot_file(const std::string& to, const uint8_t* px, uint32_t w, uint32_t h,
 }
 
 // (replay_mu) the picture's region copied into a readback buffer for the shots waiting; their files are written once the GPU
-// is done (retire_add's after), on a thread of their own. buffer: the swapchain's, in PRESENT, copied instead (r.w x r.h, its size):
+// is done (retire_add's after), on a thread of their own. buffer: the swapchain's or the picture under HDR10, in PRESENT, copied instead
+// (r.w x r.h, its size):
 // the picture the mods' output effects drew, or with the Insert menu's overlays drawn over it (RX_D3D12_SHOT_MENU)
 std::function<void()> shots_take(Target* src, const mkwvk::PresentSourceRect& r, int64_t number, ID3D12Resource* buffer) {
     std::vector<Shot> taking = shots.take(number, true);
     if (taking.empty()) return nullptr;
     // (the picture is written once the last of what follows lets go of this, a device lost on the way included)
     const std::shared_ptr<void> writing(nullptr, [](void*) { shots.written(); });
-    const DXGI_FORMAT format = buffer ? sw_format : src->format;
+    const DXGI_FORMAT format = buffer ? desc_of(buffer).Format : src->format;
     const uint32_t bpp = format_bytes(format);
     const UINT pitch = (r.w * bpp + 255u) & ~255u;
     auto rb = std::make_shared<Ref<ID3D12Resource>>();
@@ -498,10 +504,12 @@ static bool present_between(pass_image::Image& im, const mkwvk::PresentSourceRec
     if (!c || !buffers[i]) return false;
     const auto state = [&](D3D12_RESOURCE_STATES s) {
         std::vector<D3D12_RESOURCE_BARRIER> b;
-        pass_image::to(im, s, b), pass_image::flush_barriers(c, b);
+        if (ID3D12GraphicsCommandList* l = cmd()) pass_image::to(im, s, b), pass_image::flush_barriers(l, b);
     };
-    // (the mods' output effects over it, as over the game's own)
-    if (!effects_on() || !effects_draw({im.res.get(), im.format, 0, 0, sw_w, sw_h, true, state}, buffers[i].get(), buffer_views[i], sw_format)) {
+    // (the mods' output effects over it, as over the game's own: in HDR10 under its pass, in hdr_draw)
+    if (sw_hdr) {
+        if (!hdr_draw({im.res.get(), im.format, 0, 0, im.width, im.height, true, state}, buffers[i].get())) return false;
+    } else if (!effects_on() || !effects_draw({im.res.get(), im.format, 0, 0, sw_w, sw_h, true, state}, buffers[i].get(), buffer_views[i], sw_format)) {
         state(D3D12_RESOURCE_STATE_COPY_SOURCE);
         barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
         c->CopyResource(buffers[i].get(), im.res.get()), list_copied();
@@ -579,6 +587,7 @@ void present(const nvn_tex* t, const int crop[4]) {
         const bool picture = src && r.w && r.h && family != DXGI_FORMAT_UNKNOWN;
         diag_pass(Pass::present);
         effects_present(world_drawn);
+        world_present();
         FramegenPace pace;
         bool between = false;   // (a made frame was presented before the game's)
         int64_t blocked = 0;    // (the time the frame's presents waited)
@@ -587,8 +596,15 @@ void present(const nvn_tex* t, const int crop[4]) {
         std::function<void()> after;   // (the shots' files, once the GPU is done)
         bool effects_drew = false;
         if (swap && !dev.lost) {
-            if (picture && (r.w != sw_w || r.h != sw_h || family != sw_format)) swap_resize(r.w, r.h, family);
-            const bool shown = picture && r.w == sw_w && r.h == sw_h && family == sw_format;
+            // (the HDR row: the picture drawn into an HDR10 swapchain, d3d_hdr.cpp; else copied into one of its own format. Without a
+            // picture the swapchain stays as it is)
+            bool hdr = hdr_present(swap.get(), uwp, xefg_proxy(), picture ? r.w : 0, picture ? r.h : 0, family);
+            const auto fits = [&] {
+                return r.w == sw_w && r.h == sw_h && hdr == sw_hdr && (hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : family) == sw_format;
+            };
+            if (picture && !fits() && swap_resize(r.w, r.h, hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : family, hdr) && hdr && !sw_hdr)
+                hdr = false, swap_resize(r.w, r.h, family, false);   // (HDR10's colours were refused: SDR from this picture on)
+            const bool shown = picture && fits();
             // (frame generation: the frame half way between the one before and this one is presented first, d3d_framegen.cpp)
             if (pass_image::Image* const half = framegen_frame(shown ? src : nullptr, r, number - 1, &pace)) {
                 between = present_between(*half, r, pace.made, &blocked);
@@ -596,16 +612,25 @@ void present(const nvn_tex* t, const int crop[4]) {
             }
             const UINT i = swap->GetCurrentBackBufferIndex();
             ID3D12GraphicsCommandList* c = cmd();
-            if (c && buffers[i]) {
-                if (shown && effects_on() &&
-                    effects_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r),
-                                  [src](D3D12_RESOURCE_STATES s) { target_state(src, s); }},
-                                 buffers[i].get(), buffer_views[i], sw_format)) {
-                    // (the mods' output effects drew the picture into the buffer: d3d_effects.h. The shots take it from there, before
-                    // the overlays go over it: the picture as it is shown, as on Vulkan)
-                    effects_drew = true;
-                    if (!shot_menu) after = shots_take(src, r, number, buffers[i].get());
-                } else if (shown) {
+            const auto picture_state = [src](D3D12_RESOURCE_STATES s) { target_state(src, s); };
+            // (the mods' output effects drew the picture: d3d_effects.h. The shots take it from there, before the overlays go over it
+            // and, in HDR10, before its pass: the picture as it is shown in SDR, as on Vulkan)
+            const auto drew_effects = [&](ID3D12Resource* in) {
+                effects_drew = true;
+                if (!shot_menu) after = shots_take(src, r, number, in);
+            };
+            // (the mods' output effects draw the picture into the buffer; in HDR10 under its pass, in hdr_draw)
+            bool drawn = false;
+            if (shown && c && buffers[i] && sw_hdr) {
+                drawn = hdr_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r), picture_state}, buffers[i].get(), drew_effects);
+                c = cmd();   // (its views may have sent the list on)
+            } else if (shown && c && buffers[i] && effects_on()) {
+                drawn = effects_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r), picture_state}, buffers[i].get(), buffer_views[i],
+                                     sw_format);
+                if (drawn) drew_effects(buffers[i].get());
+            }
+            if (c && buffers[i] && !drawn) {
+                if (shown && !sw_hdr) {
                     target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
                     barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
                     D3D12_TEXTURE_COPY_LOCATION to{}, from{};

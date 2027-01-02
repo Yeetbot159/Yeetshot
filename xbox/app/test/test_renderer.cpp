@@ -16,7 +16,10 @@
 #include <dxgi1_6.h>
 #include <dxguids/dxguids.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +33,7 @@
 #include "../../../gpu/d3d12/d3d_prepare_api.h"
 #include "../../../game/game.h"
 #include "../../../gpu/vk/texture_pack.h"
+#include "../../../gpu/vk/ui_draw.h"
 #include "../../../gpu/vk/vk_api.h"
 #include "../dcomp_shim.h"
 #include "../modules.h"
@@ -134,9 +138,37 @@ int64_t now_ns() {
     return int64_t(double(a.QuadPart) / double(f.QuadPart) * 1e9);
 }
 
+std::atomic<int> depth_minus_w{0};   // (the clip space's depth: 0 to 1, or the game's own -1 to 1)
+// (the game's overlays: one quad over the picture's last corner, of 50 % linear grey, a plain one or a gradient between two of it)
+std::atomic<int> menu{0};   // (0 none, 1 plain, 2 a gradient)
+const MkwUiFrame* ui_present(const MkwUiInput*, uint32_t w, uint32_t h, MkwUiOutput*) {
+    static MkwUiQuad quad;
+    static MkwUiClip clip;
+    static MkwUiBatch batch;
+    static MkwUiFrame f;
+    if (!menu) return nullptr;
+    const float right = float(w), bottom = float(h);
+    quad = {}, clip = {}, batch = {};
+    const float box[4] = {right - 64, bottom - 64, right, bottom}, grey[4] = {0.5f, 0.5f, 0.5f, 1};
+    memcpy(quad.rect, box, sizeof box), memcpy(quad.color, grey, sizeof grey);
+    clip.rect[2] = clip.round[2] = right, clip.rect[3] = clip.round[3] = bottom;
+    if (menu == 2) {
+        quad.kind = MKW_UI_QUAD_GRADIENT, memcpy(quad.border_color, grey, sizeof grey);
+        quad.uv[0] = right - 32, quad.uv[1] = bottom - 32, quad.uv[2] = quad.uv[3] = 64;
+    }
+    batch.kind = MKW_UI_BATCH_QUADS, batch.count = 1;
+    f = {};
+    static uint64_t serial;
+    f.version = MKW_UI_VERSION, f.width = w, f.height = h, f.serial = ++serial;
+    f.quads = &quad, f.nquads = 1, f.clips = &clip, f.nclips = 1, f.batches = &batch, f.nbatches = 1;
+    return &f;
+}
 // ---- the mods' output effects, as the game side lists them (game.h GamePassList) ----
 std::atomic<const GamePassList*> passes{nullptr};
 std::atomic<int> world_drawn{1};
+// ---- what the mods draw in the world, as the game side lists it (game.h GameWorldList, GameWorldModelList) ----
+std::atomic<const GameWorldList*> world_shapes{nullptr};
+std::atomic<const GameWorldModelList*> world_models{nullptr};
 struct Told {
     int state = -1;
     uint32_t us = 0;
@@ -176,15 +208,18 @@ MkwVkHost make_host() {
     h.now_ns = now_ns;
     h.tex_level_offset = nvn_tex_level_offset, h.fmt_bpb = nvn_fmt_bpb, h.tex_level_tiles = nvn_tex_level_tiles;
     h.tex_linear_stride = nvn_tex_linear_stride;
-    h.depth_minus_w = [] { return 0; };
+    h.depth_minus_w = [] { return int(depth_minus_w); };
     h.gpu_pools = gpu_pools;
     h.maps_generation = h.vmap_generation = [] { return uint32_t(1); };
     h.options_path = [] { return ""; };
+    h.ui_present = ui_present;
     h.game_post_passes = []() -> const GamePassList* { return passes; };
     h.game_post_report = [](uint64_t id, int state, uint32_t us, const char* why) {
         std::lock_guard g(told_mu);
         told[id] = {state, us, why ? why : ""};
     };
+    h.game_world_draws = []() -> const GameWorldList* { return world_shapes; };
+    h.game_world_models = []() -> const GameWorldModelList* { return world_models; };
     h.wide_sides = [](MkwVkWideSides* out) { *out = {}, out->world = world_drawn; };
     h.game_texture_replacements_generation = [] { return pack_generation.load(); };
     h.game_texture_replacement = [](int i, GameTextureReplacement* out) {
@@ -301,6 +336,40 @@ HRESULT STDMETHODCALLTYPE my_present(IDXGISwapChain3* s, UINT sync, UINT flags) 
     return hr;
 }
 
+// ---- HDR10: a TV as the app answers for it (dcomp_shim.h), and the colours the swapchain is given ----
+std::atomic<int> tv{int(lx::dcomp::HdrScreen::offered)}, tv_wanted{-1};
+lx::dcomp::HdrScreen tv_asked(int want) { return tv_wanted = want, lx::dcomp::HdrScreen(tv.load()); }
+std::atomic<int> colours{DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709}, colours_asked{0};
+std::atomic<bool> colours_refused{false};
+// (not passed on: whether DXGI takes them is this machine's matter)
+HRESULT(STDMETHODCALLTYPE* real_colours)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE);
+HRESULT STDMETHODCALLTYPE my_colours(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE c) {
+    colours_asked++;
+    if (colours_refused && c != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709) return DXGI_ERROR_UNSUPPORTED;
+    return colours = c, S_OK;
+}
+double pq(double nits) {   // (SMPTE ST 2084)
+    const double l = pow(std::clamp(nits / 10000, 0.0, 1.0), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * l) / (1 + 18.6875 * l), 78.84375);
+}
+// An sRGB colour (0 to 1) as the HDR row's Expanded shows it, in 10 bits: to light, its highlights (past 60 % of white) up to the
+// peak, Rec. 2020's colours, the peak the limit
+uint32_t expanded(double r, double g, double b, double white, double peak) {
+    const auto light = [](double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); };
+    r = light(r), g = light(g), b = light(b);
+    const double over = std::clamp((0.2126 * r + 0.7152 * g + 0.0722 * b - 0.6) / 0.4, 0.0, 1.0), up = white * (1 + (peak / white - 1) * over * over);
+    double wide[3] = {(0.6274 * r + 0.3293 * g + 0.0433 * b) * up, (0.0691 * r + 0.9195 * g + 0.0114 * b) * up, (0.0164 * r + 0.0880 * g + 0.8956 * b) * up};
+    const double y = 0.2627 * wide[0] + 0.6780 * wide[1] + 0.0593 * wide[2], down = y > peak ? peak / y : 1;
+    uint32_t to = 3u << 30;
+    for (int i = 0; i < 3; i++) to |= uint32_t(pq(wide[i] * down) * 1023 + 0.5) << (10 * i);
+    return to;
+}
+bool near_(uint32_t a, uint32_t b, int by) {   // (two 10-bit colours)
+    for (int i = 0; i < 30; i += 10)
+        if (abs(int(a >> i & 1023) - int(b >> i & 1023)) > by) return false;
+    return true;
+}
+
 // (--own-swapchain: what the renderer asks of a composition swapchain and nothing else; the buffers are textures)
 struct OwnSwapchain final : IDXGISwapChain3 {
     LONG refs = 1;
@@ -396,6 +465,7 @@ HRESULT STDMETHODCALLTYPE my_composition(IDXGIFactory6* f, IUnknown* q, const DX
         IDXGISwapChain3* s3 = nullptr;
         NEED(SUCCEEDED((*to)->QueryInterface(IID_PPV_ARGS(&s3))));
         patch(s3, 8, my_present, &real_present);
+        patch(s3, 38, my_colours, &real_colours);   // (SetColorSpace1)
         s3->Release();
     }
     return hr;
@@ -757,6 +827,179 @@ MadeEffect crt(uint64_t id, const std::vector<uint32_t>& raster, const std::vect
     return e;
 }
 
+/// What the mods draw in the 3D world, over the game's upscale: a wall 5 m away in the left half of the scene's depth, and shapes and
+/// models 8 to 10 m away, in front of the camera at the origin. upscale: the game's commands that upscale the scene into `picture`. with:
+/// the upscaler that must draw it, the game's own pass run twice a frame then, as the game does
+void in_the_world(const MkwVkRenderer& r, const nvn_tex& shown, const Commands& upscale, const nvn_p_copy_tt& copy, const nvn_tex& picture, uint64_t& serial, const char* with = nullptr) {
+    const uint32_t code[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                             0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                             0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+    MadeUp m(0);
+    uint8_t stage[0x80 + sizeof code]{};
+    const uint32_t header = 1 | 3 << 5 | 1 << 10, bytes = sizeof stage;
+    memcpy(stage, &header, 4), memcpy(stage + 0x80, code, sizeof code);
+    for (const int at : {0x38, 0x40, 0x44}) memcpy(m.control + at, &bytes, 4);
+    memset(m.control + 0x56, 0, sizeof m.control - 0x56);
+    const uint64_t at = kPool + 0x3500000, corners = at + 0x2000, camera = at + 0x3000;
+    memcpy(guest + at, m.control, sizeof m.control), memcpy(guest + at + 0x1000, stage, sizeof stage);
+    static nvn_prog prog{};
+    prog.magic = 1, prog.nstage = 1, prog.serial = 4100;
+    prog.sd[0] = {at + 0x1000, at};
+    // (the camera's block as gpu/vk/scene_camera.h reads it: 0.1 m to 1 km, 90 degrees high)
+    constexpr float kNearZ = 0.1f, kFarZ = 1000.0f;
+    // (its jitter, much larger than a real one: the layer takes it out, so nothing the mods draw moves. FSR refuses one past half a pixel)
+    const float jx = with ? 0 : 0.05f, jy = with ? 0 : 0.03f;
+    const float p[16] = {0.5625f, 0, -jx, 0, 0, 1, -jy, 0, 0, 0, -(kFarZ + kNearZ) / (kFarZ - kNearZ), -2 * kFarZ * kNearZ / (kFarZ - kNearZ), 0, 0, -1, 0};
+    float block[0x230 / 4]{};
+    memcpy(block + 0x30 / 4, p, sizeof p), memcpy(block + 0x70 / 4, p, sizeof p);
+    block[0x120 / 4] = 640, block[0x124 / 4] = 360;
+    memcpy(guest + camera, block, sizeof block);
+    const float wall = ((p[10] * -5 + p[11]) / 5 + 1) / 2;   // (5 m ahead: z is -5, w 5; the depth buffer has half of the ndc's and a half)
+    const float quad[6][4] = {{-1, -1, wall, 1}, {0, -1, wall, 1}, {0, 1, wall, 1}, {-1, -1, wall, 1}, {0, 1, wall, 1}, {-1, 1, wall, 1}};
+    memcpy(guest + corners, quad, sizeof quad);
+    const nvn_tex colour = texture(kPool + (44u << 20), 640, 360, NVN_FORMAT_R11G11B10F, ++serial);
+    const nvn_tex depth = texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial);
+    Commands c;
+    nvn_p_set_rt rt{};
+    rt.n = 1, rt.color[0] = &colour, rt.depth = &depth;
+    c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_DS, nvn_p_clear_ds{1, 1, 0, 0});
+    c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 640, 360}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 640, 360});
+    c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+    const auto state = [&c](int kind, const auto& st) {
+        nvn_p_bind_state b{};
+        b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+        c.add(NOP_BIND_STATE, b);
+    };
+    nvn_ds_st tests{};
+    tests.dt = 1, tests.dw = 1, tests.df = NVN_DEPTH_FUNC_LESS;
+    nvn_poly_st filled{};
+    filled.mode = NVN_POLYGON_MODE_FILL;
+    state(5, tests), state(4, filled), state(2, nvn_chmask_st{0});
+    nvn_va_st attribute{};
+    attribute.fmt = NVN_FORMAT_RGBA32F;
+    nvn_p_bind_vattr va{0, 1, {}};
+    memcpy(&va.st[0], &attribute, 4);
+    nvn_p_bind_vbuf vb{};
+    vb.n = 1, vb.r[0].address = corners, vb.r[0].size = sizeof quad;
+    c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{16, 0}}}), c.add(NOP_BIND_VBUF, vb);
+    c.add(NOP_BIND_UBO, nvn_p_bind_buf{0, 0, camera, sizeof block});
+    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 1});
+    c.add(NOP_DRAW, nvn_p_draw{NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 6, 0, 1});
+    c.end();
+    nvn_p_copy_tt all = copy;
+    all.src = &picture, all.sr = {1, 1, 0, 1279, 719, 1}, all.dr = {0, 0, 0, 1280, 720, 1};   // (near enough texel for texel: a copy between formats is a scaled one)
+    Commands over;
+    over.add(NOP_COPY_T2T, all), over.end();
+    const uint64_t up = uint64_t(uintptr_t(upscale.bytes.data()));
+    std::vector<uint64_t> handles{uint64_t(uintptr_t(c.bytes.data())), up, uint64_t(uintptr_t(over.bytes.data()))};
+    if (with) handles.insert(handles.begin() + 1, up);
+    const auto frame = [&] {
+        const int crop[4] = {0, 0, 1280, 720};
+        r.nvn_submit_q(handles.data(), int(handles.size()), 1), r.nvn_present(&shown, crop);
+        NEED(r.nvn_wait(r.nvn_fence(), 30'000'000'000ull));
+    };
+    struct Expect {
+        uint32_t x, y, rgb;
+        const char* what;
+    };
+    const uint32_t kScene = 0x00FF40;   // (0xBBGGRR)
+    const auto like = [](uint32_t a, uint32_t b) {
+        for (int k = 0; k < 24; k += 8)
+            if (abs(int(a >> k & 255) - int(b >> k & 255)) > 3) return false;
+        return true;
+    };
+    const auto check = [&](const char* name, std::initializer_list<Expect> expected, auto&& more) {
+        bool ok = false;
+        for (int go = 0; go < 100 && !ok; go++) {   // (its pipelines, made on other threads the first time)
+            if (go) Sleep(10);
+            frame(), ok = more();
+            for (const Expect& e : expected) ok &= like(shown_at(e.x, e.y), e.rgb);
+        }
+        printf("%s%s\n", ok ? "" : "FAILED: ", name);
+        if (ok) return;
+        failures++;
+        for (const Expect& e : expected)
+            printf("  %s: %06x, not %06x%s\n", e.what, shown_at(e.x, e.y) & 0xFFFFFF, e.rgb, like(shown_at(e.x, e.y), e.rgb) ? " (right)" : "");
+    };
+    const auto by = [&] {
+        LsRendererStatus now{};
+        if (!with) return true;
+        bool drew = false;   // (the status names the one chosen: a frame it cannot draw is the stand-in's)
+        std::lock_guard g(said_mu);
+        for (const std::string& l : said) drew |= l.find("AMD FSR 3.1 draws the game's upscale: 640x360 -> 1280x720") != std::string::npos;
+        return drew && r.renderer_status(&now) == 1 && now.upscaler == LS_RUNNING_FSR;
+    };
+
+    static uint64_t generation = 0;
+    static const uint8_t picture4[16] = {255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255};   // (red, blue; green, white)
+    const auto shape = [](uint32_t what, uint32_t occlude, std::array<float, 3> a, std::array<float, 4> rgba) {
+        static uint64_t id = 0;
+        GameWorldDraw d{};
+        d.id = ++id, d.shape = what, d.occlude = occlude, d.fade = -1, d.width = 30, d.size = 4;
+        memcpy(d.a, a.data(), sizeof d.a), memcpy(d.color, rgba.data(), sizeof d.color);
+        return d;
+    };
+    static std::vector<GameWorldDraw> draws;
+    draws = {shape(GAME_WORLD_BILLBOARD, 0, {0, -2, -10}, {1, 0, 1, 1}), shape(GAME_WORLD_BILLBOARD, 1, {0, -10, -10}, {1, 0, 1, 1}),
+             shape(GAME_WORLD_BILLBOARD, 2, {0, 6, -10}, {1, 1, 1, 1}), shape(GAME_WORLD_LINE, 0, {8, 0, -10}, {1, 1, 0, 1}),
+             shape(GAME_WORLD_BILLBOARD, 0, {9, 4, -10}, {1, 1, 1, 1})};
+    draws[2].image = picture4, draws[2].image_w = draws[2].image_h = 2, draws[2].image_id = 77;
+    draws[3].b[0] = 12, draws[3].b[2] = -10;
+    draws[4].text = "HI", draws[4].size = 2;
+    static GameWorldList shapes{};
+    shapes.generation = ++generation, shapes.count = uint32_t(draws.size()), shapes.draws = draws.data();
+    // (two squares that face the camera, the nearer one listed first: the farther must not go over it)
+    const auto square = [](float x0, float y0, float x1, float y1) {
+        return std::array<float, 32>{x0, y0, 0, 0, 0, 1, 0, 1, x1, y0, 0, 0, 0, 1, 1, 1, x1, y1, 0, 0, 0, 1, 1, 0, x0, y1, 0, 0, 0, 1, 0, 0};
+    };
+    static const std::array<float, 32> near_ = square(8, -8, 12, -4), far_ = square(6, -9, 14, -3);
+    static const uint32_t order[6] = {0, 1, 2, 0, 2, 3};
+    static const uint8_t half[8] = {255, 255, 255, 255, 0, 0, 0, 255};   // (the far one's texture: white, then black)
+    static const GameModelTexture texels{2, 1, half};
+    static const GameModelPart green{0, 6, {0, 1, 0, 1}, -1, GAME_MODEL_OPAQUE, 0.5f}, red{0, 6, {1, 0, 0, 1}, 0, GAME_MODEL_OPAQUE, 0.5f};
+    static GameModelMesh meshes[2]{};
+    const auto mesh = [](GameModelMesh& g, uint64_t id, const std::array<float, 32>& v, const GameModelPart& part) {
+        g.id = id, g.vertex_count = 4, g.vertices = v.data(), g.index_count = 6, g.indices = order, g.part_count = 1, g.parts = &part;
+    };
+    mesh(meshes[0], 5, near_, green), mesh(meshes[1], 6, far_, red);
+    meshes[1].texture_count = 1, meshes[1].textures = &texels;
+    static GameWorldModel placed[2]{};
+    for (int i = 0; i < 2; i++) {
+        GameWorldModel& d = placed[i];
+        d.id = uint64_t(i) + 1, d.mesh = &meshes[i], d.fade = -1;
+        d.transform[0] = d.transform[5] = d.transform[10] = 1, d.transform[11] = i ? -9.0f : -8.0f;
+        for (float& f : d.color) f = 1;
+    }
+    static GameWorldModelList models{};
+    models.generation = generation, models.count = 2, models.models = placed;
+    world_models = &models, world_shapes = &shapes;
+    const auto letters = [&] {   // (between the letters of a text and around them the scene is as it was)
+        int lit = 0, dark = 0;
+        for (uint32_t y = 144; y < 216; y++)
+            for (uint32_t x = 900; x < 1030; x++) (((shown_at(x, y) & 0xFF) > 0xC0) ? lit : dark)++;
+        return lit > 300 && dark > 3000 && by();
+    };
+    // (a face towards the camera is lit by 0.45 + 0.55 * 0.3743)
+    printf("%s:\n", with ? with : "the game's own upscale");
+    check("what the mods draw in the world: shapes, an image, a text and models", {
+        {600, 360, kScene, "behind the wall"}, {680, 360, 0xFF00FF, "beside the wall"}, {600, 650, 0x55AA80, "behind the wall, faded"},
+        {680, 650, 0xFF00FF, "beside the wall, not faded"}, {580, 12, 0x0000FF, "an image's first texel"}, {700, 12, 0xFF0000, "its second"},
+        {580, 132, 0x00FF00, "its second row"}, {1000, 360, 0x00FFFF, "a line"}, {1000, 380, kScene, "under the line"},
+        {1100, 630, 0x00A700, "the nearer model"}, {960, 630, 0x0000A7, "the farther one beside it"}, {1120, 510, 0x000000, "its texture's other half"},
+        {320, 360, kScene, "the scene"}}, letters);
+    {   // (once at the very start, with no scene noted yet: not where the game's pass comes again in a frame whose picture has it already)
+        int without = 0;
+        std::lock_guard g(said_mu);
+        for (const std::string& l : said) without += l.find("mods' world layer: not drawn this frame") != std::string::npos;
+        if (without > 1) printf("FAILED: the world layer was said not to be drawn %d times\n", without), failures++;
+    }
+    // (none left: the picture is the game's again)
+    static const GameWorldList no_shapes{100, 0, nullptr};
+    static const GameWorldModelList no_models{100, 0, nullptr};
+    world_models = &no_models, world_shapes = &no_shapes;
+    check("the world with nothing of the mods' in it", {{680, 360, kScene, "a shape"}, {1000, 360, kScene, "a line"}, {1100, 630, kScene, "a model"}}, by);
+}
+
 /// A 3D scene for the temporal upscalers: a wall 5 m away in the left half, drawn with the game's camera into a colour and a depth of
 /// 640x360. Called once
 void a_scene(Commands& c, uint64_t& serial) {
@@ -949,6 +1192,7 @@ int main(int argc, char** argv) {
     lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
     lx::modules::set_win32(no_desktop);
     lx::dcomp::set_show(show);
+    lx::dcomp::set_display_hdr(tv_asked);
 
     const std::string kept = std::string(argv[1]) + "\\cache", list = std::string(argv[1]) + "\\longshot_shaders.bin";
     CreateDirectoryA(kept.c_str(), nullptr);
@@ -2277,7 +2521,7 @@ int main(int argc, char** argv) {
     // the game's upscale in play, a network that does not translate here: AMD FSR 1's pass draws it at 50 %, and the Sharpness row
     // over it. One colour all over stays what it is, squared back. Then the row's AMD FSR 3.1: its passes made and their trial right
     {
-        static LsSettings rows[4]{};   // (read for the rest of the run)
+        static LsSettings rows[5]{};   // (read for the rest of the run)
         const uint8_t none[16]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
         MadeUp m(1);
         const uint32_t bytes = sizeof none;
@@ -2327,6 +2571,7 @@ int main(int argc, char** argv) {
             else printf("FAILED: the game's upscale%s: %s, %08x and %08x\n", k ? ", sharpened" : "", drawn ? "drawn" : "not drawn", last_pixel[0], last_pixel[1]), failures++;
             if (!k) {
                 screen_effects(*s.r, shown, in, handle, x, serial, nullptr);
+                in_the_world(*s.r, shown, c, x, out_, serial);
                 continue;
             }
             rows[2] = rows[1], rows[2].dlss = 3;
@@ -2352,6 +2597,7 @@ int main(int argc, char** argv) {
             CHECK(s.r->renderer_status(&runs) == 1 && runs.upscaler == (ready ? LS_RUNNING_FSR : LS_RUNNING_NONE));
             LsCapabilities caps{};
             CHECK(s.r->capabilities(&caps) == 1 && caps.refresh_mhz == 60000);
+            if (ready) in_the_world(*s.r, shown, c, x, out_, serial, "AMD FSR 3.1");
             if (ready) screen_effects(*s.r, shown, in, handle, x, serial, "AMD FSR 3.1");
             const uint64_t before = caps.generation;
             CHECK(s.r->capabilities(&caps) == 1 && caps.generation == before);
@@ -2416,6 +2662,7 @@ int main(int argc, char** argv) {
             if (each) printf("output effects: over a made frame %08x, over the game's %08x\n", before_pixel[0], last_pixel[0]);
             else printf("FAILED: output effects: over a made frame %08x %08x, over the game's %08x %08x, without %08x\n", before_pixel[0], before_pixel[1],
                         last_pixel[0], last_pixel[1], uncorrected), failures++;
+            const uint32_t corrected = last_pixel[0];
             list_effects({});
 
             // a picture shown smaller than the upscale's: its images are made once for it, not again in each frame
@@ -2437,7 +2684,307 @@ int main(int argc, char** argv) {
             NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
             if (again == 1) printf("frame generation: a smaller picture's images made once\n");
             else printf("FAILED: frame generation: a smaller picture's images made %d times in 12 frames\n", again), failures++;
+
+            // actor motion: a skinned quad drawn into the scene's upper left quarter, in every other frame 8 pixels right and 4 down of
+            // where it was by its bones and its origin, the camera still. The motion is looked at in the picture's place
+            // (RX_VK_DLSS_DEBUG=motion: its size in red and green over 16 pixels, the depth in blue): at the quad and beside it.
+            // Each kind of weights and joints the game's models have; and a quad behind the scene's depth, which has the camera's: none
+            {
+                const uint32_t place[] = {0xff007321, 0x000080ff, 0x00000c00, 0x000fe200,      // ALD.128 R0, a[0x80]: the first attribute
+                                          0xff007322, 0x00007000, 0x00000cff, 0x000fe200,      // AST.128 a[0x70], R0: the position
+                                          0x00047802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R4, 1: a program of its own, as the draws'
+                                          // before this one are translated for a depth of 0 to 1 (the game keeps to one of the two)
+                                          0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+                const uint32_t white[] = {0x00007802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R0, 1
+                                          0x00017802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R1, 1
+                                          0x00027802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R2, 1
+                                          0x00037802, 0x3f800000, 0x00000f00, 0x000fe200,      // MOV R3, 1
+                                          0x0000794d, 0, 0x03800000, 0x000fea00};              // EXIT
+                const uint64_t base = kPool + 0x3700000, camera = base + 0x10000, object = base + 0x11000, palette = base + 0x12000;
+                nvn_prog drawn_with{};
+                drawn_with.magic = 1, drawn_with.nstage = 2, drawn_with.serial = 6000;
+                const auto stage = [&](int k, uint32_t type, const uint32_t* code, uint32_t n) {
+                    MadeUp v(0);
+                    uint8_t b[0x80 + sizeof white]{};
+                    const uint32_t header = (type == 5 ? 2 : 1) | 3 << 5 | type << 10, size = 0x80 + n, all = 15;
+                    memcpy(b, &header, 4), memcpy(b + 0x80, code, n);
+                    if (type == 5) memcpy(b + 0x48, &all, 4);   // (it writes target 0's four channels)
+                    for (const int o : {0x38, 0x40, 0x44}) memcpy(v.control + o, &size, 4);
+                    memset(v.control + 0x56, 0, sizeof v.control - 0x56);
+                    const uint16_t which = uint16_t(k);
+                    memcpy(v.control + 0x56, &which, 2);
+                    const uint64_t here = base + uint64_t(k) * 0x4000;
+                    memcpy(guest + here, v.control, sizeof v.control), memcpy(guest + here + 0x1000, b, sizeof b);
+                    drawn_with.sd[k] = {here + 0x1000, here};
+                };
+                stage(0, 1, place, sizeof place), stage(1, 5, white, sizeof white);
+                float block[0x230 / 4]{};
+                const float near_z = 0.1f, far_z = 1000, size[2] = {640, 360};
+                for (int k = 0; k < 4; k++) block[0x30 / 4 + k * 5] = 1;   // (the view-projection: none, so the world is the clip space)
+                block[0x70 / 4] = 1, block[0x84 / 4] = 16.0f / 9, block[0x98 / 4] = -(far_z + near_z) / (far_z - near_z);
+                block[0x9c / 4] = -2 * far_z * near_z / (far_z - near_z), block[0xa8 / 4] = -1;
+                memcpy(&block[0x120 / 4], size, sizeof size), memcpy(guest + camera, block, sizeof block);
+                struct Way {
+                    int position, weights[2], joints[2];
+                    bool hidden;
+                    const char* what;
+                    int depth = NVN_FORMAT_DEPTH32F;
+                };
+                constexpr int kNone = 0;
+                const Way ways[] = {
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, false, "four bones"},
+                    {NVN_FORMAT_RGBA16F, {NVN_FORMAT_RGBA8, NVN_FORMAT_R8}, {NVN_FORMAT_RGBA8UI, NVN_FORMAT_R16UI}, false, "five bones"},
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RG8, kNone}, {NVN_FORMAT_RG8UI, kNone}, false, "two bones"},
+                    {NVN_FORMAT_RGB32F, {kNone, kNone}, {NVN_FORMAT_R8UI, kNone}, false, "one bone"},
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, true, "hidden"},
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, false, "in a 16-bit depth", NVN_FORMAT_DEPTH16}};
+                constexpr uint32_t kStride = 40, kJunk = 2;
+                constexpr float kHere = 0.5f;   // (its depth in the clip space: 0.75 in the target)
+                float gather[std::size(ways)][5]{};   // (each influence's weight, and its joint)
+                int joint_of[5] = {5, 2, 7, 1, 6};
+                for (size_t k = 0; k < std::size(ways); k++) {   // (all written before the first is drawn: no host says here what the CPU writes later)
+                    const Way& way = ways[k];
+                    const uint8_t four[5] = {51, 26, 51, 102, 25}, pair[2] = {153, 102};
+                    const int n = way.weights[1] ? 5 : way.weights[0] == NVN_FORMAT_RGBA8 ? 4 : way.weights[0] ? 2 : 1;
+                    uint8_t* const at_ = guest + base + 0x20000 + k * 0x1000;
+                    memset(at_, 0x3F, kJunk * kStride);
+                    for (int v = 0; v < 4; v++) {
+                        uint8_t* const q = at_ + (kJunk + uint32_t(v)) * kStride;
+                        memset(q, 0, kStride);
+                        const float xyz[3] = {v == 1 || v == 2 ? -0.125f : -0.875f, v >= 2 ? 0.875f : 0.125f,
+                                              way.depth == NVN_FORMAT_DEPTH16 ? kHere + 0.00001f : kHere};   // (between two of its steps)
+                        if (way.position == NVN_FORMAT_RGB32F) memcpy(q, xyz, 12);
+                        else
+                            for (int c = 0; c < 4; c++) {
+                                uint32_t bits;
+                                const float f = c < 3 ? xyz[c] : 1;
+                                memcpy(&bits, &f, 4);
+                                const uint16_t half = uint16_t((bits >> 16 & 0x8000) | (((bits >> 23 & 255) - 112) << 10) | (bits >> 13 & 1023));
+                                memcpy(q + c * 2, &half, 2);
+                            }
+                        for (int b = 0; b < n; b++) {   // (weights at 12, joints at 16; the fifth's at 25 and 26; a pair's at 13 and 17, a lone joint at 19)
+                            const uint8_t w = n == 2 ? pair[b] : n == 1 ? 255 : n == 4 && b == 1 ? 51 : four[b];
+                            const uint16_t j = uint16_t(joint_of[b]);
+                            gather[k][b] = w / 255.0f;
+                            if (b == 4) q[25] = w, memcpy(q + 26, &j, 2);
+                            else if (n == 2) q[13 + b] = w, q[17 + b] = uint8_t(j);
+                            else if (n == 1) q[19] = uint8_t(j);
+                            else if (way.joints[0] == NVN_FORMAT_RGBA16UI) q[12 + b] = w, memcpy(q + 16 + b * 2, &j, 2);
+                            else q[12 + b] = w, q[16 + b] = uint8_t(j);
+                        }
+                    }
+                    const uint16_t index[6] = {0, 1, 2, 0, 2, 3};
+                    memcpy(at_ + 0x800, index, sizeof index);
+                }
+                rows[4] = rows[2];
+                CHECK(s.r->settings_apply(&rows[4], &rows[4]) == 1);
+                set_env("RX_VK_DLSS_DEBUG", "motion"), depth_minus_w = 1;
+                const nvn_tex scene = texture(kPool + (44u << 20), 640, 360, NVN_FORMAT_R11G11B10F, ++serial);
+                const nvn_tex depths[2] = {texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial),
+                                           texture(kPool + (50u << 20), 640, 360, NVN_FORMAT_DEPTH16, ++serial)};
+                for (size_t k = 0; k < std::size(ways); k++) {
+                    const Way& way = ways[k];
+                    const uint64_t at_ = base + 0x20000 + k * 0x1000;
+                    Commands c;
+                    nvn_p_set_rt rt{};
+                    rt.n = 1, rt.color[0] = &scene, rt.depth = &depths[way.depth == NVN_FORMAT_DEPTH16];
+                    c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {0, 0, 0, 1}});
+                    c.add(NOP_CLEAR_DS, nvn_p_clear_ds{way.hidden ? 0.5f : 1.0f, 1, 0, 0});
+                    c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 640, 360}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 640, 360});
+                    c.add(NOP_DEPTH_RANGE, nvn_p_depth_range{0, 1});
+                    const auto state = [&c](int kind, const auto& st) {
+                        nvn_p_bind_state b{};
+                        b.kind = kind, memcpy(b.bytes, &st, sizeof st);
+                        c.add(NOP_BIND_STATE, b);
+                    };
+                    nvn_poly_st filled{};
+                    filled.mode = NVN_POLYGON_MODE_FILL;
+                    nvn_ds_st tested{};
+                    tested.dt = 1, tested.dw = 1, tested.df = NVN_DEPTH_FUNC_LESS;
+                    state(4, filled), state(5, tested), state(2, nvn_chmask_st{15});
+                    const int n = way.weights[1] ? 5 : way.weights[0] == NVN_FORMAT_RGBA8 ? 4 : way.weights[0] ? 2 : 1;
+                    const int formats[8] = {way.position, 0, 0, 0, way.weights[0], way.weights[1], way.joints[0], way.joints[1]};
+                    const uint32_t offsets[8] = {0, 0, 0, 0, n == 2 ? 13u : 12u, 25, n == 2 ? 17u : n == 1 ? 19u : 16u, 26};
+                    nvn_p_bind_vattr va{0, 8, {}};
+                    for (int i_ = 0; i_ < 8; i_++) {
+                        nvn_va_st one{};
+                        one.fmt = uint32_t(formats[i_]), one.offset = offsets[i_];
+                        memcpy(&va.st[i_], &one, 4);
+                    }
+                    nvn_p_bind_vbuf vb{};
+                    vb.n = 1, vb.r[0].address = at_, vb.r[0].size = (kJunk + 4) * kStride;
+                    c.add(NOP_BIND_VATTR, va), c.add(NOP_BIND_VSTREAM, nvn_p_bind_vstream{0, 1, {{kStride, 0}}}), c.add(NOP_BIND_VBUF, vb);
+                    for (const auto& [index, from, bytes_] : {std::tuple{0, camera, uint64_t(sizeof block)}, {1, object, uint64_t(0x100)}, {3, palette, uint64_t(16 * 48)}}) {
+                        nvn_p_bind_buf b{};
+                        b.stage = 0, b.index = index, b.addr = from, b.size = bytes_;
+                        c.add(NOP_BIND_UBO, b);
+                    }
+                    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&drawn_with, 3});
+                    c.add(NOP_DRAW_IDX, nvn_p_draw_idx{NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 6, int(kJunk), 0, 1, at_ + 0x800});
+                    c.add(NOP_BIND_PROGRAM, nvn_p_bind_program{&prog, 32});
+                    c.add(NOP_BIND_TEX, t), c.add(NOP_BIND_IMG, i);
+                    c.add(NOP_DISPATCH, nvn_p_dispatch{160, 90, 1, 0});
+                    c.add(NOP_COPY_T2T, x);   // (the upscaled picture's first quarter: its middle is the quad's, its corner the picture's middle)
+                    c.end();
+                    const uint64_t moved = uint64_t(uintptr_t(c.bytes.data()));
+                    const uint32_t depth_seen = way.hidden ? 64 : 143, want = way.hidden ? depth_seen << 16 : 64 | 16 << 8 | depth_seen << 16;
+                    const uint32_t beside = way.hidden ? depth_seen << 16 : 255u << 16;
+                    const auto near_by = [](uint32_t got, uint32_t wanted) {
+                        for (int b = 0; b < 24; b += 8)
+                            if (abs(int(got >> b & 255) - int(wanted >> b & 255)) > 6) return false;
+                        return true;
+                    };
+                    bool ok = false;
+                    for (int go = 0; go < 60 && (go < 16 || !ok); go++) {   // (the first time its pipelines are made on another thread)
+                        const float step[2] = {go & 1 ? 16.0f / 640 : 0, go & 1 ? 8.0f / 360 : 0};   // (8 pixels, and 4)
+                        float origin[3] = {step[0] / 4, step[1] / 4, 0}, all = 0, bones[16][12]{};
+                        for (int b = 0; b < n; b++) all += gather[k][b] * float(b + 1);
+                        for (auto& m3 : bones) m3[0] = m3[5] = m3[10] = 1, m3[3] = 9;   // (one no vertex uses: far off)
+                        for (int b = 0; b < n; b++)
+                            for (int a = 0; a < 2; a++) bones[joint_of[b]][a * 4 + 3] = step[a] * 0.75f * float(b + 1) / all;
+                        memcpy(guest + object + 0x40, origin, sizeof origin), memcpy(guest + palette, bones, sizeof bones);
+                        if (go >= 16) Sleep(20);
+                        s.r->nvn_submit_q(&moved, 1, 1), s.r->nvn_present(&shown, crop);
+                        NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                        ok = near_by(last_pixel[0], want) && near_by(last_pixel[1], beside);
+                    }
+                    printf("%sactor motion, %s: %08x at it, %08x beside it", ok ? "" : "FAILED: ", way.what, last_pixel[0], last_pixel[1]);
+                    if (ok) printf("\n");
+                    else printf(", not %06x and %06x\n", want, beside), failures++;
+                }
+                lx::modules::set_env(L"RX_VK_DLSS_DEBUG", nullptr), depth_minus_w = 0;
+            }
+            // HDR10 with it: the made frame goes through the same pass as the game's (the scene 0x40, 0xFF, 0, the HUD red)
+            static LsSettings bright = rows[3];
+            bright.hdr = 1, bright.hdr_paper_white = 200, bright.hdr_peak_brightness = 1000, bright.hdr_contrast = 100;
+            tv = int(lx::dcomp::HdrScreen::on);
+            CHECK(s.r->settings_apply(&bright, &bright) == 1);
+            int was = 0;
+            for (int go = 0; go < 4; go++) {
+                was = presents;
+                s.r->nvn_submit_q(&hud_handle, 1, 1);
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            }
+            const uint32_t scene = expanded(0x40 / 255.0, 1, 0, 200, 1000), red_ = expanded(1, 0, 0, 200, 1000);
+            const bool both = presents == was + 2 && near_(before_pixel[0], scene, 6) && near_(last_pixel[0], scene, 6) &&
+                              near_(before_pixel[1], red_, 6) && near_(last_pixel[1], red_, 6);
+            if (both) printf("frame generation in HDR10: a made frame %08x %08x, the game's %08x %08x\n", before_pixel[0], before_pixel[1], last_pixel[0], last_pixel[1]);
+            else printf("FAILED: frame generation in HDR10: %d presents, the made frame shows %08x and %08x, the game's %08x and %08x, not %08x and %08x\n",
+                        presents - was, before_pixel[0], before_pixel[1], last_pixel[0], last_pixel[1], scene, red_), failures++;
+            // and a mod's output effect under that pass, over both frames
+            list_effects({colour_vision(31, correct, 2)});
+            for (int go = 0; go < 3; go++) {
+                s.r->nvn_submit_q(&hud_handle, 1, 1);
+                s.r->nvn_present(&shown, crop);
+                NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            }
+            const uint32_t filtered = expanded((corrected & 255) / 255.0, (corrected >> 8 & 255) / 255.0, (corrected >> 16 & 255) / 255.0, 200, 1000);
+            if (near_(before_pixel[0], filtered, 2) && near_(last_pixel[0], filtered, 2) && !near_(filtered, scene, 20))
+                printf("output effects in HDR10: over a made frame %08x, over the game's %08x\n", before_pixel[0], last_pixel[0]);
+            else printf("FAILED: output effects in HDR10: over a made frame %08x, over the game's %08x, not %08x (without them %08x)\n", before_pixel[0], last_pixel[0], filtered, scene), failures++;
+            // a screenshot then is the picture under that pass: SDR, with the effects in it
+            {
+                static std::atomic<int> shot_written;
+                shot_written = 0;
+                char folder[MAX_PATH]{};
+                GetTempPathA(MAX_PATH, folder);
+                const std::string file = std::string(folder) + "longshot_test_hdr_shot_" + std::to_string(GetCurrentProcessId()) + ".png";
+                CHECK(s.r->shot_full(file.c_str(), [](void*, int64_t, int ok) { shot_written = ok ? 1 : -1; }, nullptr) == 1);
+                for (int go = 0; go < 400 && !shot_written; go++) {
+                    s.r->nvn_submit_q(&hud_handle, 1, 1);
+                    s.r->nvn_present(&shown, crop);
+                    NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                    Sleep(go ? 5 : 0);
+                }
+                std::vector<uint8_t> b(3 << 20);
+                if (FILE* const f = fopen(file.c_str(), "rb")) b.resize(fread(b.data(), 1, b.size(), f)), fclose(f), DeleteFileA(file.c_str());
+                else b.clear();
+                const uint32_t at = png_pixel(b, 640, 360);
+                bool right = shot_written == 1;
+                for (int c = 0; c < 24; c += 8) right &= abs(int(at >> c & 255) - int(corrected >> c & 255)) <= 2;
+                printf("%soutput effects in HDR10: a screenshot %06x, the effects' SDR picture %06x\n", right ? "" : "FAILED: ", at, corrected & 0xFFFFFF);
+                failures += !right;
+            }
+            list_effects({});
+            CHECK(s.r->settings_apply(&rows[3], &rows[3]) == 1);
         }
+    }
+    // the HDR row: the picture SDR until the TV is in its HDR10 mode, then Expanded with the overlays at the paper white, and SDR again
+    // for a TV that leaves it, a swapchain that refuses the colours (asked once, until the row was Off) and the row's Off
+    {
+        using Tv = lx::dcomp::HdrScreen;
+        static LsSettings rows[8]{};   // (read for the rest of the run)
+        int k = 0;
+        const nvn_tex t = texture(kPool, 1280, 720, NVN_FORMAT_RGBA8, ++serial);
+        const auto row = [&](int hdr, int white, int peak) {
+            LsSettings& now = rows[k++];
+            now.size = sizeof now, now.layout = LS_SETTINGS_LAYOUT, now.hdr = hdr;
+            now.hdr_paper_white = white, now.hdr_peak_brightness = peak, now.hdr_contrast = 100;
+            CHECK(s.r->settings_apply(&now, &now) == 1);
+        };
+        // a frame cleared to a colour (0 to 255 each). hdr: what it must be shown as; why: the status's line
+        const auto frame = [&](const char* what, int r_, int g_, int b_, bool hdr, int white, int peak, int why) {
+            Commands c;
+            nvn_p_set_rt rt{};
+            rt.n = 1, rt.color[0] = &t;
+            c.add(NOP_SET_RT, rt), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 0, 0});   // (all of it: a clear keeps to the scissor)
+            c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {r_ / 255.0f, g_ / 255.0f, b_ / 255.0f, 1.0f}});
+            c.end();
+            const uint64_t handle = uint64_t(uintptr_t(c.bytes.data()));
+            s.r->nvn_submit_q(&handle, 1, 1);
+            const int crop[4] = {0, 0, 1280, 720};
+            s.r->nvn_present(&t, crop);
+            NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+            const uint32_t sdr = uint32_t(r_) | uint32_t(g_) << 8 | uint32_t(b_) << 16 | 0xFF000000u;
+            const uint32_t want = hdr ? expanded(r_ / 255.0, g_ / 255.0, b_ / 255.0, white, peak) : sdr;
+            const uint32_t over = uint32_t(pq(0.5 * white) * 1023 + 0.5), grey = over | over << 10 | over << 20;
+            const bool middle = hdr ? near_(last_pixel[0], want, 1) : last_pixel[0] == want;
+            // (the overlays' colours have 8 bits a channel, some 4 of 1023 here)
+            const bool corner = !menu ? last_pixel[1] == last_pixel[0] : hdr ? near_(last_pixel[1], grey, 5) : abs(int(last_pixel[1] & 255) - 188) <= 1;
+            LsRendererStatus st{};
+            const bool told = s.r->renderer_status(&st) == 1 && st.hdr_sdr_why == why && !st.hdr_native && !!(st.render_state & HOS_RENDER_HDR) == hdr;
+            const bool format = last_desc.Format == (hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM) &&
+                                colours == (hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+            if (middle && corner && told && format) printf("HDR10: %s: %08x %08x\n", what, last_pixel[0], last_pixel[1]);
+            else printf("FAILED: HDR10: %s: %08x and %08x, not %08x and (the overlay's) %08x; the swapchain's format %d, colours %d; the status %s (%d)\n", what,
+                        last_pixel[0], last_pixel[1], want, grey, int(last_desc.Format), int(colours), told ? "right" : "wrong", st.hdr_sdr_why), failures++;
+        };
+        tv = int(Tv::offered);
+        row(0, 200, 1000);
+        frame("the row Off", 255, 255, 255, false, 200, 1000, 0);
+        CHECK(tv_wanted == 0);
+        const int asked_before = colours_asked;
+        row(1, 200, 1000), tv = int(Tv::asked);
+        frame("the TV asked", 255, 255, 255, false, 200, 1000, 0);
+        CHECK(tv_wanted == 1 && colours_asked == asked_before);
+        LsCapabilities caps{};
+        CHECK(s.r->capabilities(&caps) == 1 && (caps.has & LS_CAP_HDR));
+        tv = int(Tv::on);
+        frame("white", 255, 255, 255, true, 200, 1000, 0);
+        frame("mid grey", 128, 128, 128, true, 200, 1000, 0);
+        frame("red", 255, 0, 0, true, 200, 1000, 0);
+        frame("black", 0, 0, 0, true, 200, 1000, 0);
+        row(1, 100, 600);
+        frame("white at 100 and 600 nits", 255, 255, 255, true, 100, 600, 0);
+        menu = 1, frame("an overlay", 128, 128, 128, true, 100, 600, 0);
+        menu = 2, frame("an overlay's gradient", 128, 128, 128, true, 100, 600, 0);
+        tv = int(Tv::refused);
+        menu = 1, frame("an overlay, the TV out of it", 128, 128, 128, false, 100, 600, 4);
+        menu = 0, tv = int(Tv::on), colours_refused = true;
+        frame("the colours refused", 255, 255, 255, false, 100, 600, 4);
+        colours_refused = false;
+        const int asked_then = colours_asked;
+        frame("not asked again", 255, 255, 255, false, 100, 600, 4);
+        CHECK(colours_asked == asked_then && tv_wanted == 0);
+        row(0, 100, 600);
+        frame("the row Off again", 255, 255, 255, false, 100, 600, 0);
+        row(2, 100, 600);
+        frame("Native, shown as Expanded", 255, 255, 255, true, 100, 600, 0);
+        row(0, 100, 600);
+        frame("and Off", 255, 255, 255, false, 100, 600, 0);
+        tv = int(Tv::none), frame("a TV without it", 255, 255, 255, false, 100, 600, 0);
+        CHECK(s.r->capabilities(&caps) == 1 && !(caps.has & LS_CAP_HDR));
     }
     int64_t shown = 0, draws = 0;
     int w = 0, h = 0;

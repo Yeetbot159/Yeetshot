@@ -29,7 +29,15 @@ void set_show(Show show);
 // Whether something was presented on a swap chain that was shown: until then the window shows nothing of it
 bool presented(IUnknown* swapchain);
 
-// The DLL's exports by name (DCompositionCreateDevice), for modules::add_virtual("dcomp.dll", lookup)
+// HDR10 on the TV, as the Direct3D 12 renderer asks for it (gpu/d3d12/d3d_hdr.cpp): an export of ours, LongshotDisplayHdr. The
+// renderer and the app come in one package, so this is no change to the game module's table (uwp_platform.h), which the
+// player would have to build again for. Called at each present, on the render thread: it never waits. want: 1 the TV's HDR10
+// mode, 0 its own again, -1 only asked. What the TV shows, now: the renderer presents HDR10 while that is `on`
+enum class HdrScreen : int { none /* the TV has no such mode */, offered, asked, on, refused };
+using DisplayHdr = HdrScreen (*)(int want);
+void set_display_hdr(DisplayHdr ask);
+
+// The DLL's exports by name (DCompositionCreateDevice, LongshotDisplayHdr), for modules::add_virtual("dcomp.dll", lookup)
 void* lookup(const char* name);
 
 }  // namespace longshot_xbox::dcomp

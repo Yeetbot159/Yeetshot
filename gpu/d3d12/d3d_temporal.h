@@ -3,6 +3,7 @@
 // (d3d_xess.cpp) drawing the game's gameplay upscale with them
 #pragma once
 
+#include "d3d_actor_motion.h"
 #include "d3d_pass_image.h"
 #include "../vk/fsr3_math.h"
 
@@ -60,12 +61,38 @@ int temporal_drawing();
 void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t width, uint32_t height, Target* depth,
                          uint32_t depth_level, uint64_t camera, uint64_t camera_size);
 
+/// (replay_mu, d3d_draw.cpp draw_one) An indexed triangle list drawn into a colour target of `format`, width x height, and a depth target:
+/// kept with its pose when it is a skinned model's in the scene, whose own motion temporal_upscale then draws (d3d_actor_motion.h)
+struct DrawArgs;
+void temporal_note_actor(const State& s, const DrawArgs& a, DXGI_FORMAT format, uint32_t width, uint32_t height, const Target* depth);
+
+/// A skinned draw drawn again into the motion image, w x h of it, where depth shows it: its model, what actor_motion::constants made of its
+/// cameras and poses, and the shaders' push constants
+struct ActorDraw {
+    const actor_motion::Model* model;
+    std::vector<float> constants;
+    actor_motion::Push push;
+};
+/// (replay_mu, d3d_actor_motion_gpu.inc) Those draws recorded, motion in RENDER_TARGET. Returns how many were
+int actor_motion_draw(ID3D12Resource* motion, Target* depth, uint32_t w, uint32_t h, const std::vector<ActorDraw>& draws);
+
 /// (replay_mu, d3d_draw.cpp upscale_stub) The game's gameplay upscale, a network that does not run here, drawn by XeSS instead:
 /// from in (the network's input, the scene as it samples it) into out (its picture). false: not this time (the reason is
 /// logged), the stand-in draws it
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view);
 /// (replay_mu, after it) Whether that pass left the picture as an earlier one of the frame drew it: what goes over it is on it already
 bool temporal_kept();
+
+/// The scene of the frame being upscaled, as the mods' world layer draws with it (d3d_world.cpp): its camera, and the depth its draws
+/// left. depth null: this frame had none
+struct WorldScene {
+    float view_projection[16]{}, projection[16]{}, jitter[2]{};   // (row major, the jitter in them; the jitter in clip space)
+    uint32_t width = 0, height = 0;
+    Target* depth = nullptr;
+};
+/// (replay_mu, before the gameplay upscale of in into out is drawn) That scene, with the chain off too: its draws are noted for the layer
+/// alone then (world_on)
+WorldScene temporal_world_scene(const nvn_tex& in, const nvn_tex& out);
 
 /// What frame generation takes of a frame AMD FSR 3.1 drew (d3d_framegen.cpp): its depth, reversed, and its motion to the frame before
 struct TemporalScene {

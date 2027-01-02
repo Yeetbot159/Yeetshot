@@ -45,11 +45,13 @@
 #include "d3d_draw_indirect.h"
 #include "d3d_effects.h"
 #include "d3d_upscale.h"
+#include "d3d_world.h"
 #include "d3d_draw_depths.h"
 #include "d3d_handle_table.h"
 #include "d3d_mesh_lists.h"
 #include "d3d_pipe_variety.h"
 #include "d3d_whys.h"
+#include "d3d_actor_motion.h"
 #include "../vk/upscale_route.h"
 
 #include "spirv_to_dxil.h"   // (the runtime data's layout)
@@ -61,6 +63,8 @@
 #include "../vk/shaders/movie_upscale_comp_spv.h"   // (upscale_stub's shaders, the Vulkan back end's)
 #include "../vk/shaders/taau_upscale_comp_spv.h"
 #include "../vk/host_shaders/astc_decoder_comp_spv.h"   // (astc_decode's, the Vulkan back end's decoder)
+#include "shaders/actor_motion_frag_spv.h"   // (d3d_actor_motion_gpu.inc's)
+#include "shaders/actor_motion_vert_spv.h"
 #include "shaders/back_diff_comp_spv.h"                 // (back_diffs')
 #include "shaders/fragment_raster_test_comp_spv.h"      // (the diagnostic fragment rasteriser pass)
 #include "shaders/fragment_bin_test_comp_spv.h"         // (its triangle-to-tile binning pass)
@@ -5457,8 +5461,8 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (!setup()) return left(st_other, "the draws' setup failed");
     DrawTargets tg;
     if (!draw_targets(color, depth, &tg) && !bare_targets(s, &tg)) return left(st_other, "no target");
-    // (the scene's camera and depth for Intel XeSS, d3d_temporal.cpp: the vertex stage's uniform buffer 0, NVN's binding 0)
-    if (temporal_on && tg.nrt && tg.ct[0] && tg.ds)
+    // (the scene's camera and depth for XeSS, FSR and the mods' world layer, d3d_temporal.cpp: the vertex stage's uniform buffer 0, NVN's binding 0)
+    if ((temporal_on || world_on.load(std::memory_order_relaxed)) && tg.nrt && tg.ct[0] && tg.ds)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     // (what it draws, and whether into colour or the depth alone: a depth with no colour comes out white, d3d_draw_depths.h)
     static const bool depths_held = env_int("RX_D3D12_DRAW_DEPTH_HOLD", 1) != 0;
@@ -6077,6 +6081,9 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     serial_barrier(l);
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
     st_drawn++;
+    // (what moves by itself, for the upscaler: d3d_temporal.cpp draws its own motion)
+    if (temporal_on && a.indexed && !a.indirect && a.prim == NVN_DRAW_PRIMITIVE_TRIANGLES && a.instances == 1 && tg.nrt && tg.ct[0] && tg.ds && !tg.ds_level)
+        temporal_note_actor(s, a, tg.rtv[0], tg.width, tg.height, tg.ds);
     return ends.drawn = true;
 }
 
@@ -6255,8 +6262,11 @@ bool upscale_stub(const State& s) {
     // it cannot this frame, the stand-in)
     const nvn_view* const in_view = in.has_view ? &in.v : nullptr;
     const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
+    // (what the mods draw in the world goes on the picture, whichever draws it: taken before XeSS or FSR takes the scene)
+    const WorldScene scene = gameplay && world_on ? temporal_world_scene(in.t, out.t) : WorldScene{};
     if (gameplay) effects_scene(in.t, in_view);   // (the mods' screen effects at beforeUpscale, whichever upscaler reads it then)
     if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
+        world_draw(out.t, out_view, scene, true);
         sharpen_upscale(out.t, out_view);
         picture_watch_scene(in.t, out.t);
         effects_screen(out.t, out_view, true);
@@ -6269,6 +6279,7 @@ bool upscale_stub(const State& s) {
     if (easu && gameplay && !temporal_stretch()) {
         diag_dispatch("the edge-following upscale for program", s.prog.serial);
         if (easu_upscale(in.t, in_view, out.t, out_view)) {
+            world_draw(out.t, out_view, scene, false);
             sharpen_upscale(out.t, out_view);
             picture_watch_scene(in.t, out.t);
             effects_screen(out.t, out_view, false);
@@ -6352,7 +6363,8 @@ bool upscale_stub(const State& s) {
         logf("d3d12: a compute pass that does not run here (program %llu, an upscale network) is %s: %ux%u to %ux%u",
              (unsigned long long)s.prog.serial, stub.name, in.t.d.width, in.t.d.height, w, h);
     }
-    if (gameplay) sharpen_upscale(out.t, out_view), picture_watch_scene(in.t, out.t), effects_screen(out.t, out_view, false);
+    if (gameplay)
+        world_draw(out.t, out_view, scene, false), sharpen_upscale(out.t, out_view), picture_watch_scene(in.t, out.t), effects_screen(out.t, out_view, false);
     return true;
 }
 }  // namespace
@@ -6572,6 +6584,10 @@ void pass_step(const char* what) {
     logf("d3d12: pass: %s", what);
     gpu_wait(cmd_flush());
 }
+
+// ---------------------------------------------------------------- the upscalers' actor motion
+
+#include "d3d_actor_motion_gpu.inc"
 
 // ---------------------------------------------------------------- ASTC decoded on the GPU
 
@@ -8831,7 +8847,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     if (!setup()) return left(st_other, "the draws' setup failed");
     DrawTargets tg;
     if (!draw_targets(color, depth, &tg) && !bare_targets(s, &tg)) return left(st_other, "no target");
-    if (temporal_on && tg.nrt && tg.ct[0] && tg.ds)   // (as draw_one's)
+    if ((temporal_on || world_on.load(std::memory_order_relaxed)) && tg.nrt && tg.ct[0] && tg.ds)   // (as draw_one's)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->stages.empty()) return left(st_no_program, "its program does not translate");

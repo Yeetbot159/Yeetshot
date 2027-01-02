@@ -18,6 +18,9 @@ Then press **Update** on the Play tab: **the fix for the conversations is in the
 - **A step of the picture that YeetShot left out on the Xbox is drawn now.** In five of every six pictures the game draws something that only writes into memory, and not to the screen. The PC version
   does it, this one dropped it. What you will see of it is not known yet: before and after pictures of the same place help.
 - **28 more shared pipelines** from a Series S.
+- **Characters leave less of a trail with AMD FSR 3.1** and with frame generation: they have their own motion now, as on a PC. If the frame rate falls in a town, take AMD FSR 1 and tell us.
+- **HDR, off until you turn it on** (Insert menu, HDR: Expanded), for an HDR TV. Nobody has seen it on one yet.
+- **More of what mods draw shows on the Xbox:** things in the 3D world, and screen effects such as sepia. A mod's screenshot has the effects in it. Thanks to brushesm for these four.
 
 ## The launcher
 - **Play asks first when another version built your game:** press Update. Such an old game in a new YeetShot could close as a save loaded, as if the save were broken
@@ -25,7 +28,7 @@ Then press **Update** on the Play tab: **the fix for the conversations is in the
 - **Build and Update now end with Precompile,** so that nobody plays without it, and its own row is gone. Press Update again after you have played: it learns from what you saw. A twice stops it, and
   what is made is kept.
 - **Recompile pipelines** (Advanced tab) throws the saved pipelines away and makes them again, for a picture that stays wrong after an update.
-- **Warm up** is there, under Play, only while your console has no pipelines saved. Some consoles cannot keep them: press it before Play there. It makes what you have
+- **Warm up** is there, under Play, only while your console has no pipelines saved. An Xbox Series cannot keep them, its driver fails at it: press Warm up before Play there. It makes what you have
   met in play first and the rest last, and the page says when only the rest is missing: then A twice, and Play.
 - **What's new is in the launcher's language too.**
 - **Update on a nightly now looks for the newest nightly,** and its code to scan downloads that one. It always told of the newest stable version. A stable version looks for the newest stable, as before.

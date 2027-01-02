@@ -142,19 +142,36 @@ bool compile_shader(const char* src, const char* entry, const char* target, std:
     return true;
 }
 
-constexpr char kUiShaders[] = R"(cbuffer Xform : register(b0) { float4 xform; };
+// (an HDR10 swapchain: an sRGB colour as HDR10 shows it at the paper white `white` in nits, as gpu/vk/vk_paint.cpp hdr10_of: Rec. 709's
+// colours to Rec. 2020's, then ST 2084. Before the other two, which use it)
+#define KHDR10_OF R"(
+float3 linear_of(float3 c) { return lerp(c / 12.92, pow((max(c, 0.0) + 0.055) / 1.055, 2.4), step(0.04045, c)); }
+float3 hdr10_of(float3 c, float white) {
+    const float3 l = linear_of(saturate(c)) * (white / 10000.0);
+    const float3 wide = float3(dot(l, float3(0.6274, 0.3293, 0.0433)), dot(l, float3(0.0691, 0.9195, 0.0114)), dot(l, float3(0.0164, 0.0880, 0.8956)));
+    const float3 p = pow(saturate(wide), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+}
+)"
+
+constexpr char kUiShaders[] = KHDR10_OF R"(cbuffer Xform : register(b0) { float4 xform; };
 struct VsIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float4 col : COLOR0; };
 struct PsIn { float4 pos : SV_POSITION; float4 col : COLOR0; float2 uv : TEXCOORD0; };
 PsIn vs(VsIn i) { PsIn o; o.pos = float4(i.pos * xform.xy + xform.zw, 0.0, 1.0); o.col = i.col; o.uv = i.uv; return o; }
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
-float4 ps(PsIn i) : SV_Target { return i.col * tex.Sample(smp, i.uv); }
+cbuffer Out : register(b1) { float4 unused[3]; float4 to; };   // (to.x: as hdr10_of)
+float4 ps(PsIn i) : SV_Target {
+    const float4 c = i.col * tex.Sample(smp, i.uv);
+    return to.x > 0.0 ? float4(hdr10_of(c.rgb, to.x), c.a) : c;
+}
 )";
 
-constexpr char kGradientPs[] = R"(cbuffer Grad : register(b1) {
+constexpr char kGradientPs[] = KHDR10_OF R"(cbuffer Grad : register(b1) {
     float4 centre;
     float4 outside;
     float4 target;
+    float4 to;   // (to.x: as hdr10_of)
 };
 struct PsIn { float4 pos : SV_POSITION; float4 col : COLOR0; float2 uv : TEXCOORD0; };
 float2 erf2(float2 x) {
@@ -180,7 +197,6 @@ float shadow(float2 p, float2 half_size, float corner, float sigma) {
     }
     return value / (sqrt(6.2831853) * sigma);
 }
-float3 linear_of(float3 c) { return lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c)); }
 float4 ps(PsIn i) : SV_Target {
     const float noise = frac(52.982918 * frac(dot(floor(i.pos.xy), float2(0.06711056, 0.00583715)))) - 0.5;
     if (target.w > 0.5) {
@@ -190,11 +206,12 @@ float4 ps(PsIn i) : SV_Target {
                                      : (i.uv.y < 0.0 ? target.x : target.y);
         const float corner = min(r, min(half_size.x, half_size.y));
         const float a = clamp(centre.a * shadow(i.uv, half_size, corner, sigma) + noise * target.z, 0.0, 1.0);
-        return float4(centre.rgb, a * i.col.a);
+        return float4(to.x > 0.0 ? hdr10_of(centre.rgb, to.x) : centre.rgb, a * i.col.a);
     }
     const float u = max(1.0 - dot(i.uv, i.uv), 0.0);
     const float4 m = lerp(float4(outside.rgb * outside.a, outside.a), float4(centre.rgb * centre.a, centre.a), u * u);
     float3 c = m.a > 0.0 ? m.rgb / m.a : float3(0.0, 0.0, 0.0);
+    if (to.x > 0.0) c = hdr10_of(c, to.x);
     c = clamp(c + noise * target.z, 0.0, 1.0);
     if (target.x > 0.5 && target.x < 1.5) c = linear_of(c);
     return float4(c, m.a * i.col.a);
@@ -218,7 +235,7 @@ bool make_root() {
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[1].Constants.ShaderRegister = 1;
-    params[1].Constants.Num32BitValues = 12;
+    params[1].Constants.Num32BitValues = 16;   // (the gradient's 12, then the HDR10 paper white)
     params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[2].DescriptorTable.NumDescriptorRanges = 1;
@@ -427,17 +444,17 @@ bool upload_texture(Texture& t) {
     return true;
 }
 
-/// The gradient's and shadow's twelve fragment constants (the Vulkan painter's Colours::gradient for an SDR 8-bit target)
-void gradient_values(const Gradient& g, float p[12]) {
+/// The gradient's and shadow's twelve fragment constants (the Vulkan painter's Colours::gradient), step the target's to dither by
+void gradient_values(const Gradient& g, float p[12], float step) {
     memset(p, 0, 12 * sizeof(float));
     if (g.shadow) {
         p[0] = g.centre[0], p[1] = g.centre[1], p[2] = g.centre[2], p[3] = g.centre[3];
         p[4] = g.outer[0], p[5] = g.outer[1], p[6] = g.outer[2], p[7] = g.radii[0];
-        p[8] = g.radii[1], p[9] = g.radii[2], p[10] = 1.0f / 255.0f, p[11] = 1.0f + g.radii[3];
+        p[8] = g.radii[1], p[9] = g.radii[2], p[10] = step, p[11] = 1.0f + g.radii[3];
     } else {
         p[0] = g.centre[0], p[1] = g.centre[1], p[2] = g.centre[2], p[3] = g.centre[3];
         p[4] = g.outer[0], p[5] = g.outer[1], p[6] = g.outer[2], p[7] = g.outer[3];
-        p[8] = 0.0f, p[9] = 200.0f, p[10] = 1.0f / 255.0f, p[11] = 0.0f;
+        p[8] = 0.0f, p[9] = 200.0f, p[10] = step, p[11] = 0.0f;
     }
 }
 
@@ -560,6 +577,9 @@ void record(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMA
     l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const float xform[4] = {2.0f / (float)w, -2.0f / (float)h, -1.0f, 1.0f};
     l->SetGraphicsRoot32BitConstants(0, 4, xform, 0);
+    const float white = d3d::hdr_white();   // (0: an SDR swapchain, the colours as they are)
+    const float to[4] = {white, 0, 0, 0};
+    l->SetGraphicsRoot32BitConstants(1, 4, to, 12);
     l->SetPipelineState(pso->normal);
 
     const D3D12_GPU_DESCRIPTOR_HANDLE first = d3d::gpu_start(heap);
@@ -575,7 +595,7 @@ void record(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMA
             if (!pso->gradient) continue;
             l->SetPipelineState(pso->gradient);
             float p[12];
-            gradient_values(frame.Gradients[c.gradient], p);
+            gradient_values(frame.Gradients[c.gradient], p, white > 0 ? 1.0f / 1023.0f : 1.0f / 255.0f);
             l->SetGraphicsRoot32BitConstants(1, 12, p, 0);
             l->DrawIndexedInstanced(c.ElemCount, 1, c.IdxOffset, 0, 0);
             l->SetPipelineState(pso->normal);

@@ -172,7 +172,12 @@ present = block(read("gpu/d3d12/d3d_present.cpp"), "void present(const nvn_tex* 
 at = [present.find(x) for x in ("effects_present(world_drawn)", "effects_draw(", "target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE)", "menu_frame(")]
 need(-1 not in at and at == sorted(at), "the present does not draw the output effects in the copy's place, under the menu")
 # a screenshot then is of what they drew, without the overlays
-need(at[1] < present.find("shots_take(src, r, number, buffers[i].get())") < at[3], "a screenshot is not taken between the output effects and the menu")
+need("after = shots_take(src, r, number, in)" in block(present, "const auto drew_effects = [&](ID3D12Resource* in) {") and
+     at[1] < present.find("drew_effects(buffers[i].get())") < at[3], "a screenshot is not taken between the output effects and the menu")
+# (in HDR10: of the picture under its pass)
+hdr = block(read("gpu/d3d12/d3d_hdr.cpp"), "bool hdr_draw(")
+need(-1 < hdr.find("effects_draw(") < hdr.find("effects_drew(under.im.res.get())") < hdr.find("builtin_dispatch("),
+     "in HDR10 a screenshot is not taken between the output effects and the HDR pass")
 need("effects_draw(" in block(read("gpu/d3d12/d3d_present.cpp"), "bool present_between("), "a made frame is shown without the output effects")
 # with the console's memory full, neither Mesa nor the driver's compiler is asked: both write to the null a refused allocation gives them
 effects = read("gpu/d3d12/d3d_effects.cpp")

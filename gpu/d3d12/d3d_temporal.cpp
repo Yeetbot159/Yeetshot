@@ -11,8 +11,10 @@
 //  - at the upscale (temporal_upscale), XeSS's inputs at the render size, in one pass (dlss_prep.comp): the colour, the
 //    network's input as it samples it (the square root of the tonemapped scene: LDR); the depth, as a float image; and the
 //    camera's motion, the scene depth taken back through the frame before's camera (dlss_math.h reprojection, this frame's
-//    jitter off). What moves by itself (the skinned draws) has the motion of what is behind it: the Vulkan back end's actor
-//    motion is not here yet
+//    jitter off)
+//  - over that, the motion of what moves by itself (actors_draw): the scene's skinned draws, kept with their poses as they are drawn
+//    (temporal_note_actor), each drawn again with its pose of the frame the engine drew last (d3d_actor_motion.h). Without it, in
+//    its first frame or with RX_D3D12_NO_ACTOR_MOTION=1, a draw has the motion of what is behind it
 //  - XeSS's picture at the output's size (d3d_xess.cpp), squared back into the network's output (dlss_out.comp)
 //  - the jitter: while XeSS draws, the host shears the game's projection by a sub-pixel offset each frame
 //    (temporal_jitter_sample, host/rx_backend.c hos_dlss_jitter_clip), read back from the camera's block. It is made for the
@@ -28,12 +30,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "d3d_draw.h"
 #include "d3d_fsr3.h"
 #include "d3d_options.h"
 #include "d3d_pass_image.h"
@@ -66,6 +71,7 @@ std::atomic<int> here{-1};         // (temporal_xess_here: -1 not asked, 0 being
 std::atomic<bool> retry{false};    // (temporal_retry: taken by temporal_follow)
 
 namespace sc = mkwvk::scene_camera;
+namespace am = actor_motion;
 using namespace pass_image;
 
 /// How far past half a pixel a frame's jitter may be and still be drawn by XeSS, held at the half (temporal_upscale): a
@@ -93,6 +99,7 @@ struct Scene {
     uint32_t width = 0, height = 0;  // (its target's area)
     Target* depth = nullptr;         // (compared, not followed, until target_live says it is there)
     uint64_t depth_gpu = 0;
+    int64_t layered = -1;            // (the presents counted when the world layer took it: that frame's alone)
 };
 
 struct Chain {
@@ -108,12 +115,16 @@ struct Chain {
     float last_vp[16]{}, last_jitter[2]{};
     const char* reason = nullptr;    // why it did not draw the last time it did not
     uint64_t repeats = 0;
-    bool drew_before = false, told_camera = false, told_jitter = false;
+    bool drew_before = false, told_camera = false, told_jitter = false, told_actors = false;
+    am::Frame actors, before;          // (the scene's skinned draws since the last upscale, and those of last_frame)
+    std::chrono::steady_clock::time_point before_time;
+    am::BonesKnown bones;              // (of each model seen)
     /// What the frames XeSS drew had, logged every kWindow of them: the game's dynamic resolution's sizes, and the frames whose
     /// jitter it took past half a pixel
     struct Window {
         uint32_t frames = 0, sizes = 0, held = 0, skipped = 0;
         uint32_t min_w = ~0u, min_h = ~0u, max_w = 0, max_h = 0;
+        uint64_t actors = 0, moved = 0;   // (the skinned draws kept, and those whose own motion was drawn)
     } window;
     uint32_t last_w = 0, last_h = 0;   // (the render size XeSS drew last)
     std::atomic<int> failed{0};        // (a bit an engine, for good: the stand-in from then on; read by the host's thread, the jitter)
@@ -168,7 +179,7 @@ bool stop(Chain& s, const char* why) {
 }
 
 /// An image of the chain at w x h (made again at another size, the old one let go once the GPU is past the open list)
-bool make(Chain& s, Image& im, DXGI_FORMAT format, uint32_t w, uint32_t h, const char* what) {
+bool make(Chain& s, Image& im, DXGI_FORMAT format, uint32_t w, uint32_t h, const char* what, bool drawn_into = false) {
     if (im.res && im.width == w && im.height == h && im.format == format) return true;
     let_go(s, im);
     D3D12_HEAP_PROPERTIES hp{};
@@ -179,6 +190,7 @@ bool make(Chain& s, Image& im, DXGI_FORMAT format, uint32_t w, uint32_t h, const
     rd.Format = format;
     rd.SampleDesc.Count = 1;
     rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (drawn_into) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
                                                     IID_PPV_ARGS(im.res.put())),
                    what)) {
@@ -204,6 +216,45 @@ int64_t presents_now() {
     int64_t now = 0;
     frame_info(&now, nullptr, nullptr, nullptr);
     return now;
+}
+
+bool actors_on() {
+    static const bool on = [] {
+        const bool off = env_on("RX_D3D12_NO_ACTOR_MOTION");
+        if (off) logf("d3d12: RX_D3D12_NO_ACTOR_MOTION: the upscaler has the camera's motion alone, as before");
+        return !off;
+    }();
+    return on;
+}
+
+/// The skinned draws of this frame's scene (now, drawn against the camera's depth) that the frame the engine drew last has too, drawn into
+/// the motion image over the camera's motion. previous: that frame's camera without its jitter
+void actors_draw(Chain& s, const am::Frame& now, const sc::Camera& cam, const float previous[16], Target* depth, uint32_t w, uint32_t h) {
+    if (now.actors.empty()) return;
+    const double between = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.before_time).count();
+    const std::vector<int> pair = am::pairs(now.actors, s.before.actors, am::reach(between));
+    std::vector<ActorDraw> draws;
+    for (size_t i = 0; i < pair.size(); i++) {
+        const am::Actor& a = now.actors[i];
+        if (pair[i] < 0) continue;
+        const am::Layout& k = a.model.layout;
+        ActorDraw d{&a.model, {}, {a.nbones, (uint32_t)k.sets, k.formats, am::kTolerance, {(float)w, (float)h}, {cam.jitter[0], cam.jitter[1]},
+                                  am::depth_step(depth->d.format)}};
+        am::constants(cam.current, previous, now.pose(a), s.before.pose(s.before.actors[(size_t)pair[i]]), a.nbones, &d.constants);
+        draws.push_back(std::move(d));
+    }
+    s.window.actors += now.actors.size();
+    if (draws.empty()) return;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return;
+    to(s.motion, D3D12_RESOURCE_STATE_RENDER_TARGET, b), flush_barriers(l, b);
+    const int drawn = actor_motion_draw(s.motion.res.get(), depth, w, h, draws);
+    s.window.moved += (uint64_t)drawn;
+    if (drawn && !s.told_actors) {
+        s.told_actors = true;
+        logf("d3d12: %s: actor motion: %d of the scene's %zu skinned draws have their own motion", name(), drawn, now.actors.size());
+    }
 }
 
 }  // namespace
@@ -317,6 +368,52 @@ void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t widt
     sc::Camera cam;
     if (!sc::parse(c, width, height, &cam)) return;
     k.cam = cam, k.valid = true, k.frame = now, k.width = width, k.height = height, k.depth = depth, k.depth_gpu = depth->gpu;
+    k.layered = -1;
+}
+
+WorldScene temporal_world_scene(const nvn_tex& in, const nvn_tex& out) {
+    Chain& s = st();
+    s.out_w = std::max(1u, out.d.width), s.out_h = std::max(1u, out.d.height);   // (what the next scene draws are taken against)
+    Scene& k = s.scene;
+    const int64_t now = presents_now();
+    WorldScene w;
+    if (!k.valid || now - k.frame > 1 || (k.layered >= 0 && k.layered != now)) return w;   // (never the frame before's)
+    if (k.width != in.d.width || k.height != in.d.height || !target_live(k.depth_gpu, k.depth)) return w;
+    if (k.depth->d.width < k.width || k.depth->d.height < k.height || std::max(k.depth->d.samples, 1) != 1) return w;
+    k.layered = now;
+    std::memcpy(w.view_projection, k.cam.current, sizeof w.view_projection);
+    std::memcpy(w.projection, k.cam.projection, sizeof w.projection);
+    w.jitter[0] = k.cam.jitter[0], w.jitter[1] = k.cam.jitter[1];
+    w.width = k.width, w.height = k.height, w.depth = k.depth;
+    return w;
+}
+
+void temporal_note_actor(const State& s, const DrawArgs& a, DXGI_FORMAT format, uint32_t width, uint32_t height, const Target* depth) {
+    const nvn_p_bind_buf &bones = s.ubo[0][3], &object = s.ubo[0][1];   // (NVN's bindings: the palette, and the object's origin at 0x40)
+    if (s.nvattr < 7 || format != DXGI_FORMAT_R11G11B10_FLOAT || !bones.addr || bones.size < 48 || bones.size % 48 || !object.addr ||
+        object.size < 0x4c || !actors_on())
+        return;
+    Chain& c = st();
+    if (!mkwvk::dlss_checks::scene_size_fits(width, height, c.out_w, c.out_h)) return;
+    nvn_va_st attributes[16];
+    static_assert(sizeof attributes == sizeof s.vattr);
+    std::memcpy(attributes, s.vattr, sizeof attributes);
+    am::Model m;
+    if (!am::skinned_layout(attributes, std::min(s.nvattr, 16), &m.layout)) return;
+    m.vbuf = s.vbuf[0].address, m.vsize = s.vbuf[0].size, m.stride = s.vstream[0].stride;
+    m.ibuf = a.ibuf, m.itype = a.itype, m.count = a.count, m.base_vertex = a.base_vertex;
+    if (s.restart) m.restart = s.restart_index;
+    if (!m.valid() || s.vstream[0].divisor) return;
+    const int64_t now = presents_now();
+    const uint32_t used = c.bones.of(m, now, [](uint64_t from, void* to, size_t n) { ub_read(from, to, n); });
+    const uint32_t nbones = std::min(used, (uint32_t)std::min<uint64_t>(bones.size / 48, am::kMaxBones));
+    if (!nbones) return;
+    c.actors.begin(now);
+    // (its pose as this draw reads it: the stream's uniform updates over the game's memory)
+    uint8_t pose[am::pose_bytes(am::kMaxBones)];
+    std::memset(pose, 0, 16);
+    ub_read(object.addr + 0x40, pose, 12), ub_read(bones.addr, pose + 16, (size_t)nbones * 48);
+    c.actors.add(m, depth, pose, nbones);
 }
 
 bool temporal_kept() { return temporal_on && st().kept; }
@@ -337,11 +434,14 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
     // and depth of the one before)
     const Scene k = s.scene;
     s.scene.valid = false;
+    am::Frame actors = std::move(s.actors);   // (kept below as the next frame's `before` if the engine draws this one)
+    s.actors = {};
     if (!k.valid || now - k.frame > 1) return fail(s, "no scene camera this frame");
     if (rw != k.width || rh != k.height) return fail(s, "the input is not the scene's size");
     if (!target_live(k.depth_gpu, k.depth)) return fail(s, "the scene's depth target was let go");
     if (k.depth->d.width != rw || k.depth->d.height != rh || std::max(k.depth->d.samples, 1) != 1)
         return fail(s, "unexpected scene depth");
+    actors.only(k.depth);
     if (!mkwvk::dlss_checks::scene_size_fits(rw, rh, ow, oh)) return fail(s, "unexpected output");
     // (the jitter in render pixels, x right and y down. The host made it for the render size it was last given (the publish
     // below, a frame or two behind); when the game's dynamic resolution draws this frame larger, the offset grows with it,
@@ -378,7 +478,7 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
     if (ready == 2) s.last_frame = 0;   // (made just now: a new history, also when an image below is not made this frame)
     if (!make(s, s.color, DXGI_FORMAT_R16G16B16A16_FLOAT, iw, ih, "CreateCommittedResource (the upscaler's colour)") ||
         !make(s, s.depth, DXGI_FORMAT_R32_FLOAT, iw, ih, "CreateCommittedResource (the upscaler's depth)") ||
-        !make(s, s.motion, DXGI_FORMAT_R16G16_FLOAT, iw, ih, "CreateCommittedResource (the upscaler's motion)") ||
+        !make(s, s.motion, DXGI_FORMAT_R16G16_FLOAT, iw, ih, "CreateCommittedResource (the upscaler's motion)", actors_on()) ||
         !make(s, s.output, DXGI_FORMAT_R16G16B16A16_FLOAT, ow, oh, "CreateCommittedResource (the upscaler's picture)"))
         return fail(s, "its images were not made");
 
@@ -418,6 +518,21 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
         },
         samplers, &pc, sizeof pc, (rw + 7) / 8, (rh + 7) / 8);
     if (!prepped) return fail(s, "its inputs were not made: the scene or its depth was refused");
+    if (motion) actors_draw(s, actors, k.cam, previous, k.depth, rw, rh);
+    const char* const look = getenv("RX_VK_DLSS_DEBUG");
+    if (look && !std::strcmp(look, "motion")) {   // (the motion in the picture's place, as on Vulkan)
+        if (!(l = cmd())) return false;
+        to(s.motion, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b), flush_barriers(l, b);
+        pc.flags = 4;
+        builtin_dispatch(
+            prep,
+            [&](const D3D12_CPU_DESCRIPTOR_HANDLE* at) {
+                if (!texture_srv(&in, in_view, D3D12_SRV_DIMENSION_TEXTURE2D, at[0]) || !depth_srv(k.depth, at[1])) return false;
+                uav(s.color, at[2]), uav(s.depth, at[3]), uav(s.motion, at[4]);
+                return true;
+            },
+            samplers, &pc, sizeof pc, (rw + 7) / 8, (rh + 7) / 8);
+    }
     if (!(l = cmd())) return false;   // (the dispatch may have sent the list on and opened another)
     for (Image* im : {&s.color, &s.depth, &s.motion}) to(*im, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b);
     flush_barriers(l, b);
@@ -491,6 +606,7 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
         s.drawn_at = now;
     }
     s.last_frame = now, s.last_out = out.gpu;
+    s.before = std::move(actors), s.before_time = std::chrono::steady_clock::now();
     std::memcpy(s.last_vp, k.cam.current, sizeof s.last_vp);
     s.last_jitter[0] = k.cam.jitter[0], s.last_jitter[1] = k.cam.jitter[1];
     s.jitter.publish(rw, rh, (uint32_t)dlss_jitter_phases(rw, rh, ow, oh), (uint64_t)now);
@@ -502,6 +618,9 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
         logf("d3d12: %s: its last %u frames: render sizes %ux%u to %ux%u (%u changes of size); the jitter past half a "
              "pixel in %u of them, held at the half, and in %u more the stand-in drew",
              name(), w.frames, w.min_w, w.min_h, w.max_w, w.max_h, w.sizes, w.held, w.skipped);
+        if (w.actors)
+            logf("d3d12: %s: actor motion: of %.1f skinned draws a frame %.1f had their own motion", name(), (double)w.actors / w.frames,
+                 (double)w.moved / w.frames);
         w = Chain::Window{};
     }
     if (!written) return fail(s, "its picture was not written: the network's output was refused");
