@@ -82,6 +82,8 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **`build-driver`'s `nothing_is_said_after_the_game_ends` no longer fails now and then on GitHub (branch `krzysztof/steady-channel-test`; seen on `#75`: "Broken pipe").** The builder may see that the game ended
+  before the test sends its last message, and the channel is closed by then. That is the end the test asks for too. Forced by a delay on both sides: it failed, and passes now. A builder that still answers fails it as before.
 - **4.5.2 stable is out, at the owner's word**, with what nightly 220 has; only the notes changed since.
 - **Finding a storage buffer's pool took its three locks at every view on a console.** `inplace_buffer` keeps each thread's last 8 pools so that most views need no lock, but never a split pool's parts, and the copies a console plays with are all split:
     290,000 to 446,000 views took 0.6 to 0.76 s of every 5 in the Series X log. The parts are kept now, until any pool opens, closes or opens further (`part_open` moves `opened_gen`), and only where the part holds all that is asked for;

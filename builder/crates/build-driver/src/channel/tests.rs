@@ -500,9 +500,12 @@ fn nothing_is_said_after_the_game_ends() {
     let (mut to, mut from, t) = served(cfg, stop.clone());
     say(&mut to, r#"{"id":1,"op":"hello","v":2,"stamp":"test-builder"}"#);
     hear(&mut from);
-    // (the game ended: stop is set, and the next message read is not served)
+    // (the game ended: stop is set, and the next message read is not served. Or the builder saw that first and is gone: then
+    // it can't be sent, which is the same end)
     stop.store(true, Ordering::SeqCst);
-    say(&mut to, r#"{"id":2,"op":"profile"}"#);
+    if let Err(e) = frame::write_message(&mut to, frame::BUILDER_JSON, br#"{"id":2,"op":"profile"}"#) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     assert_eq!(t.join().unwrap().requests, 1);
     hang_up(to);
     assert!(from.next_message().unwrap().is_none(), "the builder's end is closed");
