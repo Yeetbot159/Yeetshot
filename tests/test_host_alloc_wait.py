@@ -42,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ("recovers", "limit", "commit-first", "not-limit", "overflow", "headless", "no-thread", "test-switch", "renderer",

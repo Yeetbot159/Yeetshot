@@ -405,7 +405,7 @@ def build_and_run(test, source, extra=()):
         exe = os.path.join(d, "hd")
         cc = os.environ.get("CC", "cc")
         made = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *extra, "-I", str(ROOT / "host"), path,
-                               "-o", exe, "-lm"], capture_output=True, text=True)
+                               "-o", exe, *([] if os.name == "nt" else ["-lm"])], capture_output=True, text=True)
         test.assertEqual(made.returncode, 0, made.stderr)
         ran = subprocess.run([exe], capture_output=True, text=True)
         test.assertEqual(ran.returncode, 0, ran.stderr)

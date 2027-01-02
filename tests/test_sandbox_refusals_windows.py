@@ -154,12 +154,16 @@ def main():
             (tmp / "addon" / ("denied%d.dll" % i)).mkdir()   # (a folder: Windows answers a load with ERROR_ACCESS_DENIED)
         # (no sibling calls: each caller keeps its frame, as who asked is read off the stack)
         flags = [cc, "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-fno-optimize-sibling-calls"]
+        target = subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True, timeout=60).stdout
+        msvc = "msvc" in target.lower()
+        implib = "libaddon.lib" if msvc else "libaddon.a"
+        implib_flag = "-Wl,/implib:" + implib if msvc else "-Wl,--out-implib," + implib
         subprocess.run([*flags, "-shared", "addon/shell.c", "-o", "addon/windows.storage.dll"],
                        cwd=tmp, check=True, timeout=120)
-        subprocess.run([*flags, "-shared", "addon/addon.c", "-o", "addon/addon.dll",
-                        "-Wl,--out-implib,libaddon.a"], cwd=tmp, check=True, timeout=120)
+        subprocess.run([*flags, "-shared", "addon/addon.c", "-o", "addon/addon.dll", implib_flag],
+                       cwd=tmp, check=True, timeout=120)
         subprocess.run([*flags, "-I", str(ROOT / "host"), "-I", str(ROOT / "game"), "-I", str(ROOT / "builder/rt"),
-                        "child.c", str(ROOT / "host/hos_file_windows.c"), "libaddon.a", "-o", "child.exe",
+                        "child.c", str(ROOT / "host/hos_file_windows.c"), implib, "-o", "child.exe",
                         "-lshell32", "-lole32", "-luuid"], cwd=tmp, check=True, timeout=120)
         # (the compiler's own folder: its runtime's DLLs, should the program need one)
         env = dict(os.environ, PATH=os.pathsep.join([str(tmp / "addon"), os.environ["PATH"], str(Path(cc).parent)]))

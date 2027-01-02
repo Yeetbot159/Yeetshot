@@ -17,7 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 RUN_ALL_SKIP = {"windows": "the posix layer is Linux's"}
 
 ROOT = Path(__file__).resolve().parents[1]

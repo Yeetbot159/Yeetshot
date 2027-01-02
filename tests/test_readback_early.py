@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: p
 from srccut import block, between   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+RUN_ALL_ALONE = True   # (it measures the recording wait and races its 40 ms thread: beside other checks on a loaded runner it failed)
 
 ROOT = Path(__file__).resolve().parents[1]
 

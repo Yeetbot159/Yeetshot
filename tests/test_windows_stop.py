@@ -47,7 +47,7 @@ def main():
 typedef unsigned UINT;
 typedef long LONG;
 static int64_t hos_now_ns(void) { return 0; }
-static int restart_asked, order, exited, window_logs, not_taken, clean_ends, speaker_closed, vibration_closed;
+static int restart_asked, order, exited, window_logs, not_taken, trace_ends, clean_ends, speaker_closed, vibration_closed;
 static int via_builder, restart_asks, exit_code;   /* (game/game.h game_restart_via_builder: the builder's channel took it) */
 int game_restart_via_builder(void) { assert(order == 1 && restart_asked); restart_asks++; return via_builder; }
 static void rx_close_asked(void) { assert(order == 0); order = 1; }
@@ -59,8 +59,8 @@ static void hos_log(const char *fmt, ...) {
 void hos_pad_speaker_shutdown(void) { assert(order == 1); speaker_closed++; }   /* (before the last log lines) */
 void hos_sdl_vibration_shutdown(void) { assert(order == 1 && speaker_closed == vibration_closed + 1); vibration_closed++; }
 static void hos_log_flush(void) { assert(order == 2); order = 3; }
-static void hos_vi_present_trace_end(void) { assert(order == 3); }
-void hos_crash_clean_end(void) { assert(order == 3); order = 4; clean_ends++; }
+static void hos_vi_present_trace_end(void) { assert(order == 3); trace_ends++; }
+void hos_crash_clean_end(void) { assert(order == 3 && trace_ends == clean_ends + 1); order = 4; clean_ends++; }
 static int writes_waited, saves_held;
 void hos_fs_wait_writes(void) { assert(order == 1); writes_waited++; }
 void hos_fs_hold_saves(void) { assert(order == 1 && writes_waited == saves_held + 1); saves_held++; }   /* (after it) */

@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 from srccut import block  # noqa: E402
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 p = argparse.ArgumentParser()
 p.add_argument("--cxx", default="g++")

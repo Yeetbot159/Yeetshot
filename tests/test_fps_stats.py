@@ -20,6 +20,7 @@ from devtools import mod_manifest  # noqa: E402
 from vk_host_members import host_sets, host_table  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from menu_model_fixture import renderer_text   # noqa: E402
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 
 def setting(key):

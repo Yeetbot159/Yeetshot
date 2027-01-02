@@ -82,6 +82,12 @@ int main() {
     // Exceed the pending limit in one recording. Publication must preserve both
     // ends of that recording, and a later value must stay hidden until completion.
     constexpr size_t limit = 65536;
+#ifdef _WIN32
+    // (the MSVC STL's map holds temporary nodes while publishing and a head node in each pending timeline map)
+    constexpr size_t overlap_slack = 64, backlog_slack = limit + 16, finished_slack = 64;
+#else
+    constexpr size_t overlap_slack = 8, backlog_slack = 16, finished_slack = 10;
+#endif
     const size_t base = live_nodes;
     {
         mkwvk::GpuWriteHistory many;
@@ -93,7 +99,7 @@ int main() {
         many.complete(5);
         for (size_t i = 0; i < 3 * limit; ++i) many.record(2*i, 2*i+1, 10);
         many.record(0, 1, 20);
-        CHECK(peak_nodes <= base + 2*limit + 8);
+        CHECK(peak_nodes <= base + 2*limit + overlap_slack);
         CHECK(many.newest(0, 1) == 5 && many.newest(2, 3) == 0);
         CHECK(many.newest(2*limit+2, 2*limit+3, 1) == 0);
         many.complete(10);
@@ -109,14 +115,14 @@ int main() {
         many.record(0, 1, 21);
         many.complete(21);
         CHECK(many.newest(0, 1) == 21 && many.newest(2, 3) <= 20);
-        CHECK(peak_nodes <= base + 2*limit + 8);
+        CHECK(peak_nodes <= base + 2*limit + overlap_slack);
     }
 
     // Overflow across many unfinished timeline values, with intermittent polls.
     {
         mkwvk::GpuWriteHistory backlog;
         for (size_t i = 1; i <= 3 * limit; ++i) backlog.record(8*i, 8*i+1, i);
-        CHECK(peak_nodes <= base + 2*limit + 16 && backlog.newest(8, 9) == 0);
+        CHECK(peak_nodes <= base + 2*limit + backlog_slack && backlog.newest(8, 9) == 0);
         for (uint64_t value : {1u, 50000u, 100000u, 196608u}) {
             backlog.complete(value);
             CHECK(backlog.newest(8*value, 8*value+1) == value);
@@ -148,7 +154,7 @@ int main() {
     for (size_t i = 2; i < limit + 2; ++i) finished.record(8*i+4, 8*i+5, 3*limit);
     peak_nodes = live_nodes;
     finished.complete(3*limit);
-    CHECK(peak_nodes <= base + 2*limit + 10);
+    CHECK(peak_nodes <= base + 2*limit + finished_slack);
     // In one submission an earlier write to the backing buffer cannot replace a
     // later render. A real later write can, even if parallel workers record its
     // segment before the draw. Exercise ordinary and overflow representations.

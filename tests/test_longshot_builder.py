@@ -77,7 +77,20 @@ class Build(unittest.TestCase):
             with open(made, "wb") as f:
                 f.write(b"program")
             return subprocess.CompletedProcess(cmd, 0)
+
+        real_symlink = os.symlink
+
+        def symlink(src, dst, *args, **kwargs):
+            try:
+                return real_symlink(src, dst, *args, **kwargs)
+            except OSError:
+                if os.name != "nt":
+                    raise
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                open(dst, "wb").close()
+
         with mock.patch.object(lb, "RUST_DIR", os.path.join(folder, "checkout", "builder")), \
+                mock.patch.object(lb.os, "symlink", symlink), \
                 mock.patch.object(lb.rust_toolchain, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
                 mock.patch.object(lb, "offline_cargo_home", lambda cache, work: os.path.join(work, "cargo-home")), \
                 mock.patch.object(lb, "shaderc_lib", lambda target, cache: os.path.join(cache, "shaderc", target)), \

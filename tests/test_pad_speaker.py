@@ -30,7 +30,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pad-speaker-") as tmp:
         exe = Path(tmp) / "fixture.exe"
         cmd = [args.cc, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-               "-I", str(ROOT / "host"), str(ROOT / "tests/pad_speaker_test.c"), "-o", str(exe), "-lm"]
+               "-I", str(ROOT / "host"), str(ROOT / "tests/pad_speaker_test.c"), "-o", str(exe), *([] if os.name == "nt" else ["-lm"])]
         if os.name != "nt":
             cmd += ["-I", str(ROOT / "host/posix"), "-pthread"]
         subprocess.run(cmd, check=True, timeout=120)

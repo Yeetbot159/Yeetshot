@@ -69,9 +69,11 @@ class CompileCache(unittest.TestCase):
         self.assertEqual(self.run_program(exe), "7")
 
     def test_program_named_without_extension_hits(self):
-        # (`-o fixture` on Windows writes fixture.exe: the cache keeps and gives back that file)
-        self.compile(out="fixture")
-        made = os.path.join(self.dir, "out", "fixture" + (".exe" if os.name == "nt" else ""))
+        # (`-o fixture` on Windows writes fixture.exe with MinGW's g++, or fixture with Clang-MSVC: the cache keeps
+        # and gives back the file the compiler made)
+        code, _, exe = self.compile(out="fixture")
+        self.assertEqual(code, 0)
+        made = exe if os.path.exists(exe) else exe + ".exe"
         os.remove(made)
         self.assertEqual(self.compile(out="fixture")[0], 0)
         self.assertEqual(self.words(), ["miss", "hit"])

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: p
 from srccut import block   # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from menu_model_fixture import renderer_text   # noqa: E402
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 

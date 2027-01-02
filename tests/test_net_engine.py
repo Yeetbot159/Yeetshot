@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from vk_host_members import api_version, host_members, host_sets, host_table, in_order  # noqa: E402
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 RUN_ALL_SKIP = {"windows": "the engine's test driver is built for Linux (pthreads, libdl)"}
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -14,13 +14,14 @@ The slots' code (from `#define DEPTH` to the assembly, and recomp_sj_push to rec
 the host's lock and log are made up.
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-RUN_ALL_ARGS = ["--cc", "{cxx}"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = None
@@ -170,6 +171,10 @@ class SetjmpContextTests(unittest.TestCase):
         compiler = COMPILER or shutil.which("gcc") or shutil.which("clang")
         if not compiler:
             raise unittest.SkipTest("no C compiler")
+        if os.name == "nt":
+            target = subprocess.run([compiler, "-dumpmachine"], capture_output=True, text=True).stdout.lower()
+            if "msvc" in target:
+                raise unittest.SkipTest("this fixture uses pthread.h; Clang builds for the MSVC target here")
         cls.temporary = tempfile.TemporaryDirectory(prefix="longshot-setjmp-context-")
         cls.addClassCleanup(cls.temporary.cleanup)
         directory = Path(cls.temporary.name)

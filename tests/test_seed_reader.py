@@ -4,15 +4,17 @@ Builds the real seed_open with stand-ins for the control section parser, the cod
 a valid seed (two stages, two programs); files cut short at every length; stage and program counts larger than the file;
 a stage size past the file's end; a program list count past it; a program naming a stage that does not exist. Each bad
 file must give no seed (0), with nothing read past the buffer (built with the sanitizers when the compiler has them), and
-the valid one its programs. A short random-mutation loop over the valid seed checks the same.
+the valid one its programs. A short random-mutation loop over the valid seed checks the same (fewer on Windows: file I/O there is slow).
 
 python -I -B tests/test_seed_reader.py [--cxx g++]
 """
 import argparse
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADER = ROOT / "gpu" / "vk" / "vk_shader.cpp"
@@ -45,8 +47,10 @@ def main():
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#if !defined(_WIN32)
 #define _fseeki64 fseeko
 #define _ftelli64 ftello
+#endif
 namespace Shader { struct ProgramHeader { uint8_t b[0x50]; }; }
 constexpr size_t kControlSize = 8;
 static bool control_end(const uint8_t* c, uint32_t* end) { uint32_t v; std::memcpy(&v, c, 4); *end = v; return true; }
@@ -110,7 +114,12 @@ int main(int argc, char** argv) {
     require(read(with(lists, 0x40000000u)) == 0, "a program list count past the file");
     require(read(with(lists + 4, 1000)) == 0, "a program naming a stage that does not exist");
     std::mt19937 rng(12345);
-    for (int i = 0; i < 20000; i++) {
+#ifdef _WIN32
+    const int mutations = 2000;   // (each read creates a file; Windows' file I/O makes 20000 take minutes)
+#else
+    const int mutations = 20000;
+#endif
+    for (int i = 0; i < mutations; i++) {
         std::vector<uint8_t> b = good;
         const int edits = 1 + (int)(rng() % 4);
         for (int k = 0; k < edits; k++) b[16 + rng() % (b.size() - 16)] = (uint8_t)rng();
@@ -120,7 +129,7 @@ int main(int argc, char** argv) {
             for (const uint32_t k : list) require(k < seed.stages.size(), "a program names a stage that does not exist");
         (void)n;
     }
-    puts("PASS: the seed reader keeps to the file: cut, oversized counts and sizes, bad stage indices; 20000 mutations");
+    printf("PASS: the seed reader keeps to the file: cut, oversized counts and sizes, bad stage indices; %d mutations\n", mutations);
     return 0;
 }
 """
@@ -131,10 +140,12 @@ int main(int argc, char** argv) {
         tmp = Path(tmp)
         (tmp / "t.cpp").write_text(cpp, encoding="utf-8")
         exe = tmp / "t.exe"
-        base = [cxx, "-std=c++20", "-O1", "-g", str(tmp / "t.cpp"), "-o", str(exe)]
-        sanitized = subprocess.run(base[:2] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[2:],
-                                   capture_output=True, text=True)
-        if sanitized.returncode:   # (no sanitizer runtime with this compiler: the checks alone)
+        base = [cxx, "-std=c++20", "-O1"] + (["-g"] if os.name != "nt" else []) + [str(tmp / "t.cpp"), "-o", str(exe)]
+        sanitized = None
+        if os.name != "nt":   # (Clang-MSVC has no UBSan/ASan runtime on Windows: run the assertions alone)
+            sanitized = subprocess.run(base[:2] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[2:],
+                                       capture_output=True, text=True)
+        if sanitized is None or sanitized.returncode:   # (no sanitizer runtime with this compiler: the checks alone)
             subprocess.run(base + ["-D_GLIBCXX_ASSERTIONS"], check=True)
         r = subprocess.run([str(exe), str(tmp / "longshot_shaders.bin")], capture_output=True, text=True, timeout=300)
         print(r.stdout, end="")

@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between, block  # noqa: E402
@@ -119,7 +119,7 @@ def main():
         (tmp / "t.c").write_text(BEFORE + HOS_SETTING_C + cut + AFTER, encoding="utf-8")
         binary = tmp / "t.exe"
         build = subprocess.run([args.cc, "-std=gnu11", "-include", ENV_ON_H, "-Wall", "-O1", "-g", str(tmp / "t.c"),
-                                "-o", str(binary), "-lm"], text=True, capture_output=True)
+                                "-o", str(binary), *([] if os.name == "nt" else ["-lm"])], text=True, capture_output=True)
         if build.returncode:
             raise SystemExit("the cut of host/nn_hid.c does not compile:\n" + build.stderr)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HOS_MOUSE_")}

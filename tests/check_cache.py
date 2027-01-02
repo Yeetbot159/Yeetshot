@@ -201,6 +201,11 @@ def written(out):
 def compile_cached(argv, cwd=None):
     """A compile through the cache: the compiler's exit code, its output printed as the compiler printed it"""
     cwd = cwd or os.getcwd()
+    # (Windows' CRT headers mark fopen/getenv/sscanf deprecated; Clang with -Werror fails on that warning, while the
+    # MinGW headers do not. Checks build the same sources with Clang on both platforms: silence the CRT policy only.)
+    if (os.name == "nt" and argv and is_compiler(argv[0]) and "-D_CRT_SECURE_NO_WARNINGS" not in argv
+            and any(str(a).lower().endswith(SOURCES) for a in argv[1:])):
+        argv = [argv[0], "-D_CRT_SECURE_NO_WARNINGS", "-Wno-macro-redefined", *argv[1:]]
     base = root()
     k = key_of(argv, cwd) if base else None
     if k is None:

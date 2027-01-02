@@ -215,6 +215,11 @@ def check_display(cxx, tmp):
 
 
 def check_probe(cxx, tmp):
+    if os.name == "nt":
+        target = subprocess.run([cxx, "-dumpmachine"], capture_output=True, text=True).stdout.lower()
+        if "msvc" in target:
+            print("SKIP: longshot_no_gpu.h uses dirent.h; Clang builds for the MSVC target here")
+            return
     if not NO_GPU_H.is_file():
         raise SystemExit("FAIL: nothing asks the PC why Vulkan listed no GPU (%s missing): the window after a start where "
                          "NVIDIA's driver is not loaded (a real-time kernel) can only say to update the graphics driver"

@@ -17,7 +17,7 @@ from area_settings import setting  # noqa: E402
 import subprocess
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "g++"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 

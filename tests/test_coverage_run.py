@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cc", "clang", "--nm", "{llvm_nm}"]   # (no llvm-nm here: skipped, as cover.py cannot run)
+RUN_ALL_ARGS = ["--cc", "{cc}", "--nm", "{llvm_nm}"]   # (no llvm-nm here: skipped, as cover.py cannot run)
 RUN_ALL_SKIP = {"linux": "cover.py run hooks the Windows game (report and compare are checked by test_coverage_report.py)"}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,7 +58,9 @@ def main():
         with open(src, "w") as f:
             f.write(GAME)
         exe = os.path.join(game, "longshot-game.exe")
-        subprocess.run([cc, "-O1", "-o", exe, src], check=True)
+        target = subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True).stdout.lower()
+        debug = ["-Wl,-debug:dwarf"] if "msvc" in target else []   # (lld-link's default PE has no COFF symbol table)
+        subprocess.run([cc, "-O1", *debug, "-o", exe, src], check=True)
         want = subprocess.run([exe], capture_output=True, text=True, check=True).stdout
         assert want.strip() == "result -6998", want
 

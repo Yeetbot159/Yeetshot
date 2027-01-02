@@ -47,9 +47,14 @@ HOST = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <strings.h>
-typedef unsigned long DWORD;
 #define _stricmp strcasecmp
+#else
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#endif
+typedef unsigned long DWORD;
 static char exe[1024];
 static DWORD hos_game_path_a(char *out, DWORD cap) { snprintf(out, cap, "%s", exe); return (DWORD)strlen(out); }
 static int hos_organized_build(void) { return 0; }

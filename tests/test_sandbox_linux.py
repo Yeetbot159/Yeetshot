@@ -37,7 +37,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 RUN_ALL_SKIP = {"windows": "the sandbox here is Linux's (Landlock, seccomp); Windows' is tests/test_sandbox_windows.py's"}
 
 ROOT = Path(__file__).resolve().parents[1]

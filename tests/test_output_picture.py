@@ -2,6 +2,7 @@
 """The picture the renderer is told before (or without) the widescreen picture: host/hos_wide_size.h hos_wide_shown, which
 host/rx_backend.c host_output_picture takes for a chosen size and for the game's own, so --prepare-shaders prepares the size
 the game then plays at on a screen that is not 16:9."""
+import os
 import shutil, subprocess, tempfile
 from pathlib import Path
 
@@ -31,7 +32,7 @@ if not cc:
 with tempfile.TemporaryDirectory() as d:
     src, exe = Path(d, "t.c"), Path(d, "t")
     src.write_text(C)
-    subprocess.run([cc, "-I", str(ROOT / "host"), str(src), "-o", str(exe), "-lm"], check=True)
+    subprocess.run([cc, "-I", str(ROOT / "host"), str(src), "-o", str(exe), *([] if os.name == "nt" else ["-lm"])], check=True)
     subprocess.run([str(exe)], check=True)
 rx = (ROOT / "host" / "rx_backend.c").read_text()
 body = rx.split("static void host_output_picture(", 1)[1].split("static void host_wide_sides(", 1)[0]

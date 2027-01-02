@@ -1014,6 +1014,11 @@ def main():
     p.add_argument("--cc", help="C compiler (default: $CC, else LONGSHOT_MINGW's clang on Windows, else clang, gcc or cc)")
     a = p.parse_args()
     cc = compiler(a.cc)
+    if os.name == "nt":
+        target = subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True).stdout.lower()
+        if "msvc" in target:
+            print("SKIP: this fixture uses pthread.h; Clang builds for the MSVC target here (use llvm-mingw's clang)")
+            return
 
     path = ROOT / "host" / "nn_os_sync.c"
     src = path.read_text(encoding="utf-8")

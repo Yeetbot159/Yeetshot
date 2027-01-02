@@ -9,7 +9,6 @@ void hos_log(const char *fmt, ...);
 void hos_log_flush(void);
 void rx_close_asked(void);
 void hos_close_finish(void);
-void hos_vi_present_trace_end(void);
 
 enum { STOP_WAIT_MS = 4000, STOP_TIMEOUT_EXIT = 124 };
 enum { STOP_CTRL_C = 1, STOP_CTRL_BREAK, STOP_CONSOLE_CLOSE, STOP_LOGOFF, STOP_SHUTDOWN, STOP_WINDOW, STOP_SESSION };
@@ -86,7 +85,6 @@ static DWORD WINAPI stop_worker(void *unused) {
     hos_log_flush();
     rx_close_asked();
     hos_close_finish();
-    hos_vi_present_trace_end();
     /* ExitProcess ends the monitor before DLL detach. Only this explicit windowless event route bypasses
        detach, after the close hooks, log flush and present-trace drain returned. */
     TerminateProcess(GetCurrentProcess(), 0);

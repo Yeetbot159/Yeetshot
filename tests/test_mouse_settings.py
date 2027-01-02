@@ -169,7 +169,7 @@ def main():
         (tmp / "t.c").write_text(fixture, encoding="utf-8")
         exe = tmp / "t.exe"
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(tmp / "t.c"),
-                        "-o", str(exe), "-lm"], check=True)
+                        "-o", str(exe), *([] if os.name == "nt" else ["-lm"])], check=True)
         subprocess.run([str(exe), "keys"], env=env, check=True)
         subprocess.run([str(exe), "env"], env=dict(env, HOS_MOUSE_SENS="2"), check=True)
         for case in ("moved", "kept"):

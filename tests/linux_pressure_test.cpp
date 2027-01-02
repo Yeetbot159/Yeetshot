@@ -3,6 +3,7 @@
 // gpu/vk/vk_progcache.cpp (compiled and run by tests/test_linux_pressure.py).
 #include "../gpu/vk/linux_pressure.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>

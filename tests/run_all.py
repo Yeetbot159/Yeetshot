@@ -756,6 +756,16 @@ def main():
     times = load_times()
     bundled_mingw()
     tools = find_tools()
+    # (give the checks the compilers this PC has, so a test without its own default uses clang++/clang)
+    for name, key in (("CC", "cc"), ("CXX", "cxx"), ("CLANG", "clang")):
+        if tools[key] and not os.environ.get(name):
+            os.environ[name] = tools[key]
+    # (the checks' own cargo/mise calls read this checkout's mise.toml without needing a separate `mise trust`)
+    if os.path.isfile(os.path.join(ROOT, "mise.toml")):
+        trusted = os.environ.get("MISE_TRUSTED_CONFIG_PATHS", "")
+        paths = [p for p in trusted.split(os.pathsep) if p]
+        if ROOT not in paths:
+            os.environ["MISE_TRUSTED_CONFIG_PATHS"] = os.pathsep.join([ROOT, *paths])
     # (the checks read Longshot's compiled shaders, which nothing checks in: made here first, a no-op when
     # gen/shaders/STAMP says they are current; builder/crates/gen-shaders)
     shaders = os.path.join(ROOT, "builder", "crates", "gen-shaders", "Cargo.toml")

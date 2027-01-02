@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 # (HOS_COLLECT_VECTOR follows the switches' one rule, env_value_off in gpu/vk/compat/longshot_env.h: unset is on, the words
@@ -353,10 +354,20 @@ int main(int argc, char **argv) {
 
 # (x86-64: does this CPU have AVX2, for the walk built with -mavx2? Built for the CPU's baseline)
 AVX2_PROBE = r"""
+#ifdef _WIN32
+#include <windows.h>
+#ifndef PF_AVX2_INSTRUCTIONS_AVAILABLE
+#define PF_AVX2_INSTRUCTIONS_AVAILABLE 40
+#endif
+int main(void) {
+    return IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) ? 0 : 1;
+}
+#else
 int main(void) {
     __builtin_cpu_init();
     return __builtin_cpu_supports("avx2") ? 0 : 1;
 }
+#endif
 """
 
 

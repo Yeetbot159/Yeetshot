@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+RUN_ALL_ALONE = True   # (it measures time: beside other checks on a loaded runner the thousand lights exceed their bound)
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"

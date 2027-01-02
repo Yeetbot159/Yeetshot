@@ -8,6 +8,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CODE = r'''

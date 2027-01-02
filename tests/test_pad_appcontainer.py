@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import block
 
 ROOT = Path(__file__).resolve().parents[1]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 FIXTURE = r'''
 #include <stdio.h>
 #include <stdlib.h>

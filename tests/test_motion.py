@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +32,7 @@ def main():
     try:
         executable = folder / "fixture.exe"
         run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "host"),
-             str(ROOT / "tests/motion_test.c"), "-o", str(executable), "-lm"])
+             str(ROOT / "tests/motion_test.c"), "-o", str(executable), *([] if os.name == "nt" else ["-lm"])])
         run([str(executable)])
     finally:
         temporary.cleanup()

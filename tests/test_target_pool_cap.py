@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "clang++"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 

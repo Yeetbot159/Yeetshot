@@ -48,7 +48,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from vk_host_members import host_sets, host_table  # noqa: E402
 
-RUN_ALL_ARGS = ["--cc", "clang"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 

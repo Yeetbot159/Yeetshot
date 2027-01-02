@@ -90,15 +90,16 @@ void hos_log(const char *format, ...) {
 }
 void hos_log_flush(void) { assert(!in_handler); flushes++; }
 void rx_close_asked(void) { assert(!in_handler); work++; now += rx_delay; }
+void hos_vi_present_trace_end(void) {
+    assert(!in_handler && closes == 1 && flushes == 2);
+    trace_drains++;
+}
 void hos_close_finish(void) {
     assert(!in_handler && work == 1);
     closes++;
     hos_log("stop: close work done (a file the game was writing waited for, at most 3 s)");
     hos_log_flush();
-}
-void hos_vi_present_trace_end(void) {
-    assert(!in_handler && closes == 1 && flushes == 2);
-    trace_drains++;
+    hos_vi_present_trace_end();
 }
 /* ExitProcess kills the watchdog BEFORE entering a potentially stuck DLL detach. The old fixture just
    longjmp'ed from the close wrapper, which could not distinguish this lifetime from a safe termination. */

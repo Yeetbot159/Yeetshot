@@ -29,6 +29,13 @@ def tar(path, members):
 
 
 class InsideFilter(unittest.TestCase):
+    def need_symlinks(self, folder):
+        try:
+            (Path(folder) / "link-probe").symlink_to("target")
+        except OSError:
+            self.skipTest("links need a privilege on this Windows")
+        (Path(folder) / "link-probe").unlink()
+
     def unpack(self, members):
         with tempfile.TemporaryDirectory() as d:
             tar(Path(d, "a.tar"), members)
@@ -38,6 +45,8 @@ class InsideFilter(unittest.TestCase):
             return sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
 
     def test_a_relative_link_in_a_subfolder_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.need_symlinks(d)
         got = self.unpack([("m/generic/include/h.h", None), ("m/arch/include", "../generic/include")])
         self.assertIn("m/arch/include", got)
 
@@ -103,6 +112,7 @@ class InsideFilter(unittest.TestCase):
 
     def test_extract_unpacks_it(self):
         with tempfile.TemporaryDirectory() as d:
+            self.need_symlinks(d)
             tar(Path(d, "a.tar"), [("m/generic/include/h.h", None), ("m/arch/include", "../generic/include")])
             helpers.extract(str(Path(d, "a.tar")), str(Path(d, "out")))
             self.assertEqual(Path(d, "out/m/arch/include/h.h").read_bytes(), b"x")

@@ -9,6 +9,7 @@ host/shadow_res.h) while the pool stays within 900 MiB; HOS_SHADOW_RES=0 leaves 
 """
 import argparse
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -111,7 +112,7 @@ int main(void) {
         path = Path(directory)
         source, binary = path / "fixture.c", path / "fixture.exe"
         source.write_text(fixture)
-        subprocess.run([compiler, "-std=c11", "-O2", "-I", str(ROOT), str(source), "-o", str(binary), "-lm"], check=True)
+        subprocess.run([compiler, "-std=c11", "-O2", "-I", str(ROOT), str(source), "-o", str(binary), *([] if os.name == "nt" else ["-lm"])], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
     print("PASS: 512 MiB floor, 4K/ultrawide growth and explicit overrides, 900 MiB above 4K's pixels, the sun's shadow room (22 cases)")
 

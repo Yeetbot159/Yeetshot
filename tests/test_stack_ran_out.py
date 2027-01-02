@@ -65,7 +65,7 @@ __attribute__((noinline)) __declspec(dllexport) int deeper(int n) {
     if (raises && (char *)frame - bottom < 65536) RaiseException(EXCEPTION_STACK_OVERFLOW, 0, 0, NULL);
     return n < 0 ? 0 : deeper(n + 1) + frame[n %% 600];
 }
-static DWORD WINAPI small(void *p) {
+static DWORD WINAPI small_stack(void *p) {
     (void)p;
     ULONG room = 32 << 10;   /* (as the renderer's threads: d3d_device.cpp thread_named) */
     SetThreadStackGuarantee(&room);
@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     handlers();
     fprintf(stderr, "deeper is at +%%#llx\n", (unsigned long long)((uint64_t)(uintptr_t)deeper - (uint64_t)(uintptr_t)GetModuleHandleW(NULL)));
     fflush(stderr);
-    WaitForSingleObject(CreateThread(NULL, 1 << 20, small, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL), 60000);
+    WaitForSingleObject(CreateThread(NULL, 1 << 20, small_stack, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL), 60000);
     return 7;
 }
 """

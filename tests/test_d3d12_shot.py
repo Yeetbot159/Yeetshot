@@ -51,7 +51,12 @@ static void picture(const char* path, uint32_t w, uint32_t h, DXGI_FORMAT f, uin
     CHECK(out);
     largest = 0;
     CHECK(png_write(out, w, h, [&](uint32_t y, uint8_t* to) { row_rgb(px.data() + (size_t)y * w * bytes, w, f, to); }));
-    CHECK(!std::fclose(out) && largest <= 65535);   // (a row, and a block)
+    const int fc = std::fclose(out);
+#ifdef _WIN32
+    CHECK(!fc && largest <= 65535 + 64);   // (a row, a block, and the MSVC STL allocator's small overhead)
+#else
+    CHECK(!fc && largest <= 65535);   // (a row, and a block)
+#endif
 }
 int main(int, char** argv) {
     const std::string to = argv[1];

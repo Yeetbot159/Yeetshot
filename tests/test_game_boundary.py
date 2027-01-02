@@ -57,29 +57,17 @@ MODULE_DATA_DEFINED = re.compile(r"^[ \t]*(?:(?:_Thread_local|thread_local|stati
                                  % "|".join(MODULE_DATA), re.M)
 
 
+TOKEN = re.compile(r"/\*[\s\S]*?(?:\*/|$)|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
+
+
 def strip(text):
     """The C or C++ text without its comments and its string and character literals (lines kept)"""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append("\n" * text.count("\n", i, j))
-            i = j
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif c in "\"'":
-            j = i + 1
-            while j < n and text[j] != c and text[j] != "\n":
-                j += 2 if text[j] == "\\" else 1
-            out.append(c + c)
-            i = j + 1
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+    def one(m):
+        s = m.group(0)
+        if s[0] in "\"'":
+            return s[0] * 2
+        return "\n" * s.count("\n")
+    return TOKEN.sub(one, text)
 
 
 def files(tree, top):

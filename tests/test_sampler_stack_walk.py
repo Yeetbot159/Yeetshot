@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cc", "clang"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -62,12 +62,19 @@ def compiled(cc, src):
         return
     start = src.index("typedef struct { uint64_t lo, hi; } StackRange;")
     end = src.index("static LONG WINAPI report_crash(")
-    unit = "#include <stdint.h>\n#include <windows.h>\n" + src[start:end].replace("#endif", "") + (
-        "int walk(CONTEXT *c) { return unwind_step(c, own_stack()) + unwind_step(c, thread_stack(GetCurrentThread())); }\n")
+    unit = ("#include <stdint.h>\n#include <stdio.h>\n#include <windows.h>\n"
+            "static HANDLE ran_out_go, ran_out_told;\n"
+            "static EXCEPTION_POINTERS *ran_out_of;\n"
+            "static const NT_TIB *ran_out_tib;\n"
+            "static void hos_log(const char *fmt, ...) { (void)fmt; }\n"
+            "static void hos_log_flush(void) {}\n"
+            "#ifdef _WIN32\n" + src[start:end] + (
+        "\nint walk(CONTEXT *c) { return unwind_step(c, own_stack()) + unwind_step(c, thread_stack(GetCurrentThread())); }\n"))
     with tempfile.TemporaryDirectory() as tmp:
         f = Path(tmp) / "walk.c"
         f.write_text(unit, encoding="utf-8")
-        r = subprocess.run([cc, "-fsyntax-only", "-std=gnu11", "-Wall", "-Werror", str(f)], capture_output=True, text=True)
+        r = subprocess.run([cc, "-fsyntax-only", "-std=gnu11", "-Wall", "-Werror", "-Wno-unused-function", str(f)],
+                           capture_output=True, text=True)
         need(r.returncode == 0, "the helpers don't compile on their own:\n" + r.stderr)
 
 

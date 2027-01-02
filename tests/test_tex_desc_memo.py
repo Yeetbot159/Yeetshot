@@ -50,6 +50,7 @@ struct NvnState {
 """
 
 VK_INTERNAL_STUB = r"""#pragma once
+#include <bit>
 #include <cstdint>
 using VkSampler = uint64_t;
 using VkImageView = uint64_t;

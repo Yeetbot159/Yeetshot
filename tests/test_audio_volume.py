@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
@@ -174,7 +174,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="audio-volume-") as tmp:
         src, exe = Path(tmp) / "audio_volume.c", Path(tmp) / "audio_volume"
         src.write_text(FIXTURE % fn, encoding="utf-8")
-        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe), "-lm"], check=True)
+        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe), *([] if os.name == "nt" else ["-lm"])], check=True)
         subprocess.run([str(exe)], check=True)
     print("PASS: the volume ramps over a frame without clipping on a squared curve, a toast behind the game does not "
           "unmute it, the controller speaker's sounds get the same volume and Mute in background, and the host alone "

@@ -200,7 +200,7 @@ class RumbleMappingTests(unittest.TestCase):
                 f.write(fixture)
             exe = os.path.join(d, "rumble")
             cc = os.environ.get("CC", "cc")
-            made = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", path, "-o", exe, "-lm"],
+            made = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", path, "-o", exe, *([] if os.name == "nt" else ["-lm"])],
                                   capture_output=True, text=True)
             self.assertEqual(made.returncode, 0, made.stderr)
             ran = subprocess.run([exe], capture_output=True, text=True)

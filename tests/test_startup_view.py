@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 BEFORE = r"""#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 typedef void *PVOID;
 typedef void *HMODULE;
 static void *InterlockedExchangePointer(void **at, void *v) { void *const was = *at; *at = v; return was; }

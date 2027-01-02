@@ -16,7 +16,7 @@ from srccut import block, between
 from area_settings import setting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN_ALL_ARGS = ['--cc', 'clang', '--cxx', '{cxx}']
+RUN_ALL_ARGS = ['--cc', '{cc}', '--cxx', '{cxx}']
 
 
 def main():

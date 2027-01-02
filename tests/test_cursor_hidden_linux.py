@@ -138,7 +138,7 @@ class CursorHiddenLinuxTests(unittest.TestCase):
             source, executable = Path(temp) / "fixture.c", Path(temp) / "fixture"
             capture = block(DISPLAY, "static void mouse_capture(int on) {", where="host/posix/display_sdl.c")
             source.write_text(FIXTURE.replace("@SETTINGS@", HOS_SETTING_C).replace("@CURSOR@", cursor).replace("@CAPTURE@", capture), encoding="utf-8")
-            subprocess.run([CC, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable), "-lm"],
+            subprocess.run([CC, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable), *([] if os.name == "nt" else ["-lm"])],
                            check=True)
             run = subprocess.run([str(executable)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
