@@ -147,7 +147,7 @@ mod tests {
         std::fs::write(d.join("textures.bin"), &bin).unwrap();
         let exe = d.join("prompts_base_test");
         let built = std::process::Command::new(&cc)
-            .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])
+            .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"])
             .arg(repo.join("tests/oracles/prompts_base_test.c"))
             .arg(repo.join("tests/oracles/prompts_base.c"))
             .arg("-o")

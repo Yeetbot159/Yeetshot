@@ -52,7 +52,7 @@ impl Oracle {
         std::fs::create_dir_all(&dir).ok()?;
         let exe = dir.join("prompts_texts");
         let ok = Command::new(&cc)
-            .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])
+            .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"])
             .arg(repo.join("tests/oracles/prompts_texts.c"))
             .arg("-o")
             .arg(&exe)
