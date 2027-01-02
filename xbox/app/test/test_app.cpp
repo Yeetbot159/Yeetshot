@@ -833,6 +833,8 @@ int main() {
         CHECK(!joins.left_behind, "nothing is left behind");
         says("  (the linker runs: 19 min, it did nothing for 7 min)");
         CHECK(joins.words(u).find("  |  the linker is running: 19 min, it did nothing for 7 min") != std::string::npos, "from one that hangs");
+        says("  (the linker runs: 2 min, it did nothing for 2 min, 340 MB of the game written, if it stays so the next one starts by itself)");
+        CHECK(joins.words(u).find("340 MB of the game written, if it stays so the next one starts by itself") != std::string::npos, "and that nobody has to close the app");
         says("  (the linker could not open a file: linking again in 20 s, try 2)");
         CHECK(joins.words(u + 5000).find("try 2 in 15 s") != std::string::npos && joins.words(u).find("the linker is") == std::string::npos, "its wait");
         says("  (the linker runs)");
