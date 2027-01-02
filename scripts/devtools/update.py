@@ -658,88 +658,182 @@ def gui():
     import threading
     import tkinter as tk
     import tkinter.font as tkfont
-    from tkinter import filedialog, messagebox, scrolledtext, ttk
+    from tkinter import filedialog, messagebox, ttk
 
     s = settings()
     root = tk.Tk()
     root.title("dev.py update")
-    root.geometry("1180x660")
-    root.minsize(800, 440)
+    screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+    root.geometry("%dx%d" % (min(1240, max(900, screen_w - 40)), min(680, max(520, screen_h - 40))))
+    root.minsize(900, 520)
+    bg, card, border = "#f1f5f9", "#ffffff", "#cbd5e1"
+    soft, head_bg = "#e2e8f0", "#eef2f7"
+    text, muted, accent, accent_dark = "#0f172a", "#64748b", "#2563eb", "#1d4ed8"
+    root.configure(bg=bg)
+
+    base = tkfont.nametofont("TkDefaultFont")
+    try:
+        base_size = abs(int(base.cget("size")))
+    except (TypeError, ValueError):
+        base_size = 9
+    base_size = max(9, base_size)
+    title_font, bold_font, small_font = base.copy(), base.copy(), base.copy()
+    title_font.configure(size=base_size + 6, weight="bold")
+    bold_font.configure(weight="bold")
+    small_font.configure(size=max(8, base_size - 1))
+
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
+    style.configure(".", font=base, background=bg, foreground=text)
+    style.configure("TFrame", background=bg)
+    style.configure("Card.TFrame", background=card)
+    style.configure("TLabel", background=bg, foreground=text)
+    style.configure("Muted.TLabel", background=card, foreground=muted, font=small_font)
+    style.configure("CardTitle.TLabel", background=card, foreground=text, font=bold_font)
+    style.configure("Hero.TLabel", background=card, foreground=text, font=title_font)
+    style.configure("Stage.TLabel", background=bg, foreground=muted)
+    style.configure("Footer.TLabel", background=bg, foreground=muted, font=small_font)
+    style.configure("TButton", padding=(12, 6), font=base, relief="flat", borderwidth=0)
+    style.configure("Secondary.TButton", background=soft, foreground=text)
+    style.map("Secondary.TButton", background=[("disabled", bg), ("pressed", border), ("active", border)],
+              foreground=[("disabled", muted)])
+    style.configure("Primary.TButton", background=accent, foreground="#ffffff")
+    style.map("Primary.TButton", background=[("disabled", "#bfdbfe"), ("pressed", accent_dark), ("active", accent_dark)],
+              foreground=[("disabled", accent_dark)])
+    style.configure("Danger.TButton", background="#fee2e2", foreground="#b91c1c")
+    style.map("Danger.TButton", background=[("disabled", "#f8fafc"), ("pressed", "#fecaca"), ("active", "#fecaca")],
+              foreground=[("disabled", muted)])
+    style.configure("Small.TButton", padding=(9, 4), font=small_font)
+    style.configure("TCheckbutton", background=bg, foreground=text)
+    style.map("TCheckbutton", background=[("active", bg)], foreground=[("disabled", "#94a3b8")])
+    style.configure("TEntry", fieldbackground=card, foreground=text, bordercolor=border, lightcolor=border,
+                    darkcolor=border, padding=(8, 5))
+    style.map("TEntry", bordercolor=[("focus", accent)])
+    style.configure("Treeview", background=card, fieldbackground=card, foreground=text, rowheight=28, font=base,
+                    borderwidth=0)
+    style.map("Treeview", background=[("selected", "#dbeafe")], foreground=[("selected", text)])
+    style.configure("Treeview.Heading", background=head_bg, foreground=text, font=bold_font, relief="flat",
+                    padding=(8, 6))
+    style.map("Treeview.Heading", background=[("active", soft)])
+    style.configure("Accent.Horizontal.TProgressbar", troughcolor=soft, background=accent, bordercolor=soft,
+                    lightcolor=accent, darkcolor=accent, thickness=10)
+    style.configure("TPanedwindow", background=bg)
+
     q = queue.Queue()
     st = {"proc": None, "t0": None, "stage": "Ready", "merged": [], "open": [], "after": None, "note": ""}
-
-    top = ttk.Frame(root, padding=(8, 8, 8, 4))
-    top.pack(fill="x")
     game, remote, branch = tk.StringVar(value=s["game"]), tk.StringVar(value=s["remote"]), tk.StringVar(value=s["branch"])
-    ttk.Label(top, text="Game folder").grid(row=0, column=0, sticky="w")
-    ttk.Entry(top, textvariable=game).grid(row=0, column=1, columnspan=4, sticky="we", padx=4)
+    force = tk.BooleanVar(value=False)
+    search = tk.StringVar()
+    stage = tk.StringVar(value="Ready")
+    count = tk.StringVar(value="Press Check to list them")
+
+    ttk.Label(root, text="Ctrl+F to search  ·  Each action runs dev.py update",
+              style="Footer.TLabel").pack(side="bottom", fill="x", padx=16, pady=(0, 10))
+    outer = ttk.Frame(root, padding=(16, 14, 16, 10))
+    outer.pack(fill="both", expand=True)
+
+    header = ttk.Frame(outer, style="Card.TFrame", padding=(16, 14, 16, 12))
+    header.pack(fill="x")
+    ttk.Label(header, text="dev.py update", style="Hero.TLabel").pack(anchor="w")
+    ttk.Label(header, text="Keep a game folder on the newest commit, pick merged pull requests, or try open ones.",
+              style="Muted.TLabel").pack(anchor="w", pady=(2, 10))
+    fields = ttk.Frame(header, style="Card.TFrame")
+    fields.pack(fill="x")
+    fields.columnconfigure(1, weight=1)
+    ttk.Label(fields, text="Game folder", style="Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 10))
+    ttk.Entry(fields, textvariable=game).grid(row=0, column=1, sticky="we")
 
     def browse():
         p = filedialog.askdirectory(parent=root, initialdir=game.get() or os.path.expanduser("~"))
         if p:
             game.set(os.path.normpath(p))
-    ttk.Button(top, text="Browse", command=browse).grid(row=0, column=5)
-    ttk.Label(top, text="Remote").grid(row=1, column=0, sticky="w", pady=(4, 0))
-    ttk.Entry(top, textvariable=remote, width=14).grid(row=1, column=1, sticky="w", padx=4, pady=(4, 0))
-    ttk.Label(top, text="Branch").grid(row=1, column=2, sticky="e", pady=(4, 0))
-    ttk.Entry(top, textvariable=branch, width=18).grid(row=1, column=3, sticky="w", padx=4, pady=(4, 0))
-    top.columnconfigure(4, weight=1)
+    ttk.Button(fields, text="Browse", style="Secondary.TButton", command=browse).grid(row=0, column=2, padx=(8, 0))
+    sub = ttk.Frame(fields, style="Card.TFrame")
+    sub.grid(row=1, column=0, columnspan=3, sticky="we", pady=(10, 0))
+    sub.columnconfigure(1, weight=1)
+    sub.columnconfigure(3, weight=1)
+    ttk.Label(sub, text="Remote", style="Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 10))
+    ttk.Entry(sub, textvariable=remote, width=16).grid(row=0, column=1, sticky="we", padx=(0, 16))
+    ttk.Label(sub, text="Branch", style="Muted.TLabel").grid(row=0, column=2, sticky="w", padx=(0, 10))
+    ttk.Entry(sub, textvariable=branch, width=18).grid(row=0, column=3, sticky="we")
 
-    row = ttk.Frame(root, padding=(8, 0))
-    row.pack(fill="x")
-    force = tk.BooleanVar(value=False)
+    row = ttk.Frame(outer)
+    row.pack(fill="x", pady=(12, 0))
     btn = {}
-    for key, text in (("check", "Check"), ("update", "Update"), ("rollback", "Roll back"), ("stop", "Stop"),
-                      ("logs", "Gather logs")):
-        btn[key] = ttk.Button(row, text=text)
-        btn[key].pack(side="left", padx=(0, 6))
-    ttk.Checkbutton(row, text="Build even if up to date", variable=force).pack(side="left", padx=(8, 0))
-    bar = ttk.Frame(root, padding=(8, 6))
-    bar.pack(fill="x")
-    prog = ttk.Progressbar(bar, mode="determinate")
-    prog.pack(side="left", fill="x", expand=True)
-    stage = tk.StringVar(value="Ready")
-    ttk.Label(bar, textvariable=stage, width=50).pack(side="left", padx=(8, 0))
+    for key, label, button_style in (("check", "Check", "Secondary.TButton"), ("update", "Update", "Primary.TButton"),
+                                     ("rollback", "Roll back", "Secondary.TButton"),
+                                     ("stop", "Stop", "Danger.TButton"),
+                                     ("logs", "Gather logs", "Secondary.TButton")):
+        btn[key] = ttk.Button(row, text=label, style=button_style)
+        btn[key].pack(side="left", padx=(0, 8))
+    ttk.Checkbutton(row, text="Build even if up to date", variable=force, style="TCheckbutton").pack(side="right")
 
-    panes = ttk.PanedWindow(root, orient="horizontal")
-    panes.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-    left = ttk.LabelFrame(panes, text="Pull requests", padding=4)
-    right = ttk.LabelFrame(panes, text="Build log", padding=4)
+    bar = ttk.Frame(outer)
+    bar.pack(fill="x", pady=(10, 10))
+    prog = ttk.Progressbar(bar, mode="determinate", style="Accent.Horizontal.TProgressbar")
+    prog.pack(side="left", fill="x", expand=True)
+    ttk.Label(bar, textvariable=stage, width=46, anchor="e", style="Stage.TLabel").pack(side="left", padx=(12, 0))
+
+    panes = ttk.PanedWindow(outer, orient="horizontal")
+    panes.pack(fill="both", expand=True)
+    left = ttk.Frame(panes, style="Card.TFrame", padding=12)
+    right = ttk.Frame(panes, style="Card.TFrame", padding=12)
     panes.add(left, weight=2)
     panes.add(right, weight=3)
-    search = tk.StringVar()
-    srow = ttk.Frame(left)
-    srow.grid(row=0, column=0, columnspan=4, sticky="we", pady=(0, 4))
-    ttk.Label(srow, text="Search (number or text)").pack(side="left")
+
+    lhead = ttk.Frame(left, style="Card.TFrame")
+    lhead.pack(fill="x")
+    ttk.Label(lhead, text="Pull requests", style="CardTitle.TLabel").pack(side="left")
+    ttk.Label(lhead, text="Click or Space to tick", style="Muted.TLabel").pack(side="right")
+    srow = ttk.Frame(left, style="Card.TFrame")
+    srow.pack(fill="x", pady=(8, 8))
+    ttk.Label(srow, text="Search", style="Muted.TLabel").pack(side="left")
     sbox = ttk.Entry(srow, textvariable=search)
-    sbox.pack(side="left", fill="x", expand=True, padx=(6, 0))
-    tree = ttk.Treeview(left, columns=("on", "pr", "title"), show="headings", selectmode="browse")
-    for col, text, width, stretch in (("on", "", 30, False), ("pr", "PR", 64, False), ("title", "Title", 420, True)):
-        tree.heading(col, text=text)
+    sbox.pack(side="left", fill="x", expand=True, padx=(10, 0))
+    tree_wrap = ttk.Frame(left, style="Card.TFrame")
+    tree_wrap.pack(fill="both", expand=True)
+    # (a small requested height: the frame and weight fill the room, so the buttons below stay visible at the minimum size)
+    tree = ttk.Treeview(tree_wrap, columns=("on", "pr", "title"), show="headings", selectmode="browse", height=1)
+    for col, label, width, stretch in (("on", "", 32, False), ("pr", "PR", 70, False), ("title", "Title", 420, True)):
+        tree.heading(col, text=label, anchor="center" if col != "title" else "w")
         tree.column(col, width=width, stretch=stretch, anchor="center" if col != "title" else "w")
-    ysb = ttk.Scrollbar(left, orient="vertical", command=tree.yview)
+    ysb = ttk.Scrollbar(tree_wrap, orient="vertical", command=tree.yview)
     tree.configure(yscrollcommand=ysb.set)
-    tree.grid(row=1, column=0, columnspan=3, sticky="nsew")
-    ysb.grid(row=1, column=3, sticky="ns")
-    left.rowconfigure(1, weight=1)
-    left.columnconfigure(2, weight=1)
-    count = tk.StringVar(value="Press Check to list them")
-    ttk.Button(left, text="All merged", command=lambda: tick_merged(True)).grid(row=2, column=0, pady=(4, 0), sticky="w")
-    ttk.Button(left, text="No open", command=lambda: clear_open()).grid(row=2, column=1, pady=(4, 0), sticky="w", padx=4)
-    ttk.Label(left, textvariable=count).grid(row=2, column=2, sticky="e", pady=(4, 0))
-    out = scrolledtext.ScrolledText(right, wrap="word", height=16,
-                                    font=("Consolas", 9) if common.WINDOWS else ("monospace", 9))
-    out.pack(fill="both", expand=True)
+    tree.grid(row=0, column=0, sticky="nsew")
+    ysb.grid(row=0, column=1, sticky="ns")
+    tree_wrap.rowconfigure(0, weight=1)
+    tree_wrap.columnconfigure(0, weight=1)
+    foot = ttk.Frame(left, style="Card.TFrame")
+    foot.pack(fill="x", pady=(10, 0))
+    ttk.Button(foot, text="All merged", style="Small.TButton", command=lambda: tick_merged(True)).pack(side="left")
+    ttk.Button(foot, text="No open", style="Small.TButton", command=lambda: clear_open()).pack(side="left", padx=(6, 0))
+    ttk.Label(foot, textvariable=count, style="Muted.TLabel").pack(side="right")
+
+    rhead = ttk.Frame(right, style="Card.TFrame")
+    rhead.pack(fill="x")
+    ttk.Label(rhead, text="Build log", style="CardTitle.TLabel").pack(side="left")
+    ttk.Label(rhead, text="Colour-coded output", style="Muted.TLabel").pack(side="right")
+    logwrap = ttk.Frame(right, style="Card.TFrame")
+    logwrap.pack(fill="both", expand=True, pady=(8, 0))
+    out = tk.Text(logwrap, wrap="word", height=1, font=("Consolas", 10) if common.WINDOWS else ("monospace", 10),
+                  bg="#0f172a", fg="#e2e8f0", insertbackground="#e2e8f0", selectbackground="#334155",
+                  selectforeground="#f8fafc", relief="flat", borderwidth=0, padx=12, pady=10,
+                  highlightthickness=1, highlightbackground="#1e293b", highlightcolor=accent)
+    lsb = ttk.Scrollbar(logwrap, orient="vertical", command=out.yview)
+    out.configure(yscrollcommand=lsb.set)
+    out.pack(side="left", fill="both", expand=True)
+    lsb.pack(side="right", fill="y")
     heavy = tkfont.Font(root, font=out.cget("font"))
     heavy.configure(weight="bold")
-    for tag, colour, bold in (("error", "#b91c1c", True), ("warn", "#b45309", False), ("ok", "#15803d", True),
-                              ("info", "#1d4ed8", False), ("stage", "#7c3aed", True), ("commit", DIM, False)):
-        out.tag_configure(tag, foreground=colour, **({"font": heavy} if bold else {}))
+    for tag, colour, is_bold in (("error", "#f87171", True), ("warn", "#fbbf24", False), ("ok", "#4ade80", True),
+                                 ("info", "#60a5fa", False), ("stage", "#c084fc", True), ("commit", "#94a3b8", False)):
+        out.tag_configure(tag, foreground=colour, **({"font": heavy} if is_bold else {}))
     out.configure(state="disabled")
-    theavy = tkfont.nametofont("TkDefaultFont").copy()
-    theavy.configure(weight="bold")
-    tree.tag_configure("head", font=theavy, background="#e5e7eb")
-    tree.tag_configure("dim", foreground="#9ca3af")
+    tree.tag_configure("head", font=bold_font, background=head_bg)
+    tree.tag_configure("dim", foreground=muted)
 
     def write(t, tag=None):
         out.configure(state="normal")
