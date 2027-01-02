@@ -114,7 +114,8 @@ std::string said, folder;
 void logf(const char* f, ...) { char b[1024]; va_list v; va_start(v, f), vsnprintf(b, sizeof b, f, v), va_end(v); said += b, said += "\n"; }
 bool device_there() { return there; }
 void* thread_handle() { return nullptr; }
-int64_t work_clock() { return 0; }
+int64_t took_ns = 0;   // (between two looks at the clock)
+int64_t work_clock() { static int64_t at = 0; return at += took_ns; }
 void warm_add(const PipeKey&, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, int64_t) {}
 bool pipestore_on() { return store_on; }
 bool pipestore_draws() { return store_on; }
@@ -266,6 +267,11 @@ int main(int, char** argv) {
         slow.clear();
         NEED(end == PrepareEnd::kDone && in_driver.empty() && workers == 3);
     };
+    slow_run();
+    // (one that took long is named with its size; the others say nothing)
+    NEED(said.find("to make ahead") == std::string::npos);
+    took_ns = 21'000'000'000, slow_run(), took_ns = 0;
+    NEED(said.find("pipeline (a draw's) took 63 s to make ahead") != std::string::npos);
     slow_run();
     NEED(driver_made == 101 && !g.memory_short && mb == 300);
     if (waits > 40 || beside < 80) printf("waited %d times, %d made beside a slow one\n", waits, beside);

@@ -5188,6 +5188,10 @@ MadeAhead draw_ahead(const Program& p, const std::vector<Stage>& stages, D3D12_G
     bias_shared(d.RasterizerState);   // (one noted by an earlier version, too)
     *key = pipe_key(d);
     const MadeAhead a = pipestore_on() && pipestore_draws() ? pipestore_make(*key, d) : warm_make(*key, d);
+    // (the same 40 or so programs at every start take a Series S's driver most of Precompile's time: which, and how large, is what making them lighter starts from)
+    if (const int64_t ns = work_clock() - t0; ns >= 20'000'000'000)
+        logf("d3d12: program %016llx's pipeline (a draw's) took %.0f s to make ahead, %zu and %zu bytes of DXIL (vertex, pixel)", (unsigned long long)p.key, ns / 1e9,
+             d.VS.BytecodeLength, d.PS.BytecodeLength);
     if (a == MadeAhead::kLost && there)
         pipeline_lost(p.key, work_clock() - t0, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
     return a;
