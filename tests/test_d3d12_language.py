@@ -53,6 +53,7 @@ MAIN = r'''
 #define NEED(c) do { if (!(c)) return printf("FAIL line %d: %s\n", __LINE__, #c), 1; } while (0)
 static size_t room = ~(size_t)0;
 namespace d3d { bool temporal_full_scale() { return false; } bool temporal_xess_runs() { return false; } void temporal_retry() {} void logf(const char*, ...) {} bool memory_there(size_t n, int) { return n <= room; } }
+namespace d3d { bool drs_allowed() { return false; } int drs_resolution(int) { return 0; } }   // (dynamic resolution, where d3d_settings.cpp asks for it)
 const MkwVkHost* mkwvk::host = nullptr;
 static std::string language() {
     LsRendererStatus st{};
