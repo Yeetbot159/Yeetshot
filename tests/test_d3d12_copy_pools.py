@@ -10,7 +10,7 @@ copies of them the same. Compiles the header and plays the CPU and the GPU on pl
 - guest pages with no memory behind them (never touched, or freed) are not touched, so none is committed for its copy: the copy
   reads zeros there, and what the GPU writes there still goes back; nor is guest memory looked at where the GPU wrote nothing;
 - the system is asked once a pass over the CPU's writes what a pool holds, not for every written run (issue 41: about 10 ms a
-  picture on a Series S), the next pass asks again, and memory that was not held is asked about each time;
+  picture on a Series S); the next passes ask again only about what the game freed since, and about memory that was not held;
 - a random run of all of it ends with both sides holding every last write. No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_copy_pools.py [--cxx g++]
@@ -259,17 +259,40 @@ int main() {
         CHECK(asks == 1 && c[9 * P] == 0);
         CHECK(run(nullptr, 3, 7) == 1 && run(nullptr, 4, 8) == 1);
         // the next pass takes the answer on, until the game frees memory, and for so many passes at most
+        // (the pages on both sides of what was freed are still known: nothing is asked for them)
+        CopyPools::Freed freed;
         CopyPools::Pass kept;
-        kept.begin(7);
+        kept.begin(freed);
         CHECK(run(&kept, 200, 9) == 1);
-        kept.begin(7);
+        kept.begin(freed);
         CHECK(run(&kept, 201, 10) == 0);
-        hold(202, 1, false), kept.begin(8);
+        freed.add(W + 202 * P, W + 203 * P), hold(202, 1, false), kept.begin(freed);
         asks = 0, s.collected(LO + 202 * P, LO + 203 * P, &kept);
         CHECK(asks == 1 && c[202 * P] == 0);
+        CHECK(run(&kept, 201, 11) == 0 && run(&kept, 203, 12) == 0 && run(&kept, 400, 13) == 0);
+        // memory elsewhere in the process freed: nothing of these is forgotten
+        freed.add(W + N, W + N + P), kept.begin(freed);
+        CHECK(run(&kept, 300, 14) == 0);
+        // several ranges are known at once: what comes back to the first asks nothing
+        hold(202, 1, true);
+        CHECK(run(&kept, 5, 1) == 1 && run(&kept, 150, 2) == 1);
+        for (int i = 0; i < 4; i++) CHECK(run(&kept, 5, 3) == 0 && run(&kept, 150, 4) == 0 && run(&kept, 400, 5) == 0);
+        // more freed between two passes than is kept of it, and all at once: everything is asked again
+        for (int i = 0; i < 1000; i++) freed.add(W + 300 * P, W + 301 * P);
+        kept.begin(freed);
+        CHECK(run(&kept, 5, 6) == 1 && run(&kept, 6, 6) == 0);
         int asked = 0;
-        for (int i = 0; i < 200; i++) kept.begin(8), asked += run(&kept, 300, (uint8_t)i);
+        for (int i = 0; i < 200; i++) kept.begin(freed), asked += run(&kept, 400, (uint8_t)i);
         CHECK(asked >= 2 && asked <= 8);
+        // the game frees on its threads while passes go on: a pass after the last knows of it
+        std::thread frees([&] {
+            for (uint64_t i = 0; i < 20000; i++) freed.add(W + (300 + i % 50) * P, W + (301 + i % 50) * P);
+            hold(333, 1, false), freed.add(W + 333 * P, W + 334 * P);
+        });
+        for (int i = 0; i < 2000; i++) kept.begin(freed), run(&kept, 5, (uint8_t)i);
+        frees.join(), kept.begin(freed);
+        asks = 0, s.collected(LO + 333 * P, LO + 334 * P, &kept);
+        CHECK(asks == 1 && c[333 * P] == 0);
         munmap(W, N);
     }
     {   // the draws' thread, the retirer and the game at once, each with words of its own: every last write on both sides

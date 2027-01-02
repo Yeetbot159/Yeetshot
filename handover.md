@@ -81,6 +81,13 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Two things a Series X log (4.4.0.211, `longshot_log_18`) showed the renderer doing over and over.** Tested without the game only; no console has run either.
+  - **Asking Windows what memory is held took over half of the collection of the CPU's writes:** 0.15 to 0.25 ms of its 0.3 to 0.4 ms a submit, at 600 to 1,000 submits a second: some 10 to 20 % of the replay thread's time. One answer was kept,
+    and any memory the game freed, anywhere, forgot it. Now 16 are kept (`CopyPools::Pass`) and only the part that was freed is forgotten (`CopyPools::Freed`); each is still asked anew after 32 submits. `tests/test_d3d12_copy_pools.py`.
+    **Next log:** `the system asked N times what memory is held, M ms` (was 1.2 times and 0.18 ms on average; well under 0.5 times expected). If N stays, what is asked about has no memory behind it (those answers are not kept).
+  - **A shadow map that changes its size nearly every picture** was a new render target at each size below 1,024 (957, 956, ...), and some found no room. It is held at the next multiple of 128 now, so the one let go before fits
+    (`held_shared`, `gpu/d3d12/d3d_scaled_copy.h`). Of 163,537 targets let go in that log 31,200 or so had to be made new; how many were this map is not known. **Next log:** the new line `render targets made new: N of M shapes, most often ...`.
+  - `hard limit ... freed 0 idle RTs` is no longer written (1,090 lines of that log).
 - **Precompile made the wrong variants: 1,353 of the 12,623 draws players noted were skipped, and most of a skinned model's work was for nothing.** A program's key holds its draw's vertex formats, which the shader list does not say, so
     Precompile guesses them. It tried attributes 1 and 2 packed only where a stage reads **both**: 71 programs read one, and 7 of those alone are 1,173 draws (models with bones, no attribute 2). And it made four to six variants of each model with
     bones, of which play takes one. Now the variants go by what the stage reads (`gpu/d3d12/d3d_prepare_variants.h`): **12,185 of 12,255** noted draws are of programs always made, the other 70 of ones made because they were noted or

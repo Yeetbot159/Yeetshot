@@ -315,7 +315,7 @@ uint64_t opening_lo = 0, opening_hi = 0;   // (opened_mu) the pool open_pool ope
 // on an Xbox Series S, which refuses OpenExistingHeapFromAddress1 (0x80070057), and in a runtime without ID3D12Device13. Without
 // them a shader's writes were lost, and every indirect dispatch and mesh draw left out. Tried once, as the device is made
 // (copy_pools_decide); RX_D3D12_COPY_POOLS=1: always, 0: never
-std::atomic<uint64_t> memory_freed{0};   // (goes on before guest memory is freed: CopyPools::Pass::begin)
+CopyPools::Freed memory_freed;   // (told before guest memory is freed: CopyPools::Pass::begin)
 std::atomic<bool> copies_on{false};
 bool copy_pools() { return copies_on.load(std::memory_order_relaxed); }
 /// (CopyPools::HeldAt) Guest memory from p on that is committed, or only reserved
@@ -1241,8 +1241,8 @@ buffer_copy::Held inplace_held(uint64_t lo, uint64_t hi) {
 }
 
 bool inplace_covers(uint64_t lo, uint64_t hi) {
-    memory_freed.fetch_add(1, std::memory_order_release);   // (the host asks before it frees)
     if (hi <= lo) return false;   // (empty: covers nothing, as vk_memory.cpp's memory_guest_imported; the host asks none)
+    if (uint8_t* const base = copy_pools() ? host->guest_base() : nullptr) memory_freed.add(base + lo, base + hi);   // (the host asks before it frees)
     std::shared_lock lk(opened_mu);
     if (lo < opening_hi && opening_lo < hi) {   // (a pool being opened: its pages stay committed from before open_pool commits them)
         static std::atomic<int> told{0};
@@ -1410,7 +1410,7 @@ void reclaim_zero_sweep(int64_t number, int mode) {
             continue;
         }
         uint64_t pool_decomm = 0;
-        memory_freed.fetch_add(1, std::memory_order_release);
+        memory_freed.add(base + p.lo, base + p.hi);
         for (const uint64_t b : zero_blocks) {
             std::shared_lock lk(opened_mu);
             if ((b < opening_hi && opening_lo < b + 0x10000ull) || cover.any(b, b + 0x10000ull)) continue;
@@ -1585,7 +1585,7 @@ void copy_pools_collected(uint32_t before) {
     }
     const auto t0 = std::chrono::steady_clock::now();
     static CopyPools::Pass pass;   // (the pools are in order of address, so one answer serves many runs)
-    pass.begin(memory_freed.load(std::memory_order_acquire));
+    pass.begin(memory_freed);
     for (Opened* const o : at) {
         runs.clear();
         memory_written_runs(o->lo, o->hi - o->lo, before, &runs);

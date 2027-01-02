@@ -27,6 +27,21 @@ int main() {
     NEED(!held_smaller(1024, 2048, 2048, false, false) && !held_smaller(1024, 4096, 4096, false, false));
     NEED(!held_smaller(1024, 1536, 864, true, false) && !held_smaller(0, 4096, 4096, true, true));
     NEED(held_smaller(1024, 1536, 864, false, true) && held_smaller(1024, 1536, 864, true, true));
+    // (the shadow map that changes its size nearly every frame: below the most, too, it is held at few sizes, never smaller, never past the most)
+    NEED(held_shared(1024, 957, 957, true) == 1024 && held_shared(1024, 880, 880, true) == 896 && held_shared(1024, 1000, 1000, true) == 1024);
+    {
+        uint32_t sizes = 0, last = 0;
+        for (uint32_t w = 129; w < 1024; w++) {
+            const uint32_t h = held_shared(1024, w, w, true);
+            NEED(h >= w && h < w + 128 && h <= 1024);
+            if (w % 64) sizes += h != last, last = h;
+        }
+        NEED(sizes == 7);
+    }
+    // (the game's fixed ones, 384, 512, 768 and the like, colour, another shape, and a PC, which has no most: as they are)
+    NEED(held_shared(1024, 384, 384, true) == 384 && held_shared(1024, 320, 320, true) == 320 && held_shared(1024, 1024, 1024, true) == 1024);
+    NEED(held_shared(1024, 957, 957, false) == 957 && held_shared(1024, 957, 540, true) == 957 && held_shared(0, 957, 957, true) == 957);
+    NEED(held_shared(1024, 100, 100, true) == 100 && held_shared(1000, 957, 957, true) == 957 && held_shared(1024, 1917, 1917, true) == 1917);
     // a texture of zeros: small, its shape kept, room for its levels, whole blocks
     const auto zero = [](uint32_t w, uint32_t h, uint32_t levels, uint32_t b) { zero_size(w, h, levels, b, b); return (uint64_t)w << 32 | h; };
     const auto wh = [](uint64_t w, uint64_t h) { return w << 32 | h; };
@@ -88,6 +103,8 @@ for name, call, copy in (("copy_b2t", "side_held(at, h.rd)", "CopyTextureRegion(
     body = source[source.index("void %s(" % name):]
     if not 0 < body.find(call) < body.index(copy):
         raise SystemExit("FAIL: %s copies without asking where its region lies in the target held" % name)
+if "held_shared(max_rt_dim, rd.Width, rd.Height, depth)" not in source:
+    raise SystemExit("FAIL: d3d_texture.cpp makes a render target of its own for each size a shadow map passes through")
 if "held_smaller(max_rt_dim, rd.Width, rd.Height, depth, clamp_all)" not in source:
     raise SystemExit("FAIL: d3d_texture.cpp makes render targets smaller by another rule than held_smaller")
 def body(name):

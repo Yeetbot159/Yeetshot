@@ -543,6 +543,8 @@ constexpr size_t kIntsKept = 8;
 uint64_t ints_bytes = 0;                     // (replay_mu) all of them, the targets' too
 uint64_t pool_bytes = 0;                     // (replay_mu)
 int64_t st_pool_taken = 0;                   // (replay_mu) targets made of a pooled resource
+int64_t st_target_new = 0;                   // (replay_mu) targets made of a new one, and how many of each width, height and NVN format
+std::map<std::tuple<uint32_t, uint32_t, int>, uint32_t> new_shapes;
 
 bool same_ask(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b) {
     return a.Dimension == b.Dimension && a.Alignment == b.Alignment && a.Width == b.Width && a.Height == b.Height &&
@@ -860,6 +862,10 @@ Target* target_for(const nvn_tex* t) {
             logf("d3d12: RX_D3D12_MAX_RT_DIM=%u: clamped %ux%u -> %llux%u",
                  max_rt_dim, t->d.width, t->d.height, (unsigned long long)rd.Width, rd.Height);
     }
+    if (const uint64_t side = volume ? rd.Width : held_shared(max_rt_dim, rd.Width, rd.Height, depth); side != rd.Width) {
+        rd.Width = side, rd.Height = (UINT)side;
+        x->scale_x = (float)side / (float)t->d.width, x->scale_y = (float)side / (float)t->d.height;
+    }
     x->phys_w = (uint32_t)rd.Width;
     x->phys_h = (uint32_t)rd.Height;
     const bool array = array_target(target);
@@ -931,6 +937,8 @@ Target* target_for(const nvn_tex* t) {
         return nullptr;
     }
     if (!pooled) {   // (a pooled one's are as its last target left them)
+        st_target_new++;
+        if (new_shapes.size() < 4096 || new_shapes.count({x->phys_w, x->phys_h, t->d.format})) new_shapes[{x->phys_w, x->phys_h, t->d.format}]++;
 #if defined(_MSC_VER) || !defined(_WIN32)
         const D3D12_RESOURCE_ALLOCATION_INFO ai = dev.dev->GetResourceAllocationInfo(0, 1, &rd);
 #else
@@ -4021,6 +4029,20 @@ std::string textures_line() {
     return b + packs_line();
 }
 
+std::string targets_new_line() {
+    std::vector<std::pair<uint32_t, std::tuple<uint32_t, uint32_t, int>>> often;   // (what the pool has none of again and again)
+    for (const auto& [k, n] : new_shapes) often.push_back({n, k});
+    std::sort(often.begin(), often.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::string anew;
+    for (size_t i = 0; i < often.size() && i < 4; i++) {
+        char s[64];
+        snprintf(s, sizeof s, "%s%ux%u NVN %#x x%u", i ? ", " : "", std::get<0>(often[i].second), std::get<1>(often[i].second), (unsigned)std::get<2>(often[i].second),
+                 often[i].first);
+        anew += s;
+    }
+    return std::to_string(st_target_new) + " of " + std::to_string(new_shapes.size()) + " shapes, most often " + (anew.empty() ? "none" : anew);
+}
+
 std::string targets_line() {
     uint64_t idle = 0, idle_bytes = 0, behind = 0, behind_bytes = 0;
     std::map<std::tuple<uint32_t, uint32_t, int>, std::pair<uint64_t, uint64_t>> sizes;   // (width, height, NVN format: count, bytes)
@@ -4182,7 +4204,7 @@ void targets_pressure(int64_t present) {
         }
         st_released_gone += (int64_t)n, st_released_gone_bytes += (int64_t)freed;
     }
-    if (hlevel >= 2 && now % 120 == 0)
+    if (hlevel >= 2 && n && now % 120 == 0)   // (nothing let go: 1,090 such lines in one tester's log)
         logf("d3d12: hard limit %d MB tier %d (private=%llu MB): freed %llu idle RTs (%llu MB)",
              env_int("RX_D3D12_HARD_LIMIT_MB", 0), hlevel, (unsigned long long)priv_mb,
              (unsigned long long)n, (unsigned long long)(freed >> 20));

@@ -511,6 +511,7 @@ std::string textures_line();   // (replay_mu) the sampled textures held, their V
 /// (replay_mu) the render targets held and their VRAM: those not used lately, those an address's newer target took over from, the
 /// dead ones let go, and the sizes that hold the most
 std::string targets_line();
+std::string targets_new_line();   // (replay_mu) those made new since the start, and the shapes made most
 uint64_t draw_vram_census();
 uint64_t targets_vram_census();
 uint64_t pool_eager_commit_bytes();
