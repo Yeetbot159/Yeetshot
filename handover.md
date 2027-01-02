@@ -81,6 +81,7 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **4.5.2 stable started at the owner's word**, with what nightly 220 has; only the notes changed since. Look at `release.yml`'s newest run for how it went.
 - **Finding a storage buffer's pool took its three locks at every view on a console.** `inplace_buffer` keeps each thread's last 8 pools so that most views need no lock, but never a split pool's parts, and the copies a console plays with are all split:
     290,000 to 446,000 views took 0.6 to 0.76 s of every 5 in the Series X log. The parts are kept now, until any pool opens, closes or opens further (`part_open` moves `opened_gen`), and only where the part holds all that is asked for;
     else the long way as before. `RX_D3D12_LOCKED_LOOKUPS=1` turns it off. `tests/test_d3d12_pool_parts.py` runs all of itself both ways. **Next log:** `storage buffers in place N ms` of the replay's 5 s line should fall. How far is not known: the time also holds the making of the view.
