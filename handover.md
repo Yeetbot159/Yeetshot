@@ -22,6 +22,7 @@ from the game.
 |---|---|---|
 | Issue 48: Hyrule Field at 5 to 12 fps on a Series S (4.2.0.168) | The replay takes about 112 ms a picture, the GPU idles. 22 ms of it: a 213.8 MB pool with no room for its copy, copied per draw instead (117 MB a picture). Now copied in parts (`d3d_memory.cpp`, `Opened::parts`); not seen on a console. Left: waits for pipelines (20 ms), collecting the CPU's writes (10 ms, about half gone since 4.2.0.175), the draws themselves | A log from Hyrule Field with this nightly: `storage snapshots` and `pools opened` in the lines `the replay's last 5.0 s`, and `a part at a time` |
 | White ground, black shades and flashes, things and textures missing with the memory full (issues 83 and 90) | Three causes fixed in 4.5.0 (log, 2 January); not seen on a console | The testers run Precompile and play. Lines: `is held without its`, `too large to be made again now are kept`, `large pipelines wait for memory`, `is not there: it reads as all of the light`, `no room for a render target` |
+| Recording gameplay in the game (the owner, 2 January) | The launcher asks the console whether an app may encode video (log, 2 January) | The line `recording:` of a `launcher.log` of 4.5.2 or its nightlies |
 | Issue 90: closes while talking in the castle (Series X) | The game's code reads off a null pointer (211); an `abort()` in 210. Cause not known | A crash report of 4.5.0 |
 | Precompile takes longer with each shared list (the owner, 2 January) | Three quarters of the draws' step was waiting behind single slow pipelines; fixed in 4.5.1 (log), not measured on a console | The seconds in `pipelines of draws made for the game to take in` of a nightly's log beside the same player's before. Then: the slow ones last |
 | Black flashes, HUD still there (the owner's videos, Series S) | The memory count kept freed render targets; fixed after nightly #203, newest log entry | The owner or a tester says whether they are gone. Its log: `the 3D scene was black for ... ms` (new, `FlashWatch`) names what was left out before and in a flash; `no room for a render target` should be rare |
@@ -80,6 +81,10 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Recording the game from inside the game** (the owner asked whether it is possible): **not known**. Neither Microsoft's pages nor anyone's project says whether an app on an Xbox may use a video
+    encoder; the system's recorder for apps (`AppRecordingManager`) is documented for desktops, and its GDK sister for development kits only. So the launcher asks the console, once for each version, and each start's `launcher.log` has the line
+    `recording: H.264 encoders ...; the system's own recorder: ...` (`recording_probe.h`). With an encoder there: take the finished picture before Present on the GPU (NV12, 1280x720, 30 a second), the sound from the mixer, write through Media
+    Foundation's sink writer to the drive, off by default, and measure its memory first: a Series S has 100 to 300 MB to spare. With none: software encoding is out of the question, the processor is full.
 - **The launcher in the player's language, and a What's new tab** (the owner). Advanced tab, **Launcher language**: as the console, or one of 7 (`launcher_language=`). The words are in
     `xbox/app/launcher_words_table.h` and are looked up **as they are drawn** (`tr()` in `launcher.cpp`, `launcher_words.h`), so the code keeps its English and a text with no line stays English: on
     purpose the log files, and most messages of a build and Precompile. A `%` in a line is what the code puts in. No Chinese, Japanese or Korean: nobody knows which fonts an Xbox app can read. What's new is

@@ -67,6 +67,7 @@
 #include "platform.h"
 #include "present.h"
 #include "profiles.h"
+#include "recording_probe.h"
 #include "save_backup.h"
 #include "settings.h"
 #include "share_pipelines.h"
@@ -360,6 +361,23 @@ const lx::Profile& active_profile(lx::Mode mode, lx::Model model, uint64_t memor
 
 // (settings/ in LocalState: the game's own settings.toml, and beside it the launcher.ini its start reads, host/options_path.c)
 fs::path game_settings_folder() { return local_folder / "settings"; }
+
+// (recording_probe.h. The file is there before it is asked: an answer that closes the app is not asked for again)
+void ask_about_recording() {
+    std::string version;
+    {
+        std::lock_guard lk(S.m);
+        version = S.version;
+    }
+    const fs::path kept = local_folder / "recording_probe.txt";
+    std::string said = read_file(kept);
+    if (said.rfind(version + "\n", 0) != 0) {
+        std::ofstream(kept, std::ios::binary) << version << "\nrecording: asked, and the app closed before the answer";
+        said = version + "\n" + lx::recording_probe();
+        std::ofstream(kept, std::ios::binary) << said;
+    }
+    S.log(said.substr(version.size() + 1));
+}
 
 void load_settings(std::string& romfs, std::string& exefs) {
     const lx::AppSettings settings = lx::parse_settings(read_file(local_folder / "launcher.ini"));
@@ -2012,6 +2030,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         save_settings();
         start_background([wanted_romfs, wanted_exefs] { scan_drives(wanted_romfs, wanted_exefs); });
         start_background(look_for_launcher);
+        start_background(ask_about_recording);
         init_graphics();
         while (true) {
             window_.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
