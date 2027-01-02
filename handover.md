@@ -82,6 +82,10 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **The Sharpness row sharpened a picture again at each later pass of the game's upscale network (branch `krzysztof/sharpen-once`).** With XeSS or FSR 3.1 the picture is drawn once a frame,
+    and a later pass into it left it as it was, but for the sharpening over it. On Vulkan each pass draws the picture anew. Found by reading the code; how often the game makes
+    such a pass is not known here. Now `temporal_kept` (`d3d_temporal.cpp`) says so and the row leaves that picture. `tests/test_d3d12_sharpen_once.py` fails without it.
+    **Not run in the game or on a console:** with Sharpness at 30 % or more and FSR 3.1 or XeSS, edges may look softer than before, as they are on a PC.
 - **4.5.2 stable is out, at the owner's word**, with what nightly 220 has; only the notes changed since.
 - **Finding a storage buffer's pool took its three locks at every view on a console.** `inplace_buffer` keeps each thread's last 8 pools so that most views need no lock, but never a split pool's parts, and the copies a console plays with are all split:
     290,000 to 446,000 views took 0.6 to 0.76 s of every 5 in the Series X log. The parts are kept now, until any pool opens, closes or opens further (`part_open` moves `opened_gen`), and only where the part holds all that is asked for;

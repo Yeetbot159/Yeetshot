@@ -16,6 +16,7 @@
 #include "d3d_internal.h"
 #include "d3d_recorder.h"   // (view_srv)
 #include "d3d_settings.h"
+#include "d3d_temporal.h"   // (temporal_kept)
 #include "d3d_upscale.h"
 
 namespace d3d {
@@ -170,6 +171,7 @@ void sharpen_upscale(const nvn_tex& out, const nvn_view* view) {
         told = 0;
         return;
     }
+    if (temporal_kept()) return;   // (a later pass of the frame, its picture not drawn again: sharpened at the first)
     const char* why = sharpen(out, view, row);
     if (why && why != told_why) logf("d3d12: sharpness: not drawn now: %s", why);
     if (!why && row != told) logf("d3d12: sharpness: %d%% on the 3D scene before the HUD, %ux%u", row, (unsigned)out.d.width, (unsigned)out.d.height);

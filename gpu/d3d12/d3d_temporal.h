@@ -64,6 +64,8 @@ void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t widt
 /// from in (the network's input, the scene as it samples it) into out (its picture). false: not this time (the reason is
 /// logged), the stand-in draws it
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view);
+/// (replay_mu, after it) Whether that pass left the picture as an earlier one of the frame drew it: what goes over it is on it already
+bool temporal_kept();
 
 /// What frame generation takes of a frame AMD FSR 3.1 drew (d3d_framegen.cpp): its depth, reversed, and its motion to the frame before
 struct TemporalScene {

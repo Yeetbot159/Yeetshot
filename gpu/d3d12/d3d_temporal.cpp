@@ -104,6 +104,7 @@ struct Chain {
     std::vector<std::pair<uint64_t, ID3D12Resource*>> retired;   // (images made again: let go once the GPU is past the value)
     int64_t last_frame = 0;          // the presents counted when XeSS last drew (0: none, a new history)
     uint64_t last_out = 0;           // (the picture it drew into then)
+    bool kept = false;               // (the last pass found it drawn already: temporal_kept)
     float last_vp[16]{}, last_jitter[2]{};
     const char* reason = nullptr;    // why it did not draw the last time it did not
     uint64_t repeats = 0;
@@ -318,17 +319,20 @@ void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t widt
     k.cam = cam, k.valid = true, k.frame = now, k.width = width, k.height = height, k.depth = depth, k.depth_gpu = depth->gpu;
 }
 
+bool temporal_kept() { return temporal_on && st().kept; }
+
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view) {
     Chain& s = st();
     const uint32_t ow = std::max(1u, out.d.width), oh = std::max(1u, out.d.height);
     const uint32_t rw = in.d.width, rh = in.d.height;
     s.out_w = ow, s.out_h = oh;   // (what the next scene draws are taken against)
+    s.kept = false;
     release_retired(s), tidy(false);   // (before the failure's return: what stop let go is released too)
     const int run = engine.load();
     if (has_failed(s, run)) return false;
     const int64_t now = presents_now();
     // (a later pass of the network into the picture XeSS drew this frame: it is drawn, and its history is not run twice)
-    if (s.last_frame == now && now && s.last_out == out.gpu) return true;
+    if (s.last_frame == now && now && s.last_out == out.gpu) return s.kept = true;
     // (each frame's own camera, as the Vulkan back end's: a frame whose scene was not noted is not drawn with the camera, jitter
     // and depth of the one before)
     const Scene k = s.scene;
