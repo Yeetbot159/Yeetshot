@@ -249,6 +249,10 @@ from the game.
     `pipelines` in their name first. The next nightly's `Take in the pipelines` step says how many were new.
   - Memory: 1,910 to 2,623 large pipelines waited, 4.95 million refusals: the open lead, still open. The 4.4.0.193 end was `std::bad_alloc`.
   - A wrong number in `build.log`: `437 units changed`, then `compile: 51 of 623 units compiled now`. Not looked into.
+- **A mod's screenshot on Direct3D 12 has the output effects in it (branch `krzysztof/shot-after-effects`), as on Vulkan and as `docs/modding/gfx.md` says.**
+  - With the CRT filter, Colour vision or another mod's output effect on, `gfx.screenshot` and the control bridge's shots gave the game's picture before them. They are now
+    copied from the window's buffer once the effects drew into it and before the menu does (`d3d_present.cpp`). Without an effect nothing changes, and it keeps no more memory.
+  - Tested: a screenshot with an effect on and after it is off (`xbox/app/test/test_renderer.cpp`), `test_d3d12_effects.py`. **Not tested:** in the game or on a console.
 - **Nightly run 208 (`53201255931`) built and packed, then GitHub answered 500 while the nightly's files were exchanged: the release had none.** Its last job run again. The step tries five times now, and moves the tag
   `xbox-nightly` only after the files are up (`release.yml`): the night's run takes that tag for a nightly that is out.
 - **Pauses of 90 to 190 ms near the memory limit: the likely cause taken out, not measured on a console.** In the Series S log of 4.4.0.197 the pools' openings and the collections, which allocate, have one in nearly every

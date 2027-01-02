@@ -608,6 +608,18 @@ int settings() {
 
 }  // namespace
 
+/// A pixel of a 1280x720 screenshot's file: a row's filter and its pixels, in stored blocks of 65,535 bytes, after the signature, the
+/// header and two bytes
+uint32_t png_pixel(const std::vector<uint8_t>& b, size_t x, size_t y) {
+    const size_t at = y * (1280 * 3 + 1) + 1 + x * 3;
+    uint32_t v = 0;
+    for (size_t c = 0; c < 3; c++) {
+        const size_t in = 43 + at + c + 5 * ((at + c) / 65535 + 1);
+        v |= (in < b.size() ? uint32_t(b[in]) : 0x99u) << (8 * c);
+    }
+    return v;
+}
+
 // ---- the mods' output effects: the CRT filter's and Colour vision's own shaders, as the builder compiles them ----
 std::vector<uint32_t> spirv(const std::string& folder, const char* name) {
     std::vector<uint32_t> w;
@@ -1576,16 +1588,7 @@ int main(int argc, char** argv) {
             FILE* const f = fopen(file.c_str(), "rb");
             if (!f) continue;
             b.resize(fread(b.data(), 1, b.size(), f)), fclose(f), DeleteFileA(file.c_str());
-            // (a row's filter and its pixels, in stored blocks of 65,535 bytes, after the signature, the header and two bytes)
-            const auto pixel = [&](size_t x, size_t y) {
-                const size_t at = y * (1280 * 3 + 1) + 1 + x * 3;
-                uint32_t v = 0;
-                for (size_t c = 0; c < 3; c++) {
-                    const size_t in = 43 + at + c + 5 * ((at + c) / 65535 + 1);
-                    v |= (in < b.size() ? uint32_t(b[in]) : 0x99u) << (8 * c);
-                }
-                return v;
-            };
+            const auto pixel = [&](size_t x, size_t y) { return png_pixel(b, x, y); };
             right += b.size() > 2'700'000 && b[18] == 5 && b[19] == 0 && b[22] == 2 && b[23] == 0xD0 && pixel(0, 0) == 0x0000FF && pixel(1119, 89) == 0x0000FF &&
                      pixel(1120, 0) == 0xFF0000 && pixel(1279, 89) == 0xFF0000 && pixel(1279, 90) == 0x0000FF && pixel(1279, 719) == 0x0000FF;
         }
@@ -1652,6 +1655,24 @@ int main(int argc, char** argv) {
                    near_to(shown_at(1216, 656), p, 1) && near_to(shown_at(1215, 655), b, 1);
         };
         is("Colour vision", recoloured(base_deutan, patch_deutan) && state(1).state == GAME_PASS_RUNNING);
+        // a mod's screenshot then: the picture as it is shown, the effects in it, and the game's own again once they are gone
+        for (const bool with : {true, false}) {
+            static std::atomic<int> shot_written;
+            shot_written = 0;
+            char folder[MAX_PATH]{};
+            GetTempPathA(MAX_PATH, folder);
+            const std::string file = std::string(folder) + "longshot_test_effect_shot_" + std::to_string(GetCurrentProcessId()) + ".png";
+            if (!with) list_effects({});
+            CHECK(s.r->shot_full(file.c_str(), [](void*, int64_t, int ok) { shot_written = ok ? 1 : -1; }, nullptr) == 1);
+            for (int k = 0; k < 400 && !shot_written; k++) present(all), Sleep(k ? 5 : 0);
+            std::vector<uint8_t> b(3 << 20);
+            if (FILE* const f = fopen(file.c_str(), "rb")) b.resize(fread(b.data(), 1, b.size(), f)), fclose(f), DeleteFileA(file.c_str());
+            else b.clear();
+            const uint32_t at[2] = {png_pixel(b, 8, 8), png_pixel(b, 1270, 710)}, want[2] = {with ? base_deutan : base, with ? patch_deutan : patch};
+            const bool right = shot_written == 1 && near_to(at[0] | 0xFF000000u, want[0], with) && near_to(at[1] | 0xFF000000u, want[1], with);
+            printf("%soutput effects: a mod's screenshot %s: %06x, in the corner %06x\n", right ? "" : "FAILED: ", with ? "with one" : "without", at[0], at[1]);
+            failures += !right;
+        }
         list_effects({colour_vision(1, correct, 3)}), present(all);
         is("its param set", near_to(shown_at(8, 8), base_tritan, 1));
         const int part[4] = {80, 20, 1280, 720};

@@ -325,8 +325,8 @@ bool shot_file(const std::string& to, const uint8_t* px, uint32_t w, uint32_t h,
 }
 
 // (replay_mu) the picture's region copied into a readback buffer for the shots waiting; their files are written once the GPU
-// is done (retire_add's after), on a thread of their own. buffer (RX_D3D12_SHOT_MENU): the swapchain's, in PRESENT, the
-// picture with the Insert menu's overlays drawn over it (r.w x r.h, its size), copied instead
+// is done (retire_add's after), on a thread of their own. buffer: the swapchain's, in PRESENT, copied instead (r.w x r.h, its size):
+// the picture the mods' output effects drew, or with the Insert menu's overlays drawn over it (RX_D3D12_SHOT_MENU)
 std::function<void()> shots_take(Target* src, const mkwvk::PresentSourceRect& r, int64_t number, ID3D12Resource* buffer) {
     std::vector<Shot> taking = shots.take(number, true);
     if (taking.empty()) return nullptr;
@@ -583,6 +583,9 @@ void present(const nvn_tex* t, const int crop[4]) {
         bool between = false;   // (a made frame was presented before the game's)
         int64_t blocked = 0;    // (the time the frame's presents waited)
         ID3D12Resource* drawn_over = nullptr;   // (RX_D3D12_SHOT_MENU: the buffer the picture and the overlays went to)
+        static const bool shot_menu = env_on("RX_D3D12_SHOT_MENU");
+        std::function<void()> after;   // (the shots' files, once the GPU is done)
+        bool effects_drew = false;
         if (swap && !dev.lost) {
             if (picture && (r.w != sw_w || r.h != sw_h || family != sw_format)) swap_resize(r.w, r.h, family);
             const bool shown = picture && r.w == sw_w && r.h == sw_h && family == sw_format;
@@ -598,7 +601,10 @@ void present(const nvn_tex* t, const int crop[4]) {
                     effects_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r),
                                   [src](D3D12_RESOURCE_STATES s) { target_state(src, s); }},
                                  buffers[i].get(), buffer_views[i], sw_format)) {
-                    // (the mods' output effects drew the picture into the buffer: d3d_effects.h)
+                    // (the mods' output effects drew the picture into the buffer: d3d_effects.h. The shots take it from there, before
+                    // the overlays go over it: the picture as it is shown, as on Vulkan)
+                    effects_drew = true;
+                    if (!shot_menu) after = shots_take(src, r, number, buffers[i].get());
                 } else if (shown) {
                     target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
                     barrier(c, buffers[i].get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -622,12 +628,11 @@ void present(const nvn_tex* t, const int crop[4]) {
             menu_frame(c && buffers[i] ? buffers[i].get() : nullptr, buffer_views[i], sw_format, sw_w, sw_h, shown ? r.w : 0,
                        shown ? r.h : 0, between);
             work_add(kWorkMenu, work_clock() - menu_at);
-            static const bool shot_menu = env_on("RX_D3D12_SHOT_MENU");
             if (shot_menu && shown && c) drawn_over = buffers[i].get();
         }
-        // (the shots take the game's picture alone, copied from the game's texture; RX_D3D12_SHOT_MENU=1 (a test of the menu):
-        // the buffer the menu drew over. A texture with no picture: not written, shots_unwritten)
-        std::function<void()> after = picture ? shots_take(src, r, number, drawn_over) : shots_unwritten(t, src, number);
+        // (with no output effect the shots take the game's picture, copied from the game's texture; RX_D3D12_SHOT_MENU=1 (a test of
+        // the menu): the buffer the menu drew over. A texture with no picture: not written, shots_unwritten)
+        if (!effects_drew || drawn_over) after = picture ? shots_take(src, r, number, drawn_over) : shots_unwritten(t, src, number);
         if (number - 1 == draw_log_frame()) {   // (RX_D3D12_DUMP_TARGETS: the logged frame's targets, as it left them)
             if (std::function<void()> dumped = targets_dump(number - 1))
                 after = [shots = std::move(after), dumped = std::move(dumped)] {
