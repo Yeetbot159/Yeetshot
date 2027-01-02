@@ -13,7 +13,9 @@ struct Version {
 
 inline const std::vector<Version>& whats_new() {
     static const std::vector<Version> all = {
-        {"4.5.2", "January 2027", "The launcher in your language, and this tab",
+        {"4.5.3", "January 2027", "Nightlies update to nightlies",
+         {"Update on a nightly looks for the newest nightly. It always told of the newest stable version. A stable version still looks for the newest stable."}},
+        {"4.5.2", "2 January 2027", "The launcher in your language, and this tab",
          {"The launcher speaks German, Spanish, French, Italian, Polish and Brazilian Portuguese: Advanced tab, Launcher language. At first it follows the console.",
           "This tab: what each version brought.",
           "Precompile makes the shaders of about one in ten shared pipelines that it used to skip, and no longer those the game never uses. Run it once more.",

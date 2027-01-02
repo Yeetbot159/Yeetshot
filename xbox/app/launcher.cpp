@@ -1168,9 +1168,14 @@ std::string ask_github() {
     } asked;
     try {
         winrt::Windows::Web::Http::HttpClient http;
+        std::string version;
+        {
+            std::lock_guard lk(S.m);
+            version = S.version;
+        }
         // (GitHub refuses a request that names no program)
         http.DefaultRequestHeaders().TryAppendWithoutValidation(L"User-Agent", L"YeetShot");
-        const auto get = http.GetAsync(winrt::Windows::Foundation::Uri(widen(lx::kNewestRelease)));
+        const auto get = http.GetAsync(winrt::Windows::Foundation::Uri(widen(lx::newest_url(version))));
         if (get.wait_for(std::chrono::seconds(20)) == winrt::Windows::Foundation::AsyncStatus::Started) {
             get.Cancel();
             return "no answer in 20 seconds";
@@ -1179,7 +1184,7 @@ std::string ask_github() {
         if (!answer.IsSuccessStatusCode()) return "it answered " + std::to_string(int(answer.StatusCode()));
         const lx::Release newest = lx::newest_release(narrow(std::wstring(answer.Content().ReadAsStringAsync().get())));
         if (newest.version.empty()) return "its newest release is not an Xbox one";
-        S.log("Update: the newest launcher on GitHub is " + newest.version + (newest.ready ? "." : ", its package not there yet."));
+        S.log(std::string("Update: the newest ") + (lx::is_nightly(version) ? "nightly" : "stable") + " launcher on GitHub is " + newest.version + (newest.ready ? "." : ", its package not there yet."));
         std::lock_guard lk(S.m);
         S.newest = newest, S.asked = true;
         return {};
@@ -2828,12 +2833,14 @@ private:
         ctx_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), white.put());
         ctx_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), black.put());
         // (whole pixels, and the four empty squares around it a camera needs)
-        const float square = (std::max)(2.0f, std::floor(12 * ui_)), side = square * (lx::kQrSize + 8);
+        const bool nightly = lx::is_nightly(version_);
+        const int squares = lx::qr_size(nightly);
+        const float square = (std::max)(2.0f, std::floor(492 * ui_ / float(squares + 8))), side = square * float(squares + 8);
         const float qx = std::floor(x + w - pad - side), qy = std::floor(y + 76 * ui_);
         ctx_->FillRectangle(D2D1_RECT_F{qx, qy, qx + side, qy + side}, white.get());
-        for (int j = 0; j < lx::kQrSize; ++j)
-            for (int i = 0; i < lx::kQrSize; ++i)
-                if (lx::qr_dark(i, j)) {
+        for (int j = 0; j < squares; ++j)
+            for (int i = 0; i < squares; ++i)
+                if (lx::qr_dark(nightly, i, j)) {
                     const float px = qx + square * (i + 4), py = qy + square * (j + 4);
                     ctx_->FillRectangle(D2D1_RECT_F{px, py, px + square, py + square}, black.get());
                 }
