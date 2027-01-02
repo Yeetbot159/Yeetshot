@@ -739,13 +739,17 @@ def prepare_results(d, baseline, frame_times_path, frame_values, frame_error):
         add(3, "Crash memory snapshots in both logs", "NO DATA",
             ["no `CRASH: exception` lines found in either log"])
     else:
-        missing_mem = [c for c in all_crash_lines if c["used"] is None or c["limit"] is None]
+        missing_mem = [
+            c for c in all_crash_lines
+            if any(c[key] is None for key in ("used", "limit", "level", "making", "waiting"))
+        ]
         detail = [
             "CRASH lines: launcher=%d, host in launcher.log=%d, host in longshot_log.txt=%d"
             % (len(launcher_crashes), len(host_launcher), len(host_log))
         ]
         if missing_mem:
-            detail.append("%d CRASH line(s) have no `mem used/limit MB level N`" % len(missing_mem))
+            detail.append("%d CRASH line(s) have no full `mem used/limit MB level N, M making, W waiting`"
+                          % len(missing_mem))
             add(3, "Crash memory snapshots in both logs", "FAIL", detail)
         elif len(launcher_crashes) < 5 or len(host_log) < 5:
             detail.append("need 5 launcher and 5 host forced access violations for the 5/5 check")

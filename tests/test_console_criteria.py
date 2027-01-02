@@ -392,6 +392,17 @@ with tempfile.TemporaryDirectory() as tmp:
     for n in (1, 2, 3, 4, 6, 8, 9, 10):
         check(st.get(n) == "FAIL", "criterion %d should FAIL, got %s" % (n, st.get(n)), r.stdout)
 
+    # 5b) A CRASH line with mem/limit/level but no making/waiting fails criterion 3.
+    partial_crash_dir = tmp / "partial_crash"
+    lpc, gpc = make_log(lazy=True, copied_mb=120.0)
+    gpc = gpc.replace("mem 5000/5024 MB level 3, 2 making, 5 waiting", "mem 5000/5024 MB level 3", 1)
+    write_case(partial_crash_dir, lpc, gpc)
+    r = run([partial_crash_dir, "--baseline", baseline, "--frame-times", frames])
+    check(r.returncode == 1, "partial crash memory line should exit 1", r.stdout + r.stderr)
+    check(statuses(r.stdout).get(3) == "FAIL", "criterion 3 should require making/waiting counts", r.stdout)
+    check("no full `mem used/limit MB level N, M making, W waiting`" in r.stdout,
+          "partial crash memory reason missing", r.stdout)
+
     # 5a) Compact JSON report has criteria statuses, measurements, peaks and failure reasons.
     r = run([bad_dir, "--baseline", baseline, "--frame-times", bad_frames, "--json"])
     check(r.returncode == 1, "bad JSON run should exit 1", r.stdout + r.stderr)
