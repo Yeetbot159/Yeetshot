@@ -133,7 +133,7 @@ int actor_motion_draw(ID3D12Resource* motion, Target* depth, uint32_t w, uint32_
             if (!depth_srv(depth, view_at(t[1].first))) return false;
             t[1].samplers = sampler_table(&point, 1);
             return true;
-        });
+        }, 1);   // (1: never on a list after a copy, as the game's draws: copy_split)
         if (!taken || !vbv[0].BufferLocation || (in_place && !pools.still_read())) continue;
         ID3D12GraphicsCommandList* const l = cmd();
         if (!l) break;

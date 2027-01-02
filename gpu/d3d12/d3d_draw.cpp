@@ -6033,7 +6033,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     if (count_blocks) blocks_copy(l, 1), blocks_copied = true, blocks_number = logged_draws;
     st_drawn++;
     // (what moves by itself, for the upscaler: d3d_temporal.cpp draws its own motion)
-    if (temporal_on && a.indexed && a.prim == NVN_DRAW_PRIMITIVE_TRIANGLES && a.instances == 1 && tg.nrt && tg.ct[0] && tg.ds && !tg.ds_level)
+    if (temporal_on && a.indexed && !a.indirect && a.prim == NVN_DRAW_PRIMITIVE_TRIANGLES && a.instances == 1 && tg.nrt && tg.ct[0] && tg.ds && !tg.ds_level)
         temporal_note_actor(s, a, tg.rtv[0], tg.width, tg.height, tg.ds);
     return ends.drawn = true;
 }

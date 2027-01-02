@@ -9,6 +9,7 @@ layout(push_constant) uniform P {
     uint formats;      // (dlss_actor.h: 8 << set: one bone, 32 << set: two, else four; 128 << set: no weight, it weighs 1)
     uint tolerance;
     vec2 size, jitter;
+    float depth_step;
 } pc;
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec4 weights0;

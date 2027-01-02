@@ -2132,6 +2132,7 @@ int main(int argc, char** argv) {
                     int position, weights[2], joints[2];
                     bool hidden;
                     const char* what;
+                    int depth = NVN_FORMAT_DEPTH32F;
                 };
                 constexpr int kNone = 0;
                 const Way ways[] = {
@@ -2139,7 +2140,8 @@ int main(int argc, char** argv) {
                     {NVN_FORMAT_RGBA16F, {NVN_FORMAT_RGBA8, NVN_FORMAT_R8}, {NVN_FORMAT_RGBA8UI, NVN_FORMAT_R16UI}, false, "five bones"},
                     {NVN_FORMAT_RGB32F, {NVN_FORMAT_RG8, kNone}, {NVN_FORMAT_RG8UI, kNone}, false, "two bones"},
                     {NVN_FORMAT_RGB32F, {kNone, kNone}, {NVN_FORMAT_R8UI, kNone}, false, "one bone"},
-                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, true, "hidden"}};
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, true, "hidden"},
+                    {NVN_FORMAT_RGB32F, {NVN_FORMAT_RGBA8, kNone}, {NVN_FORMAT_RGBA16UI, kNone}, false, "in a 16-bit depth", NVN_FORMAT_DEPTH16}};
                 constexpr uint32_t kStride = 40, kJunk = 2;
                 constexpr float kHere = 0.5f;   // (its depth in the clip space: 0.75 in the target)
                 float gather[std::size(ways)][5]{};   // (each influence's weight, and its joint)
@@ -2153,7 +2155,8 @@ int main(int argc, char** argv) {
                     for (int v = 0; v < 4; v++) {
                         uint8_t* const q = at_ + (kJunk + uint32_t(v)) * kStride;
                         memset(q, 0, kStride);
-                        const float xyz[3] = {v == 1 || v == 2 ? -0.125f : -0.875f, v >= 2 ? 0.875f : 0.125f, kHere};
+                        const float xyz[3] = {v == 1 || v == 2 ? -0.125f : -0.875f, v >= 2 ? 0.875f : 0.125f,
+                                              way.depth == NVN_FORMAT_DEPTH16 ? kHere + 0.00001f : kHere};   // (between two of its steps)
                         if (way.position == NVN_FORMAT_RGB32F) memcpy(q, xyz, 12);
                         else
                             for (int c = 0; c < 4; c++) {
@@ -2181,13 +2184,14 @@ int main(int argc, char** argv) {
                 CHECK(s.r->settings_apply(&rows[4], &rows[4]) == 1);
                 set_env("RX_VK_DLSS_DEBUG", "motion"), depth_minus_w = 1;
                 const nvn_tex scene = texture(kPool + (44u << 20), 640, 360, NVN_FORMAT_R11G11B10F, ++serial);
-                const nvn_tex scene_depth = texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial);
+                const nvn_tex depths[2] = {texture(kPool + (48u << 20), 640, 360, NVN_FORMAT_DEPTH32F, ++serial),
+                                           texture(kPool + (50u << 20), 640, 360, NVN_FORMAT_DEPTH16, ++serial)};
                 for (size_t k = 0; k < std::size(ways); k++) {
                     const Way& way = ways[k];
                     const uint64_t at_ = base + 0x20000 + k * 0x1000;
                     Commands c;
                     nvn_p_set_rt rt{};
-                    rt.n = 1, rt.color[0] = &scene, rt.depth = &scene_depth;
+                    rt.n = 1, rt.color[0] = &scene, rt.depth = &depths[way.depth == NVN_FORMAT_DEPTH16];
                     c.add(NOP_SET_RT, rt), c.add(NOP_CLEAR_COLOR, nvn_p_clear_color{0, 15, {0, 0, 0, 1}});
                     c.add(NOP_CLEAR_DS, nvn_p_clear_ds{way.hidden ? 0.5f : 1.0f, 1, 0, 0});
                     c.add(NOP_VIEWPORTS, nvn_p_viewports{0, 1, {{0, 0, 640, 360}}}), c.add(NOP_SCISSOR, nvn_p_scissor{0, 0, 640, 360});

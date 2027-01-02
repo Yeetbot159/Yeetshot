@@ -116,7 +116,7 @@ struct Chain {
     bool drew_before = false, told_camera = false, told_jitter = false, told_actors = false;
     am::Frame actors, before;          // (the scene's skinned draws since the last upscale, and those of last_frame)
     std::chrono::steady_clock::time_point before_time;
-    std::unordered_map<uint64_t, uint32_t> model_bones;   // (am::bones_used of each model seen)
+    am::BonesKnown bones;              // (of each model seen)
     /// What the frames XeSS drew had, logged every kWindow of them: the game's dynamic resolution's sizes, and the frames whose
     /// jitter it took past half a pixel
     struct Window {
@@ -234,9 +234,10 @@ void actors_draw(Chain& s, const am::Frame& now, const sc::Camera& cam, const fl
     std::vector<ActorDraw> draws;
     for (size_t i = 0; i < pair.size(); i++) {
         const am::Actor& a = now.actors[i];
-        if (pair[i] < 0 || a.depth != depth) continue;
+        if (pair[i] < 0) continue;
         const am::Layout& k = a.model.layout;
-        ActorDraw d{&a.model, {}, {a.nbones, (uint32_t)k.sets, k.formats, am::kTolerance, {(float)w, (float)h}, {cam.jitter[0], cam.jitter[1]}}};
+        ActorDraw d{&a.model, {}, {a.nbones, (uint32_t)k.sets, k.formats, am::kTolerance, {(float)w, (float)h}, {cam.jitter[0], cam.jitter[1]},
+                                  am::depth_step(depth->d.format)}};
         am::constants(cam.current, previous, now.pose(a), s.before.pose(s.before.actors[(size_t)pair[i]]), a.nbones, &d.constants);
         draws.push_back(std::move(d));
     }
@@ -383,16 +384,11 @@ void temporal_note_actor(const State& s, const DrawArgs& a, DXGI_FORMAT format, 
     m.ibuf = a.ibuf, m.itype = a.itype, m.count = a.count, m.base_vertex = a.base_vertex;
     if (s.restart) m.restart = s.restart_index;
     if (!m.valid() || s.vstream[0].divisor) return;
-    auto known = c.model_bones.find(m.key(0));
-    if (known == c.model_bones.end()) {   // (a palette is up to 280 bones, a model uses a few dozen: read once a model)
-        if (c.model_bones.size() > 4096) c.model_bones.clear();
-        known = c.model_bones.emplace(m.key(0), am::bones_used(m, [](uint64_t from, void* to, size_t n) { ub_read(from, to, n); })).first;
-    }
-    const uint32_t nbones = std::min({known->second, (uint32_t)std::min<uint64_t>(bones.size / 48, am::kMaxBones)});
-    if (!nbones) return;
     const int64_t now = presents_now();
-    if (now - c.actors.at > 1) c.actors.clear();   // (of frames no upscale came after)
-    if (c.actors.actors.empty()) c.actors.at = now;
+    const uint32_t used = c.bones.of(m, now, [](uint64_t from, void* to, size_t n) { ub_read(from, to, n); });
+    const uint32_t nbones = std::min(used, (uint32_t)std::min<uint64_t>(bones.size / 48, am::kMaxBones));
+    if (!nbones) return;
+    c.actors.begin(now);
     // (its pose as this draw reads it: the stream's uniform updates over the game's memory)
     uint8_t pose[am::pose_bytes(am::kMaxBones)];
     std::memset(pose, 0, 16);
@@ -422,6 +418,7 @@ bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_vi
     if (!target_live(k.depth_gpu, k.depth)) return fail(s, "the scene's depth target was let go");
     if (k.depth->d.width != rw || k.depth->d.height != rh || std::max(k.depth->d.samples, 1) != 1)
         return fail(s, "unexpected scene depth");
+    actors.only(k.depth);
     if (!mkwvk::dlss_checks::scene_size_fits(rw, rh, ow, oh)) return fail(s, "unexpected output");
     // (the jitter in render pixels, x right and y down. The host made it for the render size it was last given (the publish
     // below, a frame or two behind); when the game's dynamic resolution draws this frame larger, the offset grows with it,
