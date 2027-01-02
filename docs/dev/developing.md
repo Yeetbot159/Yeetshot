@@ -351,6 +351,8 @@ the order of the work is the [fix-with-test skill](../../.claude/skills/fix-with
                                                                         # {dav1d}, {cargo}, {llvm_mc}
   RUN_ALL_MODULES = ["zstandard"]                                       # packages it imports
   RUN_ALL_SKIP = {"windows": "POSIX signals: the Linux guard"}          # OS -> why it can't run there
+  RUN_ALL_ALONE = True                                                  # it measures time or CPU: run alone after the others
+  RUN_ALL_TIMEOUT = 1800                                                # seconds it may take (default 600; --timeout wins)
   ```
 
 - **Cut from the real source** with `tests/srccut.py`, and compile or run the cut with stand-ins. Never paste a copy of
