@@ -82,8 +82,10 @@ flowchart TD
    the next build what it needs not to fail the same way: the renderer's objects dropped after its link failed, the
    lift's key dropped after a lifted unit did not compile (its text is made again), the game's objects and the lift's
    key dropped after the game's link failed on them (an undefined symbol, an object it can't read:
-   `build::objects_at_fault`); a link that failed otherwise (the linker killed, a full disk) keeps everything and the
-   next build links again. A tree source that did not compile keeps everything: a typo in `host/` costs no lift.
+   `build::objects_at_fault`); a link that failed otherwise (the linker killed, a full disk, a library the linker left
+   out: what it then lacks is looked up in the libraries) keeps everything and the next build links again. On a console
+   the linker gives the game through a pipe and the builder writes it (`link::pour`); one that does nothing for two
+   minutes is stopped, and the next works another way. A tree source that did not compile keeps everything: a typo in `host/` costs no lift.
 5. **Finish** (`finish`): the new files (the game, the renderer, their libraries, the vendors' files, the assets from
    `finish/`) copied in as `<name>.new`, then swapped in together: each old file moved aside as `<name>.old`, the new
    one renamed in, and on the first that fails (a running game's file on Windows: `game_running`) every step undone, so

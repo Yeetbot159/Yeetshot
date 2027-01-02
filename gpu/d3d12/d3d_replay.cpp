@@ -14,6 +14,7 @@
 #include "d3d_occlusion.h"
 #include "d3d_clear_rect.h"
 #include "d3d_stall.h"
+#include "d3d_ir_waiting.h"
 
 #include "../vk/hold_gpu.h"   // (the Vulkan back end's rule for queues stopped past hold_ms: overdue)
 #include "../vk/vk_fps.h"     // (the FPS counter's Breakdown: the game's fence waits, a held present)
@@ -102,6 +103,7 @@ struct Queue {
     int64_t stopped_at = 0;       // (diag_clock: RX_D3D12_GPU_TIMES' idle line) its stop's start
     bool render_enabled = true;   // NOP_RENDER_ENABLE, NOP_RENDER_COND: clears and draws are left out while false
     Attachment color[8] = {};     // NOP_SET_RT's, through the game's views of them
+    LightImage unmade[8] = {};    // (the bound colour targets there was no room for)
     Attachment depth;
     State s;                      // what its draws read: the bindings and the fixed-function state
     OccRun occ;                   // the draws the game counts now (RX_D3D12_OCC_QUERIES)
@@ -278,6 +280,7 @@ void clear_color(Queue& q, const nvn_p_clear_color& c) {
     if (!q.render_enabled || c.index < 0 || c.index >= 8) return;
     const Attachment& a = q.color[c.index];
     Target* t = a.t;
+    if (!t && (c.mask & 15) == 15) light_cleared(q.unmade[c.index], c.rgba);
     if (!t || t->depth) return;
     D3D12_RECT r{};
     const ClearPart part = clear_cut(q, a, r);
@@ -672,7 +675,8 @@ void op(Queue& q, Pending& p, const nvn_op_hdr* h) {
         if (const auto* s = payload<nvn_p_set_rt>(h)) {
             for (int i = 0; i < 8; i++)
                 q.color[i] = i < s->n && s->color[i] ? attachment_for(s->color[i], s->has_cview[i] ? &s->cview[i] : nullptr)
-                                                     : Attachment{};
+                                                     : Attachment{},
+                q.unmade[i] = i < s->n && s->color[i] && !q.color[i].t ? light_image(s->color[i]) : LightImage{};
             q.depth = s->depth ? target_view(target_for(s->depth), s->has_dview ? &s->dview : nullptr) : Attachment{};
             if (draw_log_on()) {
                 std::string line = "d3d12: targets:";
@@ -1253,7 +1257,9 @@ void translate_ahead() {
                     if (!a.s.has_prog || (o.kind != AheadOp::kDispatch && a.s.raster_discard)) break;
                     wants++;
                     if (const void* m = op_ahead(a.s, o, a.targets, pipes ? &begun : nullptr)) making.insert(m), a.missed = true;
-                    stop = work_clock() - t0 >= kAheadNs || making.size() >= most;
+                    // (nor past what waiting shaders may hold: the next ones would be made here, for later draws)
+                    stop = work_clock() - t0 >= kAheadNs || making.size() >= most ||
+                           (memory_limit_mb() && ir_waiting.full(2 << 20, memory_level()));
                     break;
                 }
                 default:

@@ -155,9 +155,10 @@ int main() {
     CHECK(m.now() == 1000 * MB);
     // the last MB while a pipeline is made
     making = 1, in_use = 4985 * MB, own_count(), console_count();
-    CHECK(memory_room(MB / 8, "a render target", true) && memory_room(MB, "a render target", true) && !memory_room(4 * MB, "a render target", true));
+    CHECK(memory_room(MB / 8, "a render target", true) && memory_room(MB, "a render target", true) && memory_room(4 * MB, "a render target", true));
+    CHECK(!memory_room(16 * MB, "a render target", true));
     CHECK(!memory_room(MB / 8, "a copy", false));
-    in_use = 5024 * MB, own_count(), console_count();
+    in_use = 5056 * MB, own_count(), console_count();
     CHECK(!memory_room(MB / 8, "a render target", true));
     std::puts("a picture's targets are made near the limit, and what is let go counts as let go");
 }

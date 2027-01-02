@@ -78,7 +78,7 @@ constexpr uint64_t MB = 1 << 20;
 struct LevelGeo { uint64_t offset, swizzled; };
 struct nvn_texdesc { int format; uint64_t chain; };
 struct nvn_texlayout { uint64_t layer_size; };
-struct Tex { nvn_texdesc d; nvn_texlayout L; uint32_t levels, layers; };
+struct Tex { nvn_texdesc d; nvn_texlayout L; uint32_t levels, layers, skip = 0; };
 struct Host { int fmt_bpb(int, int*, int*) { return 16; } } host_, *host = &host_;
 LevelGeo level_geo(const nvn_texdesc& d, int, int, int, uint32_t level) { return level ? LevelGeo{d.chain - 16, 16} : LevelGeo{0, d.chain - 16}; }
 @TEX@

@@ -21,6 +21,10 @@ inline bool worth_warming(int64_t ns, bool graphics) { return ns >= 250'000'000 
 inline bool warm_last(int64_t ns) { return ns >= 30'000'000'000; }
 /// Whether it is a slow one, which is kept when memory is short
 inline bool warm_slow(int64_t ns) { return ns >= 1'000'000'000; }
+/// (bytes of its shaders) Whether near the memory limit it could not be made again: what is larger than d3d_pressure.h's kSmallPipe waits there for
+/// the 80 to 200 MB its making takes, and may wait for the whole session. Kept it takes little: 7,830 let go gave back 107 MB in a Series
+/// X's log, then 1,700 waited and 13 million draws were left out (https://github.com/yeetbot159/yeetshot/issues/90)
+inline bool warm_large(size_t bytes) { return bytes > 32 * 1024; }
 /// Whether there is a place for it beside the `kept` ones: the last quarter is the slow ones'
 constexpr size_t kWarmMost = 512;
 inline bool warm_place(size_t kept, int64_t ns) { return kept < (warm_slow(ns) ? kWarmMost : kWarmMost - kWarmMost / 4); }
@@ -48,14 +52,14 @@ public:
         it->second.state = kMaking, it->second.thread = thread;
         return true;
     }
-    /// slow: it is a warm_slow one, which drop leaves
-    void end(const Key& k, Made made, bool slow) {
+    /// slow: it is a warm_slow one, which drop leaves; large: a warm_large one, which only drop_large takes
+    void end(const Key& k, Made made, bool slow, bool large = false) {
         {
             std::lock_guard<std::mutex> g(mu);
             Entry& e = all[k];
             e.state = kMade, e.made = made, e.thread = nullptr;
-            e.spare = !made ? kNone : slow ? kSlow : kQuick;
-            (e.spare == kSlow ? slows : spares) += e.spare != kNone;
+            e.spare = !made ? kNone : large ? kLarge : slow ? kSlow : kQuick;
+            count(e.spare, 1);
         }
         cv.notify_all();
     }
@@ -68,12 +72,28 @@ public:
         size_t n = 0, slow = 0;
         for (auto& [k, e] : all) {
             const bool is_slow = e.spare == kSlow;
-            if (e.spare == kNone || (is_slow && (!all_of_them || slow >= slow_most))) continue;
+            if (e.spare == kNone || e.spare == kLarge || (is_slow && (!all_of_them || slow >= slow_most))) continue;
             free(e.made), e.made = Made{}, e.state = kTaken, e.spare = kNone, n++, slow += is_slow;
         }
         spares = 0, slows -= slow;
         return n;
     }
+    /// The console's own end is near: `most` of the large ones the game has not asked for go
+    template <class Free>
+    size_t drop_large(Free&& free, size_t most) {
+        if (!larges.load(std::memory_order_relaxed)) return 0;
+        std::lock_guard<std::mutex> g(mu);
+        size_t n = 0;
+        for (auto& [k, e] : all) {
+            if (n >= most) break;
+            if (e.spare != kLarge) continue;
+            free(e.made), e.made = Made{}, e.state = kTaken, e.spare = kNone, n++;
+        }
+        larges -= n;
+        return n;
+    }
+    /// How many of the large ones it has not asked for are kept
+    size_t large_kept() const { return larges.load(std::memory_order_relaxed); }
     /// The game asks for k: what was made of it. One being made is waited for, hurry(its thread) first, not made a second time
     /// beside it. Nothing: not one of these, refused, or not begun, which is the caller's to make then
     template <class Hurry>
@@ -90,20 +110,23 @@ public:
             cv.wait(lk, [&] { return e.state == kMade; });
         }
         if (!e.made) return std::nullopt;
-        if (e.spare != kNone) (e.spare == kSlow ? slows : spares)--, e.spare = kNone;
+        count(e.spare, -1), e.spare = kNone;
         return e.made;
     }
 
 private:
     enum State { kWaiting, kMaking, kMade, kTaken };
-    enum Spare : uint8_t { kNone, kQuick, kSlow };   // (made, and not asked for yet)
+    enum Spare : uint8_t { kNone, kQuick, kSlow, kLarge };   // (made, and not asked for yet)
     struct Entry {
         State state = kWaiting;
         void* thread = nullptr;
         Made made{};
         Spare spare = kNone;
     };
-    std::atomic<size_t> spares{0}, slows{0};   // (how many are kQuick, kSlow)
+    void count(Spare s, int n) {
+        if (s != kNone) (s == kLarge ? larges : s == kSlow ? slows : spares) += (size_t)n;
+    }
+    std::atomic<size_t> spares{0}, slows{0}, larges{0};   // (how many are kQuick, kSlow, kLarge)
     std::mutex mu;
     std::condition_variable cv;
     std::unordered_map<Key, Entry, Hash> all;

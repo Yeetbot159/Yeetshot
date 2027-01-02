@@ -557,7 +557,7 @@ MadeAhead warm_make(size_t i, bool* later) {
     if (ok && (!draw || pipestore_draws())) pipestore_add(key, pso.get(), draw);
     const bool held = ok && !pipestore_has(key, draw);   // (one that is kept on the disk takes no memory until the game asks for it)
     if (held) pso->AddRef();
-    warm.end(key, held ? pso.get() : nullptr, warm_slow(ns));
+    warm.end(key, held ? pso.get() : nullptr, warm_slow(ns), warm_large(record.size()));
     if (device_there()) return ok ? MadeAhead::kMade : MadeAhead::kRefused;
     {   // (whatever it was that stopped the driver: the next start does as one without the file)
         std::lock_guard<std::mutex> g(slow_mu);
@@ -579,7 +579,7 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC&
     if (ok) warm_add(key, d, ns), pipestore_add(key, pso.get(), false);
     const bool held = ok && !pipestore_has(key, false);
     if (held) pso->AddRef();
-    warm.end(key, held ? pso.get() : nullptr, warm_slow(ns));
+    warm.end(key, held ? pso.get() : nullptr, warm_slow(ns), warm_large(d.CS.BytecodeLength));
     return ok ? MadeAhead::kMade : device_there() ? MadeAhead::kRefused : MadeAhead::kLost;
 }
 
@@ -592,7 +592,7 @@ MadeAhead warm_make(const PipeKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC
     const bool ok = SUCCEEDED(dev.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(pso.put()))) && pso;
     const int64_t ns = work_clock() - t0;
     if (ok) warm_add(key, d, ns), pso->AddRef();
-    warm.end(key, ok ? pso.get() : nullptr, warm_slow(ns));
+    warm.end(key, ok ? pso.get() : nullptr, warm_slow(ns), warm_large(d.VS.BytecodeLength + d.PS.BytecodeLength));
     return ok ? MadeAhead::kMade : device_there() ? MadeAhead::kRefused : MadeAhead::kLost;
 }
 
@@ -668,8 +668,18 @@ bool warm_give() {
 
 void warm_drop(bool slow_too) {
     if (const size_t n = warm.drop([](ID3D12PipelineState* p) { p->Release(); }, slow_too))
-        logf("d3d12: %zu pipelines made ahead that no draw asked for yet are let go%s: memory is short (%llu MB in use after it)", n,
-             slow_too ? ", the slow ones too" : "", (unsigned long long)memory_recount_mb());
+        logf("d3d12: %zu pipelines made ahead that no draw asked for yet are let go%s: memory is short (%llu MB in use after it); %zu too large to be "
+             "made again now are kept", n, slow_too ? ", the slow ones too" : "", (unsigned long long)memory_recount_mb(), warm.large_kept());
+}
+
+void warm_drop_large() {
+    const size_t n = warm.drop_large([](ID3D12PipelineState* p) { p->Release(); }, 256);
+    if (!n) return;
+    static std::atomic<int> told{0};
+    const uint64_t mb = memory_recount_mb();
+    if (told++ < 32)
+        logf("d3d12: %zu large pipelines made ahead that no draw asked for yet are let go: the console's own end is near (%llu MB in use after it); "
+             "%zu are kept", n, (unsigned long long)mb, warm.large_kept());
 }
 
 namespace {

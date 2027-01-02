@@ -5188,6 +5188,10 @@ MadeAhead draw_ahead(const Program& p, const std::vector<Stage>& stages, D3D12_G
     bias_shared(d.RasterizerState);   // (one noted by an earlier version, too)
     *key = pipe_key(d);
     const MadeAhead a = pipestore_on() && pipestore_draws() ? pipestore_make(*key, d) : warm_make(*key, d);
+    // (the same 40 or so programs at every start take a Series S's driver most of Precompile's time: which, and how large, is what making them lighter starts from)
+    if (const int64_t ns = work_clock() - t0; ns >= 20'000'000'000)
+        logf("d3d12: program %016llx's pipeline (a draw's) took %.0f s to make ahead, %zu and %zu bytes of DXIL (vertex, pixel)", (unsigned long long)p.key, ns / 1e9,
+             d.VS.BytecodeLength, d.PS.BytecodeLength);
     if (a == MadeAhead::kLost && there)
         pipeline_lost(p.key, work_clock() - t0, shaders_mark(d.VS.pShaderBytecode, d.VS.BytecodeLength, d.PS.pShaderBytecode, d.PS.BytecodeLength));
     return a;
@@ -5405,6 +5409,22 @@ ID3D12CommandSignature* draw_args_signature(const Program& p, bool indexed);
 void draw_args_issue(ID3D12GraphicsCommandList* l, const DrawArgs& a, const indirect::Plan& plan, const Program& p);
 }  // namespace
 
+/// (replay_mu) The exposure the game's last pass over the scene brightens it by (its fragment stage's c3 + 0x38), for the look at the
+/// picture: white with a huge one, the game measured the scene wrong; white with the usual one, the light itself is (RX_VK_EXPOSURE_LOG's word)
+static void exposure_look(const State& s, const Program& p) {
+    static std::unordered_map<uint64_t, bool> known;   // (by the program's number: only the frames looked at ask)
+    const auto [it, fresh] = known.try_emplace(s.prog.serial, false);
+    if (fresh) it->second = program_has_code(s, 0x73320e720a317817ull);
+    if (!it->second) return;
+    for (const Stage& st : p.stages)
+        if (st.nvn_stage == 1) {
+            const uint32_t w = stage_cbuf_word(s, st, 3, 0x38);
+            float f;
+            std::memcpy(&f, &w, 4);
+            picture_watch_exposure(f);
+        }
+}
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
@@ -5427,6 +5447,7 @@ static bool draw_one(const State& s, const Attachment color[8], const Attachment
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->compute || p->stages.empty()) return left(st_no_program, "its program does not translate");
     if (p->mesh) return left(st_other, "a mesh program's draw that is no mesh draw");
+    if (picture_watch_looks()) exposure_look(s, *p);
     if (program_hung(p->key)) return left(st_other, "it hung the GPU in an earlier run");
     const CrumbFor crumb("a draw", p->key);
     static const char* const only_draw_key = getenv("RX_D3D12_ONLY_DRAW_KEY");
@@ -6954,6 +6975,17 @@ void args_unwritten(const State& s, const Program& p) {
 void args_written(const State& s, const Program& p) {
     if (!unwritten.empty()) written_ranges(s, p, [](uint64_t lo, uint64_t hi) { unwritten.written(lo, hi); });
 }
+/// The storage images p was to write (d3d_light_whole.h)
+void light_left_out(const State& s, const Program& p) {
+    for (const Stage& st : p.stages)
+        for (const auto& d : st.info.image_descriptors) {
+            nvn_tex t;
+            nvn_view v;
+            bool has_view = false;
+            const uint32_t h = d.is_written && d.count == 1 ? handle_of(s, st, d, 0) : 0;
+            if (h && texture_of((int)(h & 0xFFFFF), &t, &v, &has_view)) light_unmade(&t);
+        }
+}
 /// (dispatch_one) Whatever way a dispatch is left out (its pipeline being made, a program that does not translate or ran out of
 /// memory, one the driver refused, its own counts unwritten), what it was to write is unwritten, or the indirect work after it runs
 /// with counts nobody made; settled: it ran, was stood in for, or had nothing to write
@@ -6962,7 +6994,7 @@ struct LeftOut {
     const Program* p = nullptr;
     void settled() { p = nullptr; }
     ~LeftOut() {
-        if (p) args_unwritten(s, *p);
+        if (p) args_unwritten(s, *p), light_left_out(s, *p);
     }
 };
 }  // namespace
