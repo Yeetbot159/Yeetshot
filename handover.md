@@ -81,6 +81,9 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Finding a storage buffer's pool took its three locks at every view on a console.** `inplace_buffer` keeps each thread's last 8 pools so that most views need no lock, but never a split pool's parts, and the copies a console plays with are all split:
+    290,000 to 446,000 views took 0.6 to 0.76 s of every 5 in the Series X log. The parts are kept now, until any pool opens, closes or opens further (`part_open` moves `opened_gen`), and only where the part holds all that is asked for;
+    else the long way as before. `RX_D3D12_LOCKED_LOOKUPS=1` turns it off. `tests/test_d3d12_pool_parts.py` runs all of itself both ways. **Next log:** `storage buffers in place N ms` of the replay's 5 s line should fall. How far is not known: the time also holds the making of the view.
 - **Two things a Series X log (4.4.0.211, `longshot_log_18`) showed the renderer doing over and over.** Tested without the game only; no console has run either.
   - **Asking Windows what memory is held took over half of the collection of the CPU's writes:** 0.15 to 0.25 ms of its 0.3 to 0.4 ms a submit, at 600 to 1,000 submits a second: some 10 to 20 % of the replay thread's time. One answer was kept,
     and any memory the game freed, anywhere, forgot it. Now 16 are kept (`CopyPools::Pass`) and only the part that was freed is forgotten (`CopyPools::Freed`); each is still asked anew after 32 submits. `tests/test_d3d12_copy_pools.py`.

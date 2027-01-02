@@ -11,7 +11,8 @@ buffers fail once they are past the room there is:
 - what the CPU wrote where nothing was open, with no room to open it, is opened once there is room, though nothing writes it again
   (shaders that read it through a pointer saw 0 from then on);
 - a read through a pointer of unknown size reaches all of its pool, one in parts too (the fog's light probes, up to ~130 MB past
-  it, read 0 where their part was another: a white haze), with room for it, and copies nothing again after that.
+  it, read 0 where their part was another: a white haze), with room for it, and copies nothing again after that;
+- a view in a part that was found before takes no lock, and a part that another took the place of is not answered with again.
 No GPU, driver or game file:
 
 python -I -B tests/test_d3d12_pool_parts.py [--cxx g++]
@@ -156,7 +157,8 @@ void logf(const char*, ...) {}
 bool env_on(const char*) { return false; }
 int env_int(const char*, int d) { return d; }
 bool diag_maps_pools() { return false; }
-bool lookups_locked() { return true; }
+bool locked = false;   // (RX_D3D12_LOCKED_LOOKUPS: every view looked up anew. The whole of it holds both ways)
+bool lookups_locked() { return locked; }
 int64_t clock_ns = 1'000'000'000;
 int64_t work_clock() { return clock_ns; }
 enum { kWorkPoolOpen };
@@ -169,7 +171,9 @@ struct Pool { uint64_t lo, hi; };
 std::vector<Pool> pools;
 std::shared_mutex pools_mu;
 void pools_refresh() {}
+int looked_up = 0;
 const Pool* pool_of(uint64_t at) {
+    looked_up++;
     for (const Pool& p : pools) if (at >= p.lo && at < p.hi) return &p;
     return nullptr;
 }
@@ -179,7 +183,7 @@ bool opened_to(const Opened& o, uint64_t hi) { return hi <= o.hi; }
 void pages_map(Opened&, uint64_t, uint64_t) {}
 void pages_map_span(ID3D12Resource*, uint64_t, uint64_t, std::vector<int64_t>&, uint64_t, uint64_t) {}
 void retire(Opened* o, bool) { retired.push_back(o); }
-void opened_set(uint64_t lo, Opened* o) { opened[lo] = o; }
+void opened_set(uint64_t lo, Opened* o) { opened[lo] = o, opened_gen++; }
 std::vector<std::pair<uint64_t, uint64_t>> written_runs;
 void memory_written_runs(uint64_t lo, uint64_t n, uint32_t, std::vector<std::pair<uint64_t, uint64_t>>* out) {
     for (const auto& [a, b] : written_runs) if (a >= lo && a < lo + n) out->push_back({a, std::min(b, lo + n)});
@@ -204,7 +208,8 @@ bool bound(uint64_t gpu, uint64_t n, uint64_t need = 0, bool written = false) {
     CHECK(!memcmp(r->v.data() + at, guest + gpu, n));
     return true;
 }
-int main() {
+int main(int argc, char**) {
+    locked = argc > 1;
     constexpr uint64_t M = 1 << 20;
     for (uint64_t i = 0; i < WINDOW; i += 4) { const uint32_t x = (uint32_t)(i * 2654435761u); memcpy(guest + i, &x, 4); }
     room = 8 * M;
@@ -213,8 +218,19 @@ int main() {
     CHECK(bound(BASE + 5 * M + 100, 5000) && bound(BASE + 20 * M, 300 << 10));
     CHECK(opened[BASE]->parts && in_use < 4 * M);
     const int64_t before = copied;
+    looked_up = 0;
     for (int i = 0; i < 1000; i++) CHECK(bound(BASE + 5 * M + 100, 5000) && bound(BASE + 20 * M + 4096, 200 << 10));
     CHECK(copied == before);
+    CHECK(locked ? looked_up == 2000 : looked_up <= 2);
+    // one that asks for more than its part holds is not answered from what is kept, and takes no other's place in it
+    CHECK(opened[BASE]->subs.size() == 2);
+    looked_up = 0;
+    for (int i = 0; i < 20; i++) {
+        uint64_t off = 0, n = 0;
+        inplace_buffer(BASE + 20 * M, &off, &n, kBareNeed | (12 * M), false);
+        CHECK(bound(BASE + 5 * M + 100, 5000) && bound(BASE + 20 * M + 4096, 200 << 10));
+    }
+    CHECK(locked || looked_up <= 22);
     // over the edge of a part: one buffer holds it, and the part it replaces is let go
     const uint64_t edge = opened[BASE]->subs[0]->hi;
     CHECK(bound(edge - 4096, 100 << 10) && retired.size() == 1);
@@ -418,7 +434,8 @@ with tempfile.TemporaryDirectory() as t:
     (t / "t.cpp").write_text(PROGRAM.replace("@STATE@", state).replace("@NEED@", NEED).replace("@CODE@", code), encoding="utf-8")
     subprocess.run([a.cxx, "-std=c++20", "-O2", "-Wall", "-pthread", "-mavx2", "-I", str(ROOT / "gpu/d3d12"), str(t / "t.cpp"), "-o",
                     str(t / "t")], check=True)
-    r = subprocess.run([str(t / "t")], capture_output=True, text=True, timeout=120)
-    if r.returncode or r.stdout.strip() != "ok":
-        raise SystemExit("a pool copied in parts: " + (r.stdout + r.stderr).strip() + f" (exit {r.returncode})")
+    for locked in ([], ["locked"]):
+        r = subprocess.run([str(t / "t"), *locked], capture_output=True, text=True, timeout=120)
+        if r.returncode or r.stdout.strip() != "ok":
+            raise SystemExit(f"a pool copied in parts {locked}: " + (r.stdout + r.stderr).strip() + f" (exit {r.returncode})")
 print("a pool there is no room to copy whole is copied as far as the draws use it, and the rest once there is room")

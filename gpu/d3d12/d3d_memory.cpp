@@ -667,6 +667,7 @@ bool part_open(Opened& o, uint64_t a, uint64_t b, HRESULT& hr, uint64_t* added) 
         cover.add(a, b, 1);
         const auto at = std::find_if(o.subs.begin(), o.subs.end(), [&](const auto& x) { return x->lo > a; });
         o.subs.insert(at, std::move(r));
+        opened_gen.fetch_add(1, std::memory_order_release);   // (inplace_buffer's kept parts: one may be among those that went)
         if (!gone->subs.empty()) {
             retire(gone.get(), false);
             opened_all.push_back(std::move(gone));
@@ -1031,10 +1032,20 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
     // (the thread's last pools, while the host's maps and the opened pools stay as they were: a view in one of them takes no
     // lock. Three shared locks a view were 3 % of the replay thread's time in Zora's River; RX_D3D12_LOCKED_LOOKUPS=1: each
     // takes them. One pool kept was not enough: a draw's views go from pool to pool, and in Castle Town's market the locks of
-    // those that missed it were 2-3.7 % of the replay threads' time on the CPU)
+    // those that missed it were 2-3.7 % of the replay threads' time on the CPU. Of a split pool, the part: the copies on a
+    // console are all split, so that nothing was kept there, and 290,000 views in 5 s took 0.76 s of the replay thread)
     struct Last {
-        uint64_t lo = 0, hi = 0;
+        uint64_t lo = 0, hi = 0;         // (the guest memory it answers for: the game's pool, or the part's of it)
+        uint64_t from = 0, to = 0;       // (its buffer's)
+        ID3D12Resource* buf = nullptr;   // (o's, or its part's)
         Opened* o = nullptr;
+        /// (split) Whether the part is what the long way would answer with: it holds what is asked for. Else the pool may open further
+        bool holds(uint64_t gpu, uint64_t need, uint64_t reach, bool written) const {
+            if (!o->split) return true;
+            if (reach && !written) need = std::max(reach, o->parts ? kPart : 1);
+            else if (o->parts && !written && need == 1) need = kPart;
+            return to - gpu >= std::min(need, o->hi - gpu);
+        }
     };
     struct Kept {
         uint32_t maps = 0;
@@ -1047,9 +1058,10 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
     if (maps && maps == kept.maps && opened_gen.load(std::memory_order_acquire) == kept.opened && !lookups_locked())
         for (const Last& last : kept.pools)
             if (last.o && gpu >= last.lo && gpu < last.hi) {
-                *offset = gpu - last.o->lo;
-                *avail = last.o->hi - gpu;
-                return last.o->buf.get();
+                if (!last.holds(gpu, need, reach, written)) break;
+                *offset = gpu - last.from;
+                *avail = last.to - gpu;
+                return last.buf;
             }
     const uint64_t opened_then = opened_gen.load(std::memory_order_acquire);
     pools_refresh();
@@ -1070,6 +1082,15 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
         if (no_room.waits(lo, hi, work_clock())) return nullptr;
         if (!(o = open_pool(lo, hi))) return nullptr;
     }
+    const auto keep = [&](const Last& l) {
+        if (kept.maps != maps || kept.opened != opened_then) {   // (the maps or the opened pools changed: none of the kept ones holds)
+            kept = Kept{};
+            kept.maps = maps, kept.opened = opened_then;
+        }
+        for (const Last& k : kept.pools)
+            if (k.o == l.o && k.lo == l.lo) return;   // (there already: a view that asks for more than it holds)
+        kept.pools[kept.next++ % 8] = l;   // (a pool or a part opened just now moved opened_gen past opened_then: the next view looks again)
+    };
     if (o->split) {
         if (reach && !written) pool_widen(*o, gpu, gpu + std::min(reach, o->hi - gpu));
         const auto held = [&]() -> const SubRun* {
@@ -1088,13 +1109,10 @@ ID3D12Resource* inplace_buffer(uint64_t gpu, uint64_t* offset, uint64_t* avail, 
         if (!r) return nullptr;
         *offset = gpu - r->lo;
         *avail = r->hi - gpu;
+        keep({std::max(lo, r->lo), std::min(hi, r->hi), r->lo, r->hi, r->buf.get(), o});   // (its end blocks may be another pool's)
         return r->buf.get();
     }
-    if (kept.maps != maps || kept.opened != opened_then) {   // (the maps or the opened pools changed: none of the kept ones holds)
-        kept = Kept{};
-        kept.maps = maps, kept.opened = opened_then;
-    }
-    kept.pools[kept.next++ % 8] = {lo, hi, o};   // (a pool opened just now moved opened_gen past opened_then: the next view looks again)
+    keep({lo, hi, o->lo, o->hi, o->buf.get(), o});
     *offset = gpu - o->lo;
     *avail = o->hi - gpu;
     return o->buf.get();

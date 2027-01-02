@@ -17,7 +17,7 @@ Then press **Update** on the Play tab. Coming from 4.4.0 or older, **run Precomp
 
 ## Precompile
 - **More made before you play:** about one in ten of the pipelines players shared was skipped, because its shader was never made ready. That is fixed. So **run Precompile once** after this update: what your console has made stays.
-- **Less work for each picture:** the renderer asks Windows about memory less often, and a shadow map that keeps changing its size no longer needs new memory each time.
+- **Less work for each picture:** the renderer asks Windows about memory less often and finds the game's memory with less waiting, and a shadow map that keeps changing its size no longer needs new memory each time.
 - **Less for nothing:** it no longer makes shaders the game never uses. The first long run should get shorter, by about a quarter of its shader part as we reckon; nobody has measured it on a console.
 
 ## For the next versions
